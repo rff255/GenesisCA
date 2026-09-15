@@ -913,7 +913,14 @@ interface ContextMenuState {
     // unchanged; `edgeId` is the extra context the commit path consults to also
     // remove the original wire and re-attach its consumer.
     | { type: 'link-splice'; origin: ConnectionOrigin; edgeId: string }
-    | { type: 'model-element-drop'; element: ModelElementDragPayload; snapToPort?: ConnectionOrigin };
+    | { type: 'model-element-drop'; element: ModelElementDragPayload; snapToPort?: ConnectionOrigin }
+    // DUPLICATE CHOICE — Ctrl+D (or the selection menu's Duplicate) on a
+    // selection that holds at least one macro instance. A macro copy can be
+    // LINKED (same MacroDef, edits mirror) or INDEPENDENT (its own def), and
+    // a shortcut cannot carry that choice, so the graph asks with a two-button
+    // popover at the cursor. `nodeIds` pins the selection the gesture was made
+    // on, so the answer duplicates exactly what was selected when it was asked.
+    | { type: 'duplicate-choice'; nodeIds: string[]; macroCount: number };
 }
 
 // ---------------------------------------------------------------------------
@@ -2420,13 +2427,6 @@ export function GraphEditorInner() {
     return () => wrapper.removeEventListener('pointerdown', handler, true);
   }, []);
 
-  // Dismiss the context menu on ANY pointer-press outside it. The menu only
-  // closed on a synthesized `click`, which never fires when the user instead
-  // starts a box-select (LMB drag) or pan (RMB drag) — so it lingered. A
-  // capture-phase pointerdown on document closes it the moment a press lands
-  // anywhere outside the menu, without preventDefault/stopPropagation so the
-  // press still starts the drag/selection normally. The inside-menu guard
-  // lets a menu item's own onClick run before the menu unmounts.
   // CONNECTION-DRAG PAN — while a wire is being dragged (LMB held from a port),
   // a RIGHT-button drag pans the canvas, and the right button opens NO context
   // menu. The user's case: connect two nodes that are far apart — start the
@@ -2501,6 +2501,13 @@ export function GraphEditorInner() {
     };
   }, [rfStore]);
 
+  // Dismiss the context menu on ANY pointer-press outside it. The menu only
+  // closed on a synthesized `click`, which never fires when the user instead
+  // starts a box-select (LMB drag) or pan (RMB drag) — so it lingered. A
+  // capture-phase pointerdown on document closes it the moment a press lands
+  // anywhere outside the menu, without preventDefault/stopPropagation so the
+  // press still starts the drag/selection normally. The inside-menu guard
+  // lets a menu item's own onClick run before the menu unmounts.
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
       if (!contextMenuRef.current) return;
@@ -5088,8 +5095,14 @@ export function GraphEditorInner() {
     scheduleSync();
   }, [nodes, setNodes, setEdges, scheduleSync, importMacro, addMacro, model.macroDefs]);
 
-  const duplicateSelection = useCallback(() => {
-    const selected = nodes.filter(n => n.selected);
+  /** Duplicate the selection (or the explicit `ids` a duplicate-choice popover
+   *  pinned). `linked` applies to every macro instance in the set: `false`
+   *  (the default, and what a macro-free selection always gets) clones each
+   *  macro's MacroDef so the copies are INDEPENDENT; `true` keeps the source
+   *  `macroDefId` so the copies are LINKED mirrors. Callers that must ASK
+   *  first go through `requestDuplicateSelection`. */
+  const duplicateSelection = useCallback((linked = false, ids?: ReadonlySet<string>) => {
+    const selected = ids ? nodes.filter(n => ids.has(n.id)) : nodes.filter(n => n.selected);
     if (selected.length === 0) return;
     pushCurrentSnapshot();
     const selectedIds = new Set(selected.map(n => n.id));
@@ -5116,9 +5129,12 @@ export function GraphEditorInner() {
     }
 
     // Clone each macro instance's MacroDef so the duplicates don't share a def
-    // with their originals (see handlePaste / duplicateNode for rationale).
+    // with their originals (see handlePaste / duplicateNode for rationale) —
+    // unless the user chose LINKED, in which case the copies keep the source
+    // `macroDefId` and become mirror instances (the count badge appears).
     const macroDefRemap = new Map<string, string>();
     for (const n of srcNodes) {
+      if (linked) break;
       const nt = (n.data as Record<string, unknown>)?.nodeType;
       if (nt !== 'macro') continue;
       const cfg = (n.data as Record<string, unknown>).config as Record<string, unknown> | undefined;
@@ -5164,6 +5180,34 @@ export function GraphEditorInner() {
     setEdges(eds => [...eds.map(e => ({ ...e, selected: false })), ...dupeEdges]);
     scheduleSync();
   }, [nodes, edges, setNodes, setEdges, scheduleSync, importMacro, model.macroDefs]);
+
+  /** Ctrl+D lands here. A selection with no macro instance duplicates at once
+   *  (independent is the only meaning). One that holds a macro opens the
+   *  DUPLICATE-CHOICE popover at the cursor — Linked or Independent — through
+   *  the unified context menu, so it inherits the viewport clamp, the
+   *  outside-press dismissal and `role="menu"`'s keyboard ownership. The
+   *  cursor is the last screen position seen over the pane (the Spacebar
+   *  quick-add precedent); with none yet, the pane centre. */
+  const requestDuplicateSelection = useCallback(() => {
+    const selected = nodes.filter(n => n.selected);
+    if (selected.length === 0) return;
+    const macroCount = selected.filter(n => (n.data as Record<string, unknown>)?.nodeType === 'macro').length;
+    if (macroCount === 0) { duplicateSelection(false); return; }
+    const bounds = editorWrapperRef.current?.getBoundingClientRect();
+    if (!bounds) { duplicateSelection(false); return; }
+    const client = lastClientMousePos.current ?? {
+      x: bounds.left + bounds.width / 2,
+      y: bounds.top + bounds.height / 2,
+    };
+    const flow = rfInstance.current?.screenToFlowPosition(client) ?? { x: 0, y: 0 };
+    setContextMenu({
+      x: client.x - bounds.left,
+      y: client.y - bounds.top,
+      flowX: flow.x,
+      flowY: flow.y,
+      target: { type: 'duplicate-choice', nodeIds: selected.map(n => n.id), macroCount },
+    });
+  }, [nodes, duplicateSelection]);
 
   const handleCut = useCallback(() => {
     handleCopy();
@@ -5379,7 +5423,7 @@ export function GraphEditorInner() {
       if (mod && e.key === 'c') { handleCopy(); e.preventDefault(); }
       if (mod && e.key === 'v') { handlePaste(); e.preventDefault(); }
       if (mod && e.key === 'x') { handleCut(); e.preventDefault(); }
-      if (mod && e.key === 'd') { duplicateSelection(); e.preventDefault(); }
+      if (mod && e.key === 'd') { requestDuplicateSelection(); e.preventDefault(); }
 
       // ORGANIZE — bare `O` (docs/PLAN_AUTO_ORGANIZE.md §3.3). It applies the
       // LAST-USED style to the selection when ≥2 nodes are selected, else to the
@@ -5397,7 +5441,7 @@ export function GraphEditorInner() {
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [handleCopy, handlePaste, handleCut, duplicateSelection, handleUndo, handleRedo, organizeIds]);
+  }, [handleCopy, handlePaste, handleCut, requestDuplicateSelection, handleUndo, handleRedo, organizeIds]);
 
   const renameNode = useCallback(async () => {
     if (!contextMenu || contextMenu.target.type !== 'node') return;
@@ -5918,6 +5962,9 @@ export function GraphEditorInner() {
   const [dropMenuSearch, setDropMenuSearch] = useState('');
   const [dropMenuSelIdx, setDropMenuSelIdx] = useState(0);
   const dropSearchRef = useRef<HTMLInputElement>(null);
+  // The duplicate-choice popover's first button — focused on the same 50 ms
+  // timer as the search input (see below), so Enter / I / L / Escape reach it.
+  const dupChoiceFirstRef = useRef<HTMLButtonElement>(null);
 
   const dropMenuItems = useMemo<DropMenuItem[]>(() => {
     // Shared by the connection-drop menu, the LINK-SPLICE menu (press-and-hold a
@@ -5978,6 +6025,10 @@ export function GraphEditorInner() {
     const t = contextMenu?.target.type;
     if (t === 'connection-drop' || t === 'pane' || t === 'link-splice') {
       const timer = setTimeout(() => dropSearchRef.current?.focus(), 50);
+      return () => clearTimeout(timer);
+    }
+    if (t === 'duplicate-choice') {
+      const timer = setTimeout(() => dupChoiceFirstRef.current?.focus(), 50);
       return () => clearTimeout(timer);
     }
     return undefined;
@@ -6256,6 +6307,29 @@ export function GraphEditorInner() {
     }
   }, [updateNodeData, scheduleSync, dissolveReroute]);
 
+  // CANVAS PERF — the remaining `<ReactFlow>` callback props, each a stable
+  // `useCallback` (see the RF_* constants block at module scope for why an
+  // inline arrow here is not free: `onMove` is a store-tracked field and
+  // `onEdgeDoubleClick` is a memo prop of the EdgeRenderer, so either one
+  // re-rendered every edge on every GraphEditorInner render).
+  const onRfInit = useCallback((instance: ReactFlowInstance) => { rfInstance.current = instance; }, []);
+  const onRfMouseMove = useCallback((e: React.MouseEvent) => {
+    const rf = rfInstance.current;
+    if (!rf) return;
+    lastClientMousePos.current = { x: e.clientX, y: e.clientY };
+    lastFlowMousePos.current = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+  }, []);
+  const onRfMove = useCallback((_e: unknown, viewport: { x: number; y: number; zoom: number }) => {
+    // Key the saved viewport by the scope the user is CURRENTLY in,
+    // so root vs each macro keep independent pan/zoom.
+    const scopeId = currentScope[currentScope.length - 1] ?? 'root';
+    setSavedGraphViewport(scopeId, viewport);
+  }, [currentScope]);
+  const onEdgeDoubleClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
+    setEdges(eds => eds.filter(e => e.id !== edge.id));
+    scheduleSync();
+  }, [setEdges, scheduleSync]);
+
   const navigateToScope = useCallback((index: number) => {
     setCurrentScope(prev => prev.slice(0, index + 1));
   }, []);
@@ -6381,29 +6455,6 @@ export function GraphEditorInner() {
         be => be.target === exposedPort.internalNodeId && be.targetHandle === bridgeHandle,
       );
       return bridgingEdges.map((be, j) => ({
-  // CANVAS PERF — the remaining `<ReactFlow>` callback props, each a stable
-  // `useCallback` (see the RF_* constants block at module scope for why an
-  // inline arrow here is not free: `onMove` is a store-tracked field and
-  // `onEdgeDoubleClick` is a memo prop of the EdgeRenderer, so either one
-  // re-rendered every edge on every GraphEditorInner render).
-  const onRfInit = useCallback((instance: ReactFlowInstance) => { rfInstance.current = instance; }, []);
-  const onRfMouseMove = useCallback((e: React.MouseEvent) => {
-    const rf = rfInstance.current;
-    if (!rf) return;
-    lastClientMousePos.current = { x: e.clientX, y: e.clientY };
-    lastFlowMousePos.current = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-  }, []);
-  const onRfMove = useCallback((_e: unknown, viewport: { x: number; y: number; zoom: number }) => {
-    // Key the saved viewport by the scope the user is CURRENTLY in,
-    // so root vs each macro keep independent pan/zoom.
-    const scopeId = currentScope[currentScope.length - 1] ?? 'root';
-    setSavedGraphViewport(scopeId, viewport);
-  }, [currentScope]);
-  const onEdgeDoubleClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
-    setEdges(eds => eds.filter(e => e.id !== edge.id));
-    scheduleSync();
-  }, [setEdges, scheduleSync]);
-
         ...e,
         id: j === 0 ? `restored_${e.id}` : `restored_${e.id}_${j}`,
         source: be.source,
@@ -7088,6 +7139,63 @@ export function GraphEditorInner() {
             visibility: menuPos ? 'visible' : 'hidden',
           }}
         >
+          {/* DUPLICATE-CHOICE popover (Ctrl+D on a selection holding a macro):
+              Linked or Independent. Two buttons, the first focused (on the
+              50 ms timer below — `autoFocus` no-ops on the clamp's hidden
+              first frame) so Enter keeps the pre-popover meaning of Ctrl+D
+              (independent); `I` / `L`
+              answer directly, arrows move between the two, Escape cancels, a
+              press outside dismisses (the shared pointerdown listener). */}
+          {contextMenu.target.type === 'duplicate-choice' && (() => {
+            const { nodeIds, macroCount } = contextMenu.target;
+            const ids = new Set(nodeIds);
+            const answer = (linked: boolean) => { setContextMenu(null); duplicateSelection(linked, ids); };
+            return (
+              <div
+                onKeyDown={e => {
+                  if (e.key === 'Escape') { e.stopPropagation(); setContextMenu(null); }
+                  else if (e.key === 'i' || e.key === 'I') { e.stopPropagation(); e.preventDefault(); answer(false); }
+                  else if (e.key === 'l' || e.key === 'L') { e.stopPropagation(); e.preventDefault(); answer(true); }
+                  else if (e.key === 'Enter' || e.key === ' ') {
+                    // Explicit, not left to the button's native activation:
+                    // the focused button is the answer, the first one if the
+                    // focus is anywhere else inside the popover.
+                    e.stopPropagation(); e.preventDefault();
+                    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
+                    answer(items.indexOf(document.activeElement as HTMLButtonElement) === 1);
+                  }
+                  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
+                    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+                    items[(i + 1) % items.length]?.focus();
+                  }
+                }}
+              >
+                <div className={styles.contextTitle}>
+                  Duplicate {macroCount === 1 ? 'macro' : `${macroCount} macros`} as…
+                </div>
+                <button
+                  ref={dupChoiceFirstRef}
+                  className={styles.contextItem}
+                  title="Each copy gets its own macro definition — editing one never affects the other"
+                  onClick={e => { e.stopPropagation(); answer(false); }}
+                >
+                  <span><u>I</u>ndependent</span>
+                  <span style={{ marginLeft: 'auto', fontSize: '0.6rem', color: '#6080a0' }}>own copy</span>
+                </button>
+                <button
+                  className={styles.contextItem}
+                  title="The copy shares the macro definition — editing the internals of either updates both (a count badge appears on each)"
+                  onClick={e => { e.stopPropagation(); answer(true); }}
+                >
+                  <span><u>L</u>inked</span>
+                  <span style={{ marginLeft: 'auto', fontSize: '0.6rem', color: '#6080a0' }}>mirror</span>
+                </button>
+              </div>
+            );
+          })()}
+
           {/* CONNECTION-DROP context menu (drag link to empty canvas → compatible nodes) */}
           {contextMenu.target.type === 'connection-drop' && (() => {
             const origin = contextMenu.target.origin;
@@ -7466,7 +7574,23 @@ export function GraphEditorInner() {
                   </>
                 );
               })()}
-              <button className={styles.contextItem} onClick={e => { e.stopPropagation(); duplicateSelection(); setContextMenu(null); }}>Duplicate</button>
+              {contextMenu.target.nodeIds.some(nid => (nodes.find(n => n.id === nid)?.data as Record<string, unknown> | undefined)?.nodeType === 'macro') ? (
+                // The selection holds a macro instance: the same two-way choice
+                // the single-node menu offers (and Ctrl+D asks for) — the copy
+                // of a macro is either a LINKED mirror or an INDEPENDENT def.
+                <div className={styles.contextSubmenuTrigger}>
+                  <button className={styles.contextItem}>
+                    Duplicate
+                    <span style={{ marginLeft: 'auto', fontSize: '0.6rem', color: '#6080a0' }}>&rsaquo;</span>
+                  </button>
+                  <div className={styles.contextSubmenu}>
+                    <button className={styles.contextItem} onClick={e => { e.stopPropagation(); duplicateSelection(false); setContextMenu(null); }}>Duplicate Independent</button>
+                    <button className={styles.contextItem} onClick={e => { e.stopPropagation(); duplicateSelection(true); setContextMenu(null); }}>Duplicate Linked</button>
+                  </div>
+                </div>
+              ) : (
+                <button className={styles.contextItem} onClick={e => { e.stopPropagation(); duplicateSelection(false); setContextMenu(null); }}>Duplicate</button>
+              )}
               <button className={styles.contextItem} onClick={e => { e.stopPropagation(); handleCopy(); setContextMenu(null); }}>Copy</button>
               <button className={styles.contextItem} onClick={e => { e.stopPropagation(); handleCut(); setContextMenu(null); }}>Cut</button>
               <button className={styles.contextItem} onClick={e => { e.stopPropagation(); handlePaste(); setContextMenu(null); }}>Paste</button>
