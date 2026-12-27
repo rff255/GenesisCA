@@ -123,7 +123,7 @@ import { is3dModel } from '../compile';
 import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
 import { collapseReroutes } from '../rerouteCollapse';
-import { isAgentIdArraySource } from '../agentIdArray';
+import { listsBehind, makeProducesArray } from '../arrayRelay';
 import { expandMultiAttrs } from '../multiAttrExpand';
 import { expandForceToAgents } from '../forceToAgentsExpand';
 import { expandNeighbourCensus } from '../censusExpand';
@@ -139,7 +139,7 @@ import { colorScaleHasAlpha, readColorScaleStops, type ColorScaleStop } from '..
 import { categoricalHasAlpha, readCategoricalEntries, readCategoricalDefault, type CategoricalEntry } from '../../nodes/CategoricalColorNode';
 import { colorConstantHasAlpha } from '../../nodes/GetColorConstantNode';
 import { viewCosHalf } from '../../nodes/GetAgentsInViewNode';
-import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY, HEMIFIELD_ARRAY_PORTS } from '../../nodes/SenseHemifieldNode';
+import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY } from '../../nodes/SenseHemifieldNode';
 import { cellFieldAttrsOf, bondAttrsOf } from '../../../../model/attributeScope';
 import { BOND_REQ_ID_BIAS, BOND_REQ_NONE, BOND_REQUEST_NODE_TYPES, bondReqSlotsForModel } from '../bondRequestQueue';
 import type { BondRequestOp, BondRequestVerb } from '../bondRequestEmitJS';
@@ -355,6 +355,8 @@ interface AgentWasmCtx {
   varLocals: Map<string, number>;
   /** Array Local-Variable id → its scratch ArrayRef (one bump-alloc per agent). */
   arrayVarLocals: Map<string, AgentArrayRef>;
+  /** Does this output give a list? */
+  givesList: (source: { nodeId: string; portId: string }) => boolean;
   /** The nodes whose lists the For Each loops around this point are walking. */
   walked: string[];
   /** Cache: `${nodeId}:${portId}` → its ValueRef. Cleared on scope change. */
@@ -514,13 +516,13 @@ export function agentWasmFailure(e: unknown): string {
 }
 
 /** The array as it is now, in room of its own. */
-function copyOfArray(ctx: AgentWasmCtx, from: AgentArrayRef): AgentArrayRef {
-  const em = ctx.em, to = allocScratch(ctx, from.lenLocal, from.most, from.elemBytes, from.isF64), k = em.allocLocal(I32);
+function copyOfArray(ctx: AgentWasmCtx, from: AgentArrayRef, isF64 = from.isF64): AgentArrayRef {
+  const em = ctx.em, to = allocScratch(ctx, from.lenLocal, from.most, isF64 ? 8 : 4, isF64), k = em.allocLocal(I32);
   em.i32Const(0); em.localSet(k);
   em.block(() => em.loop(() => {
     em.localGet(k); em.localGet(from.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
     storeArrayElemAddr(em, to, k);
-    if (from.elemBytes === 8) { pushArrayElemF64(em, from, k); em.f64Store(); }
+    if (isF64) { pushArrayElemF64(em, from, k); em.f64Store(); }
     else { pushArrayElemI32(em, from, k); em.i32Store(); }
     em.localGet(k); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(k);
     em.br(0);
@@ -2305,20 +2307,8 @@ function emitCurvature(ctx: AgentWasmCtx): void {
 
 const AGENT_ARRAY_PRODUCERS = new Set<string>([
   'getNearbyAgents', 'getAgentsInView', 'getBondedAgents', 'getAgentsAttribute',
-  'filterAgents', 'joinAgents', 'pickNRandomAgents', 'getVariable',
-  // CONDITIONAL producer: only its two ARRAY ports (see isAgentArrayPort) — its
-  // leftCount / rightCount are ordinary scalars and must NOT route to the array
-  // path (they would silently resolve to the whole id array).
-  'senseHemifield',
+  'filterAgents', 'joinAgents', 'pickNRandomAgents', 'senseHemifield',
 ]);
-
-/** TRUE iff `(nodeType, portId)` is an ARRAY-valued OUTPUT. Guards the array
- *  routing for a node with BOTH array and scalar outputs (Sense Hemifield), where
- *  the type-level `AGENT_ARRAY_PRODUCERS` membership alone is not enough. */
-function isAgentArrayPort(nodeType: string, portId: string): boolean {
-  if (nodeType === 'senseHemifield') return HEMIFIELD_ARRAY_PORTS.includes(portId);
-  return true;
-}
 
 /** Resolve a value input port that carries an ARRAY. Returns the producer's
  *  AgentArrayRef, OR (for multi-source scalars) materialises them into a fresh
@@ -2333,10 +2323,7 @@ function resolveInputArray(ctx: AgentWasmCtx, node: GraphNode, portId: string): 
   }
   if (sources.length === 1) {
     const s = sources[0]!;
-    const src = ctx.adj.nodeMap.get(s.nodeId);
-    if (src && AGENT_ARRAY_PRODUCERS.has(src.data.nodeType) && isAgentArrayPort(src.data.nodeType, s.portId)) {
-      return compileArrayNode(ctx, s.nodeId, s.portId);
-    }
+    if (ctx.givesList(s)) return compileArrayNode(ctx, s.nodeId, s.portId);
     // a single SCALAR source → a length-1 array (matches JS `[scalar]`).
     return materialiseScalars(ctx, [s]);
   }
@@ -2614,15 +2601,13 @@ function emitPickNRandomAgents(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRe
   return out;
 }
 
-/** valueSwitch array mode — zero-copy OP_SELECT of the two branch arrays. */
+/** Value Switch between two lists: which of the two it is, nothing is copied. Only numbers
+ *  of agents (i32) next to values (f64) are first made values too. */
 function emitValueSwitchArray(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef {
   const em = ctx.em;
-  const ifA = resolveInputArray(ctx, node, 'ifValue');
-  const elA = resolveInputArray(ctx, node, 'elseValue');
-  if (!ifA || !elA) {
-    const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL);
-    return allocScratch(ctx, lenL, 0, 8, true);
-  }
+  let ifA = resolveInputArray(ctx, node, 'ifValue')!, elA = resolveInputArray(ctx, node, 'elseValue')!;
+  if (ifA.isF64 && !elA.isF64) elA = copyOfArray(ctx, elA, true);
+  if (elA.isF64 && !ifA.isF64) ifA = copyOfArray(ctx, ifA, true);
   const cond = em.allocLocal(I32);
   pushValueAs(em, resolveValueInput(ctx, node, 'condition', 0), F64); em.f64Const(0); em.op(OP_F64_NE); em.localSet(cond);
   const offL = em.allocLocal(I32), lenL = em.allocLocal(I32);
@@ -3213,9 +3198,9 @@ function compileFlowNode(ctx: AgentWasmCtx, nodeId: string): void {
       const saIdSrc = ctx.adj.inputToSource.get(`${node.id}:agentId`);
       // ARRAY-wired ⇒ the write-many loop the retired `setAgentsAttribute`
       // emitted, verbatim (same local-allocation ORDER, so a migrated model's
-      // module BYTES are unchanged). The shared `isAgentIdArraySource` is what
-      // keeps this dispatch identical on JS / WASM / WebGPU.
-      if (saIdSrc && isAgentIdArraySource(ctx.adj.nodeMap.get(saIdSrc.nodeId), saIdSrc.portId, (vid) => ctx.arrayVarLocals.has(vid))) {
+      // module BYTES are unchanged). What a list is
+      // (`givesList`) is the same on JS / WASM / WebGPU.
+      if (saIdSrc && ctx.givesList(saIdSrc)) {
         emitSetAgentsAttribute(ctx, node, 'agentId');
       } else if (saIdSrc) {
         emitGuardedAgentWrite(ctx, node, 'agentId', (aLocal) => {
@@ -4629,16 +4614,6 @@ function emitAllPairs(ctx: AgentWasmCtx, test: (jL: number) => void): void {
   });
 }
 
-/** The nodes that fill the list `id` hands on: itself, or both inputs of a Value Switch,
- *  which copies nothing. */
-function listsBehind(ctx: AgentWasmCtx, id: string): string[] {
-  if (ctx.adj.nodeMap.get(id)?.data.nodeType !== 'valueSwitch') return [id];
-  return [id, ...['ifValue', 'elseValue'].flatMap(port => {
-    const source = ctx.adj.inputToSource.get(`${id}:${port}`);
-    return source ? listsBehind(ctx, source.nodeId) : [];
-  })];
-}
-
 /** forEachInArray over ANY array producer (id arrays from getNearbyAgents /
  *  getBondedAgents / filter / join / picks, OR value arrays from getAgentsAttribute
  *  / array variables). Resolves the array ONCE (before the loop), then loops
@@ -4659,7 +4634,7 @@ function emitForEach(ctx: AgentWasmCtx, node: GraphNode): void {
   const elemL = em.allocLocal(arr.isF64 ? F64 : I32);
   ctx.forEachStack.push({ nodeId: node.id, elemLocal: elemL, idxLocal: fiL });
   const walkedBefore = ctx.walked;
-  ctx.walked = [...walkedBefore, ...listsBehind(ctx, ctx.adj.inputToSource.get(`${node.id}:array`)!.nodeId)];
+  ctx.walked = [...walkedBefore, ...listsBehind(ctx.adj.inputToSource.get(`${node.id}:array`)!.nodeId, ctx.adj)];
   // forEach node's element port is currently registered as i32 in compileValueNode;
   // when the array is f64 we mark the element f64 by recording it on the frame.
   forEachElemIsF64.set(node.id, arr.isF64);
@@ -5895,11 +5870,16 @@ export function compileAgentGraphWasm(
   const P_originX = 12, P_originY = 13, P_originZ = 14;
   const P_activeViewerIdx = 15;
 
+  const producesArray = makeProducesArray({
+    isArrayProducer: type => AGENT_ARRAY_PRODUCERS.has(type), inputToSource: adj.inputToSource, nodeMap: adj.nodeMap,
+    arrayVariables: new Set((model.agentVariables ?? []).filter(v => v.kind === 'array').map(v => v.id)),
+  });
   const ctx: AgentWasmCtx = {
     adj, flatEdges: edges, layout: agentLayout, model, is3d, em,
     rsLocal: -1, idxLocal: -1,
     varLocals: new Map<string, number>(),
     arrayVarLocals: new Map<string, AgentArrayRef>(),
+    givesList: ({ nodeId, portId }) => producesArray(adj.nodeMap.get(nodeId)!, portId),
     walked: [],
     valueCache: new Map<string, ValueRef>(),
     arrayCache: new Map<string, AgentArrayRef>(),

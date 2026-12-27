@@ -15,9 +15,19 @@ export interface ProducesArrayDeps {
   arrayVariables: ReadonlySet<string>;
 }
 
+/** The nodes whose lists a For Each over `id` walks: `id`, and behind a Value Switch both
+ *  lists it chooses from. */
+export function listsBehind(id: string, deps: Pick<ProducesArrayDeps, 'nodeMap' | 'inputToSource'>): string[] {
+  if (deps.nodeMap.get(id)?.data.nodeType !== 'valueSwitch') return [id];
+  return [id, ...['ifValue', 'elseValue'].flatMap(port => {
+    const source = deps.inputToSource.get(`${id}:${port}`);
+    return source ? listsBehind(source.nodeId, deps) : [];
+  })];
+}
+
 /**
  * Build a context-aware "does this node emit an array?" predicate, shared by
- * the WASM and WebGPU compilers so the two stay in lockstep. Give the PORT that is
+ * the WASM and WebGPU compilers, cells and agents, so they stay in lockstep. Give the PORT that is
  * wired wherever there is one: Filter Neighbors and Group Counting have a list and a
  * number. Get Variable is what its variable is.
  *

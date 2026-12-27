@@ -18,7 +18,6 @@ import { canonicalizeAccessorEdges } from './accessorCSE';
 import { injectLinkedOutputMappings } from './linkedOutputMappings';
 import { injectAgentLinkedOutputMappings } from './agentLinkedOutputMappings';
 import { collapseReroutes } from './rerouteCollapse';
-import { isAgentIdArraySource } from './agentIdArray';
 import { expandMultiAttrs, MULTI_ATTR_TYPES, buildExtraSlotPorts } from './multiAttrExpand';
 import { expandForceToAgents } from './forceToAgentsExpand';
 import { expandNeighbourCensus, buildCensusPorts } from './censusExpand';
@@ -1572,14 +1571,14 @@ function compileRoot(
         // Set Attribute's `Agent` port is SCALAR-OR-ARRAY (unwired = self, a
         // scalar id = one agent, an id array = each agent). The shape is a
         // COMPILE-TIME decision — an array coerced with `(arr) | 0` would
-        // silently resolve to agent 0 — so it is answered once, by the shared
-        // `isAgentIdArraySource` the two agent backends also call, and handed to
+        // silently resolve to agent 0 — so it is answered once, by
+        // `sourceYieldsArray` (the agent engines ask their `givesList`), and handed to
         // the node as config (the `_indexesConnected` / `_leftAgentsUsed`
         // convention; a fresh object, never stored on the node).
         let flowConfig = node.data.config;
         if (node.data.nodeType === 'setAttribute') {
           const idSrc = inputToSource.get(`${node.id}:agentId`);
-          if (idSrc && isAgentIdArraySource(nodeMap.get(idSrc.nodeId), idSrc.portId, isArrayVariableId)) {
+          if (idSrc && sourceYieldsArray(idSrc.nodeId, idSrc.portId)) {
             flowConfig = { ...flowConfig, _agentIdIsArray: true };
           }
         }

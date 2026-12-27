@@ -29,7 +29,7 @@
 //   H — random numbers: one node gives one number per run of the block that holds all its
 //       uses. The interpreter has the two generators written again, and draws for itself.
 //   I — lists: every node that takes a list takes it from everywhere: an array variable, the
-//       agents nearby.
+//       agents nearby, a Value Switch between two lists.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
@@ -871,11 +871,14 @@ const DRAWN_ONCE = {
 // ===========================================================================
 // I. Lists
 // ===========================================================================
-const NEAR2 = { nearby: 2 };
+const TWO = { two: 1 }, NEAR2 = { nearby: 2 }, HAS_A = one('has', A_);
 /** The arrays hold numbers of agents, one place without an agent, some numbers twice. */
 const FILL = [['arr', 0, 1], ['arr', 1, plus(A_, 2)], ['arr', 2, -1], ['arr', 3, 9], ['two', 0, 3], ['two', 5, 0], ['two', 11, plus(A_, 4)]];
-const LISTS = { 'an array variable': ARR };
-const AGENT_LISTS = { 'the agents nearby': NEAR2 };
+const LISTS = { 'an array variable': ARR, 'a Value Switch between two arrays': { choose: [HAS_A, ARR, TWO] }, 'a Value Switch in a Value Switch': { choose: [HAS_A, { choose: [{ at: 2 }, TWO, ARR] }, { choose: [HAS_A, ARR, TWO] }] } };
+const AGENT_LISTS = {
+  'the agents nearby': NEAR2, 'a Value Switch between the agents nearby and an array': { choose: [HAS_A, NEAR2, ARR] }, 'the same, the other way round': { choose: [HAS_A, TWO, NEAR2] },
+  'a Value Switch between what agents hold and an array': { choose: [HAS_A, { attr: NEAR2 }, ARR] }, 'a Value Switch between an array and what agents hold': { choose: [HAS_A, ARR, { attr: NEAR2 }] }, 'a Value Switch between filtered and joined agents': { choose: [HAS_A, { filter: ARR, holds: 1 }, { join: [ARR, NEAR2] }] },
+};
 const folded = (fold, op, is) => l => [['set', 'b', { fold, op, of: l, is }]];
 const TAKERS = {
   'For Each': l => [['each', l, [['var', 'w', plus(W_, plus({ x: 1 }, { i: 1 }))]]], ['set', 'b', W_]], 'Array Length': l => [['set', 'b', { len: l }]],
@@ -886,8 +889,8 @@ const TAKERS = {
   'For Each that changes the arrays': l => [['each', l, [['arr', 3, 1], ['two', 11, 1], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_]],
 };
 const AGENT_TAKERS = {
-  'Filter Agents': l => [['set', 'b', { len: { filter: l, holds: 1 } }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: { filter: l, holds: 1 } }]], 'Get Agents Attribute': l => [['set', 'b', { fold: 'aggregate', op: 'sum', of: { attr: l } }]],
-  'Join Agents': l => [['set', 'b', { len: { join: [l, ARR] } }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: { join: [ARR, l] } }]],
+  'Filter Agents': l => [['set', 'b', { len: one('kept', { filter: l, holds: 1 }) }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: one('kept', { filter: l, holds: 1 }) }]], 'Get Agents Attribute': l => [['set', 'b', { fold: 'aggregate', op: 'sum', of: { attr: l } }]],
+  'Join Agents': l => [['set', 'b', { len: { join: [one('l', l), ARR] } }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: { join: [ARR, one('l', l)] } }]],
 };
 AGENT_TAKERS['Pick Random Agent'] = l => [['set', 'b', { anyAgent: l }]];
 AGENT_TAKERS['Pick N Random Agents'] = l => [['set', 'b', { get: { someAgents: l }, place: 0 }]];
@@ -1069,11 +1072,13 @@ async function unchanged(M, report) {
   report('D one read of an attribute after a meeting point AND after the If', copies([['meet', ['>', A_, 1], [['set', 'c', 1]], [['set', 'c', 2]], [['var', 'v', C1]]], ['var', 'w', C1]], agent).copied ? 'copied' : '');
   report('D one read of an attribute that can be reached around the meeting point', copies([['meet', ['>', A_, 1], [['meet', ['>', A_, 2], [['set', 'c', 1]], [['set', 'c', 2]]], ['var', 'v', C1]], []], ['var', 'w', C1]], agent).copied ? 'copied' : '');
   // The list walked is the list asked, although the agent leaves on the first pass.
-  const L = one('l', { nearby: plus({ i: 1 }, 2) }), walk = body => [['loop', 1, [['each', L, [['var', 'w', plus(W_, 1)], ...body, ['if', ['>', W_, 0], [['set', 'c', { len: L }]], []]]]]], ['set', 'b', W_]], leaves = walk([['move', 15]]);
+  const L = one('l', { nearby: plus({ i: 1 }, 2) }), walk = (body, list = L) => [['loop', 1, [['each', list, [['var', 'w', plus(W_, 1)], ...body, ['if', ['>', W_, 0], [['set', 'c', { len: L }]], []]]]]], ['set', 'b', W_]], leaves = walk([['move', 15]]);
   for (const [engine, got] of await run(M, leaves, agent)) if (engine !== 'WebGPU') report(`D a list that is walked is not filled again on ${engine}`, typeof got === 'string' ? got : got.b[0] > 1 && got.b[0] === got.c[0] ? '' : `walked ${got.b[0]}, asked ${got.c[0]}`);
   // Agents cannot be moved there, so on WebGPU the searches in the shader are counted.
-  const searches = M.compileAgentGraphWebGPUForModel(modelOf(walk([]), agent)).shaderCode.match(/hashBins\[u32\(_naB\d+\)\]/g).length;
-  report('D a list that is walked is not filled again on WebGPU', searches === 1 ? '' : `${searches} searches`);
+  for (const [how, list] of [['', L], [' behind a Value Switch', { choose: [A_, L, ARR] }]]) {
+    const searches = M.compileAgentGraphWebGPUForModel(modelOf(walk([], list), agent)).shaderCode.match(/hashBins\[u32\(_naB\d+\)\]/g).length;
+    report(`D a list that is walked${how} is not filled again on WebGPU`, searches === 1 ? '' : `${searches} searches`);
+  }
   // A Sequence made shorter keeps the wire of the output it lost; nothing follows it.
   const stale = modelOf([['twice', [['var', 'v', 1]], []], ['set', 'b', V]], cell), sequence = stale.graphNodes.find(n => n.data.nodeType === 'sequence');
   const wire = stale.graphEdges.find(e => e.source === sequence.id && e.sourceHandle === 'output_flow_then');
@@ -1115,6 +1120,12 @@ const CONTROLS = [
   breaks('a number used in a loop and after it is copied', 'H', IN, 'at.after.has(loop) && [...usedBy.get(id) ?? []].every(u => body.has(u))', 'at.after.has(loop) && [...usedBy.get(id) ?? []].some(u => body.has(u))'),
   breaks('an array variable is no list for WebGPU agents', 'I', 'agentWebgpu/compile.ts', "nodeType === 'getVariable' ? arrayVariables.has(String(config.variableId)) : ", ''),
   breaks('Group Reduce knows no AND on WebGPU agents', 'I', 'agentWebgpu/compile.ts', "        else if (op === 'and') ctx.lines.push(`      if (${ev} == 0.0) { ${best} = 0.0; }`);\n", ''),
+  breaks('a Value Switch gives no list', 'I', 'arrayRelay.ts', "if (node.data.nodeType !== 'valueSwitch') return false;", 'return false;'),
+  breaks('it chooses the other one: WASM agents', 'I', 'agentWasm/compile.ts', 'em.localGet(ifA.offsetLocal); em.localGet(elA.offsetLocal);', 'em.localGet(elA.offsetLocal); em.localGet(ifA.offsetLocal);'),
+  breaks('it chooses the other one: WebGPU agents', 'I', 'agentWebgpu/compile.ts', '`select(${from(arr.no)}, ${from(arr.yes)}, ${arr.when})`', '`select(${from(arr.yes)}, ${from(arr.no)}, ${arr.when})`'),
+  ...['if (ifA.isF64 && !elA.isF64) elA = copyOfArray(ctx, elA, true);', 'if (elA.isF64 && !ifA.isF64) ifA = copyOfArray(ctx, ifA, true);'].map((line, k) => breaks(`whole numbers next to values are not made values: ${['If', 'Else'][1 - k]}`, 'I', 'agentWasm/compile.ts', line, '')),
+  breaks('a For Each over a Value Switch does not know which lists it walks', 'D', 'arrayRelay.ts', 'return source ? listsBehind(source.nodeId, deps) : [];', 'return [];'),
+  breaks('a For Each over a Value Switch does not keep the array', 'I', 'agentWebgpu/compile.ts', 'yes: copyOfArray(ctx, arr.yes), no: copyOfArray(ctx, arr.no)', ''),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
     ['compile.ts', 'unshareFlow(agentNodes, agentEdges, model)', '{ nodes: agentNodes, edges: agentEdges, origin: undefined }', 'JS agents'],

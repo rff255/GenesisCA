@@ -51,7 +51,7 @@ import { is3dModel } from '../compile';
 import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
 import { collapseReroutes } from '../rerouteCollapse';
-import { isAgentIdArraySource } from '../agentIdArray';
+import { listsBehind, makeProducesArray } from '../arrayRelay';
 import { expandMultiAttrs } from '../multiAttrExpand';
 import { expandForceToAgents } from '../forceToAgentsExpand';
 import { expandNeighbourCensus } from '../censusExpand';
@@ -81,7 +81,7 @@ import { categoricalHasAlpha, readCategoricalEntries, readCategoricalDefault, ty
 import { colorConstantHasAlpha } from '../../nodes/GetColorConstantNode';
 import { colorScaleHasAlpha, readColorScaleStops, type ColorScaleStop } from '../../nodes/ColorScaleNode';
 import { viewCosHalf } from '../../nodes/GetAgentsInViewNode';
-import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY, HEMIFIELD_ARRAY_PORTS } from '../../nodes/SenseHemifieldNode';
+import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY } from '../../nodes/SenseHemifieldNode';
 import { resolveKeyLabels, resolveAxes, isMultiAxisTable } from '../variegation';
 import { computeAgentWebGPULayout, type AgentWebGPULayout } from './layout';
 import { resolveMaxBonds, usesGlobalCharge } from '../../../../model/centerBased';
@@ -310,11 +310,10 @@ function buildAdjacency(nodes: GraphNode[], edges: GraphEdge[]): Adjacency {
  *  (getNearbyAgents / getAgentsAttribute / filterAgents / joinAgents / pickN…)
  *  emits into one of these slots. `elemType` distinguishes id arrays (`i32`, the
  *  agent index space) from value arrays (`f32`, gathered attr values). */
-interface AgentArrayRef {
-  arrName: string;
-  lenName: string;
-  elemType: WgslType;
-}
+type AgentArrayRef = { lenName: string; elemType: WgslType } & (
+  | { arrName: string }
+  /** A Value Switch between two lists: it copies neither. */
+  | { when: string; yes: AgentArrayRef; no: AgentArrayRef });
 
 interface AgentWgpuCtx {
   adj: Adjacency;
@@ -2118,13 +2117,6 @@ function listOwners(nodes: GraphNode[], edges: GraphEdge[]): Set<string> {
   return new Set(nodes.flatMap(n => arraySlotsOf(n, edges).map(([, owner]) => owner)));
 }
 
-/** TRUE iff `(nodeType, portId)` is an ARRAY-valued OUTPUT. Guards the array
- *  routing for a node with BOTH array and scalar outputs (Sense Hemifield). */
-function isAgentArrayPort(nodeType: string, portId: string): boolean {
-  if (nodeType === 'senseHemifield') return HEMIFIELD_ARRAY_PORTS.includes(portId);
-  return true;
-}
-
 /** Per-thread scratch CAPACITY for the agent-array producers. WGSL
  *  `var<function>` arrays are ZERO-INITIALIZED (spec) and live in spilled
  *  private memory, so sizing them at `maxAgents` made EVERY thread allocate +
@@ -2176,6 +2168,7 @@ function compileArrayNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Ag
       ref = { arrName: variable.name, lenName: String(variable.len), elemType: 'f32' };
       break;
     }
+    case 'valueSwitch': ref = emitValueSwitchArray(ctx, node); break;
     default:
       throw new Error(`agentWebgpu: unsupported array node '${type}'`);
   }
@@ -2184,12 +2177,10 @@ function compileArrayNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Ag
 }
 
 /** Asked by the engine choice AND by the emitters, so what is accepted can be written. */
-function listSources(nodeMap: Map<string, GraphNode>, model: CAModel): AgentWgpuCtx['givesList'] {
+function listSources({ nodeMap, inputToSource }: Adjacency, model: CAModel): AgentWgpuCtx['givesList'] {
   const arrayVariables = new Set((model.agentVariables ?? []).filter(v => v.kind === 'array').map(v => v.id));
-  return ({ nodeId, portId }) => {
-    const { nodeType, config } = nodeMap.get(nodeId)!.data;
-    return nodeType === 'getVariable' ? arrayVariables.has(String(config.variableId)) : isAgentArrayProducer(nodeType) && isAgentArrayPort(nodeType, portId);
-  };
+  const producesArray = makeProducesArray({ isArrayProducer: isAgentArrayProducer, inputToSource, nodeMap, arrayVariables });
+  return ({ nodeId, portId }) => producesArray(nodeMap.get(nodeId)!, portId);
 }
 
 /** Resolve an array input port → its source `AgentArrayRef` (single source; the
@@ -2372,9 +2363,28 @@ function idAt(arr: AgentArrayRef, kExpr: string): string {
   return arr.elemType === 'i32' ? arrLoad(arr, kExpr) : `i32(${arrLoad(arr, kExpr)})`;
 }
 
-/** Load element k of an `AgentArrayRef` (the WGSL `arrName[k]` expr). */
+/** Load element k of an `AgentArrayRef`. */
 function arrLoad(arr: AgentArrayRef, kExpr: string): string {
-  return `${arr.arrName}[${kExpr}]`;
+  if ('arrName' in arr) return `${arr.arrName}[${kExpr}]`;
+  const from = (list: AgentArrayRef): string => (list.elemType === arr.elemType ? arrLoad(list, kExpr) : `f32(${arrLoad(list, kExpr)})`);
+  return `select(${from(arr.no)}, ${from(arr.yes)}, ${arr.when})`;
+}
+
+/** Value Switch between two lists. Numbers of agents (i32) next to values (f32) are read as values. */
+function emitValueSwitchArray(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRef {
+  const yes = resolveInputArray(ctx, node, 'ifValue')!, no = resolveInputArray(ctx, node, 'elseValue')!;
+  const when = fresh(ctx, 'vsWhen'), lenName = fresh(ctx, 'vsLen');
+  ctx.lines.push(`  let ${when}: bool = ${inF32(ctx, node, 'condition', 0)} != 0.0;`);
+  ctx.lines.push(`  let ${lenName}: i32 = select(${no.lenName}, ${yes.lenName}, ${when});`);
+  return { when, yes, no, lenName, elemType: yes.elemType === no.elemType ? yes.elemType : 'f32' };
+}
+
+/** The list as it is now. */
+function copyOfArray(ctx: AgentWgpuCtx, arr: AgentArrayRef): AgentArrayRef {
+  if (!('arrName' in arr)) return { ...arr, yes: copyOfArray(ctx, arr.yes), no: copyOfArray(ctx, arr.no) };
+  const arrName = fresh(ctx, 'walk');
+  ctx.lines.push(`  var ${arrName} = ${arr.arrName};`);
+  return { ...arr, arrName };
 }
 
 /** Aggregate over a single agent-array source → a reduced scalar. sum / product /
@@ -2556,13 +2566,12 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
       //
       // Wired to an ID ARRAY = every agent in it — the write-many loop the
       // retired `setAgentsAttribute` emitted, verbatim (same `fresh()` order, so
-      // a migrated model's SHADER is unchanged). The shared `isAgentIdArraySource`
-      // keeps this dispatch identical on JS / WASM / WebGPU.
+      // a migrated model's SHADER is unchanged). What a list is
+      // (`givesList`) is the same on JS / WASM / WebGPU.
       const attr = (node.data.config?.['attributeId'] as string) || '_undef';
       const base = ctx.layout.agentAttrBase[attr];
       const saIdSrc = ctx.adj.inputToSource.get(`${node.id}:agentId`);
-      const saIsArray = !!saIdSrc && isAgentIdArraySource(
-        ctx.adj.nodeMap.get(saIdSrc.nodeId), saIdSrc.portId, (vid) => ctx.arrayVarNames.has(vid));
+      const saIsArray = !!saIdSrc && ctx.givesList(saIdSrc);
       if (saIsArray) {
         const inArr = resolveInputArray(ctx, node, 'agentId');
         if (base !== undefined && inArr) {
@@ -3654,19 +3663,19 @@ function runLoopBody(ctx: AgentWgpuCtx, node: GraphNode, li: string): void {
 function emitForEach(ctx: AgentWgpuCtx, node: GraphNode): void {
   const wired = resolveInputArray(ctx, node, 'array');
   if (!wired) return; // no array wired → body + done skipped (JS parity)
-  const arr = walksCopy(node) ? { ...wired, arrName: fresh(ctx, 'walk') } : wired;
-  if (arr !== wired) ctx.lines.push(`  var ${arr.arrName} = ${wired.arrName};`);
+  const arr = walksCopy(node) ? copyOfArray(ctx, wired) : wired;
   const wt = arr.elemType === 'f32' ? 'f32' : arr.elemType === 'i32' ? 'i32' : 'bool';
   const fi = fresh(ctx, 'fei'), elem = fresh(ctx, 'feElem');
   ctx.lines.push(`  for (var ${fi}: i32 = 0; ${fi} < ${arr.lenName}; ${fi} = ${fi} + 1) {`);
   ctx.lines.push(`    let ${elem}: ${wt} = ${arrLoad(arr, fi)};`);
   ctx.forEachStack.push({ nodeId: node.id, elemName: elem, idxName: fi, elemType: arr.elemType });
-  ctx.walked.push(ctx.adj.inputToSource.get(`${node.id}:array`)!.nodeId);
+  const walkedBefore = ctx.walked;
+  ctx.walked = [...walkedBefore, ...listsBehind(ctx.adj.inputToSource.get(`${node.id}:array`)!.nodeId, ctx.adj)];
   const s = enterCacheScope(ctx);
   clearVolatileCache(ctx);
   compileFlowChain(ctx, node.id, 'body');
   exitCacheScope(ctx, s);
-  ctx.walked.pop();
+  ctx.walked = walkedBefore;
   ctx.forEachStack.pop();
   ctx.lines.push(`  }`);
   clearVolatileCache(ctx);
@@ -4126,7 +4135,7 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
   // from an agent-array producer OR an array Local Variable (the array tier never
   // sees a non-producer non-variable array source).
   const map = new Map(reachNodes.map(n => [n.id, n] as const));
-  const givesList = listSources(map, model);
+  const givesList = listSources(buildAdjacency(reachNodes, edges), model);
   const ARRAY_INPUT_PORTS = new Set(['array', 'values', 'agents', 'a', 'b']);
   for (const e of edges) {
     const tgt = parseHandle(e.targetHandle);
@@ -4415,7 +4424,7 @@ function emitAgentRootModule(
     agentAttrType, agentAttrDefault, bondAttrDefault, agentAttrs: agentAttrsOf(model),
     varNames: new Map<string, string>(),
     arrayVarNames: new Map<string, { name: string; len: number }>(),
-    givesList: listSources(adj.nodeMap, model), walked: [],
+    givesList: listSources(adj, model), walked: [],
     valueCache: new Map<string, ValueRef>(),
     arrayCache: new Map<string, AgentArrayRef>(),
     volatileNodes: new Set<string>(),

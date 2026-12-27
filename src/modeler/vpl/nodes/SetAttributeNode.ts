@@ -22,12 +22,12 @@ import { agentRootHasSelf, agentRootRelaxesGuard } from '../types';
  *  reproduces verbatim on all three agent targets
  *  (`setAgentsAttributeMigration.ts`).
  *
- *  The scalar/array split is decided at COMPILE time by the ONE shared
- *  `isAgentIdArraySource` predicate (`compiler/agentIdArray.ts`), never by a
- *  runtime shape test — an array coerced with `(arr) | 0` would silently resolve
+ *  The scalar/array split is decided at COMPILE time, by the question every node
+ *  that takes a list asks (`compiler/arrayRelay.ts`; `sourceYieldsArray` on JS),
+ *  never by a runtime shape test — an array coerced with `(arr) | 0` would silently resolve
  *  to agent 0. The JS compiler passes the answer in as `config._agentIdIsArray`
  *  (the `_indexesConnected` / `_leftAgentsUsed` convention); the two agent
- *  backends ask the predicate directly.
+ *  backends ask it directly (`givesList`).
  *
  *  ⚠ The two wired arms guard DIFFERENTLY, and that is deliberate (each keeps
  *  the retired node's semantics byte-for-byte): a SCALAR id may be a STAGED
@@ -86,7 +86,7 @@ export const SetAttributeNode: NodeTypeDef = {
     // Wired to an ID ARRAY ⇒ EXACTLY what the retired `setAgentsAttribute`
     // emitted, down to the `_si`/`_sa` local names and the `agentRootHasSelf`
     // guard — so a migrated model's code is byte-identical. The JS compiler
-    // decided the shape via the shared `isAgentIdArraySource` and passed it in.
+    // decided the shape (`sourceYieldsArray`) and passed it in.
     if (config._agentIdIsArray) {
       const agents = inputs['agentId'];
       const i = `_si${nodeId}`;

@@ -495,22 +495,16 @@ N attributes**.
 
 **THE THREE MODES, on one port**: `Agent` **unwired ⇒ this agent** · a **SCALAR** id ⇒ that agent ·
 an **ID ARRAY** (Get Nearby / In View / Bonded Agents, Filter / Join Agents, Pick N Random Agents,
-Sense Hemifield's two id ports, Get Agents Attribute, an array Local Variable) ⇒ **every id in it**.
+Sense Hemifield's two id ports, Get Agents Attribute, an array Local Variable, a Value Switch
+between two of these) ⇒ **every id in it**.
 The precedent is the lattice `setNeighborAttributeByIndex`, whose `index` port has taken a scalar or
 an array since Wave A.
 
-- **THE SHAPE IS A COMPILE-TIME DECISION, from ONE shared predicate.**
-  **`isAgentIdArraySource`** ([compiler/agentIdArray.ts](src/modeler/vpl/compiler/agentIdArray.ts))
-  is what all three agent compilers ask, so the same graph can never write different agents on
-  different targets. It recognises exactly the two source shapes the retired node accepted: a
-  statically `isArray` OUTPUT port, and an ARRAY-kind `getVariable` — the latter asked through the
-  caller's OWN notion of "this variable is an array" (`model.variables`/`agentVariables` on JS,
-  `ctx.arrayVarLocals` on WASM, `ctx.arrayVarNames` on WebGPU) so a compiler cannot disagree with
-  its own array machinery. **A runtime `Array.isArray` test is NOT an option on WASM/WebGPU, and
+- **THE SHAPE IS A COMPILE-TIME DECISION: the question every node that takes a list asks.**
+  `sourceYieldsArray` on JS, `ctx.givesList` on WASM and WebGPU
+  ([compiler/arrayRelay.ts](src/modeler/vpl/compiler/arrayRelay.ts)): a statically `isArray` OUTPUT
+  port, an ARRAY-kind `getVariable`, or a `valueSwitch` with a list on BOTH sides. **A runtime `Array.isArray` test is NOT an option on WASM/WebGPU, and
   `(arr) | 0` silently resolves to agent 0** — the documented never-coerce-array→scalar trap.
-  A `valueSwitch` ARRAY RELAY is deliberately NOT recognised (only JS resolves the relay; the two
-  agent backends' type-based `AGENT_ARRAY_PRODUCERS` do not list it) — a pre-existing asymmetry
-  shared by every agent array consumer, which this helper does not widen.
 - **The JS compiler answers it once and hands it to the node as `config._agentIdIsArray`** (the
   `_indexesConnected` / `_leftAgentsUsed` convention — a fresh object, never stored on the node,
   `_`-prefixed so accessor-CSE's purity-key filter drops it; a flow node is never a CSE source
