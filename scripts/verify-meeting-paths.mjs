@@ -34,6 +34,7 @@
 //   J — decimals: every operation of Count Matching, Group Assert, Aggregate, Group Reduce and
 //       the two Filters, over whole numbers and decimals, compared with either; the result and
 //       the Positions; lists of an attribute that only some have.
+//   K — decimals where a node asks for Yes or No, or which case it is.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
@@ -114,6 +115,7 @@ async function load(edits = []) {
 //                                             places), { matching: LIST, is: E } where E is in the list (`by`: another
 //                                             operation of Count Matching or Group Assert), { choose: [E, LIST, LIST] },
 //                                             { these: [E, ..] } several wires into one input
+//              | ['yes', E, [..], [..]]      a Conditional on the number itself: everything but 0 is Yes
 //              | ['bonds', [..]]              once for every bond of an agent: two passes
 //              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
 //              | ['casesOf', E, [E, ..], [[..], ..], [..] otherwise]   the same for every case equal to the first E
@@ -123,6 +125,7 @@ async function load(edits = []) {
 //              | { choose: [E, E, E] } a Value Switch | { get: LIST, place: E } | { fold: node, op, of: LIST, is: E }
 //              | { any: LIST } one of the list at random | { anyAgent: LIST } | { someAgents: LIST } a list of one
 //              | { chance: 1, from: E? } a whole number from 0 (or E) to 999 | { minus: [E, E] } | { half: E } | { times: [E, E] }
+//              | { logic: AND .. NOT, of: [E, E] } | { formula: 'a and ..', of: [E, ..] } Logical Expression
 //              | { one: name, of: E } the SAME node wherever the name is used, but read where it is used
 //   COND       [op, E, number]
 // Outputs `b`, `c` are attributes, or indicators under a root that has no entity of its own.
@@ -169,6 +172,8 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.near !== undefined) return near(value(e.near)).length;
     if (e.len) return value(e.len).length;
     if (e.at !== undefined) return arr[value(e.at)];
+    if (e.logic) return +LOGIC[e.logic](...e.of.map(x => Boolean(value(x))));
+    if (e.formula) return +!!FORMULAS[e.formula](...e.of.map(value));
     if (e.minus) return value(e.minus[0]) - value(e.minus[1]);
     const sum = value(e.sum[0]) + value(e.sum[1]);
     largest = Math.max(largest, Math.abs(sum));
@@ -194,6 +199,7 @@ function interpret(program, read, write, indicators, near, draw) {
     else if (s[0] === 'all') { const c = value(s[2]); for (const j of value(s[1])) near.setC(j, c); }
     else if (s[0] === 'ind') indicators[s[1]] = value(s[2]);
     else if (s[0] === 'up') { indicators[s[1]] += value(s[2]); largest = Math.max(largest, Math.abs(indicators[s[1]])); }
+    else if (s[0] === 'yes') run(value(s[1]) !== 0 ? s[2] : s[3]);
     else if (s[0] === 'if') run(COMPARE[s[1][0]](value(s[1][1]), s[1][2]) ? s[2] : s[3]);
     else if (s[0] === 'cases' || s[0] === 'casesOf') {
       const of = s[0] === 'casesOf' ? value(s[1]) : 0, [tests, branches, otherwise] = s.slice(-3);
@@ -248,6 +254,8 @@ const FOLDS = {
   sum: l => l.reduce((x, y) => x + y, 0), product: l => l.reduce((x, y) => x * y, 1), min: l => Math.min(...l), max: l => Math.max(...l), and: l => +l.every(Boolean), or: l => +l.some(Boolean),
   median: l => { const s = [...l].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; }, average: l => l.reduce((x, y) => x + y, 0) / l.length,
 };
+const LOGIC = { AND: (x, y) => x && y, OR: (x, y) => x || y, XOR: (x, y) => x !== y, NOT: x => !x };
+const FORMULAS = { 'a and (b or not a)': (a, b) => a && (b || !a), 'a xor b': (a, b) => !a !== !b, 'a > b or a = 0': (a, b) => a > b || a === 0 };
 /** Which numbers Count Matching counts and Group Assert means. */
 const PASSES = {
   equals: (y, x) => y === x, notEquals: (y, x) => y !== x, greater: (y, x) => y > x, lesser: (y, x) => y < x,
@@ -353,6 +361,11 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
     }
     if (e.count) return [output(g, e.count)[0], 'count'];
     if (e.placeOf) return [output(g, e.placeOf)[0], 'index'];
+    if (e.logic || e.formula) {
+      const config = e.logic ? { operation: e.logic } : { expression: e.formula, visibleCount: e.of.length }, id = g.node(e.logic ? 'logicOperator' : 'logicalExpression', config);
+      e.of.forEach((x, k) => g.wire('value', output(g, x), [id, e.logic ? 'ab'[k] : 'ab'[k]]));
+      return [id, 'result'];
+    }
     if (e.choose) {
       const config = {}, id = g.node('valueSwitch', config);
       ['condition', 'ifValue', 'elseValue'].forEach((port, k) => value(g, e.choose[k], id, port, config));
@@ -407,6 +420,11 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
         value(g, s[1], id, 'index', config);
         value(g, s[2], id, 'value', config);
         from = [[id, 'next']];
+      } else if (s[0] === 'yes') {
+        const id = step('conditional', {}, 'check');
+        g.wire('value', output(g, s[1]), [id, 'condition']);
+        draw(g, [[id, 'then']], s[2]); draw(g, [[id, 'else']], s[3]);
+        from = [[id, 'next']];
       } else if (s[0] === 'if' || s[0] === 'meet') {
         const id = step('conditional', {}, 'check'), config = { operation: s[1][0], compareType: 'numerical' }, test = g.node('statement', config);
         value(g, s[1][1], test, 'x', config);
@@ -422,7 +440,7 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
         value(g, s[1], id, 'value', config);
         from = s[2].flatMap((branch, k) => draw(g, [[id, `case_${k}`]], branch));
       } else if (s[0] === 'cases' || s[0] === 'casesOf') {
-        const [tests, branches, otherwise] = s.slice(-3), config = { mode: s[0] === 'cases' ? 'conditions' : 'value', firstMatchOnly: false, valueType: 'integer', caseCount: tests.length };
+        const [tests, branches, otherwise] = s.slice(-3), config = { mode: s[0] === 'cases' ? 'conditions' : 'value', firstMatchOnly: false, valueType: tests.some(t => typeof t === 'number' && t % 1) ? 'float' : 'integer', caseCount: tests.length };
         const id = step('switch', config, 'check');
         if (s[0] === 'casesOf') value(g, s[1], id, 'value', config);
         tests.forEach((t, k) => { config[`case_${k}_op`] = '=='; value(g, t, id, `case_${k}_${s[0] === 'cases' ? 'cond' : 'val'}`, config); if (s[0] === 'cases' && typeof t === 'number') config[`_port_case_${k}_cond`] = String(t !== 0); draw(g, [[id, `case_${k}`]], branches[k]); });
@@ -982,6 +1000,16 @@ const PICKED = none => {
   const pick = of => one('pick', { fold: 'groupOperator', op: 'random', of }), off = of => plus(pick(of), { times: [{ get: of, place: { placeOf: pick(of) } }, -1] });
   return { 'one picked of an array': off(ARR), 'one picked of one': plus(pick({ these: [plus(A_, 1)] }), { placeOf: pick({ these: [plus(A_, 1)] }) }), ...(none && { 'one picked of nothing': plus(pick(none), { placeOf: pick(none) }) }), ...(none?.around && { 'is there anything to pick of what only some neighbours have': { fold: 'aggregate', op: 'min', of: { these: [{ placeOf: pick({ held: 'hood', of: 'd' }) }, 0] } } }) };
 };
+const NEVER = [], TO_B = x => [['set', 'b', x]], HALF = half(A_), PART = { minus: [HALF, 1] }; // 0, 0.5, 1, 1.5 and one less
+/** Decimals where a Yes or No is asked for, or which case it is. */
+const DECIMALS = {
+  'a Conditional': [['yes', HALF, TO_B(1), TO_B(2)]], 'a Conditional on a negative one': [['yes', PART, TO_B(1), TO_B(2)]], 'a Value Switch': TO_B({ choose: [HALF, 1, 2] }),
+  'a Value Switch between lists': TO_B({ len: { choose: [HALF, ARR, TWO] } }),
+  ...Object.fromEntries(Object.keys(LOGIC).map(op => [`Logic ${op}`, TO_B({ logic: op, of: op === 'NOT' ? [HALF] : [HALF, PART] })])),
+  ...Object.fromEntries(Object.keys(FORMULAS).map(f => [`the formula ${f}`, TO_B({ formula: f, of: [HALF, PART] })])),
+  'a Switch with conditions': [['cases', [HALF, PART], [TO_B(1), [['set', 'c', 3]]], TO_B(9)]], 'a Switch on a decimal': [['casesOf', HALF, [1.5, 1, HALF], [TO_B(1), TO_B(2), [['set', 'c', 3]]], TO_B(9)]],
+  'a Switch on a whole number': [['casesOf', HALF, [0, 1, HALF], [TO_B(1), TO_B(2), [['set', 'c', 3]]], TO_B(9)]],
+};
 const WITH = { 'a decimal': [1.5, 2.5], 'a computed decimal': [half(A_), plus(half(A_), 1)], 'a whole number': [plus(A_, 1), 3] };
 
 // ===========================================================================
@@ -1080,6 +1108,11 @@ async function sections(M, report, only) {
       report(label, await check(M, [...FILL, ...program], o));
       keep(label, [...FILL, ...program], o);
     }
+  }
+  if (wants('K')) for (const o of cases()) for (const [rule, program] of Object.entries(DECIMALS)) {
+    const label = `K ${rule} [${nameOf(o)}]`;
+    report(label, await check(M, [...FILL, ...program], o));
+    keep(label, [...FILL, ...program], o);
   }
   if (wants('H')) await picks(M, report);
   if (wants('D')) await unchanged(M, report);
@@ -1265,6 +1298,9 @@ const CONTROLS = [
   breaks('a random pick leaves its position: WebGPU agents', 'J', 'agentWebgpu/compile.ts', '${resName} = f32(${arrLoad(arr, idxName)});', '${resName} = f32(${arrLoad(arr, `0`)});'),
   breaks('a pick from an empty list has a position: WASM cells', 'J', 'wasm/compile.ts', 'em.localGet(arr.lenLocal); em.op(OP_I32_EQZ); em.op(OP_I32_SUB);', ''),
   breaks('the same where no neighbour has the attribute: WASM cells', 'J', 'wasm/compile.ts', 'em.localGet(filledLocal); em.op(OP_I32_EQZ); em.op(OP_I32_SUB);', ''),
+  breaks('0.5 is No in a Conditional: WASM cells', 'K', 'wasm/compile.ts', 'if (cut) truthy(em, F64);', 'if (cut) em.f64ToI32();'),
+  breaks('the same in a Switch: WASM agents', 'K', 'agentWasm/compile.ts', 'if (v.valtype === F64) { em.op(OP_F64_ABS); em.f64Const(0); em.op(OP_F64_GT); }', 'if (v.valtype === F64) em.op(OP_I32_TRUNC_SAT_F64_S);'),
+  breaks('a Switch compares whole numbers: WebGPU', 'K', 'webgpu/compile.ts', "const type = value.type === 'f32' || caseValue.type === 'f32' ? 'f32' : 'i32';", "const type = 'i32';"),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],

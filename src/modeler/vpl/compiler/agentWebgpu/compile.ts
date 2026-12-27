@@ -40,7 +40,7 @@
 
 import type { Attribute, GraphNode, GraphEdge, CAModel } from '../../../../model/types';
 import type { ValueRef, WgslType } from '../webgpu/compile';
-import { castTo, declareCopy, WGSL_F32_MAX } from '../webgpu/compile';
+import { castTo, declareCopy, switchNumber, switchTest, WGSL_F32_MAX } from '../webgpu/compile';
 import { emitWgsl, wgslFloatLit } from '../expression/emitWgsl';
 import { buildVarMap, parseExpression, clampVisibleCount } from '../expression/parser';
 import { emitLogicWgsl } from '../expression/emitLogic';
@@ -3631,13 +3631,9 @@ function emitSwitch(ctx: AgentWgpuCtx, node: GraphNode): void {
       else {
         const raw = cfg?.[`_port_case_${ci}_val`] ?? cfg?.[`case_${ci}_value`] ?? 0;
         const num = parseFloat(String(raw));
-        const n = Number.isFinite(num) ? num : 0;
-        caseVal = valType === 'float' ? { expr: `${n}.0`, type: 'f32' } : { expr: `${n | 0}`, type: 'i32' };
+        caseVal = switchNumber(Number.isFinite(num) ? num : 0, valType);
       }
-      const rawOp = (cfg?.[`case_${ci}_op`] as string) || '==';
-      const op = rawOp === '===' ? '==' : rawOp === '!==' ? '!=' : rawOp;
-      const wt: WgslType = valType === 'float' ? 'f32' : 'i32';
-      caseConds.push(`(${castTo(valueRef!, wt)} ${op} ${castTo(caseVal, wt)})`);
+      caseConds.push(switchTest(valueRef!, (cfg?.[`case_${ci}_op`] as string) || '==', caseVal));
     }
   }
   // Branch-entry volatile clears — a volatile value cached from one case would

@@ -169,6 +169,13 @@ function truthy(em: WasmEmitter, onStack: ValType): void {
   else { em.i32Const(0); em.op(OP_I32_NE_OP); }
 }
 
+/** `ref` where a Yes or No is asked for: not 0 is Yes. */
+function pushYes(em: WasmEmitter, ref: ValueRef): void {
+  const cut = isInline(ref) ? !Number.isInteger(ref.value) : ref.valtype === F64;
+  pushValueAs(em, ref, cut ? F64 : I32);
+  if (cut) truthy(em, F64);
+}
+
 // WASM has native f64 intrinsics for sqrt/abs/floor/ceil/min/max (round is
 // floor(x + 0.5)), but NO opcodes for pow or the transcendentals. We import
 // those from the JS host (env.pow, env.exp, …) as func indices 0..N-1; module-
@@ -1544,17 +1551,17 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
     const op = (node.data.config.operation as string) || 'OR';
     const a = inputs['a'] ?? { inline: true, value: 0, valtype: I32 };
     if (op === 'NOT') {
-      pushValueAs(ctx.emitter, a, I32);
+      pushYes(ctx.emitter, a);
       ctx.emitter.op(OP_I32_EQZ); // 0 -> 1, non-0 -> 0
       return storeResult(ctx.emitter, I32);
     }
     const b = inputs['b'] ?? { inline: true, value: 0, valtype: I32 };
     if (op === 'XOR') {
       // Normalise both to 0/1 then XOR. (a != 0) ^ (b != 0)
-      pushValueAs(ctx.emitter, a, I32);
+      pushYes(ctx.emitter, a);
       ctx.emitter.i32Const(0);
       ctx.emitter.op(OP_I32_NE_OP);
-      pushValueAs(ctx.emitter, b, I32);
+      pushYes(ctx.emitter, b);
       ctx.emitter.i32Const(0);
       ctx.emitter.op(OP_I32_NE_OP);
       ctx.emitter.emit(byte(0x73)); // OP_I32_XOR
@@ -1566,10 +1573,10 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
     // disagrees with JS (`a && b`) and WebGPU (`castTo bool`): e.g. a=1,b=4 AND
     // → `1 & 4` = 0 (false) on WASM vs truthy on JS/WebGPU. (a != 0) &/| (b != 0)
     // yields 1/0 and matches the other two targets for all inputs.
-    pushValueAs(ctx.emitter, a, I32);
+    pushYes(ctx.emitter, a);
     ctx.emitter.i32Const(0);
     ctx.emitter.op(OP_I32_NE_OP);
-    pushValueAs(ctx.emitter, b, I32);
+    pushYes(ctx.emitter, b);
     ctx.emitter.i32Const(0);
     ctx.emitter.op(OP_I32_NE_OP);
     switch (op) {
@@ -1586,8 +1593,8 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
   //    AST). Each accessor reproduces the equivalent single node's operand
   //    convention above EXACTLY, so a formula and the hand-wired chain agree for
   //    any input:
-  //      BOOL — `logicOperator`'s `pushValueAs(…, I32)` then `!= 0` (a truthy
-  //             test, so a non-0/1 value from an 'any' source behaves);
+  //      BOOL — `logicOperator`'s `pushYes` then `!= 0` (a truthy test, so a
+  //             non-0/1 value from an 'any' source behaves);
   //      NUM  — `statement`'s `pushValueAs(…, F64)` (the raw value, exact
   //             `==` / `!=`). Only reached by a formula that HAS a comparison.
   logicalExpression: ({ node, ctx, inputs }) => {
@@ -1600,22 +1607,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
       res.ast,
       ctx.emitter,
       (portId) => {
-        // An UNWIRED port resolves to an inline ref whose valtype comes from the
-        // port's declared dataType — F64, since these inputs are `any` so the
-        // comparison tier can read them as numbers. The truthy test converts to
-        // I32 anyway, so fold an integral inline constant into that I32 up front:
-        // provably the same value (`pushValueAs(…, I32)` truncates identically),
-        // and it keeps a comparison-free formula's module BYTE-IDENTICAL to the
-        // pre-comparison build, where these ports were declared `bool` and the
-        // inline resolved to I32. Applied only to an UNWIRED port — a wired ref
-        // carries the SOURCE's type and must not be re-typed.
-        const wired = ctx.inputToSource.has(`${node.id}:${portId}`);
-        let ref = inputs[portId] ?? { inline: true as const, value: 0, valtype: I32 };
-        if (!wired && isInline(ref) && Number.isInteger(ref.value)
-            && ref.value >= -2147483648 && ref.value <= 2147483647) {
-          ref = { inline: true, value: ref.value, valtype: I32 };
-        }
-        pushValueAs(ctx.emitter, ref, I32);
+        pushYes(ctx.emitter, inputs[portId] ?? { inline: true, value: 0, valtype: I32 });
         ctx.emitter.i32Const(0);
         ctx.emitter.op(OP_I32_NE_OP);
       },
@@ -2697,7 +2689,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
     const elV  = inputs['elseValue'] ?? { inline: true, value: 0, valtype: F64 };
     pushValueAs(ctx.emitter, ifV, F64);
     pushValueAs(ctx.emitter, elV, F64);
-    pushValueAs(ctx.emitter, cond, I32);
+    pushYes(ctx.emitter, cond);
     ctx.emitter.op(OP_SELECT);
     return storeResult(ctx.emitter, F64);
   },
@@ -4327,11 +4319,11 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     // select); a non-inline cond is just two localGets.
     const offsetLocal = em.allocLocal(I32);
     em.localGet(ifArr.offsetLocal); em.localGet(elseArr.offsetLocal);
-    pushValueAs(em, cond, I32); em.op(OP_SELECT);
+    pushYes(em, cond); em.op(OP_SELECT);
     em.localSet(offsetLocal);
     const lenLocal = em.allocLocal(I32);
     em.localGet(ifArr.lenLocal); em.localGet(elseArr.lenLocal);
-    pushValueAs(em, cond, I32); em.op(OP_SELECT);
+    pushYes(em, cond); em.op(OP_SELECT);
     em.localSet(lenLocal);
     return { kind: 'array', offsetLocal, lenLocal, most: Math.max(ifArr.most, elseArr.most), elemValtype: ifArr.elemValtype, elemBytes: ifArr.elemBytes };
   },
@@ -6468,7 +6460,7 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
         const inlineVal = condPort ? getInlineValue(condPort, node.data.config) : undefined;
         condRef = { inline: true, value: parseInlineNum(inlineVal, 0), valtype: I32 };
       }
-      pushValueAs(ctx.emitter, condRef, I32);
+      pushYes(ctx.emitter, condRef);
       const hasElse = ctx.flowOutputToTargets.has(`${node.id}:else`);
       if (hasElse) {
         ctx.emitter.ifThenElse(
@@ -6650,7 +6642,8 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
         } else {
           const port = def.ports.find(p => p.id === 'value');
           const inlineVal = port ? getInlineValue(port, node.data.config) : undefined;
-          valueRef = { inline: true, value: parseInlineNum(inlineVal, 0), valtype: valType === 'float' ? F64 : I32 };
+          const num = parseInlineNum(inlineVal, 0);
+          valueRef = { inline: true, value: num, valtype: valType === 'float' || !Number.isInteger(num) ? F64 : I32 };
         }
       }
 
@@ -6665,7 +6658,7 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
             if (!r) return false;
             // A Local Variable is its own local: a case must not change a later one's condition.
             const byName = !firstMatchOnly && ctx.nodeMap.get(condSrc.nodeId)?.data.nodeType === 'getVariable';
-            if (byName) pushValueAs(ctx.emitter, r, I32);
+            if (byName) pushYes(ctx.emitter, r);
             caseConds.push(byName ? storeResult(ctx.emitter, I32) : r);
           } else {
             const inlineRaw = node.data.config[`_port_case_${ci}_cond`];
@@ -6683,21 +6676,13 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
           } else {
             const raw = node.data.config[`_port_case_${ci}_val`] ?? node.data.config[`case_${ci}_value`] ?? 0;
             const num = parseFloat(String(raw));
-            caseValRef = { inline: true, value: Number.isFinite(num) ? num : 0, valtype: valType === 'float' ? F64 : I32 };
+            caseValRef = { inline: true, value: Number.isFinite(num) ? num : 0, valtype: valType === 'float' || !Number.isInteger(num) ? F64 : I32 };
           }
           // Allocate a result local for this comparison
           const resLocal = ctx.emitter.allocLocal(I32);
-          if (valType === 'tag' || valType === 'integer') {
-            pushValueAs(ctx.emitter, valueRef!, I32);
-            pushValueAs(ctx.emitter, caseValRef, I32);
-            const cmpOp = (node.data.config[`case_${ci}_op`] as string) || '==';
-            ctx.emitter.op(cmpToI32Op(cmpOp));
-          } else {
-            pushValueAs(ctx.emitter, valueRef!, F64);
-            pushValueAs(ctx.emitter, caseValRef, F64);
-            const cmpOp = (node.data.config[`case_${ci}_op`] as string) || '==';
-            ctx.emitter.op(cmpToF64Op(cmpOp));
-          }
+          const type = valType === 'float' ? F64 : valueRef!.valtype;
+          pushValueAs(ctx.emitter, valueRef!, type);
+          compareWith(ctx.emitter, type, (node.data.config[`case_${ci}_op`] as string) || '==', caseValRef);
           ctx.emitter.localSet(resLocal);
           caseConds.push({ localIdx: resLocal, valtype: I32 });
         }
@@ -6713,7 +6698,7 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
             }
             return true;
           }
-          pushValueAs(ctx.emitter, caseConds[ci]!, I32);
+          pushYes(ctx.emitter, caseConds[ci]!);
           ctx.emitter.ifThenElse(
             () => {
               compileBlock(ctx, node.id, `case_${ci}`);
@@ -6730,7 +6715,7 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
         ctx.emitter.i32Const(0);
         ctx.emitter.localSet(matched);
         for (let ci = 0; ci < caseCount; ci++) {
-          pushValueAs(ctx.emitter, caseConds[ci]!, I32);
+          pushYes(ctx.emitter, caseConds[ci]!);
           ctx.emitter.ifThen(() => {
             ctx.emitter.i32Const(1);
             ctx.emitter.localSet(matched);

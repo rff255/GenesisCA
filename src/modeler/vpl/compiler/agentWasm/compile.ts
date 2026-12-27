@@ -461,6 +461,12 @@ function pushValueAs(em: WasmEmitter, v: ValueRef, want: typeof I32 | typeof F64
   }
 }
 
+/** `v` where a Yes or No is asked for: not 0 is Yes, also a fraction, and NaN is No. */
+function pushYes(em: WasmEmitter, v: ValueRef): void {
+  pushValue(em, v);
+  if (v.valtype === F64) { em.op(OP_F64_ABS); em.f64Const(0); em.op(OP_F64_GT); }
+}
+
 /** Push the byte address of an i32 element at `regionOffset + agentLocal*4`. */
 function pushI32ElemAddr(em: WasmEmitter, regionOffset: number, agentI32Local: number): void {
   em.localGet(agentI32Local); em.i32Const(4); em.op(OP_I32_MUL);
@@ -3638,7 +3644,7 @@ function emitSwitch(ctx: AgentWasmCtx, node: GraphNode): void {
   let valueRef: ValueRef | null = null;
   if (mode === 'value') {
     const src = ctx.adj.inputToSource.get(`${node.id}:value`);
-    valueRef = src ? compileValueNode(ctx, src.nodeId, src.portId) : { inline: true, value: parseInlineNum(cfg['_port_value'], 0), valtype: valType === 'float' ? F64 : I32 };
+    valueRef = src ? compileValueNode(ctx, src.nodeId, src.portId) : { inline: true, value: parseInlineNum(cfg['_port_value'], 0), valtype: F64 };
   }
   const caseConds: ValueRef[] = [];
   for (let ci = 0; ci < caseCount; ci++) {
@@ -3649,7 +3655,7 @@ function emitSwitch(ctx: AgentWasmCtx, node: GraphNode): void {
         // A Local Variable is its own local: a case must not change a later one's condition.
         if (!firstMatchOnly && ctx.adj.nodeMap.get(condSrc.nodeId)?.data.nodeType === 'getVariable') {
           const kept = em.allocLocal(I32);
-          pushValueAs(em, cond, I32); em.localSet(kept);
+          pushYes(em, cond); em.localSet(kept);
           caseConds.push({ localIdx: kept, valtype: I32 });
         } else caseConds.push(cond);
       }
@@ -3658,14 +3664,10 @@ function emitSwitch(ctx: AgentWasmCtx, node: GraphNode): void {
       const caseValSrc = ctx.adj.inputToSource.get(`${node.id}:case_${ci}_val`);
       let caseValRef: ValueRef;
       if (caseValSrc) caseValRef = compileValueNode(ctx, caseValSrc.nodeId, caseValSrc.portId);
-      else { const raw = cfg[`_port_case_${ci}_val`] ?? cfg[`case_${ci}_value`] ?? 0; const num = parseFloat(String(raw)); caseValRef = { inline: true, value: Number.isFinite(num) ? num : 0, valtype: valType === 'float' ? F64 : I32 }; }
+      else { const raw = cfg[`_port_case_${ci}_val`] ?? cfg[`case_${ci}_value`] ?? 0; const num = parseFloat(String(raw)); caseValRef = { inline: true, value: Number.isFinite(num) ? num : 0, valtype: valType === 'float' || !Number.isInteger(num) ? F64 : I32 }; }
       const resLocal = em.allocLocal(I32);
       const cmpOp = (cfg[`case_${ci}_op`] as string) || '==';
-      if (valType === 'tag' || valType === 'integer' || valType === 'neighborIndex') {
-        pushValueAs(em, valueRef!, F64); pushValueAs(em, caseValRef, F64); emitCompareOp(em, cmpOp);
-      } else {
-        pushValueAs(em, valueRef!, F64); pushValueAs(em, caseValRef, F64); emitCompareOp(em, cmpOp);
-      }
+      pushValueAs(em, valueRef!, F64); pushValueAs(em, caseValRef, F64); emitCompareOp(em, cmpOp);
       em.localSet(resLocal);
       caseConds.push({ localIdx: resLocal, valtype: I32 });
     }
@@ -3676,7 +3678,7 @@ function emitSwitch(ctx: AgentWasmCtx, node: GraphNode): void {
   if (firstMatchOnly) {
     const open = (ci: number): void => {
       if (ci >= caseCount) { if (hasDefault) { const s = enterCacheScope(ctx); clearVolatileCache(ctx); compileFlowChain(ctx, node.id, 'default'); exitCacheScope(ctx, s); } return; }
-      pushValueAs(em, caseConds[ci]!, I32);
+      pushYes(em, caseConds[ci]!);
       em.ifThenElse(
         () => { const s = enterCacheScope(ctx); clearVolatileCache(ctx); compileFlowChain(ctx, node.id, `case_${ci}`); exitCacheScope(ctx, s); },
         () => open(ci + 1),
@@ -3687,7 +3689,7 @@ function emitSwitch(ctx: AgentWasmCtx, node: GraphNode): void {
   } else {
     const matched = em.allocLocal(I32); em.i32Const(0); em.localSet(matched);
     for (let ci = 0; ci < caseCount; ci++) {
-      pushValueAs(em, caseConds[ci]!, I32);
+      pushYes(em, caseConds[ci]!);
       em.ifThen(() => { em.i32Const(1); em.localSet(matched); const s = enterCacheScope(ctx); clearVolatileCache(ctx); compileFlowChain(ctx, node.id, `case_${ci}`); exitCacheScope(ctx, s); });
     }
     if (hasDefault) { em.localGet(matched); em.op(OP_I32_EQZ); em.ifThen(() => { const s = enterCacheScope(ctx); clearVolatileCache(ctx); compileFlowChain(ctx, node.id, 'default'); exitCacheScope(ctx, s); }); }

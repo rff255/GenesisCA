@@ -55,7 +55,7 @@ import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { computeVolatileHoist, computeVolatileValueClosure, sharedPlainInputs } from '../volatileHoist';
 import { makeProducesArray } from '../arrayRelay';
 import { subAttrInfo, subAttributesOf, type AttrOwner } from '../subAttribute';
-import { emitWgsl } from '../expression/emitWgsl';
+import { emitWgsl, wgslFloatLit } from '../expression/emitWgsl';
 import { buildVarMap, parseExpression, clampVisibleCount } from '../expression/parser';
 import { emitLogicWgsl } from '../expression/emitLogic';
 import { buildLogicVarMap, parseLogicExpression } from '../expression/logicParser';
@@ -423,6 +423,15 @@ export function castTo(v: ValueRef, want: WgslType): string {
     if (v.type === 'i32') return `(${v.expr} != 0)`;
   }
   return v.expr;
+}
+
+/** A number written into a Switch. */
+export const switchNumber = (n: number, valueType: string): ValueRef => (valueType === 'float' || !Number.isInteger(n) ? { expr: wgslFloatLit(n), type: 'f32' } : { expr: `${n}`, type: 'i32' });
+
+/** `value` against a case of a Switch: as whole numbers only when both are, or a fraction would be lost. */
+export function switchTest(value: ValueRef, op: string, caseValue: ValueRef): string {
+  const type = value.type === 'f32' || caseValue.type === 'f32' ? 'f32' : 'i32';
+  return `(${castTo(value, type)} ${op === '===' ? '==' : op === '!==' ? '!=' : op} ${castTo(caseValue, type)})`;
 }
 
 /** Read attr value as the appropriate WGSL type. */
@@ -1763,8 +1772,6 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
     // port, so wiredness is read off inputToSource — an unwired range keeps the
     // historical compile-time fold (`max - min` baked into the literal) and
     // therefore the byte-identical shader; a wired one goes runtime.
-    // WGSL needs a decimal point (or an exponent) for a float literal.
-    const wgslFloatLit = (n: number): string => (Number.isInteger(n) ? `${n}.0` : `${n}`);
     const wired = (portId: string): boolean => !!ctx.inputToSource.get(`${node.id}:${portId}`);
     const inlineNum = (portId: string, dflt: number): number => {
       const port = getNodeDef('getRandom')?.ports.find(p => p.id === portId);
@@ -3771,8 +3778,7 @@ function compileFlowChain(ctx: CompileCtx, sourceNodeId: string, sourcePortId: s
         } else {
           const port = def.ports.find(p => p.id === 'value');
           const inlineVal = port ? getInlineValue(port, node.data.config) : undefined;
-          const n = parseInlineNum(inlineVal, 0);
-          valueRef = valType === 'float' ? { expr: `${n}.0`, type: 'f32' } : { expr: `${n | 0}`, type: 'i32' };
+          valueRef = switchNumber(parseInlineNum(inlineVal, 0), valType);
         }
       }
       const caseConds: string[] = [];
@@ -3797,15 +3803,9 @@ function compileFlowChain(ctx: CompileCtx, sourceNodeId: string, sourcePortId: s
           } else {
             const raw = node.data.config[`_port_case_${ci}_val`] ?? node.data.config[`case_${ci}_value`] ?? 0;
             const num = parseFloat(String(raw));
-            const n = Number.isFinite(num) ? num : 0;
-            caseValRef = valType === 'float' ? { expr: `${n}.0`, type: 'f32' } : { expr: `${n | 0}`, type: 'i32' };
+            caseValRef = switchNumber(Number.isFinite(num) ? num : 0, valType);
           }
-          const cmpOp = (node.data.config[`case_${ci}_op`] as string) || '==';
-          if (valType === 'float') {
-            caseConds.push(`(${castTo(valueRef!, 'f32')} ${cmpOp === '===' ? '==' : cmpOp === '!==' ? '!=' : cmpOp} ${castTo(caseValRef, 'f32')})`);
-          } else {
-            caseConds.push(`(${castTo(valueRef!, 'i32')} ${cmpOp === '===' ? '==' : cmpOp === '!==' ? '!=' : cmpOp} ${castTo(caseValRef, 'i32')})`);
-          }
+          caseConds.push(switchTest(valueRef!, (node.data.config[`case_${ci}_op`] as string) || '==', caseValRef));
         }
       }
       if (firstMatchOnly) {
