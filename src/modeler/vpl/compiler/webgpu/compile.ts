@@ -46,6 +46,7 @@ import { expandMultiAttrs } from '../multiAttrExpand';
 import { expandComposites } from '../expandComposites';
 import { lowerVectorAttrs } from '../vectorAttr';
 import { expandMacros } from '../macroExpand';
+import { withStateMachines } from '../stateMachines';
 import { cellUsesGeneration } from '../generationUse';
 import { computeVolatileHoist, computeVolatileValueClosure } from '../volatileHoist';
 import { makeProducesArray } from '../arrayRelay';
@@ -4083,6 +4084,17 @@ export function compileGraphWebGPU(
   //     copy-line semantics (auto-scrub one step after a flip-out).
   // The general WebGPU rejections still apply: median / random on aggregate
   // and groupOperator paths fall back to JS regardless of sub-attr status.
+
+  // State machines become ordinary nodes and macros. FIRST: everything below asks
+  // `model` about its graphs. See stateMachines.ts.
+  const machines = withStateMachines(graphNodes, graphEdges, model, 'cells');
+  if (machines.error) {
+    return {
+      shaderCode: '', entryPoints: { step: 'step', outputMappings: [] },
+      layout: computeWebGPULayout(model), viewerIds: {}, error: machines.error,
+    };
+  }
+  ({ nodes: graphNodes, edges: graphEdges, model } = machines);
 
   const layout = computeWebGPULayout(model);
 

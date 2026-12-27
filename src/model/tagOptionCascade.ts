@@ -7,6 +7,7 @@ import { defaultTagColor } from '../modeler/vpl/compiler/linkedOutputMappings';
 import { slotInlineKey } from '../modeler/vpl/compiler/multiAttrExpand';
 import { CENSUS_COUNT_HANDLE, censusCountPortId } from '../modeler/vpl/compiler/censusExpand';
 import { bondAttrPortId } from '../modeler/vpl/bondAttrPorts';
+import { followTagOptionsInDiagrams } from './stateMachine';
 
 /**
  * EVERY PLACE THAT STORES THE POSITION OF A TAG OPTION, in one walk.
@@ -18,7 +19,8 @@ import { bondAttrPortId } from '../modeler/vpl/bondAttrPorts';
  * and the defaults were each forgotten somewhere.
  *
  * A NEW NODE SETTING THAT HOLDS A TAG INDEX BELONGS IN `positionKeys`, and gets a
- * row in the `HOLDERS` table of scripts/test-tag-options.mjs.
+ * row in the `HOLDERS` table of scripts/test-tag-options.mjs. State diagrams store
+ * positions too, and are followed by `followTagOptionsInDiagrams` (stateMachine.ts).
  *
  * NOT covered, on purpose: raw cell / agent values in saved boards
  * (`simulationState`, a preset's `attributes` / `agents`), and numbers typed into
@@ -354,7 +356,7 @@ export function applyTagOptionsEdit(
       m.properties = { ...after.properties, skipIsolatedEmpty: { ...sie, emptyValue: remapTagIndex(edit, sie.emptyValue) } };
     }
   }
-  return applyTagRenames(m, attrId, edit.renames);
+  return applyTagRenames(followTagOptionsInDiagrams(m, attrId, was, edit), attrId, edit.renames);
 }
 
 // ---------------------------------------------------------------------------

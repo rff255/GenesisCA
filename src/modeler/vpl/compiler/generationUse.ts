@@ -33,6 +33,7 @@
  */
 
 import type { CAModel, GraphNode } from '../../../model/types';
+import { stateMachineView } from './stateMachines';
 
 /** The node types whose presence means the generation must be threaded. */
 const GENERATION_NODE_TYPES: ReadonlySet<string> = new Set([
@@ -54,10 +55,12 @@ function scanMacros(model: Pick<CAModel, 'macroDefs'>): boolean {
 
 /** Does the CELL graph (or any macro it could instantiate) read the generation? */
 export function cellUsesGeneration(model: Pick<CAModel, 'graphNodes' | 'macroDefs'>): boolean {
+  model = stateMachineView(model);
   return scan(model.graphNodes) || scanMacros(model);
 }
 
 /** Does the AGENT graph (or any macro it could instantiate) read the generation? */
 export function agentUsesGeneration(model: Pick<CAModel, 'agentGraphNodes' | 'macroDefs'>): boolean {
+  model = stateMachineView(model);
   return scan(model.agentGraphNodes) || scanMacros(model);
 }

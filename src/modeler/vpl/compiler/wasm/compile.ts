@@ -54,6 +54,7 @@ import { expandMultiAttrs } from '../multiAttrExpand';
 import { expandComposites } from '../expandComposites';
 import { lowerVectorAttrs } from '../vectorAttr';
 import { expandMacros } from '../macroExpand';
+import { withStateMachines } from '../stateMachines';
 import { computeVolatileHoist } from '../volatileHoist';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { makeProducesArray } from '../arrayRelay';
@@ -7580,6 +7581,14 @@ export function compileGraphWasm(
   // advances regardless, matching JS's always-advance `_rs` semantics; empty filtered
   // set returns 0). For average + min/max, a matchCountLocal drives the
   // post-divide / position-in-filtered-set so results match JS/WASM semantics.
+
+  // State machines become ordinary nodes and macros. FIRST: the pre-passes below walk
+  // `model.macroDefs`, which now holds the generated ones. See stateMachines.ts.
+  {
+    const machines = withStateMachines(graphNodes, graphEdges, model, 'cells');
+    if (machines.error) return { bytes: new Uint8Array(), minMemoryPages: 1, error: machines.error, viewerIds, exports: [] };
+    ({ nodes: graphNodes, edges: graphEdges, model } = machines);
+  }
 
   // Pre-pass: resolve indicator IDs to numeric indices (mirrors the JS
   // compiler — without this, fresh-loaded models that haven't been JS-compiled

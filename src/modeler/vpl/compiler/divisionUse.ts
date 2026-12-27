@@ -48,6 +48,7 @@
 import type { CAModel, GraphNode, GraphEdge, MacroDef } from '../../../model/types';
 import { parseHandleId } from '../types';
 import { BOND_REQUEST_NODE_TYPES } from './bondRequestQueue';
+import { stateMachineView } from './stateMachines';
 
 /** The Division Event root's `siblingId` value output (D3). */
 export const DIVISION_SIBLING_PORT = 'siblingId';
@@ -143,6 +144,7 @@ function divisionPortWired(
 export function agentUsesDivisionSibling(model: AgentGraphModel | null | undefined): boolean {
   if (!model) return false;
   if (model.topologyMode && model.topologyMode.agents === false) return false;
+  model = stateMachineView(model);
   const nodes = model.agentGraphNodes ?? [];
   const edges = model.agentGraphEdges ?? [];
   if (divisionPortWired(nodes, edges, DIVISION_SIBLING_PORT)) return true;
@@ -162,6 +164,7 @@ export function agentUsesDivisionSibling(model: AgentGraphModel | null | undefin
 export function agentUsesDivisionRequests(model: AgentGraphModel | null | undefined): boolean {
   if (!model) return false;
   if (model.topologyMode && model.topologyMode.agents === false) return false;
+  model = stateMachineView(model);
   const macroDefs = model.macroDefs ?? [];
   const hit = (t: string) => BOND_REQUEST_NODE_TYPES.has(t);
   const reached = divisionReachedNodes(model.agentGraphNodes ?? [], model.agentGraphEdges ?? []);

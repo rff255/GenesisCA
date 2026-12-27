@@ -114,6 +114,8 @@ import { ValueSwitchNode } from './ValueSwitchNode';
 import { ColorScaleNode } from './ColorScaleNode';
 import { CategoricalColorNode } from './CategoricalColorNode';
 import { SwitchNode } from './SwitchNode';
+import { RunStateMachineNode } from './RunStateMachineNode';
+import { IsInStateNode } from './IsInStateNode';
 import { AggregateNode } from './AggregateNode';
 import { GetNeighborAttributeByTagNode } from './GetNeighborAttributeByTagNode';
 import { GetNeighborIndexesByTagsNode } from './GetNeighborIndexesByTagsNode';
@@ -266,6 +268,8 @@ const ALL_NODES: NodeTypeDef[] = [
   LoopNode,
   ForEachInArrayNode,
   SwitchNode,
+  RunStateMachineNode,
+  IsInStateNode,
   // Data
   GetCellAttributeNode,
   GetCellPositionNode,

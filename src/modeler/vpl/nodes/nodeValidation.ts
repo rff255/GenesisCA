@@ -17,6 +17,7 @@ import { indicatorScalarBlocker } from '../../../model/indicatorValue';
 import { isMultiAxisTable, resolveAxes, MAX_LOOKUP_TABLE_ENTRIES } from '../compiler/variegation';
 import { is3dModelLike } from '../compiler/niCodec';
 import { inputBrushKindForNode, rootOutputPortIdsForNode } from '../../../model/inputMappingParams';
+import { optionsIn } from '../../../model/stateMachine';
 
 /** Return a list of human-readable issue strings for a node's configuration.
  *  Empty array = node is fully configured.
@@ -456,6 +457,14 @@ export function detectMissingConfig(
 
     // Wave A.6: neighborIndexFromOffset and flipNeighborIndex have no required
     // config — dr/dc are runtime inputs; flip mode has a default.
+
+    case 'runStateMachine':
+    case 'isInState': {
+      const attr = [...model.attributes, ...(model.agentAttributes ?? [])].find(a => a.id === config.attributeId);
+      if (attr?.type !== 'tag' || !attr.diagram) issues.push('Select a tag attribute that has a state diagram');
+      else if (nodeType === 'isInState' && !optionsIn(attr.diagram, String(config.stateId ?? ''))) issues.push('Select a state or a group');
+      break;
+    }
 
     case 'getNeighborIndexesByTags': {
       if (!hasNeighborhood(config.neighborhoodId)) issues.push('Select a neighborhood');
@@ -1074,7 +1083,7 @@ const AGENT_SELF_ONLY_TYPES = new Set<string>([
   // universal self-attribute nodes (on the agent SoA at idx) — valid in the
   // Behaviour Step, invalid in the Init Event. `setAttribute` is CONDITIONAL —
   // see AGENT_SELF_ONLY_WHEN_UNWIRED (wired, it is a by-id setter).
-  'getCellAttribute', 'updateAttribute',
+  'getCellAttribute', 'updateAttribute', 'isInState', 'runStateMachine',
 ]);
 
 /** Optional-id nodes whose init-validity depends on WIRING: unwired they write the
@@ -1222,10 +1231,15 @@ export function countNodesHiddenBySetup(model: CAModel): { total: number; capabi
   return { total, capability };
 }
 
+/** The two state machine nodes are not offered while there is no diagram editor:
+ *  nobody could set them up. Remove this set together with that editor's arrival. */
+const STATE_MACHINE_TYPES: ReadonlySet<string> = new Set(['runStateMachine', 'isInState']);
+
 /** True when a node type can be added to / kept in the current model. Used to
  *  hide unavailable nodes from the palette and Add-Node menu. Mirrors
  *  `detectCapabilityRequirements(...).length === 0`. */
 export function isNodeAvailable(def: NodeTypeDef, model: CAModel): boolean {
+  if (STATE_MACHINE_TYPES.has(def.type)) return false;
   // Bond-Graph Agents: hide lattice-only nodes on the Agents sub-tab (checked
   // FIRST, before the no-requirements early return, since these nodes carry no
   // `requirements` object). The active-graph kind is a module global (default

@@ -16,6 +16,7 @@ import type {
   AgentCapabilities, BondsMode, CAModel, GraphNode, MotionMode,
 } from './types';
 import { resolveMaxBonds, cbNum, usesBondingPhysics } from './centerBased';
+import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 
 // ---------------------------------------------------------------------------
 // Capability requirement keys — the atomic gate a node / migration references.
@@ -373,6 +374,7 @@ export function matchAgentPreset(profile: AgentCapabilities): AgentPresetKey | '
 // ---------------------------------------------------------------------------
 
 function scanUsedRequirements(model: CAModel): Set<AgentCapKey> {
+  model = stateMachineView(model);
   const used = new Set<AgentCapKey>();
   const scan = (nodes: GraphNode[] | undefined) => {
     for (const n of nodes ?? []) {

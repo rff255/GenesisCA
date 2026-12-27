@@ -55,6 +55,7 @@
 
 import type { CAModel, GraphNode, GraphEdge, MacroDef } from '../../../model/types';
 import type { TraceOriginMap } from './traceOrigin';
+import { stateMachineView } from './stateMachines';
 
 /** The optional Radius input port on `neighbourDensity`. */
 export const DENSITY_RADIUS_PORT = 'radius';
@@ -106,6 +107,7 @@ export function densityRadiusActive(
  */
 export function agentGraphReadsEngineDensity(model: CAModel): boolean {
   if (!model.topologyMode?.agents) return false;
+  model = stateMachineView(model);
   const macroDefs: MacroDef[] = model.macroDefs ?? [];
   const seen = new Set<string>();
   const scan = (nodes: ReadonlyArray<GraphNode> | undefined, edges: ReadonlyArray<GraphEdge> | undefined): boolean => {

@@ -58,6 +58,7 @@
 import type { CAModel, Attribute } from '../../../model/types';
 import { bondAttrsOf } from '../../../model/attributeScope';
 import { is3dModelLike } from './niCodec';
+import { stateMachineView } from './stateMachines';
 
 /** How a dividing agent's bonds are split between its two daughters. */
 export type DividePartitionMode = 'tension' | 'alternate' | 'byBondAttribute';
@@ -237,6 +238,7 @@ export function dividePartitionKey(spec: DividePartitionSpec): string {
  *  longer — it never changes an assigned code, because the code is the sorted
  *  position of the node's OWN spec. */
 export function dividePartitionTableForModel(model: CAModel): DividePartitionSpec[] {
+  model = stateMachineView(model);
   const byKey = new Map<string, DividePartitionSpec>();
   const scan = (nodes: ReadonlyArray<{ data: { nodeType: string; config: Record<string, string | number | boolean | undefined> } }> | undefined) => {
     for (const n of nodes ?? []) {

@@ -7,6 +7,7 @@ import { ColorField } from '../modeler/vpl/widgets/ColorField';
 import { compileGraph, compileAgentGraph, type CompileResult, type PeriodicEventCode } from '../modeler/vpl/compiler/compile';
 import { expandVectorAttributes, encodeAttrSets, decodeVectorFromValues } from '../modeler/vpl/compiler/vectorAttr';
 import { hasGlyphsInModel } from '../modeler/vpl/compiler/glyphsUsage';
+import { agentGraphUsesField, rulesReadComputedIndicators } from '../modeler/vpl/compiler/graphScans';
 import { agentGraphReadsEngineDensity } from '../modeler/vpl/compiler/densityExpand';
 import { CURRENT_VIEWER_SENTINEL } from '../modeler/vpl/nodes/SetCellLooksNode';
 import { compileGraphWasm } from '../modeler/vpl/compiler/wasm/compile';
@@ -4113,7 +4114,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // the inspector-popover geometry rows to the enabled capabilities.
   const agentCapProfile = useMemo(
     () => (model.topologyMode?.agents ? resolveAgentProfile(model) : null),
-    [model.topologyMode, model.centerBased, model.agentGraphNodes, model.macroDefs],
+    [model.topologyMode, model.centerBased, model.agentGraphNodes, model.macroDefs, model.agentAttributes],
   );
   // Bond-Graph Agents: the live agent render snapshot (from the worker `stepped`
   // message), the per-render flag, and the seed/brush configuration. The agent
@@ -5329,33 +5330,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // to decide whether a WebGPU-grid step needs the per-generation field
   // CPU↔GPU bridge: a no-field model never reads/writes `readAttrs` from the
   // agent loop, so it skips the readback/upload entirely.
-  const agentUsesField = useCallback((): boolean => {
-    if (!model.topologyMode?.agents) return false;
-    const FIELD_NODE_TYPES = new Set(['sampleField', 'fieldGradient', 'readCellsUnder', 'affectCellsUnder', 'secreteToField']);
-    // The agent compiler flattens macros up front (expandMacros), so a field node
-    // placed INSIDE a macro instance still emits field reads/writes. Scan macro
-    // bodies recursively too — otherwise the WebGPU-grid field bridge (the
-    // readback/upload around runAgentStep) is skipped and SampleField reads stale
-    // / deposits are discarded. `seen` guards against macro recursion.
-    const macroDefs = model.macroDefs || [];
-    const seen = new Set<string>();
-    const scan = (nodes?: typeof model.agentGraphNodes): boolean => {
-      for (const n of nodes || []) {
-        const t = n.data?.nodeType as string;
-        if (FIELD_NODE_TYPES.has(t)) return true;
-        if (t === 'macro') {
-          const defId = (n.data?.config as Record<string, unknown> | undefined)?.macroDefId as string | undefined;
-          if (defId && !seen.has(defId)) {
-            seen.add(defId);
-            const def = macroDefs.find(d => d.id === defId);
-            if (def && scan(def.nodes as typeof model.agentGraphNodes)) return true;
-          }
-        }
-      }
-      return false;
-    };
-    return scan(model.agentGraphNodes);
-  }, [model.agentGraphNodes, model.topologyMode?.agents, model.macroDefs]);
+  const agentUsesField = useCallback((): boolean => agentGraphUsesField(model), [model]);
 
   // P1 (the dead density scan): does ANY reachable agent node consume the ENGINE's
   // per-agent density? `divideAgent`'s degenerate-axis fallback always reads it;
@@ -5377,31 +5352,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // setting. False ⇒ the historical per-batch schedule, zero added cost.
   // Scans BOTH graphs (Get Indicator is universal) and is macro-aware, exactly
   // like agentUsesField / agentUsesDensity.
-  const rulesReadComputedIndicator = useCallback((): boolean => {
-    const computed = new Set(
-      (model.indicators || []).filter(i => i.kind !== 'standalone').map(i => i.id),
-    );
-    if (computed.size === 0) return false;
-    const macroDefs = model.macroDefs || [];
-    const seen = new Set<string>();
-    const scan = (nodes?: typeof model.graphNodes): boolean => {
-      for (const n of nodes || []) {
-        const t = n.data?.nodeType as string;
-        const cfg = n.data?.config as Record<string, unknown> | undefined;
-        if (t === 'getIndicator' && computed.has(cfg?.indicatorId as string)) return true;
-        if (t === 'macro') {
-          const defId = cfg?.macroDefId as string | undefined;
-          if (defId && !seen.has(defId)) {
-            seen.add(defId);
-            const def = macroDefs.find(d => d.id === defId);
-            if (def && scan(def.nodes as typeof model.graphNodes)) return true;
-          }
-        }
-      }
-      return false;
-    };
-    return scan(model.graphNodes) || scan(model.agentGraphNodes as typeof model.graphNodes);
-  }, [model.indicators, model.graphNodes, model.agentGraphNodes, model.macroDefs]);
+  const rulesReadComputedIndicator = useCallback((): boolean => rulesReadComputedIndicators(model), [model]);
 
   // Draw using ImageData + zoom/pan transform
   /** Render the CURSOR LAYER — the cell-brush silhouette, the agent-brush

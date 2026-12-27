@@ -34,6 +34,7 @@ import { lowerFacingSource } from './facingSource';
 import { computeAsyncReadWriteHazards } from './asyncWriteHazard';
 import { sparseSteppingEnabled } from './sparseStepping';
 import { expandMacros } from './macroExpand';
+import { withStateMachines } from './stateMachines';
 import { detectDanglingRefs } from './danglingRefs';
 import { detectCompositeShapeMismatch } from './compositeRelay';
 import { inputBrushKindForNode, inputParamsForNode, spawnerBrushPorts, buildInputParamPorts, isInputMappingRoot } from '../../../model/inputMappingParams';
@@ -1915,6 +1916,16 @@ export function compileGraph(
     return { stepCode: '', initCode: '', gridInitCode: '', gridPeriodicCodes: [], inputColorCodes: [], outputMappingCodes: [], stopMessages: [], error: 'Model required for SoA compilation.' };
   }
 
+  // State machines become ordinary nodes and macros. FIRST: from here on `model` is
+  // the derived one, which holds their macros and variables. See stateMachines.ts.
+  {
+    const machines = withStateMachines(graphNodes, graphEdges, model, 'cells');
+    if (machines.error) {
+      return { stepCode: '', initCode: '', gridInitCode: '', gridPeriodicCodes: [], inputColorCodes: [], outputMappingCodes: [], stopMessages: [], error: machines.error };
+    }
+    ({ nodes: graphNodes, edges: graphEdges, model } = machines);
+  }
+
   // Expand macro instances up front so everything downstream sees one FLAT
   // graph — identical to the WASM/WebGPU targets. Replaces the JS-only lazy
   // macro-inlining path, so sink analysis, loop-invariance, accessor-CSE and
@@ -3085,6 +3096,12 @@ export function compileAgentGraph(
   const traceParamNames: Record<string, string[]> = {};
   const fold = (m?: Map<string, import('./traceOrigin').TraceOrigin>) => { if (trace) foldOriginMap(traceOrigin, m); };
 
+  // State machines first — see the cell compiler.
+  {
+    const machines = withStateMachines(agentNodes, agentEdges, model, 'agents');
+    if (machines.error) return { behaviourCode: '', initCode: '', periodicCodes: [], divisionCode: '', stopMessages: [], outputMappingCodes: [], inputMappingCodes: [], dividePartitions: [], error: machines.error };
+    ({ nodes: agentNodes, edges: agentEdges, model } = machines);
+  }
   // Flatten macros, strip reroutes — same front-end pipeline the cell compiler runs.
   {
     const expanded = expandMacros(agentNodes, agentEdges, model);

@@ -4,9 +4,9 @@ This document catalogues every node in the GenesisCA Visual Programming Language
 describes the port type system, and flags redundancies or gaps. It is a working reference
 to inform future consolidation — it does **not** describe any committed refactoring.
 
-**Scope:** 156 registry node types across 7 categories (event, flow, data, logic, aggregation,
-output, color) — 3 hidden from the Add Node menu (`macro` / `macroInput` / `macroOutput`),
-leaving **153 selectable** (53 of them agent nodes).
+**Scope:** 158 registry node types across 7 categories (event, flow, data, logic, aggregation,
+output, color) — 5 hidden from the Add Node menu (`macro` / `macroInput` / `macroOutput`, and
+`runStateMachine` / `isInState` until the diagram editor exists), leaving **153 selectable** (53 of them agent nodes).
 
 **The newest nodes are the two GLOBAL PERIODIC ROOTS** — **Grid Periodic Event**
 [`gridPeriodic`] on the Cells graph and **Population Periodic Event** [`agentPeriodic`] on the
@@ -478,6 +478,8 @@ exists purely to keep graphs readable without Sequence nodes. See
 |---|---|---|
 | `macroInput` | Macro Input | Boundary node — outputs the macro's exposed inputs. Created automatically when a macro is made. Ports are dynamic. |
 | `macroOutput` | Macro Output | Boundary node — inputs the macro's exposed outputs. Created automatically when a macro is made. Ports are dynamic. |
+| `runStateMachine` | Run State Machine | Advances the state diagram of a tag attribute by one step for the current cell or agent: tests the arrows, then runs either "while here" or leave / action / enter. `I: DO` (flow) / `O: DONE` (flow) `O: Just Changed` (bool). Under Generation Step, Behaviour Step or Agent Periodic Step only. Rewritten into ordinary nodes before any engine compiles it. Hidden until the diagram editor exists. |
+| `isInState` | Is In State | Whether the entity is in one state, or in any state of a group, of a diagram. `O: Result` (bool). Hidden until the diagram editor exists. |
 
 ---
 
@@ -883,7 +885,7 @@ getNeighborAttributeByIndex`) compiles on WebGPU.
 ## Appendix A — Cross-Reference with `registry.ts`
 
 The authoritative list is [`src/modeler/vpl/nodes/registry.ts`](../src/modeler/vpl/nodes/registry.ts).
-Hidden-from-menu: `macro`, `macroInput`, `macroOutput`. Macro instances
+Hidden-from-menu: `macro`, `macroInput`, `macroOutput`, and for now `runStateMachine`, `isInState`. Macro instances
 **are** added to the graph, but via Palette / context actions — not via the Add-Node menu
 (which would instantiate an empty MacroDef reference).
 

@@ -94,6 +94,9 @@ genesis-ca/
 │   │           ├── traceOrigin.ts    # Rule Trace: the ORIGIN table (lowered id → user node / port / composite component / macro path) folded from the ADDITIVE `origin` map each lowering pass returns (no id is ever renamed) + `resolveTraceOrigin` + THE ONE definition of the trace ROOT KEYS (re-exported by traceProtocol.ts) + `CompileOptions`
 │   │           ├── macroExpand.ts    # Shared expandMacros — flattens macro instances (all 3 targets)
 │   │           ├── danglingRefs.ts   # Pre-compile gate: a NON-EMPTY config id naming a model element the model lacks (a cross-model paste / macro import) returns a NAMED compile error instead of emitting `_undef` (cell + agent graphs)
+│   │           ├── stateMachines.ts  # Run State Machine / Is In State → ordinary nodes, before expandMacros (withStateMachines, and stateMachineView for passes that scan a graph uncompiled)
+│   │           ├── unshareFlow.ts    # Graphs with a state machine: a copy of the nodes per path where flow wires meet, so each path reads its own local variables
+│   │           ├── graphScans.ts     # Whole-model questions the simulator asks of a graph (does an agent rule use a field, does a rule read a computed indicator)
 │   │           ├── volatileHoist.ts  # Shared analyzer: LCA emit-scope for getVariable-derived values
 │   │           ├── asyncWriteHazard.ts # Shared analyzer: async read-after-write hazard reads (seeded into volatile set)
 │   │           ├── rerouteCollapse.ts # Pre-compile pass: strips reroute relay nodes, rewires consumers to the real source
@@ -168,6 +171,7 @@ genesis-ca/
 │   │   ├── typeLabels.ts             # typeDisplayName(): 'bool'→Binary, 'float'→Decimal (UI-only names)
 │   │   ├── tagOptions.ts             # Tag option edits: planTagOptionsEdit (rename vs add/delete/reorder, the ONE classifier) + the name-keyed rename helpers
 │   │   ├── tagOptionCascade.ts       # …carried to everything that refers to an option: the ONE inventory of stored tag positions (node settings, wires, elements, presets)
+│   │   ├── stateMachine.ts           # A tag's state diagram: groups, options of a group, the owned graphs, and how it follows an edit of the tag's options
 │   │   ├── thumbnail.ts              # Thumbnail media rules: accept list, size cap, isVideoThumbnail (WebM)
 │   │   ├── spriteSheet.ts            # Sprite-sheet cell GEOMETRY (derived OR explicit) + the frame SELECTION (the ONE definition; decoder + dialog both derive from it)
 │   │   ├── spriteCrop.ts             # Sprite CROP rect rules (resolve / clamp-for-editing / the whole-image FOLD) — the ONE definition; decoder + dialog + previews derive from it

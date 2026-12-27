@@ -118,6 +118,7 @@ import { cbNum, resolveMaxBonds, usesEngineGrowth, usesEngineSprings } from '../
 import { dividePartitionFromConfig } from './dividePartition';
 import { expandMacros } from './macroExpand';
 import { collapseReroutes } from './rerouteCollapse';
+import { stateMachineView } from './stateMachines';
 
 // ---------------------------------------------------------------------------
 // Shape
@@ -347,6 +348,8 @@ export function analyzeGeometryTaint(model: CAModel): GeometryTaintResult {
   if (!model.topologyMode?.agents) {
     return { applicable: false, presentational: false, witnesses: [] };
   }
+
+  model = stateMachineView(model);
 
   const witnesses: TaintPath[] = [];
   const addWitness = (w: TaintPath) => {

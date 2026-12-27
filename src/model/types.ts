@@ -63,6 +63,10 @@ export interface Attribute {
   boundaryValue?: string;
   /** Tag type: named values (value = index into this array) */
   tagOptions?: string[];
+  /** Tag type: how this tag changes, as a STATE DIAGRAM. The tag stays an ordinary
+   *  tag; only a Run State Machine node makes the diagram do anything. See
+   *  docs/areas/state-machines.md. */
+  diagram?: StateDiagram;
   /** Whether numerical bounds are enabled (integer/float model attributes only) */
   hasBounds?: boolean;
   /** Lower bound when hasBounds is true */
@@ -823,6 +827,102 @@ export interface MacroInterfaceGroup {
   name: string;
 }
 
+// ---------------------------------------------------------------------------
+// State diagrams (docs/areas/state-machines.md)
+//
+// ⚠ Same naming rule as MacroDef: no array in here may be called `nodes`, `edges`
+// or `coords`, because the file writer formats arrays by those names.
+// ---------------------------------------------------------------------------
+
+/** A diagram over a tag attribute: what its options mean and how one becomes
+ *  another. Plain data. The graphs a diagram needs (checks and actions) are
+ *  `MacroDef`s that name their place in `MacroDef.owner`. */
+export interface StateDiagram {
+  /** PARALLEL to `tagOptions`: `states[i]` is option `i`, whose name is the state's
+   *  name. Everything else names a state by its `id`, which a rename, a delete or a
+   *  reorder never changes. */
+  states: DiagramState[];
+  /** Sets of states. They store nothing: an entity is always in exactly one state. */
+  groups: DiagramGroup[];
+  /** Arrows with the same `from` are tested in the order of this array. */
+  arrows: DiagramArrow[];
+}
+
+export interface DiagramState {
+  id: string;
+  /** The innermost group around the state. Absent = none. */
+  groupId?: string;
+  x: number;
+  y: number;
+}
+
+export interface DiagramGroup {
+  id: string;
+  name: string;
+  /** The group around this one. Absent = none. */
+  parentId?: string;
+  /** Where an arrow that points at the group arrives. Absent = its first state. */
+  initialStateId?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface DiagramArrow {
+  id: string;
+  /** A state id, or a group id: the arrow then applies to every state inside. */
+  from: string;
+  check: ArrowCheck;
+  /** Where it can lead. Only a `graph` check can choose between several. */
+  exits: DiagramExit[];
+}
+
+export interface DiagramExit {
+  id: string;
+  /** A state id, or a group id (see `initialStateId`). */
+  to: string;
+  label?: string;
+}
+
+/** When an arrow fires. `graph` says the check is an owned MacroDef: a lost one is
+ *  an error, never an arrow that silently always fires. */
+export type ArrowCheck =
+  | { kind: 'always' }
+  | { kind: 'formula'; expression: string; inputs: DiagramInput[] }
+  | { kind: 'graph' };
+
+/** A comparison with a fixed value, in the attribute's own encoding (`defaultValue`):
+ *  for a tag the POSITION of an option, which `tagOptionCascade.ts` keeps right. */
+export interface DiagramTest {
+  op: '==' | '!=' | '>' | '<' | '>=' | '<=';
+  value: string;
+}
+
+/** One named input of a formula. `name` is the word used in the expression. */
+export type DiagramInput = { name: string } & (
+  /** The entity's own attribute: its number, or the answer to `test`. */
+  | { kind: 'attribute'; attributeId: string; test?: DiagramTest }
+  | { kind: 'modelAttribute'; attributeId: string; test?: DiagramTest }
+  | { kind: 'indicator'; indicatorId: string }
+  /** A random number between `min` and `max`. */
+  | { kind: 'random'; min: string; max: string }
+  /** Cells: how many neighbours pass `test`. */
+  | { kind: 'neighborCount'; neighborhoodId: string; attributeId: string; test: DiagramTest }
+  /** Agents: how many agents nearby (within `radius`) or bonded, passing `test` if given. */
+  | { kind: 'agentCount'; among: 'nearby' | 'bonded'; radius?: string; attributeId?: string; test?: DiagramTest }
+  /** Is the entity in this state or group of a diagram? */
+  | { kind: 'state'; attributeId: string; stateId: string }
+);
+
+/** Where an owned graph belongs. `elementId` is the arrow for a `check`, the exit for
+ *  an `action`, and the state or group for the others. */
+export interface MacroOwner {
+  attributeId: string;
+  elementId: string;
+  role: 'check' | 'action' | 'enter' | 'while' | 'leave';
+}
+
 /** A reusable macro (subgraph) definition */
 export interface MacroDef {
   id: string;
@@ -839,6 +939,11 @@ export interface MacroDef {
   controls?: MacroControl[];
   /** The interface's named sections (D5) — ORDERED. */
   groups?: MacroInterfaceGroup[];
+  /** Set on a graph that belongs to a state diagram: it is a check or an action, not
+   *  a reusable macro, and has no instances. Its ports: a flow input `do`; a check
+   *  also has one output per exit, whose `portId` is the exit id, either a flow (the
+   *  first one reached wins) or a true / false value (the first true one wins). */
+  owner?: MacroOwner;
 }
 
 // ---------------------------------------------------------------------------

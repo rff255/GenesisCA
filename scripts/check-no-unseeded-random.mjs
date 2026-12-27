@@ -34,6 +34,7 @@ const ALLOWED_FILES = [
   ['src/model/macroImportPlan.ts', 'id generation for imported macro elements (the M2 apply mints fresh ids)'],
   ['src/modeler/vpl/macroMoveScope.ts', 'node-id regeneration on a cross-scope move collision'],
   ['src/model/fileOperations.ts', 'preset id generation'],
+  ['src/model/stateMachine.ts', 'id of a state added by an edit of the tag options — identity, never read by the engine'],
   ['src/model/agentAttributeSplitMigration.ts', 'id generation in a load-time migration'],
   ['src/model/variableScopeMigration.ts', 'id generation in a load-time migration'],
   ['src/modeler/vpl/GraphEditor.tsx', 'node/edge id generation'],

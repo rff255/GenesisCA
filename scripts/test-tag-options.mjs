@@ -310,8 +310,75 @@ const censusWires = graph => ({
   read: m => (graph === 'macro' ? m.macroDefs.find(d => d.id === NEW_MACRO).edges : m.agentGraphEdges).map(e => `${e.id}:${e.sourceHandle.replace('output_value_', '')}`),
   want: final => [...OPTS.map((o, i) => [o, i]).filter(([o]) => final.includes(o)).map(([o, i]) => `e${i}:count_${final.indexOf(o)}`), 'eT:total', 'eO:count_3'],
 });
+/** State diagrams. `states[i]` is option i; everything else names a state by its id, so
+ *  a deleted option takes its state, the arrows that touch it and their graphs away, and
+ *  nothing is ever re-aimed. */
+const stateDiagram = (list, a) => {
+  const arrow = (id, from, check, ...to) => ({ id, from, check: { kind: check }, exits: to.map(t => ({ id: `${id}>${t}`, to: t })) });
+  const owned = (role, elementId, ports = []) => ({
+    ...macro(`own_${role}_${elementId}`, [node('in', 'macroInput', {}), node('out', 'macroOutput', {})]),
+    owner: { attributeId: a, elementId, role },
+    exposedOutputs: ports.map(portId => ({ portId, label: portId, dataType: 'any', category: 'flow', internalNodeId: 'out', internalPortId: portId })),
+    edges: ports.map(p => ({ id: `w_${p}`, source: 'in', sourceHandle: 'output_flow_do', target: 'out', targetHandle: `input_flow_${p}` })),
+  });
+  return {
+    build: m => {
+      m[list].find(x => x.id === a).diagram = {
+        states: OPTS.map((_, i) => ({ id: `s${i}`, x: i, y: 0, ...(i < 2 ? { groupId: 'g' } : {}) })),
+        groups: [{ id: 'g', name: 'G', initialStateId: 's1', x: 0, y: 0, w: 9, h: 9 }],
+        arrows: [arrow('p', 's0', 'graph', 's1', 's3'), arrow('q', 's2', 'always', 's4'), arrow('r', 'g', 'always', 's2')],
+      };
+      m.macroDefs.push(owned('check', 'p', ['p>s1', 'p>s3']), owned('action', 'p>s3'), owned('while', 's1'), owned('enter', 'g'));
+    },
+    read: m => {
+      const d = m[list].find(x => x.id === a).diagram;
+      return [
+        d.states.map(x => (/^s\d$/.test(x.id) ? x.id : 'new')).join(' '), d.groups[0].initialStateId ?? '-',
+        ...d.arrows.map(x => `${x.id}: ${x.exits.map(e => e.id).join(' ')}`),
+        ...m.macroDefs.filter(x => x.owner?.attributeId === a).map(x => `${x.owner.role} ${x.owner.elementId} [${x.exposedOutputs.map(o => o.portId)}] [${x.edges.map(e => e.id)}]`),
+      ];
+    },
+    want: final => {
+      const has = i => final.includes(OPTS[i]);
+      const exits = has(0) ? ['p>s1', 'p>s3'].filter(x => has(Number(x.at(-1)))) : [];
+      return [
+        final.map(o => (OPTS.includes(o) ? `s${OPTS.indexOf(o)}` : 'new')).join(' '), has(1) ? 's1' : '-',
+        ...(exits.length ? [`p: ${exits.join(' ')}`] : []), ...(has(2) && has(4) ? ['q: q>s4'] : []), ...(has(2) ? ['r: r>s2'] : []),
+        ...(exits.length ? [`check p [${exits}] [${exits.map(x => `w_${x}`)}]`] : []),
+        ...(exits.includes('p>s3') ? ['action p>s3 [] []'] : []), ...(has(1) ? ['while s1 [] []'] : []), 'enter g [] []',
+      ];
+    },
+    fixed: true,
+  };
+};
+const formulaIn = (list, a, input) => m => {
+  m[list].push(attr('hSM', 'tag', { tagOptions: ['A', 'B'], diagram: {
+    states: [{ id: 'hA', x: 0, y: 0 }, { id: 'hB', x: 1, y: 0 }], groups: [],
+    arrows: [{ id: 'hArrow', from: 'hA', check: { kind: 'formula', expression: 'v', inputs: [{ name: 'v', attributeId: a, ...input }] }, exits: [{ id: 'hx', to: 'hB' }] }],
+  } }));
+};
+const formulaOf = (m, list) => m[list].find(x => x.id === 'hSM').diagram.arrows[0].check.inputs[0];
+/** A state named by id: by a node (on the graph and in a macro), and by another diagram's formula. */
+const namedState = (list, graph, a) => ({
+  build: (m, i) => {
+    stateDiagram(list, a).build(m);
+    setting(graph, 'isInState', 'stateId', { attributeId: a }).build(m, `s${i}`);
+    formulaIn(list, a, { kind: 'state', stateId: `s${i}` })(m);
+  },
+  read: m => [setting(graph, 'isInState', 'stateId').read(m), formulaOf(m, list).stateId],
+  want: (final, start) => Array(2).fill(final.includes(OPTS[start]) ? `s${start}` : ''),
+});
+const diagramHolders = (list, graph, a) => ({
+  'a state diagram and its graphs': stateDiagram(list, a),
+  'a state named by id': namedState(list, graph, a),
+  'a value tested by an arrow': {
+    build: (m, i) => formulaIn(list, a, { kind: 'attribute', test: { op: '==', value: String(i) } })(m),
+    read: m => formulaOf(m, list).test.value,
+  },
+});
 const HOLDERS = {
   cell: {
+    ...diagramHolders('attributes', 'graphNodes', 'cTag'),
     ...cellSettings,
     'the default value': own('attributes', 'cTag', 'defaultValue'),
     'the default value left blank': blank(own('attributes', 'cTag', 'defaultValue')),
@@ -357,6 +424,7 @@ const HOLDERS = {
     },
   },
   agent: {
+    ...diagramHolders('agentAttributes', 'agentGraphNodes', 'aTag'),
     'Set Attribute, extra slot': setting('agentGraphNodes', 'setAttribute', '_port_value_3', slotCfg('aTag')),
     'Set Attribute, value left unset': unset('agentGraphNodes', 'setAttribute', '_port_value', { attributeId: 'aTag' }),
     'Switch, its own inline value': setting('agentGraphNodes', 'switch', '_port_value', { mode: 'value', valueType: 'tag', tagAttributeId: 'aTag', caseCount: 0 }),
@@ -724,7 +792,7 @@ function run(M, log) {
 const result = run(await load(), console.log);
 console.log(`${result.passed} checks passed, ${result.failures} failed`);
 
-const PLAN = 'src/model/tagOptions.ts', CTX = 'src/model/ModelContext.tsx', CASCADE = 'src/model/tagOptionCascade.ts';
+const PLAN = 'src/model/tagOptions.ts', CTX = 'src/model/ModelContext.tsx', CASCADE = 'src/model/tagOptionCascade.ts', DIAGRAM = 'src/model/stateMachine.ts';
 /** The cascade no longer reaches ONE holder ⇒ that holder's own rows must fail. */
 const forgets = (holder, from, to, file = CASCADE) => ({ what: `forgotten: ${holder}`, hits: `| ${holder} |`, edits: [{ file, from, to }] });
 const CONTROLS = [
@@ -794,6 +862,12 @@ const CONTROLS = [
   forgets('end condition on the indicator', 'value: move(c.value)', ''),
   forgets('Update Indicator wrap count', "n.data.nodeType === 'updateIndicator'", 'false'),
   forgets('table with its own value list', 'updatedModel = applyTableValueListEdit(oldAttr, updatedModel);', '', CTX),
+  forgets('a state diagram and its graphs', 'edit.fromOld.map((oi, ni) => d.states[oi] ??', 'edit.fromOld.map((oi, ni) => d.states[ni] ??', DIAGRAM),
+  forgets('a state diagram and its graphs', "if (gone.has(def.owner.elementId)) return [];", '', DIAGRAM),
+  forgets('a state diagram and its graphs', 'const exits = a.exits.filter(x => kept.has(x.to));', 'const exits = a.exits;', DIAGRAM),
+  forgets('a state named by id', "n.data.nodeType === 'isInState'", 'false', DIAGRAM),
+  forgets('a state named by id', "{ ...x, stateId: '' } : x", 'x : x', DIAGRAM),
+  forgets('a value tested by an arrow', 'const value = remapTagIndex(edit, x.test.value);', 'const value = x.test.value;', DIAGRAM),
   { what: 'the canvas does not adopt moved wires', hits: ' E9 ', edits: [{ file: 'src/modeler/vpl/adoptModelConfigs.ts', from: 'if (changed.size === 0) return edges;', to: 'return edges;' }] },
 ];
 let controlFailures = 0;

@@ -39,6 +39,7 @@ import type { CAModel, CenterBasedConfig, GraphNode, GraphEdge, MotionMode } fro
 import { resolveAgentProfile } from './agentCapabilities';
 import { usesEngineGrowth, usesSoftCollision, usesBondingPhysics, usesCharge } from './centerBased';
 import { agentGraphReadsEngineDensity } from '../modeler/vpl/compiler/densityExpand';
+import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 
 /** Which OPTIONAL per-agent SoA field groups this model allocates. `true` = the
  *  field exists (today's behaviour); `false` = it is a zero-length array and its
@@ -89,6 +90,7 @@ export function normalizeFieldGates(g?: Partial<AgentFieldGates> | null): AgentF
 interface GraphScan { types: Set<string>; sourceHandles: Set<string> }
 
 function scanAgentGraph(model: CAModel): GraphScan {
+  model = stateMachineView(model);
   const types = new Set<string>();
   const sourceHandles = new Set<string>();
   const seen = new Set<string>();

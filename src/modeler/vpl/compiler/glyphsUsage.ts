@@ -11,12 +11,14 @@
 
 import type { CAModel } from '../../../model/types';
 import type { GraphNode } from '../../../model/types';
+import { stateMachineView } from './stateMachines';
 
 function usesGlyph(n: GraphNode): boolean {
   return n.data?.nodeType === 'setCellLooks' && !!(n.data.config as Record<string, unknown>)?.useGlyph;
 }
 
 export function hasGlyphsInModel(model: CAModel): boolean {
+  model = stateMachineView(model);
   for (const n of model.graphNodes) {
     if (usesGlyph(n)) return true;
   }

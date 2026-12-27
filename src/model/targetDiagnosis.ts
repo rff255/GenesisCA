@@ -40,6 +40,7 @@ import { detectWasmIncompatibilities } from '../modeler/vpl/nodes/nodeValidation
 import { isAgentGraphWasmSupported, AGENT_WASM_SUPPORTED_TYPES } from '../modeler/vpl/compiler/agentWasm/compile';
 import { isAgentGraphWebGPUSupported, AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS } from '../modeler/vpl/compiler/agentWebgpu/compile';
 import { AGENT_NEARBY_SCRATCH_SLOTS } from '../simulator/engine/agentEngine';
+import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 
 // ---------------------------------------------------------------------------
 // Shape
@@ -502,6 +503,7 @@ function residencyFactsFromModel(model: CAModel): ResidencyGraphFacts {
  *  REAL gates. Pure — safe to call from a `useMemo` (it flattens the agent graph
  *  twice via the two agent gates, so memoise on `model`). */
 export function diagnoseTargets(model: CAModel): TargetDiagnosis {
+  model = stateMachineView(model);
   const layers: LayerDiagnosis[] = [];
   if (model.topologyMode?.gridCells !== false) layers.push(diagnoseGrid(model));
   if (model.topologyMode?.agents) layers.push(diagnoseAgents(model));

@@ -57,6 +57,7 @@ import { sparseSteppingEnabled } from '../modeler/vpl/compiler/sparseStepping';
 import { periodicParams } from '../modeler/vpl/compiler/periodicExpand';
 import { agentGraphReadsEngineDensity } from '../modeler/vpl/compiler/densityExpand';
 import { analyzeGeometryTaint } from '../modeler/vpl/compiler/geometryTaint';
+import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 
 // ---------------------------------------------------------------------------
 // Shape
@@ -193,6 +194,7 @@ interface GraphContent {
 }
 
 function graphContent(model: CAModel): GraphContent {
+  model = stateMachineView(model);
   const cell = new Set<string>();
   const agent = new Set<string>();
   const cadences: Array<{ period: number; phase: number }> = [];
@@ -262,6 +264,7 @@ export function integrationFormula(cfg: CenterBasedConfig | undefined | null): s
  *  alone. Whether a fast path actually ENGAGED at runtime is a different
  *  question (C3's diagnostics), deliberately not mixed in here. */
 export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
+  model = stateMachineView(model);
   const out: PipelinePhase[] = [];
   const push = (p: PipelinePhase) => { out.push(p); };
 

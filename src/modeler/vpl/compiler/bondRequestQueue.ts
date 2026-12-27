@@ -127,6 +127,7 @@
 
 import type { CAModel } from '../../../model/types';
 import { resolveBondRequestDepth } from '../../../model/centerBased';
+import { stateMachineView } from './stateMachines';
 
 /** The flow nodes that append an entry to the queue. Adding a verb means adding
  *  it HERE (so the layout sizes the queue) and to each target's emitter. */
@@ -162,6 +163,7 @@ export const BOND_REQ_BREAK_BETWEEN_SIGN = -1;
 export function agentGraphUsesBondRequests(model: CAModel | null | undefined): boolean {
   if (!model) return false;
   if (model.topologyMode && model.topologyMode.agents === false) return false;
+  model = stateMachineView(model);
   for (const n of model.agentGraphNodes ?? []) {
     if (BOND_REQUEST_NODE_TYPES.has(n.data?.nodeType ?? '')) return true;
   }

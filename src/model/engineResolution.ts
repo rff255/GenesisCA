@@ -51,6 +51,7 @@ import {
 } from '../modeler/vpl/nodes/nodeValidation';
 import { isAgentGraphWasmSupported } from '../modeler/vpl/compiler/agentWasm/compile';
 import { isAgentGraphWebGPUSupported } from '../modeler/vpl/compiler/agentWebgpu/compile';
+import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 
 // ---------------------------------------------------------------------------
 // Shape
@@ -156,6 +157,7 @@ function walkNodes(
  *  SAME collection this resolution decides on: verdict and explanation cannot
  *  disagree. */
 export function gridWebgpuBlockers(model: CAModel): { modelIssue: string | null; nodeIssues: string[] } {
+  model = stateMachineView(model);
   const probe: CAModel = { ...model, properties: { ...model.properties, useWebGPU: true } };
   const nodeIssues: string[] = [];
   walkNodes(model.graphNodes, model, (t, cfg) => {
