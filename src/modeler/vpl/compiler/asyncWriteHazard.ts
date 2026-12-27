@@ -37,6 +37,7 @@
 
 import type { GraphNode } from '../../../model/types';
 import { getNodeDef } from '../nodes/registry';
+import { wiresOf } from './wiresOf';
 
 /** Synthetic attribute key for the built-in per-cell orientation buffer (it has
  *  no `Attribute` object / config.attributeId). */
@@ -90,8 +91,8 @@ const DIRECT_READER_TYPES = new Set<string>([
   'getAgentRadius',
 ]);
 
-/** Attribute keys a direct-reader node reads. */
-function attrKeysRead(node: GraphNode): string[] {
+/** Attribute keys a direct-reader node reads. Also asked by unshareFlow.ts. */
+export function attrKeysRead(node: GraphNode): string[] {
   const cfg = node.data.config;
   switch (node.data.nodeType) {
     case 'getCellAttribute':
@@ -144,8 +145,8 @@ function attrKeysRead(node: GraphNode): string[] {
   }
 }
 
-/** Attribute keys a flow/action node writes. */
-function attrKeysWritten(node: GraphNode): string[] {
+/** Attribute keys a flow/action node writes. Also asked by unshareFlow.ts. */
+export function attrKeysWritten(node: GraphNode): string[] {
   const cfg = node.data.config;
   switch (node.data.nodeType) {
     case 'setAttribute':
@@ -228,8 +229,8 @@ export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<strin
         if (s) out.push(s.nodeId);
       }
     }
-    for (const [key, source] of inputToSource) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [key, source] of wiresOf(inputToSource, nodeId)) {
+      
       const portId = key.slice(nodeId.length + 1);
       if (seen.has(portId)) continue;
       out.push(source.nodeId);
@@ -250,8 +251,8 @@ export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<strin
     subtreeCache.set(flowNodeId, acc);
     const node = nodeMap.get(flowNodeId);
     if (node) for (const k of attrKeysWritten(node)) acc.add(k);
-    for (const [key, targets] of flowOutputToTargets) {
-      if (!key.startsWith(`${flowNodeId}:`)) continue;
+    for (const [, targets] of wiresOf(flowOutputToTargets, flowNodeId)) {
+      
       for (const t of targets) for (const k of writesInSubtree(t.nodeId)) acc.add(k);
     }
     return acc;

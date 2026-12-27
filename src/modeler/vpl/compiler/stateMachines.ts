@@ -4,7 +4,6 @@ import type {
 import { arrivalOption, arrowName, elementName, groupPath, optionsIn, ownedDef } from '../../../model/stateMachine';
 import { expandMacros } from './macroExpand';
 import { collapseReroutes } from './rerouteCollapse';
-import { flowPathsMeet, unshareFlow } from './unshareFlow';
 import { buildLogicVarMap, MAX_VISIBLE, parseLogicExpression, VISIBLE_PORT_IDS } from './expression/logicParser';
 
 /**
@@ -235,28 +234,13 @@ class Lowering {
     const graph = this.graph(nodes, edges);
     if (graph.nodes === nodes && this.machines.size === 0
         && (this.model.macroDefs ?? []).every(d => this.defs.get(d.id) === d)) return this.model;
-    const model: CAModel = {
+    return {
       ...this.model,
       [k.nodes]: graph.nodes,
       [k.edges]: graph.edges,
       [k.variables]: [...(this.model[k.variables] ?? []), ...this.variables],
       macroDefs: [...this.defs.values()],
     };
-    return this.separatePaths(model);
-  }
-
-  /** Where flow wires meet, one path must not read what another one stored. */
-  private separatePaths(model: CAModel): CAModel {
-    const k = KEYS[this.kind];
-    const nodes = model[k.nodes] ?? [], edges = model[k.edges] ?? [];
-    if (![edges, ...(model.macroDefs ?? []).map(d => d.edges)].some(flowPathsMeet)) return model;
-    const expanded = expandMacros(nodes, edges, model);
-    if (expanded.error) return model; // the compiler reports it
-    const flat = collapseReroutes(expanded.nodes, expanded.edges);
-    const async = this.kind === 'cells'
-      ? model.properties?.updateMode === 'asynchronous' : model.centerBased?.agentUpdateMode !== 'sync';
-    const apart = unshareFlow(flat.nodes, flat.edges, async);
-    return { ...model, [k.nodes]: apart.nodes, [k.edges]: apart.edges };
   }
 
   /** The tag a machine node names. Undefined = it names none yet: the node does nothing. */

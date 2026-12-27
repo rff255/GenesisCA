@@ -32,6 +32,7 @@ import { assignDividePartitionCodes, type DividePartitionSpec } from './dividePa
 import { lowerVectorAttrs } from './vectorAttr';
 import { lowerFacingSource } from './facingSource';
 import { computeAsyncReadWriteHazards } from './asyncWriteHazard';
+import { unshareFlow } from './unshareFlow';
 import { sparseSteppingEnabled } from './sparseStepping';
 import { expandMacros } from './macroExpand';
 import { withStateMachines } from './stateMachines';
@@ -55,7 +56,7 @@ import {
 export { resolveTraceOrigin, linkedOriginId } from './traceOrigin';
 export type { CompileOptions, TraceCompileMeta, TraceOrigin, TraceOriginTable } from './traceOrigin';
 export { sparseSteppingEnabled } from './sparseStepping';
-import { computeVolatileHoist } from './volatileHoist';
+import { computeVolatileHoist, sharedPlainInputs } from './volatileHoist';
 import {
   isSubAttribute,
   subAttrInfo,
@@ -64,6 +65,7 @@ import {
 } from './subAttribute';
 import { directionIndex, DIRECTION_TAGS, resolveKeyLabels, resolveAxes, isMultiAxisTable } from './variegation';
 import { buildVariableJS } from './variable';
+import { wiresOf } from './wiresOf';
 
 // ===========================================================================
 // THE TRACE BUILD (Rule Trace, P1) — `compileGraph(…, { trace: true })`
@@ -650,7 +652,7 @@ function compileRoot(
   const volatileValues = computeVolatileValueClosure(
     graphNodes, inputToSource, inputToSources, [...hazardReads, ...rngSeeds],
   );
-  const volatileHoist = computeVolatileHoist({
+  const hoistPlan = computeVolatileHoist({
     nodeMap,
     inputToSource,
     inputToSources,
@@ -658,7 +660,8 @@ function compileRoot(
     rootNodeId: rootNode.id,
     rootFlowPortId: rootFlowPort,
     volatile: volatileValues,
-  }).emitBefore;
+  });
+  const volatileHoist = hoistPlan.emitBefore;
   // Tracks the current compileFlowChain emit position so volatile values
   // can route inline. Set at the top of compileFlowChain and inside each
   // branch (then/else/body/case_N) recursion.
@@ -1165,8 +1168,8 @@ function compileRoot(
     // Switch's case_N_cond and case_N_val value inputs are dynamic — not in
     // def.ports. Iterate edge map directly so their sources get pre-compiled
     // alongside the static value inputs.
-    for (const [key, source] of inputToSource) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [key, source] of wiresOf(inputToSource, nodeId)) {
+      
       const portId = key.slice(nodeId.length + 1);
       // Skip ports we already handled via def.ports.
       if (def.ports.some(p => p.kind === 'input' && p.category === 'value' && p.id === portId)) continue;
@@ -1180,13 +1183,16 @@ function compileRoot(
     // breaking the sink-flush invariant (flushes happen BEFORE recursion, so
     // any compileValueNode call from inside compileFlowChain's case dispatch
     // would route to a branch whose flush already fired).
-    for (const [key, targets] of flowOutputToTargets) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [, targets] of wiresOf(flowOutputToTargets, nodeId)) {
+      
       for (const t of targets) collectValueDeps(t.nodeId);
     }
   }
 
   collectValueDeps(rootNode.id);
+  for (const shared of sharedPlainInputs(hoistPlan, sinkAnalysis.emitScope, nodeMap, inputToSources).values()) {
+    for (const s of shared) compileValueNode(s.nodeId);
+  }
 
   const flowLines: string[] = [];
 
@@ -1540,8 +1546,8 @@ function compileRoot(
         }
         // Dynamic per-slot value-input ports (not declared in def.ports) —
         // pick them up from the edge map (defensive; covers any such flow node).
-        for (const [key, source] of inputToSource) {
-          if (!key.startsWith(`${node.id}:`)) continue;
+        for (const [key, source] of wiresOf(inputToSource, node.id)) {
+          
           const portId = key.slice(node.id.length + 1);
           if (def.ports.some(p => p.kind === 'input' && p.category === 'value' && p.id === portId)) continue;
           compileValueNode(source.nodeId);
@@ -2051,6 +2057,10 @@ export function compileGraph(
       variegatedValidationError = `Node "${label}" requires Variegated Cells enabled. Enable in Model Properties > Execution.`;
     }
   }
+
+  // Flow wires that meet: each path gets its own copy of a node that would otherwise read
+  // a value too early. After every lowering, before CSE. See unshareFlow.ts.
+  { const r = unshareFlow(graphNodes, graphEdges, model); graphNodes = r.nodes; graphEdges = r.edges; fold(r.origin); }
 
   // Accessor CSE — sync-mode only. Deduplicates pure value-producing nodes
   // (GetCellAttribute, GetNeighborsAttribute, arithmetic over them, etc.) that
@@ -3155,6 +3165,8 @@ export function compileAgentGraph(
   // the OM compile loop below turns into per-agent colour-pass fns. Runs BEFORE
   // CSE / adjacency so the synthesized nodes share every downstream analysis.
   { const r = injectAgentLinkedOutputMappings(agentNodes, agentEdges, model); agentNodes = r.nodes; agentEdges = r.edges; fold(r.origin); }
+  // Flow wires that meet — see the cell compiler + unshareFlow.ts.
+  { const r = unshareFlow(agentNodes, agentEdges, model); agentNodes = r.nodes; agentEdges = r.edges; fold(r.origin); }
   // D-ASYNC-CSE: accessor-CSE is sound only in SYNC agent mode. The DEFAULT agent
   // update mode is 'async' (single-buffered agent attrs — a getCellAttribute /
   // getAgentAttribute read can change after an intervening Set*Attribute write

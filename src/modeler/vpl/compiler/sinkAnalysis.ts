@@ -27,6 +27,7 @@
 import type { GraphNode, GraphEdge } from '../../../model/types';
 import { parseHandleId } from '../types';
 import { getNodeDef } from '../nodes/registry';
+import { wiresOf } from './wiresOf';
 
 export type ScopeId = string;
 export const CELL_TOP: ScopeId = 'cellTop';
@@ -39,6 +40,27 @@ export type ScopeKind =
   | { kind: 'forEachBody'; flowNodeId: string }
   | { kind: 'switchCase'; flowNodeId: string; caseIndex: number }
   | { kind: 'switchDefault'; flowNodeId: string };
+
+/** WIRES THAT MEET. A flow node that several wires lead into is written once per path, and
+ *  so is everything after it, but a scope walk enters it only once and knows the later
+ *  nodes by their FIRST path. This names the missing ones: `use(node, scope)` for every node
+ *  from such a meeting point on and every scope the meeting point is reached in. A value
+ *  they use is then placed before the paths split. (`unshareFlow` has already given each
+ *  path its own copy of a value that must NOT be shared.) */
+export function forEachMeetingUse(
+  walked: Map<string, string[]>,
+  containingScopes: Map<string, Set<ScopeId>>,
+  use: (nodeId: string, scope: ScopeId) => void,
+): void {
+  const wires = new Map<string, number>();
+  for (const targets of walked.values()) for (const t of targets) wires.set(t, (wires.get(t) ?? 0) + 1);
+  for (const [meeting, n] of wires) {
+    if (n < 2) continue;
+    const after = new Set([meeting]);
+    for (const id of after) for (const t of walked.get(id) ?? []) after.add(t);
+    for (const id of after) for (const scope of containingScopes.get(meeting) ?? []) use(id, scope);
+  }
+}
 
 /** Sequence runs both `first` and `then` outputs at its own scope — no new
  *  child scope. Adding a new transparent flow type? Add it here. */
@@ -176,8 +198,8 @@ export function analyzeSinkScopes(input: SinkAnalysisInput): SinkAnalysisResult 
     }
     // Dynamic value inputs (switch case_N_cond / case_N_val) aren't in
     // def.ports — pick them up from the edge map.
-    for (const [key, source] of adj.inputToSource) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [key, source] of wiresOf(adj.inputToSource, nodeId)) {
+      
       const portId = key.slice(nodeId.length + 1);
       if (seenPortIds.has(portId)) continue;
       recordUse(source.nodeId, scope);
@@ -194,10 +216,13 @@ export function analyzeSinkScopes(input: SinkAnalysisInput): SinkAnalysisResult 
    *  emission would be undeclared. Used by `diamondHoist` below to push such
    *  values up to the LCA of the diamond's containing scopes. */
   const flowNodeContainingScopes = new Map<string, Set<ScopeId>>();
+  /** Every flow wire walked: source → targets. */
+  const walked = new Map<string, string[]>();
 
   function walkFlowOutput(srcNodeId: string, srcPortId: string, parentScope: ScopeId): void {
     const targets = adj.flowOutputToTargets.get(`${srcNodeId}:${srcPortId}`);
     if (!targets) return;
+    walked.set(srcNodeId, [...(walked.get(srcNodeId) ?? []), ...targets.map(t => t.nodeId)]);
     for (const t of targets) walkFlowNode(t.nodeId, parentScope);
   }
 
@@ -310,6 +335,7 @@ export function analyzeSinkScopes(input: SinkAnalysisInput): SinkAnalysisResult 
   // are externally provided function params, not computed in the body, so it's
   // not a "use site" for any value node.
   walkFlowOutput(rootNodeId, rootFlowPortId, CELL_TOP);
+  forEachMeetingUse(walked, flowNodeContainingScopes, recordValueInputs);
 
   // -----------------------------------------------------------------
   // Build value → value-consumer DAG.
@@ -488,12 +514,12 @@ export function analyzeSinkScopes(input: SinkAnalysisInput): SinkAnalysisResult 
     if (!node) return false;
     let pinned = isRngNode(node);
     if (!pinned) {
-      for (const [key, source] of adj.inputToSource) {
-        if (!key.startsWith(`${nodeId}:`)) continue;
+      for (const [, source] of wiresOf(adj.inputToSource, nodeId)) {
+        
         if (isLoopPinned(source.nodeId)) { pinned = true; break; }
       }
-      if (!pinned) for (const [key, sources] of adj.inputToSources) {
-        if (!key.startsWith(`${nodeId}:`)) continue;
+      if (!pinned) for (const [, sources] of wiresOf(adj.inputToSources, nodeId)) {
+        
         let hit = false;
         for (const s of sources) if (isLoopPinned(s.nodeId)) { hit = true; break; }
         if (hit) { pinned = true; break; }
@@ -596,10 +622,14 @@ export function analyzeSinkScopes(input: SinkAnalysisInput): SinkAnalysisResult 
   /** Climb out of any diamond-tainted region. Returns the deepest untainted
    *  ancestor scope (or CELL_TOP). A no-op when `taintedSeed` is empty —
    *  guarantees zero regression on tree-shaped flow graphs. */
-  function diamondHoist(scope: ScopeId): ScopeId {
+  function diamondHoist(valueId: string, scope: ScopeId): ScopeId {
     let current = scope;
     let safety = 100;
     while (current !== CELL_TOP && isTainted(current) && safety-- > 0) {
+      // Never out of a loop whose every pass needs its own value.
+      const k = scopeKind.get(current);
+      if (k && (k.kind === 'loopBody' || k.kind === 'forEachBody')
+        && (isLoopPinned(valueId) || elementDependentsByForEach.get(k.flowNodeId)?.has(valueId))) break;
       const parent = scopeParent.get(current);
       if (parent === null || parent === undefined) break;
       current = parent;
@@ -622,7 +652,7 @@ export function analyzeSinkScopes(input: SinkAnalysisInput): SinkAnalysisResult 
     // but the analyzer's compiled-Set dedup declares the value in only one of
     // those emissions. Hoisting to the diamond's join scope makes the value
     // visible from all parent-path emissions.
-    lca = diamondHoist(lca);
+    lca = diamondHoist(valueId, lca);
     emitScope.set(valueId, lca);
   }
 

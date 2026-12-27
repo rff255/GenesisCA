@@ -40,6 +40,7 @@ import {
 import { INVALID_NI, packNI, packNI3, NI_ARRAY_PRODUCERS } from '../niCodec';
 import { analyzeSinkScopes, CELL_TOP, type ScopeId, type SinkAnalysisResult } from '../sinkAnalysis';
 import { canonicalizeAccessorEdges } from '../accessorCSE';
+import { unshareFlow } from '../unshareFlow';
 import { injectLinkedOutputMappings } from '../linkedOutputMappings';
 import { collapseReroutes } from '../rerouteCollapse';
 import { expandMultiAttrs } from '../multiAttrExpand';
@@ -48,7 +49,7 @@ import { lowerVectorAttrs } from '../vectorAttr';
 import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
 import { cellUsesGeneration } from '../generationUse';
-import { computeVolatileHoist, computeVolatileValueClosure } from '../volatileHoist';
+import { computeVolatileHoist, computeVolatileValueClosure, sharedPlainInputs } from '../volatileHoist';
 import { makeProducesArray } from '../arrayRelay';
 import { subAttrInfo, subAttributesOf } from '../subAttribute';
 import { emitWgsl } from '../expression/emitWgsl';
@@ -174,6 +175,8 @@ interface CompileCtx {
    *  through the volatile (e.g. a getRandom feeding volatile arithmetic) lands
    *  in-scope rather than in an already-flushed branch buffer. */
   forceCurrentScope?: boolean;
+  /** Plain values to emit at the start of a scope — see `sharedPlainInputs`. */
+  sharedPlain?: Map<ScopeId, Array<{ nodeId: string; portId: string }>>;
   /** Flat post-macro-expansion graph; needed to feed the sink analyzer. */
   graphNodes: GraphNode[];
   graphEdges: GraphEdge[];
@@ -314,7 +317,17 @@ function loopIndexRef(ctx: CompileCtx, loopNodeId: string): ValueRef {
   return ref;
 }
 
+/** The plain values that volatile ones in several branches below `scope` read. */
+function emitSharedPlain(ctx: CompileCtx, scope: ScopeId): void {
+  for (const { nodeId, portId } of ctx.sharedPlain?.get(scope) ?? []) {
+    const port = getNodeDef(ctx.nodeMap.get(nodeId)!.data.nodeType)?.ports.find(p => p.id === portId);
+    if (port?.isArray) compileArrayNode(ctx, nodeId, portId);
+    else compileValueNode(ctx, nodeId, portId);
+  }
+}
+
 function flushBranchValues(ctx: CompileCtx, scope: ScopeId): void {
+  emitSharedPlain(ctx, scope);
   const arr = ctx.branchLines.get(scope);
   if (!arr || arr.length === 0) return;
   for (const line of arr) ctx.lines.push(line);
@@ -3998,7 +4011,7 @@ function compileEntry(opts: EntryOpts, base: Omit<CompileCtx, 'lines' | 'valueLo
   // volatileHoist identifies (the LCA of their uses, after preceding writes).
   const volatile = computeVolatileValueClosure(base.nodeMap, base.inputToSource, base.inputToSources);
   for (const v of volatile) sinkAnalysis.emitScope.set(v, CELL_TOP);
-  const volatileHoist = computeVolatileHoist({
+  const hoistPlan = computeVolatileHoist({
     nodeMap: base.nodeMap,
     inputToSource: base.inputToSource,
     inputToSources: base.inputToSources,
@@ -4006,7 +4019,7 @@ function compileEntry(opts: EntryOpts, base: Omit<CompileCtx, 'lines' | 'valueLo
     rootNodeId: opts.entry.id,
     rootFlowPortId: 'do',
     volatile,
-  }).emitBefore;
+  });
   const ctx: CompileCtx = {
     ...base,
     lines: [],
@@ -4019,7 +4032,8 @@ function compileEntry(opts: EntryOpts, base: Omit<CompileCtx, 'lines' | 'valueLo
     sinkAnalysis,
     branchLines: new Map(),
     volatile,
-    volatileHoist,
+    volatileHoist: hoistPlan.emitBefore,
+    sharedPlain: sharedPlainInputs(hoistPlan, sinkAnalysis.emitScope, base.nodeMap, base.inputToSources),
   };
   // Local Variables — emit `var<function>` declarations + initial-value
   // assignments at the top of the function. Per-thread storage is per-cell
@@ -4049,6 +4063,7 @@ function compileEntry(opts: EntryOpts, base: Omit<CompileCtx, 'lines' | 'valueLo
   // their LCA flow scope so they land after the variable writes.
   ctx.suppressVolatile = true;
   preEmitValueNodes(ctx, opts.entry.id, 'do', new Set());
+  emitSharedPlain(ctx, CELL_TOP);
   ctx.suppressVolatile = false;
   if (ctx.errors.length > 0) return { code: '', errors: ctx.errors };
   // Compile the flow chain rooted at the entry node's `do` port.
@@ -4133,11 +4148,14 @@ export function compileGraphWebGPU(
   // `nodes` so the output-mapping emission loop below sees the synthetic root —
   // otherwise WebGPU silently shows default colors while JS/WASM render the pass.
   const injected = injectLinkedOutputMappings(lowered.nodes, lowered.edges, model);
-  const nodes = injected.nodes;
+  // Flow wires that meet: each path gets its own copy of a node that would otherwise read
+  // a value too early. After every lowering, before CSE. See unshareFlow.ts.
+  const apart = unshareFlow(injected.nodes, injected.edges, model);
+  const nodes = apart.nodes;
   // Accessor CSE — sync-mode only. Runs AFTER macro expansion so duplicate
   // accessors inside (or across) macro instances also get merged. No-op when
   // no group has more than one member. See accessorCSE.ts for the full rationale.
-  const edges = canonicalizeAccessorEdges(nodes, injected.edges, model);
+  const edges = canonicalizeAccessorEdges(nodes, apart.edges, model);
 
   // Stop messages flat list — index in `_stopIdx` (1-based; 0 means no stop).
   // After expansion the graph is flat, so we only walk `nodes` (no macroDef

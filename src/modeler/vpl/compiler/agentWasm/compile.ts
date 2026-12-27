@@ -92,6 +92,7 @@ import {
   randomDistribution, randomRefSource, RANDOM_DEG2RAD, RANDOM_TAU, RANDOM_LEN_EPS,
 } from '../../nodes/GetRandomNode';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
+import { originalId, unshareFlow } from '../unshareFlow';
 import { computeVolatileHoist } from '../volatileHoist';
 import { getNodeDef } from '../../nodes/registry';
 
@@ -146,6 +147,7 @@ import {
   type AgentAttrSpec, type AgentMemoryLayout, type AgentLayoutExtras,
   agentAttrKind, bondAttrKind, agentOctreeNodeReserve,
 } from '../../../../simulator/engine/agentEngine';
+import { wiresOf } from '../wiresOf';
 
 /** The node types the WASM agent compiler can emit. FULL-COVERAGE: a model whose
  *  agent graph uses ONLY these (after macro-expansion / reroute-collapse / CSE) runs
@@ -4646,13 +4648,13 @@ function computeVolatile(ctx: AgentWasmCtx, extraSeeds?: Set<string>): void {
     changed = false;
     for (const [, node] of nodeMap) {
       if (volatileSet.has(node.id)) continue;
-      for (const [key, srcs] of inputToSources) {
-        if (!key.startsWith(`${node.id}:`)) continue;
+      for (const [, srcs] of wiresOf(inputToSources, node.id)) {
+        
         if (srcs.some(s => volatileSet.has(s.nodeId))) { volatileSet.add(node.id); changed = true; break; }
       }
       if (changed) continue;
-      for (const [key, src] of inputToSource) {
-        if (!key.startsWith(`${node.id}:`)) continue;
+      for (const [, src] of wiresOf(inputToSource, node.id)) {
+        
         if (volatileSet.has(src.nodeId)) { volatileSet.add(node.id); changed = true; break; }
       }
     }
@@ -4715,8 +4717,8 @@ function preEmitAgentValues(ctx: AgentWasmCtx, rootId: string): void {
     if (ctx.hazardPinned.has(id)) { hoistable.set(id, false); return false; }
     inProgress.add(id);
     let ok = true;
-    for (const [key, src] of inputToSource) { if (!key.startsWith(`${id}:`)) continue; if (!isHoistable(src.nodeId)) { ok = false; break; } }
-    if (ok) for (const [key, srcs] of inputToSources) { if (!key.startsWith(`${id}:`)) continue; for (const s of srcs) if (!isHoistable(s.nodeId)) { ok = false; break; } if (!ok) break; }
+    for (const [, src] of wiresOf(inputToSource, id)) { if (!isHoistable(src.nodeId)) { ok = false; break; } }
+    if (ok) for (const [, srcs] of wiresOf(inputToSources, id)) { for (const s of srcs) if (!isHoistable(s.nodeId)) { ok = false; break; } if (!ok) break; }
     inProgress.delete(id);
     hoistable.set(id, ok); return ok;
   };
@@ -4731,18 +4733,18 @@ function preEmitAgentValues(ctx: AgentWasmCtx, rootId: string): void {
       else compileValueNode(ctx, nodeId, 'value');
     }
     if (node.data.nodeType === 'forEachInArray' || node.data.nodeType === 'forEachBond') return;
-    for (const [key, src] of inputToSource) { if (!key.startsWith(`${nodeId}:`)) continue; emitCone(src.nodeId); }
-    for (const [key, srcs] of inputToSources) { if (!key.startsWith(`${nodeId}:`)) continue; for (const s of srcs) emitCone(s.nodeId); }
+    for (const [, src] of wiresOf(inputToSource, nodeId)) { emitCone(src.nodeId); }
+    for (const [, srcs] of wiresOf(inputToSources, nodeId)) { for (const s of srcs) emitCone(s.nodeId); }
   };
   const visited = new Set<string>();
   const walk = (nodeId: string) => {
     if (visited.has(nodeId)) return; visited.add(nodeId);
     const node = nodeMap.get(nodeId); if (!node) return;
-    for (const [key, src] of inputToSource) { if (!key.startsWith(`${nodeId}:`)) continue; emitCone(src.nodeId); }
-    for (const [key, srcs] of inputToSources) { if (!key.startsWith(`${nodeId}:`)) continue; for (const s of srcs) emitCone(s.nodeId); }
+    for (const [, src] of wiresOf(inputToSource, nodeId)) { emitCone(src.nodeId); }
+    for (const [, srcs] of wiresOf(inputToSources, nodeId)) { for (const s of srcs) emitCone(s.nodeId); }
     const skipPort = (node.data.nodeType === 'forEachInArray' || node.data.nodeType === 'forEachBond') ? 'body' : null;
-    for (const [key, targets] of flowOutputToTargets) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [key, targets] of wiresOf(flowOutputToTargets, nodeId)) {
+      
       const port = key.slice(nodeId.length + 1);
       if (skipPort && port === skipPort) continue;
       for (const t of targets) walk(t.nodeId);
@@ -5595,6 +5597,9 @@ function flattenAgentGraph(nodes: GraphNode[], edges: GraphEdge[], model: CAMode
   // the gate + emitter see the graph, so a vector agent model runs on WASM (the
   // lowered arithmeticOperator/getConstant nodes are in the agent allowlist).
   ({ nodes: n, edges: e } = expandComposites(n, e, model));
+  // Flow wires that meet: each path gets its own copy of a node that would otherwise
+  // read a value too early. See unshareFlow.ts.
+  ({ nodes: n, edges: e } = unshareFlow(n, e, model));
   e = canonicalizeAccessorEdges(n, e, model);
   // P5 — bake each Divide Agent node's 1-based DIVISION PARTITION code. The
   // table is MODEL-derived and key-sorted, so this agrees with the JS compiler
@@ -5612,8 +5617,8 @@ function behaviourReachableNodeIds(behaviourNode: GraphNode, adj: Adjacency): Se
     if (reachable.has(nodeId)) return;
     reachable.add(nodeId);
     // walk all value inputs (static + dynamic) of this node
-    for (const [key, sources] of adj.inputToSources) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [, sources] of wiresOf(adj.inputToSources, nodeId)) {
+      
       for (const s of sources) visitValue(s.nodeId);
     }
   };
@@ -5623,19 +5628,19 @@ function behaviourReachableNodeIds(behaviourNode: GraphNode, adj: Adjacency): Se
     }
     reachable.add(nodeId);
     // value inputs
-    for (const [key, sources] of adj.inputToSources) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [, sources] of wiresOf(adj.inputToSources, nodeId)) {
+      
       for (const s of sources) visitValue(s.nodeId);
     }
     // flow outputs
-    for (const [key, targets] of adj.flowOutputToTargets) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [, targets] of wiresOf(adj.flowOutputToTargets, nodeId)) {
+      
       for (const t of targets) if (!reachable.has(t.nodeId)) visitFlow(t.nodeId);
     }
   };
   reachable.add(behaviourNode.id);
-  for (const [key, targets] of adj.flowOutputToTargets) {
-    if (!key.startsWith(`${behaviourNode.id}:`)) continue;
+  for (const [, targets] of wiresOf(adj.flowOutputToTargets, behaviourNode.id)) {
+    
     for (const t of targets) visitFlow(t.nodeId);
   }
   return reachable;
@@ -5670,16 +5675,16 @@ export function isAgentGraphWasmSupported(model: CAModel | undefined | null): bo
   // index `(layer*H+row)*W+col`), matching the JS field nodes. So a 3D-field model
   // runs on WASM — no field-in-3D clamp.
 
-  let nearbyArrayProducers = 0;
+  const nearbyArrayProducers = new Set<string>();
   for (const id of reachable) {
     const n = adj.nodeMap.get(id); if (!n) continue;
     const t = n.data.nodeType;
     if (t === 'macroInput' || t === 'macroOutput' || t === 'macro') return false;
     if (!AGENT_WASM_SUPPORTED_TYPES.has(t)) return false;
-    if (t === 'getNearbyAgents' || t === 'getAgentsInView') nearbyArrayProducers++;
+    if (t === 'getNearbyAgents' || t === 'getAgentsInView') nearbyArrayProducers.add(originalId(n));
   }
   // The per-node scratch-slot budget (getNearbyAgents + getAgentsInView share it).
-  if (nearbyArrayProducers > AGENT_NEARBY_SCRATCH_SLOTS) return false;
+  if (nearbyArrayProducers.size > AGENT_NEARBY_SCRATCH_SLOTS) return false;
   return true;
 }
 
@@ -5728,14 +5733,14 @@ export function compileAgentGraphWasm(
 
   // Gate (defensive — the caller already checked isAgentGraphWasmSupported).
   const seen = new Set<string>();
-  let nearbyCount = 0;
+  const nearby = new Map<string, number>(); // the node → its slot; copies share one (originalId)
   for (const id of reachable) {
     const n = adj.nodeMap.get(id); if (!n) continue;
     seen.add(n.data.nodeType);
     if (!AGENT_WASM_SUPPORTED_TYPES.has(n.data.nodeType)) return empty(`agentWasm: unsupported node '${n.data.nodeType}' (falls back to JS).`);
-    if (n.data.nodeType === 'getNearbyAgents' || n.data.nodeType === 'getAgentsInView') nearbyCount++;
+    if (n.data.nodeType === 'getNearbyAgents' || n.data.nodeType === 'getAgentsInView') nearby.set(originalId(n), nearby.get(originalId(n)) ?? nearby.size);
   }
-  if (nearbyCount > agentLayout.nearbyScratchSlots) return empty(`agentWasm: too many nearby/FOV gathers (${nearbyCount} > ${agentLayout.nearbyScratchSlots} reserved slots).`);
+  if (nearby.size > agentLayout.nearbyScratchSlots) return empty(`agentWasm: too many nearby/FOV gathers (${nearby.size} > ${agentLayout.nearbyScratchSlots} reserved slots).`);
 
   // Viewer-guard table: the ordered non-sentinel setCellLooks mappingIds the
   // behaviour references. JS guards each such write with `_isV_` (activeViewer ===
@@ -5804,8 +5809,7 @@ export function compileAgentGraphWasm(
 
   // Assign getNearbyAgents + getAgentsInView scratch slots (reachable only) — both
   // fill a per-node scratch id-array via emitNearbyFill.
-  let slot = 0;
-  for (const id of reachable) { const n = adj.nodeMap.get(id); const t = n?.data.nodeType; if (t === 'getNearbyAgents' || t === 'getAgentsInView') ctx.nearbyScratchSlot.set(n!.id, slot++); }
+  for (const id of reachable) { const n = adj.nodeMap.get(id); const slot = n && nearby.get(originalId(n)); if (slot !== undefined) ctx.nearbyScratchSlot.set(id, slot); }
 
   // Volatility analysis (don't cache element/index/getVariable-derived values).
   computeVolatile(ctx);

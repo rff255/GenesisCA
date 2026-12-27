@@ -31,6 +31,8 @@
 
 import type { GraphNode } from '../../../model/types';
 import { getNodeDef } from '../nodes/registry';
+import { forEachMeetingUse } from './sinkAnalysis';
+import { wiresOf } from './wiresOf';
 
 type ScopeId = string;
 const CELL_TOP: ScopeId = 'cellTop';
@@ -58,6 +60,48 @@ export interface VolatileHoistResult {
   /** flow node id → volatile value ids to compile (emit) immediately BEFORE
    *  that flow node, at its enclosing scope. */
   emitBefore: Map<string, string[]>;
+  /** volatile value id → the scope it is emitted in. */
+  emitScope: Map<string, ScopeId>;
+}
+
+/** The plain (non-volatile) values that volatile values in DIFFERENT scopes read, by the
+ *  scope that must declare them (`plainScope`, from sinkAnalysis).
+ *
+ *  Such a value is reached only through volatile ones, so the ordinary pre-emit misses it
+ *  and the first volatile that reads it declares it inside ITS branch, where the other
+ *  one cannot see it (`_v… is not defined`; an unresolved name in WGSL). The JS and
+ *  WebGPU cell compilers emit these at the start of their own scope instead. (WASM emits
+ *  every plain value there anyway; the agent compilers read again at each use.) */
+export function sharedPlainInputs(
+  hoist: VolatileHoistResult,
+  plainScope: Map<string, ScopeId>,
+  nodeMap: Map<string, GraphNode>,
+  inputToSources: Map<string, Array<{ nodeId: string; portId: string }>>,
+): Map<ScopeId, Array<{ nodeId: string; portId: string }>> {
+  const sourcesOf = new Map<string, Array<{ nodeId: string; portId: string }>>();
+  for (const [key, sources] of inputToSources) {
+    const id = key.slice(0, key.indexOf(':'));
+    sourcesOf.set(id, [...(sourcesOf.get(id) ?? []), ...sources]);
+  }
+  const readers = new Map<string, { nodeId: string; portId: string; scopes: Set<ScopeId> }>();
+  for (const [volatileId, scope] of hoist.emitScope) {
+    const seen = new Set([volatileId]);
+    for (const id of seen) for (const s of sourcesOf.get(id) ?? []) {
+      const n = nodeMap.get(s.nodeId);
+      if (!n || hoist.emitScope.has(s.nodeId) || getNodeDef(n.data.nodeType)?.ports.some(p => p.category === 'flow')) continue;
+      const key = `${s.nodeId}:${s.portId}`;
+      const r = readers.get(key) ?? { ...s, scopes: new Set<ScopeId>() };
+      readers.set(key, r);
+      r.scopes.add(scope);
+      seen.add(s.nodeId);
+    }
+  }
+  const out = new Map<ScopeId, Array<{ nodeId: string; portId: string }>>();
+  for (const { nodeId, portId, scopes } of readers.values()) {
+    const home = plainScope.get(nodeId);
+    if (home !== undefined && scopes.size > 1) out.set(home, [...(out.get(home) ?? []), { nodeId, portId }]);
+  }
+  return out;
 }
 
 /** Compute the transitive value-input closure starting from every `getVariable`
@@ -109,7 +153,8 @@ export function computeVolatileValueClosure(
 export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistResult {
   const { nodeMap, inputToSource, inputToSources, flowOutputToTargets, rootNodeId, rootFlowPortId, volatile } = input;
   const emitBefore = new Map<string, string[]>();
-  if (volatile.size === 0) return { emitBefore };
+  const emitScope = new Map<string, ScopeId>();
+  if (volatile.size === 0) return { emitBefore, emitScope };
 
   /** Enumerate a flow node's value-input sources (static def ports + dynamic
    *  edge-map ports like switch `case_N_cond` / `case_N_val`). */
@@ -131,8 +176,8 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
         if (s) out.push(s.nodeId);
       }
     }
-    for (const [key, source] of inputToSource) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [key, source] of wiresOf(inputToSource, nodeId)) {
+      
       const portId = key.slice(nodeId.length + 1);
       if (seen.has(portId)) continue;
       out.push(source.nodeId);
@@ -146,6 +191,7 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
   const scopeChain = new Map<ScopeId, string[]>();   // scope → ordered member flow node ids
   const directUses = new Map<string, Set<ScopeId>>(); // volatile id → scopes referenced at
   const flowNodeContainingScopes = new Map<string, Set<ScopeId>>();
+  const walked = new Map<string, string[]>();
   const visited = new Set<string>();
 
   function reg(id: ScopeId, parent: ScopeId): void {
@@ -170,6 +216,7 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
   function walkOutput(srcNodeId: string, srcPortId: string, scope: ScopeId): void {
     const targets = flowOutputToTargets.get(`${srcNodeId}:${srcPortId}`);
     if (!targets) return;
+    walked.set(srcNodeId, [...(walked.get(srcNodeId) ?? []), ...targets.map(t => t.nodeId)]);
     for (const t of targets) walkNode(t.nodeId, scope);
   }
   function walkNode(nodeId: string, scope: ScopeId): void {
@@ -232,6 +279,7 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
     walkOutput(nodeId, 'next', scope);
   }
   walkOutput(rootNodeId, rootFlowPortId, CELL_TOP);
+  forEachMeetingUse(walked, flowNodeContainingScopes, recordUses);
 
   // --- Propagate uses through volatile→volatile value edges to a fixpoint. ---
   // allUses(V) = directUses(V) ∪ ⋃ allUses(W) for each volatile consumer W of V.
@@ -252,7 +300,8 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
     }
   }
 
-  // --- LCA (no loop-hoist), with diamond-region hoisting (mirrors sinkAnalysis). ---
+  // --- LCA (no loop-hoist). Unlike a plain value, a volatile one must not climb higher
+  // than its uses need: above the branch that writes it, it reads the old value. ---
   function lca2(a: ScopeId, b: ScopeId): ScopeId {
     if (a === b) return a;
     let da = scopeDepth.get(a) ?? 0;
@@ -268,38 +317,6 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
     return aa;
   }
 
-  // A flow node reached from >1 parent scope is a "diamond entry": its body is
-  // re-emitted per path, so a value declared inside it is visible on only one
-  // path. Taint its containing scopes + its branch scopes; hoist out.
-  const taintedSeed = new Set<ScopeId>();
-  for (const [fId, cs] of flowNodeContainingScopes) {
-    if (cs.size <= 1) continue;
-    for (const s of cs) taintedSeed.add(s);
-    for (const scopeId of scopeParent.keys()) {
-      if (scopeId !== CELL_TOP && scopeId.startsWith(`${fId}:`)) taintedSeed.add(scopeId);
-    }
-  }
-  function isTainted(scope: ScopeId): boolean {
-    let c = scope;
-    while (c !== CELL_TOP) {
-      if (taintedSeed.has(c)) return true;
-      const p = scopeParent.get(c);
-      if (p == null) break;
-      c = p;
-    }
-    return false;
-  }
-  function diamondHoist(scope: ScopeId): ScopeId {
-    let c = scope; let n = 100;
-    while (c !== CELL_TOP && isTainted(c) && n-- > 0) {
-      const p = scopeParent.get(c);
-      if (p == null) break;
-      c = p;
-    }
-    return c;
-  }
-
-  const emitScope = new Map<string, ScopeId>();
   for (const [vId, uses] of allUses) {
     if (!volatile.has(vId) || uses.size === 0) continue;
     const arr = [...uses];
@@ -307,7 +324,7 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
     for (let i = 1; i < arr.length; i++) lca = lca2(lca, arr[i]!);
     // NOTE: deliberately NO hoistPastLoops — a volatile read inside a loop body
     // must be re-evaluated each iteration after the in-loop write.
-    emitScope.set(vId, diamondHoist(lca));
+    emitScope.set(vId, lca);
   }
 
   // --- usedVolatiles(F): volatile values referenced anywhere in F's subtree. ---
@@ -342,8 +359,8 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
     const acc = new Set<string>();
     subtreeCache.set(cacheKey, acc); // set early — guards cycles / diamonds
     for (const srcId of valueInputSources(flowNodeId)) volatileCone(srcId, acc);
-    for (const [key, targets] of flowOutputToTargets) {
-      if (!key.startsWith(`${flowNodeId}:`)) continue;
+    for (const [key, targets] of wiresOf(flowOutputToTargets, flowNodeId)) {
+      
       const portId = key.slice(flowNodeId.length + 1);
       if (portId === 'next' && !includeNext) continue;
       // Anything below this node lives in a nested block (or the rest of one),
@@ -367,5 +384,5 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
     }
   }
 
-  return { emitBefore };
+  return { emitBefore, emitScope };
 }

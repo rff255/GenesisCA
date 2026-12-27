@@ -66,6 +66,7 @@ import { lowerVectorAttrs, expandVectorAttributes } from '../vectorAttr';
 import { lowerFacingSource } from '../facingSource';
 import { canonicalizeAccessorEdges } from '../accessorCSE';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
+import { originalId, unshareFlow } from '../unshareFlow';
 import { computeVolatileHoist } from '../volatileHoist';
 import { getNodeDef } from '../../nodes/registry';
 import {
@@ -77,13 +78,14 @@ import { categoricalHasAlpha, readCategoricalEntries, readCategoricalDefault, ty
 import { colorConstantHasAlpha } from '../../nodes/GetColorConstantNode';
 import { colorScaleHasAlpha, readColorScaleStops, type ColorScaleStop } from '../../nodes/ColorScaleNode';
 import { viewCosHalf } from '../../nodes/GetAgentsInViewNode';
-import { hemifieldArraysUsed, hemifieldArraySlotCount, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY, HEMIFIELD_ARRAY_PORTS } from '../../nodes/SenseHemifieldNode';
+import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY, HEMIFIELD_ARRAY_PORTS } from '../../nodes/SenseHemifieldNode';
 import { resolveKeyLabels, resolveAxes, isMultiAxisTable } from '../variegation';
 import { computeAgentWebGPULayout, type AgentWebGPULayout } from './layout';
 import { resolveMaxBonds, usesGlobalCharge } from '../../../../model/centerBased';
 import { agentOctreeNodeReserve } from '../../../../simulator/engine/agentEngine';
 import { resolveAgentFieldGates } from '../../../../model/agentFieldGating';
 import { encodeAttrValue } from '../../../../model/attrValueEncoding';
+import { wiresOf } from '../wiresOf';
 
 /** The node types this compiler can emit to WGSL. A model whose agent graph uses
  *  ONLY these (after macro-expansion / reroute-collapse / CSE) runs on the WebGPU
@@ -2084,13 +2086,25 @@ const AGENT_ARRAY_PRODUCERS: ReadonlySet<string> = new Set<string>([
   // CONDITIONAL producer: only its two ARRAY ports (see isAgentArrayPort) — its
   // leftCount / rightCount are ordinary scalars and must NOT route to the array
   // path. It also consumes 0/1/2 scratch slots (not the flat 1 every other
-  // producer costs) — see hemifieldArraySlotCount, used by BOTH the capacity gate
+  // producer costs) — see arraySlotsOf, used by BOTH the capacity gate
   // and the slot assignment.
   'senseHemifield',
 ]);
 
 function isAgentArrayProducer(nodeType: string): boolean {
   return AGENT_ARRAY_PRODUCERS.has(nodeType);
+}
+
+/** The array scratch slots a node needs, each as `[output key, slot owner]`. Copies of one
+ *  node (unshareFlow.ts) never run at the same time, so they name the same owner. Sense
+ *  Hemifield is CONDITIONAL: one per CONSUMED array port (0/1/2). The ONE term of the
+ *  capacity gate AND of the slot assignment, so the two cannot drift. */
+function arraySlotsOf(n: GraphNode, edges: GraphEdge[]): Array<[key: string, owner: string]> {
+  if (!isAgentArrayProducer(n.data.nodeType)) return [];
+  if (n.data.nodeType !== 'senseHemifield') return [[n.id, originalId(n)]];
+  const used = hemifieldArraysUsed(n.id, edges);
+  return [...(used.left ? [HEMIFIELD_LEFT_ARRAY] : []), ...(used.right ? [HEMIFIELD_RIGHT_ARRAY] : [])]
+    .map(port => [`${n.id}:${port}`, `${originalId(n)}:${port}`]);
 }
 
 /** TRUE iff `(nodeType, portId)` is an ARRAY-valued OUTPUT. Guards the array
@@ -3225,7 +3239,7 @@ function emitNearbyFill(ctx: AgentWgpuCtx, naNode: GraphNode): AgentArrayRef {
  *
  *  SLOT BUDGET — a CONSUMED array port takes one `var<function>` scratch slot, an
  *  unconsumed one takes NONE (so a counts-only node costs 0 slots and emits the
- *  pre-arrays shader verbatim). `hemifieldArraySlotCount` is the single term BOTH
+ *  pre-arrays shader verbatim). `arraySlotsOf` is the single term BOTH
  *  the capacity gate and the slot ASSIGNMENT use, so they cannot drift.
  *  Like every other GPU array producer the fill is capped at AGENT_GPU_ARRAY_CAP:
  *  past the cap the ARRAY truncates while the COUNT stays exact, so the reported
@@ -3737,12 +3751,12 @@ function preEmitAgentValues(ctx: AgentWgpuCtx, rootId: string): void {
     if (ctx.hazardPinned.has(id)) { hoistable.set(id, false); return false; }
     inProgress.add(id);
     let ok = true;
-    for (const [key, src] of inputToSource) {
-      if (!key.startsWith(`${id}:`)) continue;
+    for (const [, src] of wiresOf(inputToSource, id)) {
+      
       if (!isHoistable(src.nodeId)) { ok = false; break; }
     }
-    if (ok) for (const [key, srcs] of inputToSources) {
-      if (!key.startsWith(`${id}:`)) continue;
+    if (ok) for (const [, srcs] of wiresOf(inputToSources, id)) {
+      
       for (const s of srcs) if (!isHoistable(s.nodeId)) { ok = false; break; }
       if (!ok) break;
     }
@@ -3770,12 +3784,12 @@ function preEmitAgentValues(ctx: AgentWgpuCtx, rootId: string): void {
     // hoistable sub-cone). Stop at forEach element / array producers — their
     // outputs are per-iteration / scratch, never top-hoistable.
     if (AGENT_VALUE_NO_HOIST.has(node.data.nodeType) && (node.data.nodeType === 'forEachInArray' || node.data.nodeType === 'forEachBond')) return;
-    for (const [key, src] of inputToSource) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [, src] of wiresOf(inputToSource, nodeId)) {
+      
       emitCone(src.nodeId);
     }
-    for (const [key, srcs] of inputToSources) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [, srcs] of wiresOf(inputToSources, nodeId)) {
+      
       for (const s of srcs) emitCone(s.nodeId);
     }
   };
@@ -3787,17 +3801,17 @@ function preEmitAgentValues(ctx: AgentWgpuCtx, rootId: string): void {
     visited.add(nodeId);
     const node = nodeMap.get(nodeId);
     if (!node) return;
-    for (const [key, src] of inputToSource) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [, src] of wiresOf(inputToSource, nodeId)) {
+      
       emitCone(src.nodeId);
     }
-    for (const [key, srcs] of inputToSources) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [, srcs] of wiresOf(inputToSources, nodeId)) {
+      
       for (const s of srcs) emitCone(s.nodeId);
     }
     const skipPort = (node.data.nodeType === 'forEachInArray' || node.data.nodeType === 'forEachBond') ? 'body' : null;
-    for (const [key, targets] of flowOutputToTargets) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [key, targets] of wiresOf(flowOutputToTargets, nodeId)) {
+      
       const port = key.slice(nodeId.length + 1);
       if (skipPort && port === skipPort) continue;
       for (const t of targets) walk(t.nodeId);
@@ -3818,8 +3832,8 @@ function computeVolatile(ctx: AgentWgpuCtx, extraSeeds?: Set<string>): void {
     changed = false;
     for (const [, node] of nodeMap) {
       if (volatileSet.has(node.id)) continue;
-      for (const [key, src] of inputToSource) {
-        if (!key.startsWith(`${node.id}:`)) continue;
+      for (const [, src] of wiresOf(inputToSource, node.id)) {
+        
         if (volatileSet.has(src.nodeId)) { volatileSet.add(node.id); changed = true; break; }
       }
     }
@@ -3871,6 +3885,9 @@ function flattenAgentGraph(nodes: GraphNode[], edges: GraphEdge[], model: CAMode
   // Composite-type lowering — vector / colour nodes become scalar nodes BEFORE
   // the gate + emitter see the graph, so a vector agent model runs on WebGPU.
   ({ nodes: n, edges: e } = expandComposites(n, e, model));
+  // Flow wires that meet: each path gets its own copy of a node that would otherwise
+  // read a value too early. See unshareFlow.ts.
+  ({ nodes: n, edges: e } = unshareFlow(n, e, model));
   e = canonicalizeAccessorEdges(n, e, model);
   // P5 — bake each Divide Agent node's 1-based DIVISION PARTITION code. The
   // table is MODEL-derived and key-sorted, so this agrees with the JS compiler
@@ -3903,8 +3920,8 @@ function reachableFromRoot(nodes: GraphNode[], edges: GraphEdge[], rootId: strin
     const stack = [nodeId];
     while (stack.length) {
       const id = stack.pop()!;
-      for (const [key, src] of adj.inputToSource) {
-        if (!key.startsWith(`${id}:`)) continue;
+      for (const [, src] of wiresOf(adj.inputToSource, id)) {
+        
         if (!reached.has(src.nodeId)) { reached.add(src.nodeId); stack.push(src.nodeId); }
       }
     }
@@ -3916,8 +3933,8 @@ function reachableFromRoot(nodes: GraphNode[], edges: GraphEdge[], rootId: strin
     visitFlow.add(nodeId);
     reached.add(nodeId);
     pullValues(nodeId);
-    for (const [key, targets] of adj.flowOutputToTargets) {
-      if (!key.startsWith(`${nodeId}:`)) continue;
+    for (const [, targets] of wiresOf(adj.flowOutputToTargets, nodeId)) {
+      
       for (const t of targets) walkFlow(t.nodeId);
     }
   };
@@ -3983,17 +4000,14 @@ export function isAgentGraphWebGPUSupported(model: CAModel | undefined | null): 
  *  costs nothing user-visible: an OM-only usage never clamped the WebGPU agent
  *  TARGET in the first place — only the behaviour gate ever did. */
 function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatNodes: GraphNode[], model: CAModel, scope: 'behaviour' | 'om' = 'behaviour'): boolean {
-  let arrayProducerCount = 0;
+  const arraySlots = new Set<string>();
   for (const n of reachNodes) {
     const t = n.data.nodeType;
     if (t === 'macroInput' || t === 'macroOutput' || t === 'macro') return false;
     if (!AGENT_WEBGPU_SUPPORTED_TYPES.has(t)) return false;
     if (scope === 'om' && t === 'setAgentSprite') return false;
     const cfg = (n.data.config ?? {}) as Record<string, unknown>;
-    // Sense Hemifield costs one slot per CONSUMED array port (0 when only its
-    // counts are read) — the SAME term the slot assignment uses.
-    if (t === 'senseHemifield') arrayProducerCount += hemifieldArraySlotCount(n.id, edges);
-    else if (isAgentArrayProducer(t)) arrayProducerCount++;
+    for (const [, owner] of arraySlotsOf(n, edges)) arraySlots.add(owner);
     if (t === 'aggregate') {
       // median / uniform-random need a sort / RNG-pick path the agent shader
       // doesn't have (the lone genuinely-fundamental aggregate cases, same as the
@@ -4038,7 +4052,7 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
     // r-sphere path when gridDepth>1 (gap C), so a 3D field model runs on WebGPU
     // too — no field-in-3D clamp remains.
   }
-  if (arrayProducerCount > AGENT_WEBGPU_NEARBY_SLOTS) return false;
+  if (arraySlots.size > AGENT_WEBGPU_NEARBY_SLOTS) return false;
   // Cross-agent OVERWRITE writes (a by-id setter targeting ANOTHER agent) are a
   // genuine parallel fundamental: on the GPU every agent is a thread, so a write
   // into another thread's slot has NO defined order vs that agent's own reads/
@@ -4281,15 +4295,14 @@ export function compileAgentGraphWebGPU(
   // roots are compiled separately on CPU/JS (G4), so they're excluded here.
   const reachable = behaviourReachableNodeIds(nodes, edges);
   const seen = new Set<string>();
-  let arrayProducerCount = 0;
+  const arraySlots = new Set<string>();
   for (const n of nodes) {
     if (!reachable.has(n.id)) continue;
     seen.add(n.data.nodeType);
     if (!AGENT_WEBGPU_SUPPORTED_TYPES.has(n.data.nodeType)) return empty(`agentWebgpu: unsupported node '${n.data.nodeType}' (falls back to JS).`);
-    if (n.data.nodeType === 'senseHemifield') arrayProducerCount += hemifieldArraySlotCount(n.id, edges);
-    else if (isAgentArrayProducer(n.data.nodeType)) arrayProducerCount++;
+    for (const [, owner] of arraySlotsOf(n, edges)) arraySlots.add(owner);
   }
-  if (arrayProducerCount > AGENT_WEBGPU_NEARBY_SLOTS) return empty(`agentWebgpu: too many agent-array producers (${arrayProducerCount} > ${AGENT_WEBGPU_NEARBY_SLOTS} slots).`);
+  if (arraySlots.size > AGENT_WEBGPU_NEARBY_SLOTS) return empty(`agentWebgpu: too many agent-array producers (${arraySlots.size} > ${AGENT_WEBGPU_NEARBY_SLOTS} slots).`);
 
   let emit: AgentRootModuleEmit;
   try {
@@ -4392,22 +4405,16 @@ function emitAgentRootModule(
   // Assign array-producer scratch slots (separate i32 + f32 `var<function>` pools)
   // + name the variables. The agent graph's Local Variables live on
   // `agentVariables` (the separate agent-variable id-space), NOT the cell `variables`.
-  let i32Slots = 0, f32Slots = 0;
+  const pools = { i32: new Map<string, number>(), f32: new Map<string, number>() };
   for (const n of nodes) {
-    if (!reachable.has(n.id) || !isAgentArrayProducer(n.data.nodeType)) continue;
-    // Sense Hemifield is CONDITIONAL: one i32 slot per CONSUMED array port (0/1/2),
-    // keyed per PORT. The SAME `hemifieldArraysUsed` the capacity gate + the
-    // emitter consult, so gate ≡ assignment ≡ emit by construction.
-    if (n.data.nodeType === 'senseHemifield') {
-      const used = hemifieldArraysUsed(n.id, edges);
-      if (used.left) ctx.arrayScratchSlot.set(`${n.id}:${HEMIFIELD_LEFT_ARRAY}`, { slot: i32Slots++, elemType: 'i32' });
-      if (used.right) ctx.arrayScratchSlot.set(`${n.id}:${HEMIFIELD_RIGHT_ARRAY}`, { slot: i32Slots++, elemType: 'i32' });
-      continue;
-    }
+    if (!reachable.has(n.id)) continue;
     // getAgentsAttribute → f32 (gathered attr values); all others → i32 (id arrays).
-    const elemType: WgslType = n.data.nodeType === 'getAgentsAttribute' ? 'f32' : 'i32';
-    if (elemType === 'f32') ctx.arrayScratchSlot.set(n.id, { slot: f32Slots++, elemType });
-    else ctx.arrayScratchSlot.set(n.id, { slot: i32Slots++, elemType });
+    const elemType = n.data.nodeType === 'getAgentsAttribute' ? 'f32' : 'i32';
+    for (const [key, owner] of arraySlotsOf(n, edges)) {
+      const slot = pools[elemType].get(owner) ?? pools[elemType].size;
+      pools[elemType].set(owner, slot);
+      ctx.arrayScratchSlot.set(key, { slot, elemType });
+    }
   }
   for (const v of (model.agentVariables ?? [])) {
     const sanitised = `_var${v.id.replace(/[^a-zA-Z0-9_]/g, '_')}`;
@@ -4499,10 +4506,10 @@ function emitAgentRootModule(
   // slot at 50k agents cost 200 KB/thread (occupancy collapse; see the cap doc).
   const arrCap = Math.min(layout.maxAgents, AGENT_GPU_ARRAY_CAP);
   const nearbyDecls: string[] = [];
-  for (let i = 0; i < i32Slots; i++) {
+  for (let i = 0; i < pools.i32.size; i++) {
     nearbyDecls.push(`  var<function> arri32${i}: array<i32, ${arrCap}>;`);
   }
-  for (let i = 0; i < f32Slots; i++) {
+  for (let i = 0; i < pools.f32.size; i++) {
     nearbyDecls.push(`  var<function> arrf32${i}: array<f32, ${arrCap}>;`);
   }
   const varDecls: string[] = [];

@@ -57,12 +57,14 @@ import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
 import { computeVolatileHoist } from '../volatileHoist';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
+import { unshareFlow } from '../unshareFlow';
 import { makeProducesArray } from '../arrayRelay';
 import { subAttrInfo } from '../subAttribute';
 import { emitWasm } from '../expression/emitWasm';
 import { buildVarMap, parseExpression, clampVisibleCount } from '../expression/parser';
 import { emitLogicWasm } from '../expression/emitLogic';
 import { buildLogicVarMap, parseLogicExpression } from '../expression/logicParser';
+import { wiresOf } from '../wiresOf';
 
 export interface WasmCompileResult {
   bytes: Uint8Array;
@@ -6877,8 +6879,8 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
       }
       // Dynamic per-slot value-input ports (not declared in def.ports) —
       // pick them up from the edge map (defensive; covers any such flow node).
-      for (const [key, source] of ctx.inputToSource) {
-        if (!key.startsWith(`${node.id}:`)) continue;
+      for (const [key, source] of wiresOf(ctx.inputToSource, node.id)) {
+        
         const portId = key.slice(node.id.length + 1);
         if (def.ports.some(p => p.kind === 'input' && p.category === 'value' && p.id === portId)) continue;
         const srcNode = ctx.nodeMap.get(source.nodeId);
@@ -7677,6 +7679,10 @@ export function compileGraphWasm(
   // mappings (ephemeral; rebuilt from the live model each compile). After macro
   // expansion, before CSE + adjacency so the synthetic nodes are flat & deduped.
   ({ nodes: graphNodes, edges: graphEdges } = injectLinkedOutputMappings(graphNodes, graphEdges, model));
+
+  // Flow wires that meet: each path gets its own copy of a node that would otherwise read
+  // a value too early. After every lowering, before CSE. See unshareFlow.ts.
+  ({ nodes: graphNodes, edges: graphEdges } = unshareFlow(graphNodes, graphEdges, model));
 
   // Accessor CSE — sync-mode only. Runs AFTER macro expansion so that
   // duplicate accessors inside (or across) macro instances also get merged.

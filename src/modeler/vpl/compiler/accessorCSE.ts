@@ -78,6 +78,8 @@
 import type { GraphNode, GraphEdge, CAModel } from '../../../model/types';
 import { parseHandleId } from '../types';
 import { getNodeDef } from '../nodes/registry';
+import { originalId } from './unshareFlow';
+import { wiresOf } from './wiresOf';
 
 /** Node types that are NEVER eligible for CSE, regardless of config or inputs. */
 const NEVER_PURE_TYPES = new Set<string>([
@@ -157,6 +159,8 @@ const IMPURE_OPS = new Set<string>(['random', 'weightedRandom']);
 /** True iff the node TYPE is structurally pure (modulo config / inputs). */
 function isPureType(node: GraphNode): boolean {
   const t = node.data.nodeType;
+  // A copy made because its path reads another value (unshareFlow.ts).
+  if (originalId(node) !== node.id) return false;
   if (NEVER_PURE_TYPES.has(t)) return false;
   if ((t === 'aggregate' || t === 'groupOperator') && IMPURE_OPS.has(String(node.data.config.operation))) {
     return false;
@@ -294,8 +298,8 @@ function purityKey(
   // Dynamic value inputs (switch case_N_cond / case_N_val). Sort port ids for
   // a stable key.
   const dynamicEntries: Array<[string, { nodeId: string; portId: string }]> = [];
-  for (const [k, src] of adj.inputToSource) {
-    if (!k.startsWith(`${nodeId}:`)) continue;
+  for (const [k, src] of wiresOf(adj.inputToSource, nodeId)) {
+    
     const portId = k.slice(nodeId.length + 1);
     if (seenPorts.has(portId)) continue;
     dynamicEntries.push([portId, src]);

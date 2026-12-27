@@ -13,6 +13,9 @@
 // is a FAILURE. `unsettled` lists asynchronous rules whose answer depended on whether one
 // agent saw what another wrote in the same generation, which the card does not define. The same start is then run again as one batch, since a batch may keep
 // everything on the card.
+//
+// The models of `verify-meeting-paths.mjs --write <dir>` (meeting-paths-0.json, …) run here
+// too: they carry the values expected after ONE generation instead of a rule to interpret.
 import { RADIUS, interpret } from './state-machine-interpreter.mjs';
 
 const TYPES = { integer: Int32Array, tag: Int32Array, float: Float64Array };
@@ -62,7 +65,7 @@ const step = async (worker, count) => { const reqId = ++req; await ask(worker, {
 const getState = worker => ask(worker, { type: 'getState' }, 'state');
 
 async function check(entry, engine) {
-  const { opts, attrs, start, rule, machines } = entry;
+  const { opts, attrs, start, rule, machines, want } = entry;
   const agents = opts.agents;
   const model = structuredClone(entry.model);
   model.properties.name = `sm ${++req}`;
@@ -80,7 +83,7 @@ async function check(entry, engine) {
     const n0 = start[0].length;
     if (agents) {
       worker.postMessage({ type: 'seedAgents', activeViewer: 'look', agents: Array.from({ length: n0 }, (_, i) => ({ x: 4 + (i % 5) * 1.1, y: 4 + Math.floor(i / 5) * 1.1, ...(D > 1 ? { z: D / 2 } : {}), radius: 0.5 })) });
-      for (let i = 0; i < n0; i++) worker.postMessage({ type: 'formBond', a: i, b: (i + 1) % n0, activeViewer: 'look' });
+      if (!want) for (let i = 0; i < n0; i++) worker.postMessage({ type: 'formBond', a: i, b: (i + 1) % n0, activeViewer: 'look' });
     }
     const base = await getState(worker);
     if (agents && base.agents.highWater !== n0) return `${base.agents.highWater} agents at the start, want ${n0}`;
@@ -124,6 +127,13 @@ async function check(entry, engine) {
     let state = await getValues(), compared = 0, births = 0, unsettled = '';
     const wrongStart = compareAll(state.values, Object.fromEntries(attrs.map(([id], k) => [id, start[k]])), 'start');
     if (wrongStart) return wrongStart;
+    if (want) {
+      await step(worker, 1);
+      const bad = compareAll((await getValues()).values, Object.fromEntries(attrs.map(([id], k) => [id, want[k]])), 'after one generation');
+      const { engine: ran } = await ask(worker, { type: 'getDiagnostics' }, 'diagnostics');
+      if ((agents ? ran.agentEngineActive : ran.grid) !== engine) return `the engine became ${JSON.stringify(ran)}`;
+      return bad ?? (errors.length ? `engine said: ${JSON.stringify(errors)}` : { compared: 1, births: 0, batch: false, unsettled: '' });
+    }
     const generations = Math.min(16, entry.trail.length);
     for (let g = 0; g < generations; g++) {
       const before = state.values, n = before[attrs[0][0]].length;

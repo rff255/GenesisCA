@@ -165,9 +165,10 @@ knows the ids the user placed.
 ⚠ **No id is ever renamed to make this work.** A rename changes emitted text on every target and can
 flip accessor-CSE's "lexicographically smallest id" canonical pick. Instead **each lowering pass returns
 an additive `origin` map** (`TraceOriginMap`) and `compileGraph` / `compileAgentGraph` fold them in pass
-order into one `TraceOriginTable`. Eleven passes carry one: `macroExpand`, `expandComposites`,
+order into one `TraceOriginTable`. Twelve passes carry one: `macroExpand`, `expandComposites`,
 `vectorAttr`, `facingSource`, `multiAttrExpand`, `censusExpand`, `periodicExpand`, `densityExpand`,
-`forceToAgentsExpand`, `linkedOutputMappings`, `agentLinkedOutputMappings`. Accessor-CSE is off in trace
+`forceToAgentsExpand`, `linkedOutputMappings`, `agentLinkedOutputMappings`, and `unshareFlow`, whose
+copies of a node (one per path where flow wires meet) all resolve to that node. Accessor-CSE is off in trace
 mode, so it contributes nothing.
 
 - The fold **translates as it goes**: a pass that synthesises from a node an EARLIER pass synthesised

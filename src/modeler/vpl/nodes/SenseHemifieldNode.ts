@@ -32,14 +32,6 @@ export function hemifieldArraysUsed(nodeId: string, edges: GraphEdge[]): { left:
   return { left, right };
 }
 
-/** How many agent-array scratch slots a Sense Hemifield needs (0 / 1 / 2) — the
- *  WebGPU budget term. A plain array producer is always 1; this node is 0 until
- *  one of its array ports is wired. */
-export function hemifieldArraySlotCount(nodeId: string, edges: GraphEdge[]): number {
-  const u = hemifieldArraysUsed(nodeId, edges);
-  return (u.left ? 1 : 0) + (u.right ? 1 : 0);
-}
-
 /** Sense Hemifield — the Braitenberg LEFT / RIGHT sensor. Counts the nearby agents
  *  inside a heading-relative vision cone (same cone as Get Agents In View), SPLIT
  *  by which side of the heading they fall on. Outputs `Left Count` + `Right Count`;
