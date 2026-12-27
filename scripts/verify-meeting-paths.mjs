@@ -29,7 +29,8 @@
 //   H — random numbers: one node gives one number per run of the block that holds all its
 //       uses. The interpreter has the two generators written again, and draws for itself.
 //   I — lists: every node that takes a list takes it from everywhere: an array variable, the
-//       agents nearby, a Value Switch between two lists.
+//       agents nearby, a Value Switch between two lists,
+//       a union of unions; and lists longer than any neighbourhood.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
@@ -105,7 +106,8 @@ async function load(edits = []) {
 //                                             { two: 1 } the second array, { hood: name } all of a
 //                                             neighbourhood, { filter: LIST, holds: E } the agents that hold E in
 //                                             `a`, { attr: LIST } what the agents hold in `a`, { matching: LIST,
-//                                             is: E } where E is in the list, { choose: [E, LIST, LIST] }
+//                                             is: E } where E is in the list, { choose: [E, LIST, LIST] },
+//                                             { these: [E, ..] } several wires into one input
 //              | ['bonds', [..]]              once for every bond of an agent: two passes
 //              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
 //              | ['casesOf', E, [E, ..], [[..], ..], [..] otherwise]   the same for every case equal to the first E
@@ -140,6 +142,7 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.chance) { const from = value(e.from ?? 0); return Math.floor(draw() * (1000 - from)) + from; }
     if (e.arr) return [...arr];
     if (e.two) return [...two];
+    if (e.these) return e.these.map(value);
     if (e.hood) return HOODS[e.hood].map(String);
     if (e.filter) { const holds = value(e.holds); return value(e.filter).filter(j => near.a(j) === holds); }
     if (e.attr) return value(e.attr).map(near.a).filter(a => a !== undefined);
@@ -232,7 +235,7 @@ const ONE_EACH = () => () => {
 
 const FOLDS = {
   sum: l => l.reduce((x, y) => x + y, 0), product: l => l.reduce((x, y) => x * y, 1), min: l => Math.min(...l), max: l => Math.max(...l), and: l => +l.every(Boolean), or: l => +l.some(Boolean),
-  equals: (l, x) => l.filter(y => y === x).length, greater: (l, x) => l.filter(y => y > x).length, hasA: (l, x) => +l.includes(x), allGreater: (l, x) => +l.every(y => y > x),
+  median: l => l.sort((x, y) => x - y)[(l.length - 1) / 2], equals: (l, x) => l.filter(y => y === x).length, greater: (l, x) => l.filter(y => y > x).length, hasA: (l, x) => +l.includes(x), allGreater: (l, x) => +l.every(y => y > x),
 };
 
 /** The same program without meeting points or macros: what follows them drawn once per path. */
@@ -301,7 +304,7 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
               : e.any ? ['getRandom', 'options', e.any, 'value', {}, { randomType: 'options' }]
                 : [e.fold, 'values', e.of, e.fold === 'groupCounting' ? 'count' : 'result', e.fold === 'groupCounting' ? { compare: e.is } : e.fold === 'groupStatement' ? { x: e.is } : {}, { operation: e.op === 'product' && e.fold === 'groupOperator' ? 'mul' : e.op }];
       const id = g.node(type, config);
-      g.wire('value', output(g, list), [id, port]);
+      for (const l of list.these ?? [list]) g.wire('value', output(g, l), [id, port]);
       for (const [into, x] of Object.entries(more)) g.wire('value', output(g, x), [id, into]);
       return [id, out];
     }
@@ -495,6 +498,8 @@ const N_CELLS = d3 => (d3 ? 24 : 12), N_AGENTS = 10;
 const attempt = (shader, f) => {
   const lost = unresolvedNames(shader);
   if (lost.length) return `the shader does not know ${lost}`;
+  // A card refuses a place behind the end of an array; in JavaScript the array would grow.
+  for (const [, name, size] of shader.matchAll(/var (\w+): array<\w+, (\d+)>/g)) for (const [, k] of shader.matchAll(new RegExp(`\\b${name}\\[(\\d+)\\]`, 'g'))) if (+k >= +size) return `${name} has ${size} places, not ${k}`;
   try { return f(); } catch (e) { return e.message; }
 };
 async function runCells(M, model, opts) {
@@ -895,6 +900,13 @@ const AGENT_TAKERS = {
 AGENT_TAKERS['Pick Random Agent'] = l => [['set', 'b', { anyAgent: l }]];
 AGENT_TAKERS['Pick N Random Agents'] = l => [['set', 'b', { get: { someAgents: l }, place: 0 }]];
 const MANY_WRITTEN = 'Set Attribute of many agents';
+/** Longer than twice the largest neighbourhood, which is 5. */
+const NUMBERS = { these: [...Array(13)].map((_, k) => plus(A_, (k * 5) % 13)) };
+const LONG = {
+  'median of thirteen numbers': { fold: 'aggregate', op: 'median', of: NUMBERS },
+  'a union of three neighbourhoods': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { hood: 'next' }] } }, 'a union of four, with one twice': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { join: [{ join: [{ hood: 'next' }, { hood: 'ring' }] }, { hood: 'last' }] }] } },
+  'a union of a neighbourhood and a long array': { len: { join: [{ hood: 'ring' }, TWO] } },
+};
 
 // ===========================================================================
 // Running it
@@ -958,6 +970,11 @@ async function sections(M, report, only) {
       const wrong = await check(M, program, o);
       report(label, taker === MANY_WRITTEN ? wrong.replace(/( \| )?WebGPU: not supported$/, '') : wrong); // no order between agents there
       if (!taker.includes('Random')) keep(label, program, o);
+    }
+    if (!agents) for (const [what, e] of Object.entries(LONG)) {
+      const wrong = await check(M, [['set', 'b', e]], o);
+      report(`I ${what} [${nameOf(o)}]`, wrong.replace(/WASM: scalarAggregate: unsupported op median[^|]*( \| )?/, '')); // WASM says that it cannot, and JS runs
+      keep(`I ${what} [${nameOf(o)}]`, [['set', 'b', e]], o);
     }
   }
   if (wants('H')) await picks(M, report);
@@ -1126,6 +1143,7 @@ const CONTROLS = [
   ...['if (ifA.isF64 && !elA.isF64) elA = copyOfArray(ctx, elA, true);', 'if (elA.isF64 && !ifA.isF64) ifA = copyOfArray(ctx, ifA, true);'].map((line, k) => breaks(`whole numbers next to values are not made values: ${['If', 'Else'][1 - k]}`, 'I', 'agentWasm/compile.ts', line, '')),
   breaks('a For Each over a Value Switch does not know which lists it walks', 'D', 'arrayRelay.ts', 'return source ? listsBehind(source.nodeId, deps) : [];', 'return [];'),
   breaks('a For Each over a Value Switch does not keep the array', 'I', 'agentWebgpu/compile.ts', 'yes: copyOfArray(ctx, arr.yes), no: copyOfArray(ctx, arr.no)', ''),
+  breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
     ['compile.ts', 'unshareFlow(agentNodes, agentEdges, model)', '{ nodes: agentNodes, edges: agentEdges, origin: undefined }', 'JS agents'],

@@ -93,8 +93,8 @@ export interface ValueRef {
 }
 
 /** A reference to an array materialised in per-thread (function-scope) WGSL
- *  `var` storage. Each producer declares a fixed-size array sized to
- *  `maxArraySize` (= max neighbourhood size in the model) and a length local.
+ *  `var` storage. Each producer declares an array as large as its list can get
+ *  (`maxLen`) and a length local.
  *  Consumers iterate `0..lenName` and read `name[k]`. Mirrors the WASM
  *  `ArrayRef` but with WGSL var arrays instead of bump-pointer scratch. */
 interface ArrayRef {
@@ -106,8 +106,7 @@ interface ArrayRef {
   /** Element WGSL type. */
   elemType: WgslType;
   /** Compile-time upper bound on the array's length (and hence its WGSL
-   *  storage size). Producers tighten this from the global `maxArraySize`
-   *  default — e.g. getNeighborIndexesByTags knows it emits exactly
+   *  storage size), as tight as the producer knows it — e.g. getNeighborIndexesByTags knows it emits exactly
    *  `_resolvedTagIndexes.length` entries. Tighter bounds mean smaller
    *  per-thread `var<function>` arrays and less register pressure on
    *  workgroup-heavy models like MNCA (was 360-cell × 4-byte arrays per
@@ -120,11 +119,6 @@ interface CompileCtx {
   layout: WebGPULayout;
   viewerIds: Record<string, number>;
   stopMessages: string[];
-  /** Maximum private-array size; chosen as the max neighbourhood size in the
-   *  model so per-thread `var arr: array<T, maxArraySize>` fits any nbr-derived
-   *  array. */
-  maxArraySize: number;
-
   /** Every node of the flat graph (macros already expanded), keyed by id. */
   nodeMap: Map<string, GraphNode>;
   /** "<targetNodeId>:<targetPortId>" → first source. */
@@ -647,16 +641,17 @@ function attrElemType(t: string): WgslType {
 }
 
 /** Allocate a fresh per-thread `var arr: array<T, CAP>; var arr_len: i32 = 0;`
- *  inside the current function body. `cap` defaults to `ctx.maxArraySize`
- *  (safe upper bound = max neighbourhood size in the model); producers should
- *  pass a tighter bound when they can prove one (e.g. tag count, source.maxLen).
+ *  inside the current function body. `cap` is the most the list can hold, as tight as the
+ *  node knows it (tag count, source.maxLen). It is taken at its word: a list can be longer
+ *  than any neighbourhood (a union of unions, an array variable), and what does not fit is
+ *  lost or refused by the card.
  *  WGSL requires a compile-time-constant array size — `cap` MUST be a literal
  *  integer at the JS level. Clamped to >= 1 since WGSL doesn't allow size-0
  *  arrays. */
-function allocArray(ctx: CompileCtx, elemType: WgslType, prefix: string = 'arr', cap?: number): ArrayRef {
+function allocArray(ctx: CompileCtx, elemType: WgslType, prefix: string, cap: number): ArrayRef {
   const name = fresh(ctx, prefix);
   const lenName = `${name}_len`;
-  const size = Math.max(1, Math.min(cap ?? ctx.maxArraySize, ctx.maxArraySize * 2));
+  const size = Math.max(1, cap);
   ctx.lines.push(`  var ${name}: array<${elemType}, ${size}>;`);
   ctx.lines.push(`  var ${lenName}: i32 = 0;`);
   return { kind: 'array', name, lenName, elemType, maxLen: size };
@@ -1005,14 +1000,12 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     const out = allocArray(ctx, 'i32', 'arrJoin', cap);
     const i = fresh(ctx, 'ji');
     if (op === 'union') {
-      // Copy A as-is (A.len <= maxArraySize, no overflow possible).
+      // Copy A as-is.
       ctx.lines.push(`  for (var ${i}: i32 = 0; ${i} < ${a.lenName}; ${i} = ${i} + 1) {`);
       ctx.lines.push(`    ${out.name}[${out.lenName}] = ${arrLoad(a, i)};`);
       ctx.lines.push(`    ${out.lenName} = ${out.lenName} + 1;`);
       ctx.lines.push(`  }`);
-      // Walk B, skip duplicates. Guard against overflow: union of two full-size
-      // arrays could produce up to 2*maxArraySize distinct elements, and WGSL
-      // writes past the end of a function-scope array are undefined.
+      // Walk B, skip duplicates.
       const j = fresh(ctx, 'jj');
       const k = fresh(ctx, 'jk');
       ctx.lines.push(`  for (var ${j}: i32 = 0; ${j} < ${b.lenName}; ${j} = ${j} + 1) {`);
@@ -1065,14 +1058,14 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
 
     // groupCounting indexes output: matches a subset of the source. Bound is
     // the source's size — nbr.size for the in-line nbr path, or the array
-    // source's own maxLen.
-    let gcCap: number | undefined;
+    // source's own maxLen. Anything else is refused below.
+    let gcCap = 1;
     if (isNbrPath) {
       const nbrSrc = getNbr(ctx.layout, firstSrcNode!.data.config.neighborhoodId as string);
-      gcCap = nbrSrc?.size;
+      gcCap = nbrSrc?.size ?? gcCap;
     } else if (sources.length === 1 && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)) {
       const arrSrc = compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId);
-      gcCap = arrSrc?.maxLen;
+      gcCap = arrSrc?.maxLen ?? gcCap;
     }
     const out = allocArray(ctx, 'i32', 'arrGC', gcCap);
 
@@ -4224,14 +4217,8 @@ export function compileGraphWebGPU(
 
   const adj = buildAdjacency(nodes, edges);
 
-  // Max neighbourhood size — used to size per-thread `var arr<T, N>` arrays for
-  // array-producing nodes (filterNeighbors, getNeighborsAttrByIndexes, etc).
-  // Floor of 1 so the WGSL `array<T, 1>` declaration is always valid.
-  let maxArraySize = 1;
-  for (const n of layout.nbrs) if (n.size > maxArraySize) maxArraySize = n.size;
-
   const baseCtx: Omit<CompileCtx, 'lines' | 'valueLocals' | 'arrayRefs' | 'localCounter' | 'errors' | 'currentMappingId' | 'allowAttrWrites' | 'sinkAnalysis' | 'branchLines' | 'volatile' | 'volatileHoist' | 'closedForEach'> = {
-    model, layout, viewerIds, stopMessages, maxArraySize,
+    model, layout, viewerIds, stopMessages,
     nodeMap: adj.nodeMap,
     inputToSource: adj.inputToSource,
     inputToSources: adj.inputToSources,
