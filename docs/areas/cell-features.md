@@ -209,7 +209,7 @@ An agent's step may start in a state that something else gave it (another agent,
 
 ### "When divided"
 
-A state or a group can say what each daughter does right after a division. The Division Event is a function of its own, outside the agents' step, without a neighbour search, forces or requests. A node that needs one of those is refused there with a message that names the state (`NOT_WHEN_DIVIDED` in stateMachines.ts); reading and writing cells works. [verify-state-machines.mjs](scripts/verify-state-machines.mjs) runs every agent node under a real Division Event and fails when the list has one too few or one too many.
+A state or a group can say what each daughter does right after a division. The Division Event is a function of its own, outside the agents' step, without forces or requests to divide. A node that needs one of those is refused there with a message that names the state (`NEEDS_THE_STEP.division` in agentAbi.ts, the same list a plain Division Event refuses); asking for nearby agents, reading and writing cells work. [verify-state-machines.mjs](scripts/verify-state-machines.mjs) runs every agent node under a real Division Event and fails when the list has one too few or one too many.
 
 ### Attributes that belong to states
 

@@ -60,8 +60,9 @@ the wrong direction would compile to a pass nothing ever runs).
   branch that previously read `kind === 'division'`, so the two can never drift. It leads with `idx`
   and its **`w_` block ALIASES `attrRead`** — load-bearing: a paint is a sequential mutation BETWEEN
   steps, and under sync agent mode `primeAgentAttrWrite` copies attrRead→attrWrite at the top of the
-  next step, so a write to `attrWrite` would be silently discarded. No hash / request / spawn buffers
-  (a paint gesture queries no neighbours and mutates no topology). The three brush-colour params
+  next step, so a write to `attrWrite` would be silently discarded. No request buffers (a paint
+  gesture mutates no topology); the hash only when the graph asks for nearby agents
+  ([`agent-capabilities.md`](agent-capabilities.md)). The three brush-colour params
   (`_r, _g, _b`) are prepended by the CALLER, exactly as the cell `inputColor` signature does — so
   the DEV arity assertion (the FOURTH ABI pair, `buildAgentInputParams` ↔ `buildAgentInputArgs`)
   expects `descriptor.length + 3`.

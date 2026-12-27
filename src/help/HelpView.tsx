@@ -3329,6 +3329,9 @@ export function HelpView() {
               touched.</li>
             <li><strong>Area / Volume / Axis X-Y-Z</strong> &mdash; the daughter&apos;s size and the
               axis the engine actually split along.</li>
+            <li><strong>Nearby agents</strong> can be asked for: both daughters are found, where they
+              are now. <em>Forces</em>, <em>Divide</em>, <em>Create Agent</em> and{' '}
+              <em>Kill Agent</em> do not work here; use them in the Behaviour Step.</li>
           </ul>
           <p className={styles.p}>
             <strong>Carrying context into the event.</strong> The Division Event cannot see the
@@ -3433,7 +3436,8 @@ export function HelpView() {
             instead of a colour it has to decode. Declare none and you get the classic
             <code> R</code> / <code>G</code> / <code>B</code> brush colour (0&ndash;255). Either way you
             can compare, threshold or map the values onto anything the agent owns &mdash; Set Attribute,
-            Set Agent Radius, Set Velocity, Kill Agent, &hellip;
+            Set Agent Radius, Set Velocity, Kill Agent, &hellip; It can also ask for nearby agents.
+            Forces, <em>Divide</em> and the bond nodes do not work here; use them in the Behaviour Step.
           </p>
           <p className={styles.p}>
             <strong>Two brush kinds &mdash; Editor and Spawner.</strong> The editor&rsquo;s

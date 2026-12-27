@@ -54,7 +54,7 @@ export { computeLayoutFromModel, buildViewerIds } from './src/modeler/vpl/compil
 export { compileGraphWebGPU } from './src/modeler/vpl/compiler/webgpu/compile.ts';
 export { isAgentGraphWebGPUSupported, compileAgentGraphWebGPUForModel } from './src/modeler/vpl/compiler/agentWebgpu/compile.ts';
 export { compileAgentGraphWasmForModel, agentWasmFailure, instantiateAgentWasm, buildAgentLayoutExtras, isAgentGraphWasmSupported } from './src/modeler/vpl/compiler/agentWasm/compile.ts';
-export { buildAgentAbiArgs } from './src/modeler/vpl/compiler/agentAbi.ts';
+export { buildAgentAbiArgs, findsNearby } from './src/modeler/vpl/compiler/agentAbi.ts';
 export { createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents } from './src/simulator/engine/agentEngine.ts';
 `;
 
@@ -482,7 +482,7 @@ async function runAgents(M, model, opts) {
     return s;
   };
   const A = store({ wasmBacked: false }), hash = M.buildSpatialHash(A, 2, W, H, D, true, bins), indicators = new Float64Array(3);
-  const shape = { is3d: D > 1, agentAttrs: A.attrSpecs, fieldAttrs: [], hasLookupTables: false, bondAttrs: A.bondAttrSpecs, usesGeneration: opts.root === 'periodicStep' || opts.root === 'agentPeriodic', gates: A.fieldGates };
+  const shape = { is3d: D > 1, agentAttrs: A.attrSpecs, fieldAttrs: [], hasLookupTables: false, bondAttrs: A.bondAttrSpecs, usesGeneration: opts.root === 'periodicStep' || opts.root === 'agentPeriodic', findsNearby: M.findsNearby(code), gates: A.fieldGates };
   const call = idx => (0, eval)(code)(...(spec.abi === 'input' ? [0, 0, 0] : []), ...M.buildAgentAbiArgs(spec.abi, shape, A, {
     hash, emptyI32: new Int32Array(0), modelAttrs: {}, viewer: 'map', indicators, rngState: new Uint32Array([1]), stopFlag: new Uint32Array(1), glyphCodes: new Uint32Array(1), glyphColors: new Uint32Array(1),
     lookupTables: {}, width: W, height: H, total: W * H * D, torus: true, fieldArray: () => undefined, generation: 0, idx, daughterIndex: 0, axisX: 1, axisY: 0, agentCreate: () => -1, agentAddToWorld: () => {}, seedBase: 0,
@@ -745,7 +745,7 @@ async function sections(M, report, only) {
     const name = nameOf(o), agents = ROOTS[o.root].kind === 'agents';
     const rules = [];
     if (wants('A')) {
-      const near = agents && (o.root === 'behaviourStep' || o.root === 'periodicStep') ? { ...NEAR_RULES, ...ROOM_RULES } : o.root === 'step' || o.root === 'initEvent' ? { ...CELL_LIST_RULES, ...CELL_ROOM_RULES } : {};
+      const near = agents && ROOTS[o.root].entity ? { ...NEAR_RULES, ...ROOM_RULES } : o.root === 'step' || o.root === 'initEvent' ? { ...CELL_LIST_RULES, ...CELL_ROOM_RULES } : {};
       for (const [rule, program] of Object.entries({ ...RULES, ...EACH_RULES, ...near, ...(seesWrites(o) ? ATTRIBUTE_RULES : {}) })) {
         if (!(mergesReads(o) && READS_TWICE.includes(rule))) rules.push([`A ${rule} [${name}]`, program]);
       }

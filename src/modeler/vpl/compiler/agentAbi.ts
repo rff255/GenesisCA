@@ -35,9 +35,8 @@ import { normalizeFieldGates, type AgentFieldGates } from '../../../model/agentF
  *                 BETWEEN steps, so a write must land on the live buffer — under
  *                 sync agent mode `primeAgentAttrWrite` copies attrRead→attrWrite
  *                 at the top of the next step, so writing attrWrite would be
- *                 silently discarded), and it gets no hash / request / spawn
- *                 buffers (a paint gesture does not query neighbours or mutate
- *                 topology). The brush colour rides three LEADING params the
+ *                 silently discarded), and it gets no request buffers (a paint
+ *                 gesture does not mutate topology). The brush colour rides three LEADING params the
  *                 compiler adds outside this descriptor (`_r, _g, _b`), exactly
  *                 like the cell `inputColor` signature.
  *
@@ -98,6 +97,9 @@ export interface AgentAbiShape {
    *  the WORKER additionally uses the shipped flag to run its SECOND
    *  `drainAgentBondRequests` pass (the one that applies what the events queued). */
   usesDivisionRequests?: boolean;
+  /** Of a single-agent function (Division Event, Input Mapping): it looks for nearby agents
+   *  (`findsNearby` of its code), so it takes the spatial hash. The `loop` kind always does. */
+  findsNearby?: boolean;
   /** C9 / STEP 4 — which OPTIONAL per-agent SoA field groups this model allocates
    *  (`resolveAgentFieldGates(model)`). A gated-OFF group's params are DROPPED
    *  from every kind, and the compilers emit the typed default (0) for a read of
@@ -161,6 +163,35 @@ export interface AgentAbiField {
 // Small field constructors keep the descriptor terse + consistent.
 type Getter = (s: AgentStore, rt: AgentAbiRuntime) => unknown;
 const F = (name: string, cType: AgentAbiField['cType'], get: Getter, gate?: (p: AgentCapabilities) => boolean): AgentAbiField => ({ name, cType, get, gate });
+
+const HASH_FIELDS: readonly AgentAbiField[] = [
+  F('_hashValid', 'scalar', (_s, rt) => (rt.hash ? 1 : 0)),
+  F('_hashBinStart', 'i32[]', (_s, rt) => (rt.hash ? rt.hash.binStart : rt.emptyI32)),
+  F('_hashBinAgents', 'i32[]', (_s, rt) => (rt.hash ? rt.hash.binAgents : rt.emptyI32)),
+  F('_hashNBinsX', 'scalar', (_s, rt) => (rt.hash ? rt.hash.nBinsX : 0)),
+  F('_hashNBinsY', 'scalar', (_s, rt) => (rt.hash ? rt.hash.nBinsY : 0)),
+  F('_hashBinSizeX', 'scalar', (_s, rt) => (rt.hash ? rt.hash.binSizeX : 1)),
+  F('_hashBinSizeY', 'scalar', (_s, rt) => (rt.hash ? rt.hash.binSizeY : 1)),
+  F('_hashOriginX', 'scalar', (_s, rt) => (rt.hash ? rt.hash.originX : 0)),
+  F('_hashOriginY', 'scalar', (_s, rt) => (rt.hash ? rt.hash.originY : 0)),
+];
+const HASH_FIELDS_3D: readonly AgentAbiField[] = [
+  F('_hashNBinsZ', 'scalar', (_s, rt) => (rt.hash ? rt.hash.nBinsZ : 1)),
+  F('_hashBinSizeZ', 'scalar', (_s, rt) => (rt.hash ? rt.hash.binSizeZ : 1)),
+  F('_hashOriginZ', 'scalar', (_s, rt) => (rt.hash ? rt.hash.originZ : 0)),
+];
+
+/** Does this compiled function look for nearby agents? Its text is the answer for the
+ *  compiler, which declares the hash then, and for the worker, which builds one. */
+export const findsNearby = (code: string): boolean => code.includes('_hashValid');
+
+/** What the single-agent kinds cannot do: they run outside the agents' step, so nothing
+ *  would take a force or a request to divide (or, from an Input Mapping, one for a bond), and a
+ *  division has no way to create or kill. */
+export const NEEDS_THE_STEP: Readonly<Record<'division' | 'input', ReadonlySet<string>>> = {
+  division: new Set(['applyForce', 'applyForceToAgent', 'applyForceToAgents', 'divideAgent', 'createAgent', 'addAgentToWorld', 'killAgent']),
+  input: new Set(['applyForce', 'applyForceToAgent', 'applyForceToAgents', 'divideAgent', 'formBond', 'breakBond', 'rewireBond', 'transferBond']),
+};
 
 /** Build the ordered ABI field list for a function kind. Currently
  *  profile-unaware (STEP 0): every field is emitted, so the output is
@@ -270,20 +301,8 @@ export function deriveAgentAbi(kind: AgentAbiKind, shape: AgentAbiShape, profile
     );
   }
 
-  // --- spatial hash (loop only — Get Nearby Agents queries it) ---
-  if (kind === 'loop') {
-    fields.push(
-      F('_hashValid', 'scalar', (_s, rt) => (rt.hash ? 1 : 0)),
-      F('_hashBinStart', 'i32[]', (_s, rt) => (rt.hash ? rt.hash.binStart : rt.emptyI32)),
-      F('_hashBinAgents', 'i32[]', (_s, rt) => (rt.hash ? rt.hash.binAgents : rt.emptyI32)),
-      F('_hashNBinsX', 'scalar', (_s, rt) => (rt.hash ? rt.hash.nBinsX : 0)),
-      F('_hashNBinsY', 'scalar', (_s, rt) => (rt.hash ? rt.hash.nBinsY : 0)),
-      F('_hashBinSizeX', 'scalar', (_s, rt) => (rt.hash ? rt.hash.binSizeX : 1)),
-      F('_hashBinSizeY', 'scalar', (_s, rt) => (rt.hash ? rt.hash.binSizeY : 1)),
-      F('_hashOriginX', 'scalar', (_s, rt) => (rt.hash ? rt.hash.originX : 0)),
-      F('_hashOriginY', 'scalar', (_s, rt) => (rt.hash ? rt.hash.originY : 0)),
-    );
-  }
+  // --- spatial hash (Get Nearby Agents & co query it) ---
+  if (kind === 'loop') fields.push(...HASH_FIELDS);
 
   // --- request buffers (loop only — DivideAgent / KillAgent write them) ---
   if (kind === 'loop') {
@@ -404,9 +423,7 @@ export function deriveAgentAbi(kind: AgentAbiKind, shape: AgentAbiShape, profile
         F('_agentForceZ', 'f64[]', s => s.forceZ),
         F('_divideAxisZ', 'f64[]', s => s.divideAxisZ),
         F('_fieldD', 'scalar', s => s.worldDepth),
-        F('_hashNBinsZ', 'scalar', (_s, rt) => (rt.hash ? rt.hash.nBinsZ : 1)),
-        F('_hashBinSizeZ', 'scalar', (_s, rt) => (rt.hash ? rt.hash.binSizeZ : 1)),
-        F('_hashOriginZ', 'scalar', (_s, rt) => (rt.hash ? rt.hash.originZ : 0)),
+        ...HASH_FIELDS_3D,
       );
     } else if (singleAgent) {
       // NO forceZ (a single-agent pass reads forces, never writes them).
@@ -450,6 +467,10 @@ export function deriveAgentAbi(kind: AgentAbiKind, shape: AgentAbiShape, profile
       for (const a of bondAttrs) fields.push(F(`_bondFormAttr_${a.id}`, 'f64[]', s => s.bondFormAttrs[a.id]));
     }
   }
+
+  // The single-agent kinds get the hash only when their function asks for it, so every other
+  // one keeps its signature.
+  if (singleAgent && shape.findsNearby) fields.push(...HASH_FIELDS, ...(is3d ? HASH_FIELDS_3D : []));
 
   // --- L2: the generation scalar, appended AFTER the 3D block (i.e. dead last on
   // every kind) so a graph that doesn't read it keeps its historical signature.

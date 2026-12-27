@@ -2,7 +2,7 @@
 import { agentAttrsOf, bondAttrsOf, cellFieldAttrsOf } from '../../../model/attributeScope';
 import { resolveAgentFieldGates } from '../../../model/agentFieldGating';
 import { encodeAttrValue } from '../../../model/attrValueEncoding';
-import { buildAgentAbiParams, type AgentAbiShape } from './agentAbi';
+import { buildAgentAbiParams, findsNearby, NEEDS_THE_STEP, type AgentAbiShape } from './agentAbi';
 import { getAllNodeDefs, getNodeDef } from '../nodes/registry';
 import { CURRENT_VIEWER_SENTINEL } from '../nodes/SetCellLooksNode';
 import { hemifieldArraysUsed } from '../nodes/SenseHemifieldNode';
@@ -25,7 +25,7 @@ import { expandNeighbourCensus, buildCensusPorts } from './censusExpand';
 import { expandDensityRadius } from './densityExpand';
 import { expandPeriodicSteps, periodicParams } from './periodicExpand';
 import { cellUsesGeneration, agentUsesGeneration } from './generationUse';
-import { agentUsesDivisionSibling, agentUsesDivisionRequests } from './divisionUse';
+import { agentUsesDivisionSibling, agentUsesDivisionRequests, nodesRunBy } from './divisionUse';
 import { expandComposites } from './expandComposites';
 import { BOND_REQUEST_NODE_TYPES, bondReqSlotsForModel } from './bondRequestQueue';
 import { assignDividePartitionCodes, type DividePartitionSpec } from './dividePartition';
@@ -2961,11 +2961,11 @@ export interface AgentCompileResult {
  *  mirror args ONLY when `s.worldDepth > 1`. These are the SAME condition
  *  (`is3dModel(model) ⟺ s.worldDepth > 1`), so the 2D arg/param lists stay
  *  byte-identical — edit BOTH together or every value shifts one slot. */
-export function buildDivisionParams(model: CAModel): string {
+export function buildDivisionParams(model: CAModel, nearby = false): string {
   // Derived from the shared layout-agnostic descriptor (agentAbi.ts) — the ONE
   // source the param names, the worker's `buildDivisionArgs`, and the parity
   // harness all consume, so they can never desync in order.
-  return buildAgentAbiParams('division', agentAbiShapeOf(model));
+  return buildAgentAbiParams('division', { ...agentAbiShapeOf(model), findsNearby: nearby });
 }
 
 /** The lightweight ABI shape (primitives) the shared descriptor needs. compile.ts
@@ -3036,8 +3036,8 @@ export function buildAgentInitParams(model: CAModel): string {
  *  `buildAgentInputArgs` MIRRORS it. NOTE the three brush-colour params
  *  (`_r, _g, _b`) are prepended by the CALLER, exactly like the cell inputColor
  *  signature — they are not part of the shared descriptor. */
-export function buildAgentInputParams(model: CAModel): string {
-  return buildAgentAbiParams('input', agentAbiShapeOf(model));
+export function buildAgentInputParams(model: CAModel, nearby = false): string {
+  return buildAgentAbiParams('input', { ...agentAbiShapeOf(model), findsNearby: nearby });
 }
 
 /** The SPAWNER-kind Agent Input Mapping signature — a once-per-BRUSH-APPLICATION
@@ -3134,6 +3134,7 @@ export function compileAgentGraph(
     if (dangling) return { behaviourCode: '', initCode: '', periodicCodes: [], divisionCode: '', stopMessages: [], outputMappingCodes: [], inputMappingCodes: [], dividePartitions: [], error: dangling };
   }
   ({ nodes: agentNodes, edges: agentEdges } = collapseReroutes(agentNodes, agentEdges));
+  const drawn = { nodes: agentNodes, edges: agentEdges }; // as the user drew it, for messages
   // …and the same composite SHAPE gate, at the same point (see the cell note).
   {
     const shape = detectCompositeShapeMismatch(agentNodes, agentEdges, model);
@@ -3414,10 +3415,21 @@ export function compileAgentGraph(
     '})',
   ].join('\n');
 
+  // Collected error messages for the single-agent and the Output Mapping functions: a
+  // broken one is left out and named, and must not take the rest with it.
+  const omErrors: string[] = [];
+  /** What stops a single-agent function: a node that only the agents' step can serve. */
+  const outsideStep = (root: GraphNode, kind: 'division' | 'input'): string => {
+    const node = nodesRunBy([root], drawn.nodes, drawn.edges).find(n => NEEDS_THE_STEP[kind].has(n.data.nodeType));
+    return node ? `"${getNodeDef(node.data.nodeType)?.label}" does not work ${kind === 'division' ? 'right after a division' : 'in an Input Mapping'}. Use it in the Behaviour Step.` : '';
+  };
+
   // --- Division Event (single-agent function, runs per daughter) ---
   let divisionCode = '';
   const divNode = agentNodes.find(n => n.data.nodeType === 'divisionEvent');
-  if (divNode) {
+  const noDivision = divNode ? outsideStep(divNode, 'division') : '';
+  if (noDivision) omErrors.push(`Division Event: ${noDivision}`);
+  if (divNode && !noDivision) {
     const dv = compileRoot(
       divNode, 'do', nodeMap, inputToSource, inputToSources, flowOutputToTargets,
       loopInvariant, fusion, agentNodes, agentEdges, model, trace,
@@ -3433,10 +3445,11 @@ export function compileAgentGraph(
     // fn). The predicates are supersets of any flattening, so that holds.
     const divUsesSibling = agentUsesDivisionSibling(model);
     const divUsesRequests = agentUsesDivisionRequests(model);
+    const params = buildDivisionParams(model, findsNearby([...dv.preLoopValueLines, ...dv.valueLines, ...dv.flowLines].join('')));
     // TRACE BUILD - division ALREADY takes `idx`, so only `_tr` is appended.
-    if (trace) traceParamNames[TRACE_ROOT_AGENT_DIVISION] = [...splitParams(buildDivisionParams(model)), '_tr'];
+    if (trace) traceParamNames[TRACE_ROOT_AGENT_DIVISION] = [...splitParams(params), '_tr'];
     divisionCode = [
-      `(function(${buildDivisionParams(model)}${trace ? ', _tr' : ''}) {`,
+      `(function(${params}${trace ? ', _tr' : ''}) {`,
       ...divScratch,
       ...viewerHoistLines,   // FIX 3 — Set Cell Looks _isV_ hoist in the division fn too
       ...divVars.preLoop,
@@ -3579,7 +3592,6 @@ export function compileAgentGraph(
   // idx*4 → colors / spriteIds). The worker runs the one matching the active AGENT
   // viewer (its setCellLooks is guarded by `activeViewer === <mappingId>`). ---
   const outputMappingCodes: Array<{ mappingId: string; code: string }> = [];
-  const omErrors: string[] = [];
   {
     const { params: omParams } = buildAgentLoopParams(model);
     for (const omNode of agentNodes.filter(n => n.data.nodeType === 'agentOutputMapping')) {
@@ -3629,7 +3641,6 @@ export function compileAgentGraph(
   // this is NOT loop-wrapped — the caller supplies the painted agent's `idx`. ---
   const inputMappingCodes: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }> = [];
   {
-    const editorParams = buildAgentInputParams(model);
     const spawnerParams = buildAgentSpawnerParams(model);
     const brushPorts = spawnerBrushPorts(model);
     for (const imNode of agentNodes.filter(n => n.data.nodeType === 'agentInputMapping')) {
@@ -3642,11 +3653,14 @@ export function compileAgentGraph(
         // (a `self`), `spawner` = once per brush application (no self, but the
         // brush geometry + the spawn closures).
         const isSpawner = inputBrushKindForNode('agentInputMapping', imNode.data.config, model) === 'spawner';
-        const imParams = isSpawner ? spawnerParams : editorParams;
+        const why = isSpawner ? '' : outsideStep(imNode, 'input');
+        if (why) throw new Error(why);
         const r = compileRoot(
           imNode, 'do', nodeMap, inputToSource, inputToSources, flowOutputToTargets,
           loopInvariant, fusion, agentNodes, agentEdges, model, trace,
         );
+        const imParams = isSpawner ? spawnerParams
+          : buildAgentInputParams(model, findsNearby([...r.preLoopValueLines, ...r.valueLines, ...r.flowLines].join('')));
         const imScratch = r.scratchNodes.map(s => buildScratchDecl(s, model));
         const imVars = buildVariableJS(model.agentVariables || []);
         // TRACE BUILD - the EDITOR kind already takes `idx`; the SPAWNER kind is

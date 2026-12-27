@@ -506,7 +506,7 @@ function checkInputMapping(label, model, mappingId) {
   // with its own leading block cannot repeat this.
   for (const [kind, re] of [
     ['behaviour', /const want = buildAgentLoopArgs\(s\)\.length;/],
-    ['division', /const want = buildDivisionArgs\(s, 0, 0, 0, 0\)\.length;/],
+    ['division', /const want = buildDivisionArgs\(s, 0, 0, 0, 0, -1, agentDivisionNearby\)\.length;/],
     ['init', /const want = buildAgentInitArgs\(s, \(\) => 0, \(\) => \{\}, 0\)\.length;/],
   ]) {
     ok(re.test(worker), `[T3] the ${kind} arity assert derives 'want' from its arg builder alone (no literal addend)`);
@@ -700,8 +700,8 @@ function checkInputMapping(label, model, mappingId) {
     '[T4 src] there are exactly TWO drains in the structural phase');
   ok(/queue full during division events/.test(worker4),
     '[T4 src] the second drain overflow notice is disambiguated from the first');
-  ok(/buildDivisionArgs\(s, ev\.a, 0, ev\.axisX, ev\.axisY, ev\.b\)/.test(worker4)
-    && /buildDivisionArgs\(s, ev\.b, 1, ev\.axisX, ev\.axisY, ev\.a\)/.test(worker4),
+  ok(/buildDivisionArgs\(s, ev\.a, 0, ev\.axisX, ev\.axisY, ev\.b, nearby\)/.test(worker4)
+    && /buildDivisionArgs\(s, ev\.b, 1, ev\.axisX, ev\.axisY, ev\.a, nearby\)/.test(worker4),
     '[T4 src] runDivisionEvent passes each daughter the OTHER one id');
   ok(/agentUsesDivisionSibling: agentUsesDivisionSibling\(model\)/.test(sv4)
     && /agentUsesDivisionRequests: agentUsesDivisionRequests\(model\)/.test(sv4),

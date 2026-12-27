@@ -6,7 +6,7 @@ import { expandMacros } from './macroExpand';
 import { collapseReroutes } from './rerouteCollapse';
 import { attrValueLiteralJS, isSubAttribute, subAttrInfo, type AttrOwner } from './subAttribute';
 import { expandVectorAttributes } from './vectorAttr';
-import { densityRadiusActive } from './densityExpand';
+import { NEEDS_THE_STEP } from './agentAbi';
 import { buildLogicVarMap, MAX_VISIBLE, parseLogicExpression, VISIBLE_PORT_IDS } from './expression/logicParser';
 
 /**
@@ -105,16 +105,6 @@ export const ALLOWED_IN_CHECK: ReadonlySet<string> = new Set<string>([
   'groupOperator', 'aggregate', 'makeVector', 'breakVector', 'vectorOp', 'getColorConstant', 'colorScale',
   'categoricalColor', 'makeColor', 'breakColor',
 ]);
-/** What a "when divided" action cannot contain. The Division Event runs outside the
- *  agents' step: the generated function has no neighbour search, no forces and
- *  no requests, and would stop with "… is not defined" (`agentAbi.ts`, kind `division`).
- *  `scripts/verify-state-machines.mjs` runs every agent node there and fails when this
- *  list has one too few or one too many. */
-const NOT_WHEN_DIVIDED: ReadonlySet<string> = new Set<string>([
-  'getNearbyAgents', 'getAgentsInView', 'senseHemifield', 'neighbourDensity', // the last only with a Radius
-  'applyForce', 'applyForceToAgent', 'applyForceToAgents',
-  'createAgent', 'addAgentToWorld', 'divideAgent', 'killAgent',
-]);
 /** Drawn in the editor, never compiled. */
 const EDITOR_ONLY: ReadonlySet<string> = new Set(['commentNode', 'groupNode', 'rerouteNode']);
 
@@ -128,16 +118,14 @@ const isMachineNode = (n: GraphNode): boolean => n.data?.nodeType === RUN || n.d
 const anyMachineNode = (nodes: readonly GraphNode[] | undefined): boolean => !!nodes?.some(isMachineNode);
 const macroIdOf = (n: GraphNode): string => (n.data?.nodeType === 'macro' ? String(n.data.config?.macroDefId ?? '') : '');
 
-/** Visit `nodes` and the nodes of every macro they use, each macro once. `edges`: the
- *  wires of the graph a node is in. */
-function walkNodes(model: CAModel, nodes: readonly GraphNode[], visit: (n: GraphNode, edges: readonly GraphEdge[]) => void, edges: readonly GraphEdge[] = [], seen = new Set<string>()): void {
+/** Visit `nodes` and the nodes of every macro they use, each macro once. */
+function walkNodes(model: CAModel, nodes: readonly GraphNode[], visit: (n: GraphNode) => void, seen = new Set<string>()): void {
   for (const n of nodes) {
-    visit(n, edges);
+    visit(n);
     const id = macroIdOf(n);
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const def = model.macroDefs?.find(d => d.id === id);
-    walkNodes(model, def?.nodes ?? [], visit, def?.edges, seen);
+    walkNodes(model, model.macroDefs?.find(d => d.id === id)?.nodes ?? [], visit, seen);
   }
 }
 
@@ -356,14 +344,13 @@ class Lowering {
   }
 
   private rejectWhenDivided(attr: Attribute, elementId: string, def: MacroDef): void {
-    walkNodes(this.model, def.nodes, (n, edges) => {
+    walkNodes(this.model, def.nodes, n => {
       const type = n.data?.nodeType;
-      if (!NOT_WHEN_DIVIDED.has(type)) return;
-      if (type === 'neighbourDensity' && !densityRadiusActive(n.id, n.data.config, edges)) return;
+      if (!NEEDS_THE_STEP.division.has(type)) return;
       fail(`"${attr.name}", ${attr.diagram!.groups.some(g => g.id === elementId) ? 'group' : 'state'} "${elementName(attr, elementId)}": `
-        + `its "when divided" action contains ${spelled(type)}${type === 'neighbourDensity' ? ' with a Radius' : ''}, which does not work right after a division. `
+        + `its "when divided" action contains ${spelled(type)}, which does not work right after a division. `
         + 'Use it in another action.');
-    }, def.edges);
+    });
   }
 
   // --- rewriting graphs ------------------------------------------------------

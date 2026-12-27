@@ -56,30 +56,23 @@ export const DIVISION_SIBLING_PORT = 'siblingId';
 
 type AgentGraphModel = Pick<CAModel, 'agentGraphNodes' | 'agentGraphEdges' | 'macroDefs' | 'topologyMode'>;
 
-/** Nodes reachable from EVERY `divisionEvent` root in one node/edge set — the
- *  division-subtree analogue of `behaviourReachedIds`. Flow edges OUT of a
+/** The nodes that run when `roots` run, in one node/edge set. Flow edges OUT of a
  *  reached node + value edges INTO one; following value edges OUTWARD would be
  *  wrong (a value producer shared with the Behaviour Step would drag that
  *  separately-compiled subtree in). */
-function divisionReachedNodes(
+export function nodesRunBy(
+  roots: ReadonlyArray<GraphNode>,
   nodes: ReadonlyArray<GraphNode>,
   edges: ReadonlyArray<GraphEdge>,
 ): GraphNode[] {
   const byId = new Map(nodes.map(n => [n.id, n] as const));
-  const reached = new Set<string>();
-  const queue: string[] = [];
-  for (const n of nodes) {
-    if (n.data?.nodeType === 'divisionEvent') { reached.add(n.id); queue.push(n.id); }
+  const next = new Map<string, string[]>();
+  for (const e of edges) {
+    const [from, to] = e.sourceHandle?.startsWith('output_flow') ? [e.source, e.target] : e.targetHandle?.startsWith('input_value') ? [e.target, e.source] : ['', ''];
+    if (from) next.set(from, next.get(from) ?? []).get(from)!.push(to);
   }
-  while (queue.length) {
-    const id = queue.pop()!;
-    for (const e of edges) {
-      let next: string | null = null;
-      if (e.source === id && e.sourceHandle?.startsWith('output_flow')) next = e.target;
-      else if (e.target === id && e.targetHandle?.startsWith('input_value')) next = e.source;
-      if (next && !reached.has(next)) { reached.add(next); queue.push(next); }
-    }
-  }
+  const reached = new Set(roots.map(n => n.id));
+  for (const id of reached) for (const to of next.get(id) ?? []) reached.add(to);
   return [...reached].map(id => byId.get(id)).filter((n): n is GraphNode => !!n);
 }
 
@@ -168,7 +161,8 @@ export function agentUsesDivisionRequests(model: AgentGraphModel | null | undefi
   model = stateMachineView(model);
   const macroDefs = model.macroDefs ?? [];
   const hit = (t: string) => BOND_REQUEST_NODE_TYPES.has(t);
-  const reached = divisionReachedNodes(model.agentGraphNodes ?? [], model.agentGraphEdges ?? []);
+  const nodes = model.agentGraphNodes ?? [];
+  const reached = nodesRunBy(nodes.filter(n => n.data?.nodeType === 'divisionEvent'), nodes, model.agentGraphEdges ?? []);
   if (anyNodeType(reached, macroDefs, hit)) return true;
   for (const def of macroDefsWithDivisionRoot(model)) {
     if (anyNodeType(def.nodes ?? [], macroDefs, hit)) return true;

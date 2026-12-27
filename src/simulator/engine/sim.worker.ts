@@ -52,7 +52,7 @@ import {
 } from './graphMetrics';
 import { DEFAULT_DIVIDE_PARTITION, type DividePartitionSpec } from '../../modeler/vpl/compiler/dividePartition';
 import { agentWasmFailure, instantiateAgentWasm } from '../../modeler/vpl/compiler/agentWasm/compile';
-import { buildAgentAbiArgs, type AgentAbiShape, type AgentAbiRuntime } from '../../modeler/vpl/compiler/agentAbi';
+import { buildAgentAbiArgs, findsNearby, type AgentAbiShape, type AgentAbiRuntime } from '../../modeler/vpl/compiler/agentAbi';
 import { computeAgentWebGPULayout, type AgentWebGPULayout } from '../../modeler/vpl/compiler/agentWebgpu/layout';
 import {
   createAgentWebGPURuntime, destroyAgentWebGPURuntime, uploadAgentSoA, uploadAgentHash,
@@ -1261,6 +1261,7 @@ const EMPTY_I32 = new Int32Array(0);
 /** Compiled Division Event function (single-agent; runs per daughter after a
  *  division). Null when the agent graph has no divisionEvent root. */
 let agentDivisionFn: Function | null = null;
+let agentDivisionNearby: NearbySearch = 'none';
 /** Agent Output Mappings: one per-agent colour-pass fn per linked agent mapping.
  *  `runAgentColorPass` runs the one whose mappingId matches `agentColorViewer`. */
 let agentOutputMappingFns: Array<{ mappingId: string; fn: Function }> = [];
@@ -1280,7 +1281,7 @@ let agentOutputMappingFns: Array<{ mappingId: string; fn: Function }> = [];
  *  closures) and only `spawnAgentsBrush` may run it; absent/false ⇒ the
  *  historical per-painted-agent editor fn, run by `paintAgentsColor`. Shipped
  *  for the same reason `channels` is — the worker keeps no model. */
-let agentInputMappingFns: Array<{ mappingId: string; fn: Function; channels: number; spawner: boolean }> = [];
+let agentInputMappingFns: Array<{ mappingId: string; fn: Function; channels: number; spawner: boolean; nearby: NearbySearch }> = [];
 /** The active AGENT viewer (an agent mapping id). Selects which agent colour pass
  *  paints. Independent of `activeViewer` (the active CELL viewer). */
 let agentColorViewer = '';
@@ -1869,7 +1870,7 @@ function applyAgentSets(store: AgentStore, id: number, sets: Array<{ attrId: str
  *  `agentAttrsOf(model)` and `fieldSpecs` mirrors `cellFieldAttrsOf(model)` in
  *  the SAME order, and `s.worldDepth > 1 ÃƒÂ¢Ã…Â¸Ã‚Âº is3dModel(model)`, so this produces
  *  the identical ordered field list. */
-function agentAbiShapeOfStore(s: AgentStore): AgentAbiShape {
+function agentAbiShapeOfStore(s: AgentStore, nearby = false): AgentAbiShape {
   // `s.bondAttrSpecs` is built from the init message's `bondAttributes` through the
   // SAME `bondAttrsOf` filter the compiler uses (and is empty when maxBonds is 0),
   // so the `_bondAttr_<id>` block matches the compiled param list exactly.
@@ -1886,7 +1887,7 @@ function agentAbiShapeOfStore(s: AgentStore): AgentAbiShape {
   // cannot re-derive them) and passes the args only when the params exist. That
   // keeps the DEV arity assert exact at `params ∈ {args − 1, args}` instead of
   // widening it to `args − 2` for every model.
-  return { is3d: s.worldDepth > 1, agentAttrs: s.attrSpecs, fieldAttrs: fieldSpecs, hasLookupTables, bondAttrs: s.bondAttrSpecs, usesGeneration: true, usesDivisionSibling: agentUsesDivisionSibling, usesDivisionRequests: agentUsesDivisionRequests, gates: s.fieldGates };
+  return { is3d: s.worldDepth > 1, agentAttrs: s.attrSpecs, fieldAttrs: fieldSpecs, hasLookupTables, bondAttrs: s.bondAttrSpecs, usesGeneration: true, usesDivisionSibling: agentUsesDivisionSibling, usesDivisionRequests: agentUsesDivisionRequests, findsNearby: nearby, gates: s.fieldGates };
 }
 
 /** The shared runtime values (external caches) every kind resolves from ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â pulled
@@ -1972,6 +1973,36 @@ function runAgentInit(): void {
   if (overflowed) self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached during Init Event (maxAgents=${s.maxAgents}). Some Create Agent calls were skipped.` });
 }
 
+/** How a single-agent function (Division Event, Input Mapping) finds nearby agents:
+ *  - `none`: it does not look for any;
+ *  - `hash`: in an index of where the agents are now, made once before the first call;
+ *  - `all`: by looking at every agent, because it can move agents or add new ones itself and
+ *    the index would not know them in the next call. */
+type NearbySearch = 'none' | 'hash' | 'all';
+const nearbySearchOf = (code: string): NearbySearch =>
+  !findsNearby(code) ? 'none' : /_agentX\[\w+\] = |_agentAddToWorld\(/.test(code) ? 'all' : 'hash';
+const hashFor = (nearby: NearbySearch): SpatialHash | null => (nearby === 'hash' ? currentAgentHash : null);
+
+/** How large the bins of the hash must be: what the soft-sphere and Get Nearby Agents need,
+ *  and with the reach of charge on top. */
+function agentBinEdges(s: AgentStore): { collisionBinEdge: number; binEdge: number } {
+  const cfg = centerBasedConfig;
+  let maxR = cbNum(cfg, 'defaultRadius');
+  for (let i = 0; i < s.highWater; i++) if (s.alive[i] && s.radius[i]! > maxR) maxR = s.radius[i]!;
+  const collisionBinEdge = Math.max(cbNum(cfg, 'interactionRange') * 2 * maxR, cbNum(cfg, 'neighbourQueryRadius'));
+  // THE TRAP: the charge cutoff MUST join this max, or the 3×3(×3) stencil does not
+  // reach as far as the charge force claims to and every pair beyond one bin is
+  // silently dropped — plausible-looking, wrong physics, no error. `chargeBinEdgeOf`
+  // is 0 when charge is off, so this is byte-identical then.
+  return { collisionBinEdge, binEdge: Math.max(collisionBinEdge, chargeBinEdgeOf(cfg)) };
+}
+
+/** Index the agents where they are now. It replaces the step's hash: both use one buffer. */
+function indexAgentsNow(s: AgentStore): void {
+  currentAgentHash = buildSpatialHash(s, Math.max(1e-3, agentBinEdges(s).binEdge), s.worldWidth, s.worldHeight, s.worldDepth, boundaryTreatment === 'torus', agentHashReserve);
+  currentAgentHashGen = generation;
+}
+
 /** Run the Division Event graph per daughter so the user can reassign daughter
  *  attributes (asymmetric inheritance). Daughters already inherited the mother's
  *  attributes VERBATIM in `divideAgent` (daughter A reuses the mother slot, so
@@ -1985,8 +2016,9 @@ function runAgentInit(): void {
  *  as the scalar args below. Keep that asymmetry in mind when editing the ABI. */
 function runDivisionEvent(events: Array<{ mother: number; a: number; b: number; axisX: number; axisY: number }>): void {
   if (!agentDivisionFn || !agentStore) return;
-  const fn = agentDivisionFn;
+  const fn = agentDivisionFn, nearby = agentDivisionNearby;
   const s = agentStore;
+  if (nearby === 'hash') indexAgentsNow(s);
   for (const ev of events) {
     // RULE TRACE — the traced agent DIVIDING. Daughter A reuses the mother's
     // slot, so `ev.a` is the id the user is watching; daughter 0 (A) is traced,
@@ -1995,14 +2027,14 @@ function runDivisionEvent(events: Array<{ mother: number; a: number; b: number; 
     // never selected, and tracing both would post two conflicting traces of one
     // root in the same generation.
     if (traceAgentTarget !== null && ev.a === traceAgentTarget && traceFns.has(TRACE_ROOT_AGENT_DIVISION)) {
-      traceRootSync(TRACE_ROOT_AGENT_DIVISION, buildDivisionArgs(s, ev.a, 0, ev.axisX, ev.axisY, ev.b), ev.a, { kind: 'agent', id: ev.a });
+      traceRootSync(TRACE_ROOT_AGENT_DIVISION, buildDivisionArgs(s, ev.a, 0, ev.axisX, ev.axisY, ev.b, nearby), ev.a, { kind: 'agent', id: ev.a });
     }
     try {
       // D3 — each daughter is told the OTHER's slot id, so ONE event can set both
       // daughters' attributes by id (both are ALIVE here, satisfying the strict
       // guard the division root emits) or bond them to a third party.
-      fn(...buildDivisionArgs(s, ev.a, 0, ev.axisX, ev.axisY, ev.b));
-      fn(...buildDivisionArgs(s, ev.b, 1, ev.axisX, ev.axisY, ev.a));
+      fn(...buildDivisionArgs(s, ev.a, 0, ev.axisX, ev.axisY, ev.b, nearby));
+      fn(...buildDivisionArgs(s, ev.b, 1, ev.axisX, ev.axisY, ev.a, nearby));
     } catch (e) {
       self.postMessage({ type: 'error', message: '[agents] division event failed: ' + ((e as Error)?.message || e) });
       agentDivisionFn = null;
@@ -2021,13 +2053,13 @@ function runDivisionEvent(events: Array<{ mother: number; a: number; b: number; 
  *  `s.worldDepth > 1`, exactly when `buildDivisionParams` pushes its 3D params
  *  under `is3dModel(model)`. `is3dModel(model) ÃƒÂ¢Ã…Â¸Ã‚Âº s.worldDepth > 1` ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â edit BOTH
  *  together or every arg shifts one slot. */
-function buildDivisionArgs(s: AgentStore, idx: number, daughterIndex: number, axisX: number, axisY: number, siblingId = -1): unknown[] {
+function buildDivisionArgs(s: AgentStore, idx: number, daughterIndex: number, axisX: number, axisY: number, siblingId = -1, nearby: NearbySearch = 'none'): unknown[] {
   // The division event's w_ block ALIASES attrRead (immediate writes in the
   // sequential structural phase, which runs AFTER swapAgentAttrs) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the shared
   // descriptor handles that per-kind (agentAbi.ts). NO forceZ in the 3D block
   // (division reads forces, never writes them) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â also in the descriptor.
-  const rt: AgentAbiRuntime = { ...agentAbiBaseRt(), hash: null, viewer: activeViewer, idx, daughterIndex, axisX, axisY, siblingId };
-  return buildAgentAbiArgs('division', agentAbiShapeOfStore(s), s, rt);
+  const rt: AgentAbiRuntime = { ...agentAbiBaseRt(), hash: hashFor(nearby), viewer: activeViewer, idx, daughterIndex, axisX, axisY, siblingId };
+  return buildAgentAbiArgs('division', agentAbiShapeOfStore(s, nearby !== 'none'), s, rt);
 }
 
 /** Args for a compiled Agent INPUT Mapping fn — a SINGLE-agent function run once
@@ -2045,9 +2077,10 @@ function buildAgentInputArgs(
   s: AgentStore, idx: number,
   agentCreate: (x: number, y: number, z: number, radius: number) => number,
   agentAddToWorld: (id: number) => void,
+  nearby: NearbySearch = 'none',
 ): unknown[] {
-  const rt: AgentAbiRuntime = { ...agentAbiBaseRt(), hash: null, viewer: activeViewer, idx, agentCreate, agentAddToWorld };
-  return buildAgentAbiArgs('input', agentAbiShapeOfStore(s), s, rt);
+  const rt: AgentAbiRuntime = { ...agentAbiBaseRt(), hash: hashFor(nearby), viewer: activeViewer, idx, agentCreate, agentAddToWorld };
+  return buildAgentAbiArgs('input', agentAbiShapeOfStore(s, nearby !== 'none'), s, rt);
 }
 
 /** Args for a compiled SPAWNER-kind Agent Input Mapping fn — a once-per-brush-
@@ -2174,6 +2207,7 @@ function runAgentInputMapping(mappingId: string, ids: number[], values: number[]
   // mid-loop would otherwise be painted by the same stroke that made it.
   const targets = ids.filter(id => id >= 0 && id < s.highWater && s.alive[id]);
   const { agentCreate, agentAddToWorld, sweep } = makeBrushSpawnClosures(s);
+  if (im.nearby === 'hash' && targets.length > 0) indexAgentsNow(s);
   for (const id of targets) {
     // A target killed by an EARLIER agent in this same stroke is skipped (the
     // kill drain runs after the loop, but `freeAgentSlot` is not what clears
@@ -2185,11 +2219,11 @@ function runAgentInputMapping(mappingId: string, ids: number[], values: number[]
     if (traceAgentTarget === id && !traceCodesStale) {
       const imKey = traceAgentInputMappingKey(mappingId);
       if (traceFns.has(imKey)) {
-        traceRootSync(imKey, [...values, ...buildAgentInputArgs(s, id, agentCreate, agentAddToWorld)], id, { kind: 'agent', id });
+        traceRootSync(imKey, [...values, ...buildAgentInputArgs(s, id, agentCreate, agentAddToWorld, im.nearby)], id, { kind: 'agent', id });
       }
     }
     try {
-      im.fn(...values, ...buildAgentInputArgs(s, id, agentCreate, agentAddToWorld));
+      im.fn(...values, ...buildAgentInputArgs(s, id, agentCreate, agentAddToWorld, im.nearby));
     } catch (e) {
       sweep();
       agentInputMappingFns = agentInputMappingFns.filter(f => f !== im);
@@ -2476,15 +2510,7 @@ function runAgentStep(): void {
   // (ÃƒÂ¢Ã¢â‚¬Â°Ã‚Â¥3 bins/axis); the all-pairs fallback runs there. The interaction range OR
   // a larger Get-Nearby query radius sets the bin edge ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â sized generously so the
   // 3ÃƒÆ’Ã¢â‚¬â€3 stencil covers both the soft-sphere cutoff AND typical neighbour queries.
-  let maxR = cbNum(cfg, 'defaultRadius');
-  for (let i = 0; i < hw; i++) { if (alive[i] && rad[i]! > maxR) maxR = rad[i]!; }
-  // The collision/query edge — what the soft-sphere and Get Nearby Agents need.
-  const collisionBinEdge = Math.max(range * 2 * maxR, cbNum(cfg, 'neighbourQueryRadius'));
-  // THE TRAP: the charge cutoff MUST join this max, or the 3×3(×3) stencil does not
-  // reach as far as the charge force claims to and every pair beyond one bin is
-  // silently dropped — plausible-looking, wrong physics, no error. `chargeBinEdgeOf`
-  // is 0 when charge is off, so this is byte-identical then.
-  const binEdge = Math.max(collisionBinEdge, chargeBinEdgeOf(cfg));
+  const { collisionBinEdge, binEdge } = agentBinEdges(s);
   const hash = buildSpatialHash(s, Math.max(1e-3, binEdge), W, H, D, boundaryTreatment === 'torus', agentHashReserve);
   currentAgentHash = hash;
   currentAgentHashGen = generation;   // RULE TRACE — see traceApproximate
@@ -3590,7 +3616,6 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
   const W = s.worldWidth, H = s.worldHeight;
   const growthRate = usesEngineGrowth(cfg) ? Math.max(0, cbNum(cfg, 'growthRate')) : 0;
   const hw = s.highWater;
-  const alive = s.alive, rad = s.radius;
   // C10 / P11a - GLOBAL charge on the GPU: build the octree on the CPU (the ONE
   // build, shared with JS/WASM) and upload it, exactly as the spatial hash is
   // built on the CPU and uploaded. `uploadAgentChargeTree` returns false when the
@@ -3619,11 +3644,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
 
   // Build the uniform spatial hash CPU-side (same as the JS path) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the GPU
   // behaviour + force passes query it (2D and 3D; the shaders carry the Z dims).
-  let maxR = cbNum(cfg, 'defaultRadius');
-  for (let i = 0; i < hw; i++) { if (alive[i] && rad[i]! > maxR) maxR = rad[i]!; }
-  // THE TRAP, per-gen WebGPU path: the charge cutoff joins the max (0 when off).
-  const collisionBinEdge = Math.max(range * 2 * maxR, cbNum(cfg, 'neighbourQueryRadius'));
-  const binEdge = Math.max(collisionBinEdge, chargeBinEdgeOf(cfg));
+  const { binEdge } = agentBinEdges(s);
   const hash = buildSpatialHash(s, Math.max(1e-3, binEdge), W, H, s.worldDepth, boundaryTreatment === 'torus', agentHashReserve);
   currentAgentHash = hash;
   currentAgentHashGen = generation;   // RULE TRACE — see traceApproximate
@@ -6159,7 +6180,7 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
       // `channels ?? 3` keeps an OLD message shape (no `channels`) resolving to the
       // legacy colour count rather than 0 — a missing field must not silently make
       // the arity check compare against a shorter prefix.
-      agentInputMappingFns.push({ mappingId: im.mappingId, fn: eval(im.code) as Function, channels: im.channels ?? 3, spawner: !!im.spawner });
+      agentInputMappingFns.push({ mappingId: im.mappingId, fn: eval(im.code) as Function, channels: im.channels ?? 3, spawner: !!im.spawner, nearby: nearbySearchOf(im.code) });
     } catch (e) { self.postMessage({ type: 'error', message: `[agents] input mapping '${im.mappingId}' compile failed: ` + ((e as Error)?.message || e) }); }
   }
   try {
@@ -6177,6 +6198,7 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
   try {
     // eslint-disable-next-line no-eval
     agentDivisionFn = divisionCode ? (eval(divisionCode) as Function) : null;
+    agentDivisionNearby = nearbySearchOf(divisionCode ?? '');
   } catch (e) { agentDivisionFn = null; self.postMessage({ type: 'error', message: '[agents] division compile failed: ' + ((e as Error)?.message || e) }); }
 
   // DEV ABI-arity assertion (E3, MANDATORY) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the single highest-value safety net
@@ -6203,7 +6225,7 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
       }
     }
     if (agentDivisionFn) {
-      const want = buildDivisionArgs(s, 0, 0, 0, 0).length;
+      const want = buildDivisionArgs(s, 0, 0, 0, 0, -1, agentDivisionNearby).length;
       if (!arityOk(agentDivisionFn.length, want)) {
         self.postMessage({ type: 'error', message: `[agents] ABI ARITY DESYNC: division fn declares ${agentDivisionFn.length} params but buildDivisionArgs passes ${want} (buildDivisionParamsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬ÂbuildDivisionArgs out of lockstep ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the B1 hazard).` });
       }
@@ -6244,7 +6266,7 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
     for (const im of agentInputMappingFns) {
       const want = im.spawner
         ? buildAgentSpawnerArgs(s, () => 0, () => {}, 0, 0, 0, 0, 0).length + im.channels
-        : buildAgentInputArgs(s, 0, () => 0, () => {}).length + im.channels;
+        : buildAgentInputArgs(s, 0, () => 0, () => {}, im.nearby).length + im.channels;
       if (!arityOk(im.fn.length, want)) {
         const pair = im.spawner ? 'buildAgentSpawnerParams<->buildAgentSpawnerArgs' : 'buildAgentInputParams<->buildAgentInputArgs';
         self.postMessage({ type: 'error', message: `[agents] ABI ARITY DESYNC: input mapping '${im.mappingId}' fn declares ${im.fn.length} params but the worker passes ${want} (${pair} out of lockstep - the B1 hazard).` });

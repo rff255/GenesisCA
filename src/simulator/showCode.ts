@@ -31,7 +31,7 @@ import type { CAModel, Attribute, Indicator, Mapping } from '../model/types';
 import { inputBrushKindOf, inputParamsOf, paramTagOptions } from '../model/inputMappingParams';
 import { buildLoopParams, buildCellParams, buildOutputMappingParams, is3dModel, isAgentModel, agentAbiShapeOf } from '../modeler/vpl/compiler/compile';
 import type { CompileResult } from '../modeler/vpl/compiler/compile';
-import { buildAgentAbiParams } from '../modeler/vpl/compiler/agentAbi';
+import { buildAgentAbiParams, findsNearby } from '../modeler/vpl/compiler/agentAbi';
 import { sparseSteppingEnabled } from '../modeler/vpl/compiler/sparseStepping';
 import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import { resolveAxes, buildLookupTablePayload, normalizeLookupTablePayload } from '../modeler/vpl/compiler/variegation';
@@ -1193,7 +1193,7 @@ function sectionAgentCompiled(model: CAModel, agent: AgentCodeBundle): string {
   if (agent.divisionCode) {
     add('Agent Division Event — once per DAUGHTER, inside the structural phase',
       ['A single-agent function (no loop): call it for each daughter of each division.'],
-      buildAgentAbiParams('division', shape), agent.divisionCode);
+      buildAgentAbiParams('division', { ...shape, findsNearby: findsNearby(agent.divisionCode) }), agent.divisionCode);
   }
   for (const om of agent.outputMappingCodes ?? []) {
     const m = (model.agentMappings ?? []).find(x => x.id === om.mappingId);
@@ -1222,7 +1222,7 @@ function sectionAgentCompiled(model: CAModel, agent: AgentCodeBundle): string {
           'via `_agentCreate` / `_agentAddToWorld` and remove them via `_killRequest`, which',
           'is drained IMMEDIATELY after the paint. Its BRUSH arguments lead the list below:',
           ...inputChannelBlock(m, model)],
-      buildAgentAbiParams(spawner ? 'spawner' : 'input', shape), im.code);
+      buildAgentAbiParams(spawner ? 'spawner' : 'input', { ...shape, findsNearby: findsNearby(im.code) }), im.code);
   }
   if (parts.length === 0) return '';
   return [banner('COMPILED AGENT FUNCTIONS'), ...parts].join('\n');
