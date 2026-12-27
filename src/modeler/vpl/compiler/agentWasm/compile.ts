@@ -515,6 +515,12 @@ export function agentWasmFailure(e: unknown): string {
   return /unreachable/.test(message) ? 'a rule fills more lists of agents at the same time than WebAssembly has room for' : message;
 }
 
+function emptyArray(ctx: AgentWasmCtx): AgentArrayRef {
+  const len = ctx.em.allocLocal(I32);
+  ctx.em.i32Const(0); ctx.em.localSet(len);
+  return allocScratch(ctx, len, 0, 8, true);
+}
+
 /** The array as it is now, in room of its own. */
 function copyOfArray(ctx: AgentWasmCtx, from: AgentArrayRef, isF64 = from.isF64): AgentArrayRef {
   const em = ctx.em, to = allocScratch(ctx, from.lenLocal, from.most, isF64 ? 8 : 4, isF64), k = em.allocLocal(I32);
@@ -2308,6 +2314,7 @@ function emitCurvature(ctx: AgentWasmCtx): void {
 const AGENT_ARRAY_PRODUCERS = new Set<string>([
   'getNearbyAgents', 'getAgentsInView', 'getBondedAgents', 'getAgentsAttribute',
   'filterAgents', 'joinAgents', 'pickNRandomAgents', 'senseHemifield',
+  'groupCounting', 'groupStatement', // their Positions
 ]);
 
 /** Resolve a value input port that carries an ARRAY. Returns the producer's
@@ -2372,11 +2379,12 @@ function compileArrayNode(ctx: AgentWasmCtx, nodeId: string, portId: string): Ag
     case 'getVariable': {
       const variableId = (node.data.config?.['variableId'] as string) || '';
       const v = ctx.arrayVarLocals.get(variableId);
-      if (!v) { const lenL = ctx.em.allocLocal(I32); ctx.em.i32Const(0); ctx.em.localSet(lenL); ref = allocScratch(ctx, lenL, 0, 8, true); }
-      else ref = v;
+      ref = v ?? emptyArray(ctx);
       break;
     }
     case 'valueSwitch': ref = emitValueSwitchArray(ctx, node); break;
+    case 'groupCounting':
+    case 'groupStatement': ref = emitPositions(ctx, node); break;
     default:
       throw new Error(`agentWasm: '${type}' is not an array producer`);
   }
@@ -2672,17 +2680,14 @@ function emitArrayElement(ctx: AgentWasmCtx, node: GraphNode): ValueRef {
  *  array `values` is resolved via resolveInputArray. Bit-parity with the JS nodes
  *  (op-by-op). groupOperator is multi-output (result + index/position). */
 function emitArrayReduce(ctx: AgentWasmCtx, node: GraphNode, portId: string): ValueRef {
-  const em = ctx.em;
   const type = node.data.nodeType;
   const cfg = node.data.config as Record<string, unknown>;
   const op = (cfg['operation'] as string) || 'sum';
-  const arr = resolveInputArray(ctx, node, type === 'groupStatement' || type === 'groupCounting' ? 'values' : 'values');
-  const empty = (): AgentArrayRef => { const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL); return allocScratch(ctx, lenL, 0, 8, true); };
-  const a = arr ?? empty();
+  const a = resolveInputArray(ctx, node, 'values') ?? emptyArray(ctx);
 
   if (type === 'groupOperator') return emitGroupOperator(ctx, node, a, op, portId);
   if (type === 'groupStatement') return { localIdx: emitGroupStatement(ctx, node, a, op), valtype: F64 };
-  if (type === 'groupCounting') return { localIdx: emitGroupCounting(ctx, node, a, op), valtype: F64 };
+  if (type === 'groupCounting') return { localIdx: emitGroupCounting(ctx, node, a), valtype: F64 };
   // aggregate
   return { localIdx: emitAggregate(ctx, a, op), valtype: F64 };
 }
@@ -2912,11 +2917,45 @@ function emitGroupOperator(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef,
   return finish();
 }
 
+/** The Positions of Count Matching and Group Assert: where in the list the elements are that pass. */
+function emitPositions(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef {
+  const em = ctx.em, a = resolveInputArray(ctx, node, 'values') ?? emptyArray(ctx);
+  const passes = node.data.nodeType === 'groupCounting' ? countTest(ctx, node) : assertTest(ctx, node);
+  const count = em.allocLocal(I32), i = em.allocLocal(I32), v = em.allocLocal(F64);
+  const to = allocScratch(ctx, a.lenLocal, a.most, 4, false);
+  em.i32Const(0); em.localSet(count); em.i32Const(0); em.localSet(i);
+  em.block(() => { em.loop(() => {
+    em.localGet(i); em.localGet(a.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
+    pushArrayElemF64(em, a, i); em.localSet(v); passes(v);
+    em.ifThen(() => {
+      storeArrayElemAddr(em, to, count); em.localGet(i); em.i32Store();
+      em.localGet(count); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(count);
+    });
+    em.localGet(i); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(i); em.br(0);
+  }); });
+  return { ...to, lenLocal: count };
+}
+
 /** Group Counting — count elements satisfying the comparison op. */
-function emitGroupCounting(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef, op: string): number {
+function emitGroupCounting(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef): number {
   const em = ctx.em;
   const cnt = em.allocLocal(I32); em.i32Const(0); em.localSet(cnt);
   const i = em.allocLocal(I32); em.i32Const(0); em.localSet(i);
+  const passes = countTest(ctx, node);
+  em.block(() => { em.loop(() => {
+    em.localGet(i); em.localGet(a.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
+    const v = em.allocLocal(F64); pushArrayElemF64(em, a, i); em.localSet(v);
+    passes(v);
+    em.ifThen(() => { em.localGet(cnt); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(cnt); });
+    em.localGet(i); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(i); em.br(0);
+  }); });
+  const res = em.allocLocal(F64); em.localGet(cnt); em.i32ToF64(); em.localSet(res);
+  return res;
+}
+
+/** Reads what Count Matching compares with, and gives what pushes 1 for an element that passes. */
+function countTest(ctx: AgentWasmCtx, node: GraphNode): (element: number) => void {
+  const em = ctx.em, op = (node.data.config['operation'] as string) || 'equals';
   // The operand ports are `compare` / `compareHigh` — the ids GroupCountingNode
   // DECLARES and the JS emitter reads. (They were `value` / `value2` here, which
   // no port carries, so a WIRED comparison silently fell back to 0 on WASM while
@@ -2926,15 +2965,7 @@ function emitGroupCounting(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef,
   const hi = em.allocLocal(F64);
   const isBetween = op === 'between' || op === 'notBetween';
   if (isBetween) { pushValueInputF64(ctx, node, 'compareHigh', 0); em.localSet(hi); }
-  em.block(() => { em.loop(() => {
-    em.localGet(i); em.localGet(a.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
-    const v = em.allocLocal(F64); pushArrayElemF64(em, a, i); em.localSet(v);
-    emitCountPredicate(em, v, lo, hi, op, node.data.config);
-    em.ifThen(() => { em.localGet(cnt); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(cnt); });
-    em.localGet(i); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(i); em.br(0);
-  }); });
-  const res = em.allocLocal(F64); em.localGet(cnt); em.i32ToF64(); em.localSet(res);
-  return res;
+  return v => emitCountPredicate(em, v, lo, hi, op, node.data.config);
 }
 
 /** Push i32 1/0 for the count predicate (v vs lo[/hi]). */
@@ -2954,32 +2985,30 @@ function emitCountPredicate(em: WasmEmitter, v: number, lo: number, hi: number, 
   }
 }
 
+/** The same for Group Assert. */
+function assertTest(ctx: AgentWasmCtx, node: GraphNode): (element: number) => void {
+  const em = ctx.em, op = (node.data.config['operation'] as string) || 'sum';
+  // The operand port is `x` — the id GroupStatementNode DECLARES and the JS
+  // emitter reads (it was `value` here; see the countTest note).
+  const thr = em.allocLocal(F64); pushValueInputF64(ctx, node, 'x', 0); em.localSet(thr);
+  const compare = op === 'noneIs' ? OP_F64_NE : /Greater$/.test(op) ? OP_F64_GT : /Lesser$/.test(op) ? OP_F64_LT : OP_F64_EQ;
+  return v => { em.localGet(v); em.localGet(thr); em.op(compare); };
+}
+
 /** Group Statement — allIs/noneIs/hasA/allGreater/anyGreater/allLesser/anyLesser. */
 function emitGroupStatement(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef, op: string): number {
   const em = ctx.em;
-  // The operand port is `x` — the id GroupStatementNode DECLARES and the JS
-  // emitter reads (it was `value` here; see the emitGroupCounting note).
-  const thr = em.allocLocal(F64); pushValueInputF64(ctx, node, 'x', 0); em.localSet(thr);
+  const passes = assertTest(ctx, node);
   const acc = em.allocLocal(I32);
   const i = em.allocLocal(I32);
   // "all" ops start 1 (AND each match); "any"/hasA start 0 (OR each match).
   const isAll = op === 'allIs' || op === 'noneIs' || op === 'allGreater' || op === 'allLesser';
   em.i32Const(isAll ? 1 : 0); em.localSet(acc);
   em.i32Const(0); em.localSet(i);
-  const matchPred = (v: number) => {
-    switch (op) {
-      case 'allIs': em.localGet(v); em.localGet(thr); em.op(OP_F64_EQ); break;
-      case 'noneIs': em.localGet(v); em.localGet(thr); em.op(OP_F64_NE); break;
-      case 'hasA': em.localGet(v); em.localGet(thr); em.op(OP_F64_EQ); break;
-      case 'allGreater': case 'anyGreater': em.localGet(v); em.localGet(thr); em.op(OP_F64_GT); break;
-      case 'allLesser': case 'anyLesser': em.localGet(v); em.localGet(thr); em.op(OP_F64_LT); break;
-      default: em.localGet(v); em.localGet(thr); em.op(OP_F64_EQ); break;
-    }
-  };
   em.block(() => { em.loop(() => {
     em.localGet(i); em.localGet(a.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
     const v = em.allocLocal(F64); pushArrayElemF64(em, a, i); em.localSet(v);
-    const m = em.allocLocal(I32); matchPred(v); em.localSet(m);
+    const m = em.allocLocal(I32); passes(v); em.localSet(m);
     if (isAll) { em.localGet(acc); em.localGet(m); em.op(OP_I32_AND); em.localSet(acc); }
     else { em.localGet(acc); em.localGet(m); em.op(OP_I32_OR); em.localSet(acc); }
     em.localGet(i); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(i); em.br(0);

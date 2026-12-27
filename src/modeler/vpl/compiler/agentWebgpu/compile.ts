@@ -1994,6 +1994,24 @@ function emitGroupOperator(ctx: AgentWgpuCtx, node: GraphNode, portId: string): 
   return (portId === 'index' || portId === 'position') ? refs['index']! : refs['result']!;
 }
 
+/** The Positions of Count Matching and Group Assert: where in the list the elements are that pass. */
+function emitPositions(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRef {
+  const op = (node.data.config['operation'] as string) || '', counts = node.data.nodeType === 'groupCounting';
+  const x = inF32(ctx, node, counts ? 'compare' : 'x', 0), high = counts ? inF32(ctx, node, 'compareHigh', 0) : '';
+  const arr = resolveInputArray(ctx, node, 'values');
+  const { arrName } = arraySlotName(ctx, `${node.id}:indexes`), lenName = fresh(ctx, 'poLen');
+  ctx.lines.push(`  var ${lenName}: i32 = 0;`);
+  if (arr) {
+    const k = fresh(ctx, 'poK'), v = fresh(ctx, 'poV');
+    const passes = counts ? groupCompareExpr(op, v, x, high, node.data.config) : op === 'noneIs' ? `${v} != ${x}` : groupStatementElemCmp(op, v, x);
+    ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${arr.lenName}; ${k} = ${k} + 1) {`);
+    ctx.lines.push(`    let ${v}: f32 = f32(${arrLoad(arr, k)});`);
+    ctx.lines.push(`    if (${passes}) { ${arrName}[${lenName}] = ${k}; ${lenName} = ${lenName} + 1; }`);
+    ctx.lines.push(`  }`);
+  }
+  return { arrName, lenName, elemType: 'i32' };
+}
+
 /** Group Counting — count array elements passing a comparison (scalar output). */
 function emitGroupCounting(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   const op = (node.data.config?.['operation'] as string) || 'equals';
@@ -2090,12 +2108,9 @@ function groupStatementElemCmp(op: string, e: string, v1: string): string {
 const AGENT_ARRAY_PRODUCERS: ReadonlySet<string> = new Set<string>([
   'getNearbyAgents', 'getAgentsInView', 'getAgentsAttribute', 'filterAgents', 'joinAgents', 'pickNRandomAgents',
   'getBondedAgents',
-  // CONDITIONAL producer: only its two ARRAY ports (see isAgentArrayPort) — its
-  // leftCount / rightCount are ordinary scalars and must NOT route to the array
-  // path. It also consumes 0/1/2 scratch slots (not the flat 1 every other
-  // producer costs) — see arraySlotsOf, used by BOTH the capacity gate
-  // and the slot assignment.
-  'senseHemifield',
+  // Only their LIST ports, and a slot only for each that is wired (arraySlotsOf): the
+  // others are ordinary numbers.
+  'senseHemifield', 'groupCounting', 'groupStatement',
 ]);
 
 function isAgentArrayProducer(nodeType: string): boolean {
@@ -2104,13 +2119,13 @@ function isAgentArrayProducer(nodeType: string): boolean {
 
 /** The array scratch slots a node needs, each as `[output key, slot owner]`. Copies of one
  *  node (unshareFlow.ts) never run at the same time, so they name the same owner. Sense
- *  Hemifield is CONDITIONAL: one per CONSUMED array port (0/1/2). The ONE term of the
+ *  Hemifield, Count Matching and Group Assert need one per CONSUMED array port. The ONE term of the
  *  capacity gate AND of the slot assignment, so the two cannot drift. */
 function arraySlotsOf(n: GraphNode, edges: GraphEdge[]): Array<[key: string, owner: string]> {
   if (!isAgentArrayProducer(n.data.nodeType)) return [];
-  if (n.data.nodeType !== 'senseHemifield') return [[n.id, listOwner(n)]];
-  const used = hemifieldArraysUsed(n.id, edges);
-  return [...(used.left ? [HEMIFIELD_LEFT_ARRAY] : []), ...(used.right ? [HEMIFIELD_RIGHT_ARRAY] : [])]
+  const ports = n.data.nodeType === 'senseHemifield' ? [HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY] : /^group/.test(n.data.nodeType) ? ['indexes'] : null;
+  if (!ports) return [[n.id, listOwner(n)]];
+  return ports.filter(port => edges.some(e => e.source === n.id && parseHandle(e.sourceHandle)?.portId === port))
     .map(port => [`${n.id}:${port}`, `${listOwner(n)}:${port}`]);
 }
 
@@ -2134,7 +2149,10 @@ function listOwners(nodes: GraphNode[], edges: GraphEdge[]): Set<string> {
  *  WASM keep all members; a >2048-neighbour query means a degenerate density
  *  where the physics is far past useful anyway). */
 const AGENT_GPU_ARRAY_CAP = 2048;
-function arrCapOf(ctx: AgentWgpuCtx): number { return Math.min(ctx.layout.maxAgents, AGENT_GPU_ARRAY_CAP); }
+/** A list made from an array variable can be longer than there are agents. */
+function arrCapOf(ctx: AgentWgpuCtx): number {
+  return Math.min(ctx.layout.maxAgents, AGENT_GPU_ARRAY_CAP) + [...ctx.arrayVarNames.values()].reduce((sum, variable) => sum + variable.len, 0);
+}
 
 /** The `var<function>` array name for a producer's assigned scratch slot. */
 function arraySlotName(ctx: AgentWgpuCtx, nodeId: string): { arrName: string; elemType: WgslType } {
@@ -2170,6 +2188,8 @@ function compileArrayNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Ag
       break;
     }
     case 'valueSwitch': ref = emitValueSwitchArray(ctx, node); break;
+    case 'groupCounting':
+    case 'groupStatement': ref = emitPositions(ctx, node); break;
     default:
       throw new Error(`agentWebgpu: unsupported array node '${type}'`);
   }
@@ -4557,7 +4577,7 @@ function emitAgentRootModule(
   // min(maxAgents, AGENT_GPU_ARRAY_CAP) — NEVER bare maxAgents: `var<function>`
   // arrays are zero-initialized per-thread private memory, so a maxAgents-sized
   // slot at 50k agents cost 200 KB/thread (occupancy collapse; see the cap doc).
-  const arrCap = Math.min(layout.maxAgents, AGENT_GPU_ARRAY_CAP);
+  const arrCap = arrCapOf(ctx);
   const nearbyDecls: string[] = [];
   for (let i = 0; i < pools.i32.used; i++) {
     nearbyDecls.push(`  var<function> arri32${i}: array<i32, ${arrCap}>;`);

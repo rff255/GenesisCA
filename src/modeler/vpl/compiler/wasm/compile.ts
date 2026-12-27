@@ -25,6 +25,7 @@ import { readColorScaleStops, colorScaleHasAlpha, type ColorScaleStop } from '..
 import { readCategoricalEntries, readCategoricalDefault, categoricalHasAlpha, type CategoricalEntry } from '../../nodes/CategoricalColorNode';
 import { colorConstantHasAlpha } from '../../nodes/GetColorConstantNode';
 import { CURRENT_VIEWER_SENTINEL } from '../../nodes/SetCellLooksNode';
+import { asCountMatching } from '../../nodes/GroupStatementNode';
 import {
   ValType, F64, I32, OP_F64_ABS, OP_F64_ADD, OP_F64_CEIL, OP_F64_CONVERT_I32_S, OP_F64_CONVERT_I32_U, OP_F64_DIV,
   OP_F64_EQ, OP_F64_FLOOR, OP_F64_GE, OP_F64_GT, OP_F64_LE, OP_F64_LT,
@@ -3022,8 +3023,8 @@ function emitGroupStatement(
 /** Returns true if the node type produces an ArrayRef rather than a scalar
  *  LocalRef when consumed via compileArrayNode. Used to disambiguate the
  *  source path inside aggregate / groupCounting / groupStatement.
- *  Note: groupCounting is a hybrid — its `count` output is scalar but its
- *  `indexes` output is an array. When the consumer asks for `indexes` via
+ *  Note: groupCounting and groupStatement are hybrids — `count` / `result` is
+ *  scalar but the `indexes` output is an array. When the consumer asks for `indexes` via
  *  resolveInputArray, we route to the array emitter. */
 function isArrayProducer(nodeType: string): boolean {
   switch (nodeType) {
@@ -3033,6 +3034,7 @@ function isArrayProducer(nodeType: string): boolean {
     case 'joinNeighbors':
     case 'getNeighborsAttrByIndexes':
     case 'groupCounting':
+    case 'groupStatement':
     case 'pickNRandomNeighbors':
     case 'getAllFacingLabels':
     case 'interactionTableMap':
@@ -4804,6 +4806,8 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     return { kind: 'array', offsetLocal: outOffsetLocal, lenLocal: outLenLocal, most: a.most + b.most, elemValtype: I32, elemBytes: 4 };
   },
 
+  groupStatement: c => ARRAY_NODE_EMITTERS.groupCounting!(asCountMatching(c)),
+
   // groupCounting array output: for each element matching the comparison,
   // collect its source index (0..n-1 from the loop) into scratch.
   groupCounting: ({ node, ctx, inputs }) => {
@@ -6544,6 +6548,8 @@ function emitValuesForScope(ctx: WasmCompileCtx, scope: ScopeId): void {
       continue;
     }
     if (hasValueEmitter) compileValueNode(nodeId, ctx);
+    // Group Assert's Positions are not computed for nobody.
+    if (t === 'groupStatement' && ![...ctx.inputToSource.values()].some(s => s.nodeId === nodeId && s.portId === 'indexes')) continue;
     if (hasArrayEmitter) compileArrayNode(nodeId, ctx);
   }
 }

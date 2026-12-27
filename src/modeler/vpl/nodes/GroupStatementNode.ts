@@ -1,4 +1,12 @@
+import type { GraphNode } from '../../../model/types';
 import type { NodeTypeDef } from '../types';
+
+/** Its Positions are those of a Count Matching: the same node as one, for the cell engines. */
+export function asCountMatching<T>({ node, inputs, ...rest }: T & { node: GraphNode; inputs: Record<string, unknown> }): T {
+  const asked = String(node.data.config.operation);
+  const operation = asked === 'noneIs' ? 'notEquals' : asked.endsWith('Greater') ? 'greater' : asked.endsWith('Lesser') ? 'lesser' : 'equals';
+  return { ...rest, node: { ...node, data: { ...node.data, config: { ...node.data.config, operation } } }, inputs: { ...inputs, compare: inputs.x } } as T;
+}
 
 export const GroupStatementNode: NodeTypeDef = {
   type: 'groupStatement',

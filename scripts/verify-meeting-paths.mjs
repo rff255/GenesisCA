@@ -106,7 +106,8 @@ async function load(edits = []) {
 //                                             { two: 1 } the second array, { hood: name } all of a
 //                                             neighbourhood, { filter: LIST, holds: E } the agents that hold E in
 //                                             `a`, { attr: LIST } what the agents hold in `a`, { matching: LIST,
-//                                             is: E } where E is in the list, { choose: [E, LIST, LIST] },
+//                                             is: E } where E is in the list (`by`: an
+//                                             operation of Group Assert instead), { choose: [E, LIST, LIST] },
 //                                             { these: [E, ..] } several wires into one input
 //              | ['bonds', [..]]              once for every bond of an agent: two passes
 //              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
@@ -146,7 +147,7 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.hood) return HOODS[e.hood].map(String);
     if (e.filter) { const holds = value(e.holds); return value(e.filter).filter(j => near.a(j) === holds); }
     if (e.attr) return value(e.attr).map(near.a).filter(a => a !== undefined);
-    if (e.matching) { const x = value(e.is); return value(e.matching).flatMap((y, k) => (y === x ? [k] : [])); }
+    if (e.matching) { const x = value(e.is); return value(e.matching).flatMap((y, k) => ((e.by === 'noneIs' ? y !== x : e.by === 'anyGreater' ? y > x : y === x) ? [k] : [])); }
     if (e.get) return value(e.get)[value(e.place)] ?? 0;
     if (e.fold) return FOLDS[e.op](value(e.of), value(e.is ?? 0));
     if (e.any || e.anyAgent) { const list = value(e.any ?? e.anyAgent); return list[Math.floor(draw() * list.length)]; }
@@ -273,7 +274,7 @@ const ROOTS = {
 };
 const INDICATORS = ['k', 'b', 'c'];
 
-function modelOf(program, { root, sync, d3, cells = sync }) {
+function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
   const spec = ROOTS[root], agents = spec.kind === 'agents';
   let made = 0;
   const macroDefs = [], loops = [];
@@ -301,7 +302,7 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
     if (e.filter || e.attr || e.matching || e.get || e.fold || e.any || e.anyAgent || e.someAgents) {
       const [type, port, list, out, more, config] = e.filter ? ['filterAgents', 'agents', e.filter, 'result', { compare: e.holds }, { attributeId: 'a', operation: 'equals' }]
         : e.attr ? ['getAgentsAttribute', 'agents', e.attr, 'values', {}, { attributeId: 'a' }]
-          : e.matching ? ['groupCounting', 'values', e.matching, 'indexes', { compare: e.is }, { operation: 'equals' }]
+          : e.by ? ['groupStatement', 'values', e.matching, 'indexes', { x: e.is }, { operation: e.by }] : e.matching ? ['groupCounting', 'values', e.matching, 'indexes', { compare: e.is }, { operation: 'equals' }]
             : e.get ? ['arrayElement', 'array', e.get, 'value', { position: e.place }, {}]
               : e.anyAgent ? ['pickRandomAgent', 'agents', e.anyAgent, 'value', {}, {}] : e.someAgents ? ['pickNRandomAgents', 'agents', e.someAgents, 'value', {}, { _port_n: '1' }]
               : e.any ? ['getRandom', 'options', e.any, 'value', {}, { randomType: 'options' }]
@@ -443,7 +444,7 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
     },
     topologyMode: { gridCells: !agents, agents },
     ...(agents ? { centerBased: {
-      enabled: true, maxAgents: 100, maxBonds: 4, worldWidth: W, worldHeight: H, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, neighbourQueryRadius: 2, agentUpdateMode: sync ? 'sync' : 'async',
+      enabled: true, maxAgents: full ? N_AGENTS : 100, maxBonds: 4, worldWidth: W, worldHeight: H, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, neighbourQueryRadius: 2, agentUpdateMode: sync ? 'sync' : 'async',
       agentCapabilities: { motion: 'static', body: true, collision: 'off', bonds: 'manual', autoBond: false, growth: false, division: true, lifespan: false, populationBirth: true, populationDeath: false },
     } } : {}),
     attributes: agents ? [] : attributes, agentAttributes: agents ? attributes : [], bondAttributes: [],
@@ -883,6 +884,9 @@ const TWO = { two: 1 }, NEAR2 = { nearby: 2 }, HAS_A = one('has', A_);
 /** The arrays hold numbers of agents, one place without an agent, some numbers twice. */
 const FILL = [['arr', 0, 1], ['arr', 1, plus(A_, 2)], ['arr', 2, -1], ['arr', 3, 9], ['two', 0, 3], ['two', 5, 0], ['two', 11, plus(A_, 4)]];
 const LISTS = { 'an array variable': ARR, 'a Value Switch between two arrays': { choose: [HAS_A, ARR, TWO] }, 'a Value Switch in a Value Switch': { choose: [HAS_A, { choose: [{ at: 2 }, TWO, ARR] }, { choose: [HAS_A, ARR, TWO] }] } };
+LISTS['where the array holds 2'] = { matching: TWO, is: 2 };
+LISTS['where another list holds not 9'] = { matching: { choose: [HAS_A, ARR, TWO] }, is: 9, by: 'noneIs' };
+LISTS['a Value Switch between positions and an array'] = { choose: [HAS_A, { matching: ARR, is: -1, by: 'anyGreater' }, ARR] };
 const AGENT_LISTS = {
   'the agents nearby': NEAR2, 'a Value Switch between the agents nearby and an array': { choose: [HAS_A, NEAR2, ARR] }, 'the same, the other way round': { choose: [HAS_A, TWO, NEAR2] },
   'a Value Switch between what agents hold and an array': { choose: [HAS_A, { attr: NEAR2 }, ARR] }, 'a Value Switch between an array and what agents hold': { choose: [HAS_A, ARR, { attr: NEAR2 }] }, 'a Value Switch between filtered and joined agents': { choose: [HAS_A, { filter: ARR, holds: 1 }, { join: [ARR, NEAR2] }] },
@@ -902,6 +906,15 @@ const AGENT_TAKERS = {
 };
 AGENT_TAKERS['Pick Random Agent'] = l => [['set', 'b', { anyAgent: l }]];
 AGENT_TAKERS['Pick N Random Agents'] = l => [['set', 'b', { get: { someAgents: l }, place: 0 }]];
+/** One node in both branches, and again after its array was set. */
+const IN_BOTH = x => [['if', ['>', A_, 1], [['arr', 1, 2], ['set', 'b', x]], [['arr', 2, 2], ['set', 'c', x]]], ['arr', 3, 2], ['set', 'a', x]];
+const COUNTED = {
+  'the count': one('n', { fold: 'groupCounting', op: 'equals', of: ARR, is: 2 }), 'the assertion': one('n', { fold: 'groupStatement', op: 'hasA', of: ARR, is: 2 }),
+  'the positions': one('n', { fold: 'aggregate', op: 'sum', of: { matching: ARR, is: 2 } }), 'the positions of the assertion': one('n', { fold: 'aggregate', op: 'sum', of: { matching: ARR, is: 2, by: 'noneIs' } }),
+  'the count and the positions': plus({ count: one('n', { matching: ARR, is: 2 }) }, { fold: 'aggregate', op: 'sum', of: one('n', { matching: ARR, is: 2 }) }),
+};
+/** Longer than the world has room for agents. */
+const LONGER_THAN_AGENTS = { 'what they hold': { attr: TWO }, 'the agents that hold the same': { filter: TWO, holds: A_ }, 'the positions above 0': { matching: TWO, is: -1, by: 'anyGreater' } };
 const MANY_WRITTEN = 'Set Attribute of many agents';
 /** Longer than twice the largest neighbourhood, which is 5. */
 const NUMBERS = { these: [...Array(13)].map((_, k) => plus(A_, (k * 5) % 13)) };
@@ -973,6 +986,15 @@ async function sections(M, report, only) {
       const wrong = await check(M, program, o);
       report(label, taker === MANY_WRITTEN ? wrong.replace(/( \| )?WebGPU: not supported$/, '') : wrong); // no order between agents there
       if (!taker.includes('Random')) keep(label, program, o);
+    }
+    for (const [what, x] of Object.entries(COUNTED)) {
+      report(`I ${what} in both branches and after them [${nameOf(o)}]`, await check(M, IN_BOTH(x), o));
+      keep(`I ${what} in both branches and after them [${nameOf(o)}]`, IN_BOTH(x), o);
+    }
+    if (agents && !alone) for (const [what, l] of Object.entries(LONGER_THAN_AGENTS)) {
+      const label = `I an array that names more agents than there are, ${what} [${nameOf(o)}]`, program = [['set', 'b', { len: one('l', l) }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: one('l', l) }]];
+      report(label, await check(M, program, { ...o, full: true }));
+      keep(label, program, { ...o, full: true });
     }
     if (!agents) for (const [what, e] of Object.entries(LONG)) {
       const wrong = await check(M, [['set', 'b', e]], o);
@@ -1146,6 +1168,11 @@ const CONTROLS = [
   ...['if (ifA.isF64 && !elA.isF64) elA = copyOfArray(ctx, elA, true);', 'if (elA.isF64 && !ifA.isF64) ifA = copyOfArray(ctx, ifA, true);'].map((line, k) => breaks(`whole numbers next to values are not made values: ${['If', 'Else'][1 - k]}`, 'I', 'agentWasm/compile.ts', line, '')),
   breaks('a For Each over a Value Switch does not know which lists it walks', 'D', 'arrayRelay.ts', 'return source ? listsBehind(source.nodeId, deps) : [];', 'return [];'),
   breaks('a For Each over a Value Switch does not keep the array', 'I', 'agentWebgpu/compile.ts', 'yes: copyOfArray(ctx, arr.yes), no: copyOfArray(ctx, arr.no)', ''),
+  ...['agentWasm', 'agentWebgpu'].map(engine => breaks(`Group Assert's positions forget "none is": ${engine}`, 'I', `${engine}/compile.ts`, ...(engine === 'agentWasm' ? ["op === 'noneIs' ? OP_F64_NE : ", ''] : ["op === 'noneIs' ? `${v} != ${x}` : ", '']))),
+  { what: 'Group Assert\'s positions forget "none is": cells', hits: 'I', edits: [{ file: 'nodes/GroupStatementNode.ts', from: "asked === 'noneIs' ? 'notEquals' : ", to: '' }] },
+  breaks('Positions give no list: agentWasm', 'I', 'agentWasm/compile.ts', "'groupCounting', 'groupStatement', // their Positions", ''),
+  breaks('Positions give no list: agentWebgpu', 'I', 'agentWebgpu/compile.ts', "'senseHemifield', 'groupCounting', 'groupStatement',", "'senseHemifield',"),
+  breaks('a list has only room for as many as there are agents', 'I', 'agentWebgpu/compile.ts', '(sum, variable) => sum + variable.len', 'sum => sum'),
   ...[['agentWasm', "lowOp === '>' ? OP_F64_GT : OP_F64_GE);", 'OP_F64_GE);'], ['agentWasm', "highOp === '<' ? OP_F64_LT : OP_F64_LE);", 'OP_F64_LE);'], ['agentWebgpu', "${lowOp === '>' ? '>' : '>='}", '>='], ['agentWebgpu', "${highOp === '<' ? '<' : '<='}", '<=']]
     .map(([engine, from, to], k) => breaks(`Count Matching counts the ${k % 2 ? 'high' : 'low'} end although it should not: ${engine}`, 'I', `${engine}/compile.ts`, from, to)),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),

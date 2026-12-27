@@ -29,6 +29,7 @@ import { readColorScaleStops, colorScaleHasAlpha, type ColorScaleStop } from '..
 import { readCategoricalEntries, readCategoricalDefault, categoricalHasAlpha, type CategoricalEntry } from '../../nodes/CategoricalColorNode';
 import { colorConstantHasAlpha } from '../../nodes/GetColorConstantNode';
 import { CURRENT_VIEWER_SENTINEL } from '../../nodes/SetCellLooksNode';
+import { asCountMatching } from '../../nodes/GroupStatementNode';
 import { parseHandleId } from '../../types';
 import {
   detectWebGPUIncompatibilities, detectWebGPUModelIncompatibilities,
@@ -729,6 +730,7 @@ function isArrayProducer(nodeType: string): boolean {
     case 'joinNeighbors':
     case 'getNeighborsAttrByIndexes':
     case 'groupCounting':
+    case 'groupStatement':
     case 'pickNRandomNeighbors':
     case 'getAllFacingLabels':
     case 'interactionTableMap':
@@ -1038,6 +1040,8 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     setCachedPort(ctx, node.id, 'count', { expr: out.lenName, type: 'i32' });
     return out;
   },
+
+  groupStatement: c => ARRAY_NODE_EMITTERS.groupCounting!(asCountMatching(c)),
 
   // groupCounting (array output): for each matching value, push the source
   // index into the output array. Source can be getNeighborsAttribute (walks

@@ -17,7 +17,7 @@ const HELPERS = {
   floatToBits: x => { word.setFloat32(0, x); return word.getUint32(0); },
   select: (no, yes, test) => (test ? yes : no), clamp: (x, low, high) => Math.min(Math.max(x, low), high),
   round: x => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r; }, // to even
-  fract: x => x - Math.floor(x), copy: x => (Array.isArray(x) ? [...x] : x),
+  fract: x => x - Math.floor(x), copy: x => (ArrayBuffer.isView(x) ? x.slice() : x),
   ...Object.fromEntries(['abs', 'min', 'max', 'floor', 'ceil', 'trunc', 'sqrt', 'sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'atan2', 'sign'].map(f => [f, Math[f]])),
 };
 
@@ -26,7 +26,7 @@ const HELPERS = {
 export function shaderOnCpu(shader, entry, buffers) {
   const zero = type => {
     const list = /^array<(\w+), *(\d+)u?>$/.exec(type);
-    return list ? `new Array(${list[2]}).fill(0)` : type === 'bool' ? 'false' : '0';
+    return list ? `new ${{ i32: 'Int32Array', u32: 'Uint32Array', f32: 'Float32Array' }[list[1]]}(${list[2]})` : type === 'bool' ? 'false' : '0';
   };
   const js = shader.replace(/\/\/[^\n]*/g, '')
     // The random numbers: whole numbers without a sign, from which every product keeps its
