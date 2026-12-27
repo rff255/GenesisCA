@@ -432,7 +432,9 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
   const attributes = ['a', 'b', 'c'].map(id => ({ id, name: id, type: 'integer', defaultValue: '0', description: '', isModelAttribute: false }));
   const variables = [
     { id: 'v', name: 'v', kind: 'scalar', dataType: 'integer', initialValue: '7' }, { id: 'w', name: 'w', kind: 'scalar', dataType: 'integer', initialValue: '0' },
-    { id: 'arr', name: 'arr', kind: 'array', dataType: 'integer', length: 4, initialValue: '5' }, { id: 'two', name: 'two', kind: 'array', dataType: 'integer', length: 12, initialValue: '2' },
+    { id: 'arr', name: 'arr', kind: 'array', dataType: 'integer', length: 4, initialValue: '5' },
+    // Only where it is used: in WebAssembly it lies before all other lists, and would be in the way of a fault there.
+    ...(JSON.stringify(program).includes('"two"') ? [{ id: 'two', name: 'two', kind: 'array', dataType: 'integer', length: 12, initialValue: '2' }] : []),
   ];
   const [W, H] = agents ? [20, 20] : [4, 3], D = d3 ? (agents ? 8 : 2) : 1;
   const mapping = { id: 'map', name: 'map', description: '', isAttributeToColor: /output/i.test(root) };
@@ -907,7 +909,7 @@ const AGENT_TAKERS = {
 AGENT_TAKERS['Pick Random Agent'] = l => [['set', 'b', { anyAgent: l }]];
 AGENT_TAKERS['Pick N Random Agents'] = l => [['set', 'b', { get: { someAgents: l }, place: 0 }]];
 /** One node in both branches, and again after its array was set. */
-const IN_BOTH = x => [['if', ['>', A_, 1], [['arr', 1, 2], ['set', 'b', x]], [['arr', 2, 2], ['set', 'c', x]]], ['arr', 3, 2], ['set', 'a', x]];
+const IN_BOTH = x => [['if', ['>', A_, 1], [['arr', 1, 2], ['set', 'b', x]], [['arr', 2, 2], ['set', 'b', x]]], ['arr', 3, 2], ['set', 'c', x]];
 const COUNTED = {
   'the count': one('n', { fold: 'groupCounting', op: 'equals', of: ARR, is: 2 }), 'the assertion': one('n', { fold: 'groupStatement', op: 'hasA', of: ARR, is: 2 }),
   'the positions': one('n', { fold: 'aggregate', op: 'sum', of: { matching: ARR, is: 2 } }), 'the positions of the assertion': one('n', { fold: 'aggregate', op: 'sum', of: { matching: ARR, is: 2, by: 'noneIs' } }),
@@ -948,7 +950,7 @@ async function sections(M, report, only) {
     if (wants('B')) for (let seed = 1; seed <= SEEDS; seed++) rules.push([`B rule ${seed} [${name}]`, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), o)]);
     for (const [label, program] of rules) {
       report(label, await check(M, program, o));
-      if (!label.includes('the bonds')) keep(label, program, o);
+      keep(label, program, o);
     }
     if (wants('C')) for (const [rule, program] of Object.entries(CHANCE)) {
       const drawn = await run(M, byHand(program), o), met = await run(M, program, o);
@@ -985,7 +987,7 @@ async function sections(M, report, only) {
       const label = `I ${taker}: ${list} [${nameOf(o)}]`, program = [...FILL, ...rule(l)];
       const wrong = await check(M, program, o);
       report(label, taker === MANY_WRITTEN ? wrong.replace(/( \| )?WebGPU: not supported$/, '') : wrong); // no order between agents there
-      if (!taker.includes('Random')) keep(label, program, o);
+      if (!taker.includes('Random') && taker !== MANY_WRITTEN) keep(label, program, o);
     }
     for (const [what, x] of Object.entries(COUNTED)) {
       report(`I ${what} in both branches and after them [${nameOf(o)}]`, await check(M, IN_BOTH(x), o));
@@ -1047,7 +1049,7 @@ async function others(M, report) {
     const N = N_AGENTS, partners = Array.from({ length: N }, (_, i) => (i === 0 ? [1, N - 1] : i === N - 1 ? [N - 2, 0] : [i - 1, i + 1]));
     const want = { a: Array(N).fill(0), b: Array(N).fill(0), c: Array(N).fill(0), ind: [0, 0, 0] }, count = i => partners[i].filter(j => want.c[j] === 5).length;
     for (let i = 0; i < N; i++) { want.b[i] = count(i); want.c[partners[i][0]] = 5; want.a[i] = count(i); }
-    for (const [engine, got] of await runAgents(M, model, o)) if (engine !== 'WebGPU') report(`F Filter Agents before and after a write to another agent [${nameOf(o)}] ${engine}`, differs(got, want)); // side by side on a card: no order
+    for (const [engine, got] of await runAgents(M, model, o)) if (engine !== 'WebGPU') report(`F Filter Agents before and after a write to another agent [${nameOf(o)}] ${engine}`, differs(got, want)); // refused there: side by side, agents have no order
   }
 }
 
@@ -1160,7 +1162,7 @@ const CONTROLS = [
   ...['agentWasm', 'agentWebgpu'].map(engine => breaks(`it is drawn again behind a branch: ${engine}`, 'H', `${engine}/compile.ts`, ' && !ctx.drawn.has(nid)', '')),
   breaks('a value draws before the value that is computed from it asks', 'H', 'volatileHoist.ts', '      for (const s of sourcesInOrder(id, nodeMap, inputToSource, inputToSources)) visit(s);\n', ''),
   breaks('a number used in a loop and after it is copied', 'H', IN, 'at.after.has(loop) && [...usedBy.get(id) ?? []].every(u => body.has(u))', 'at.after.has(loop) && [...usedBy.get(id) ?? []].some(u => body.has(u))'),
-  breaks('an array variable is no list for WebGPU agents', 'I', 'agentWebgpu/compile.ts', "nodeType === 'getVariable' ? arrayVariables.has(String(config.variableId)) : ", ''),
+  breaks('an array variable is no list for WebGPU agents', 'I', 'agentWebgpu/compile.ts', 'nodeMap, arrayVariables });\n  return ({ nodeId', 'nodeMap, arrayVariables: new Set() });\n  return ({ nodeId'),
   breaks('Group Reduce knows no AND on WebGPU agents', 'I', 'agentWebgpu/compile.ts', "        else if (op === 'and') ctx.lines.push(`      if (${ev} == 0.0) { ${best} = 0.0; }`);\n", ''),
   breaks('a Value Switch gives no list', 'I', 'arrayRelay.ts', "if (node.data.nodeType !== 'valueSwitch') return false;", 'return false;'),
   breaks('it chooses the other one: WASM agents', 'I', 'agentWasm/compile.ts', 'em.localGet(ifA.offsetLocal); em.localGet(elA.offsetLocal);', 'em.localGet(elA.offsetLocal); em.localGet(ifA.offsetLocal);'),
@@ -1213,7 +1215,7 @@ const CONTROLS = [
   breaks('a walked list and the list its body asks share their room', 'A', WHEN, 'withListOwner(n, `${originalId(n)}~${k}`)', 'n'),
   ...[['compile.ts', 'if (walksCopy(node)) {', 'if (false) {', 'JS'], ['wasm/compile.ts', 'walksCopy(node) ? ctx', 'false ? ctx', 'WASM cells'],
     ['agentWasm/compile.ts', 'walksCopy(node) ? em', 'false ? em', 'WASM agents'], ['webgpu/compile.ts', "walksCopy(node) && source?.", 'false && source?.', 'WebGPU cells'],
-    ['agentWebgpu/compile.ts', "walksCopy(node) ? fresh(ctx, 'walk')", 'false ? \'\'', 'WebGPU agents']]
+    ['agentWebgpu/compile.ts', 'walksCopy(node) ? copyOfArray', 'false ? copyOfArray', 'WebGPU agents']]
     .map(([file, from, to, engine]) => breaks(`an array changes while it is walked: ${engine}`, 'A', file, from, to)),
   ...[['wasm/compile.ts', 'const byName = !firstMatchOnly &&', 'const byName = false &&', 'WASM cells'], ['agentWasm/compile.ts', "if (!firstMatchOnly && ctx.adj.nodeMap.get(condSrc.nodeId)", 'if (false && ctx.adj.nodeMap.get(condSrc.nodeId)', 'WASM agents'],
     ['webgpu/compile.ts', "? emitLet(ctx, ref.type, ref.expr, 'kept') : ref", '? ref : ref', 'WebGPU cells'], ['agentWebgpu/compile.ts', "? emitLet(ctx, ref.type, ref.expr, 'kept') : ref", '? ref : ref', 'WebGPU agents']]

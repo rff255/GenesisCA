@@ -90,7 +90,7 @@ async function check(entry, engine) {
     const n0 = start[0].length;
     if (agents) {
       worker.postMessage({ type: 'seedAgents', activeViewer: 'look', agents: Array.from({ length: n0 }, (_, i) => ({ x: 4 + (i % 5) * 1.1, y: 4 + Math.floor(i / 5) * 1.1, ...(D > 1 ? { z: D / 2 } : {}), radius: 0.5 })) });
-      if (!want) for (let i = 0; i < n0; i++) worker.postMessage({ type: 'formBond', a: i, b: (i + 1) % n0, activeViewer: 'look' });
+      for (let i = 0; i < n0; i++) worker.postMessage({ type: 'formBond', a: i, b: (i + 1) % n0, activeViewer: 'look' });
     }
     const base = await getState(worker);
     if (agents && base.agents.highWater !== n0) return `${base.agents.highWater} agents at the start, want ${n0}`;
