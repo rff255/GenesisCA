@@ -87,7 +87,7 @@ Opt-in support for chemistry CA models where the interaction between two cells d
 - WebGPU adds a 9th storage binding (`varAux`: facePatternLookup i32 + interaction tables as f32-bitcast-u32). Requires `maxStorageBuffersPerShaderStage` in `requiredLimits`; conservative adapters that cap at 8 fall back to JS.
 
 ### Cascade rules (ModelContext)
-- 5 reducer actions: `UPDATE_VARIEGATED_CELLS`, `ADD/REMOVE/DUPLICATE/UPDATE_FACE_PATTERN`. Tag-option rename remaps `facePatternAssignments` keys; face-pattern delete clears assignments; deleting the variegation source attr clears `sourceAttributeId`; changing it away from tag detaches.
+- 5 reducer actions: `UPDATE_VARIEGATED_CELLS`, `ADD/REMOVE/DUPLICATE/UPDATE_FACE_PATTERN`. Tag-option rename moves the option's `facePatternAssignments` key to the new name (also while the attribute is not the active variegation source); face-pattern delete clears assignments; deleting the variegation source attr clears `sourceAttributeId`; changing it away from tag detaches.
 
 ### Panel UX
 - `ActivityBar` elides the **V** tab entirely when `variegatedCells.enabled` is false; `ModelerView` auto-switches the active panel to Properties if the user disables variegation while the V panel is open. `VariegatedCellsPanelContent` uses the canonical PanelContent.module.css primitives (source attribute selector, **multi-palette** Face Label Palettes editor, face-patterns list with a palette selector + 3×3 grid widget). `LookupTableEditor` (renamed from `InteractionTableEditor`, now takes `rowLabels`/`colLabels`) is shared between the Attributes panel (with row/col key-source pickers) and the simulator LEFT panel (the Model Attributes section).
@@ -217,7 +217,7 @@ JS-target nodes that emit attribute reads call `ctx.readAttrExpr(attrId, idxExpr
 
 In `ModelContext` (`UPDATE_ATTRIBUTE` / `REMOVE_ATTRIBUTE` reducers):
 - Deleting an attribute that's used as a sub-attribute's parent auto-detaches the dependents (clears `parentAttributeId` / `parentValues` / `undefinedValue` on each).
-- Editing a parent's `tagOptions` remaps sub-attributes' `parentValues` (mirrors the existing tag-index remap for node configs). Tag entries whose names were removed are dropped from the set; surviving names are remapped to their new index.
+- Editing a parent's `tagOptions` remaps sub-attributes' `parentValues` (mirrors the existing tag-index remap for node configs). A rename changes nothing here (indices are stable); entries of a removed option are dropped from the set and the survivors move to their new index. The edit is classified by `planTagOptionsEdit` — see [`modeler-ui.md`](modeler-ui.md).
 - Changing a parent attribute's type AWAY from Tag/Bool auto-detaches dependents.
 
 ### Gotchas
@@ -262,7 +262,7 @@ First-class, user-facing color node: input `index` (int), multi-output `r`/`g`/`
 ### Cascade ([ModelContext.tsx](src/model/ModelContext.tsx))
 - `REMOVE_ATTRIBUTE`: unlinks any mapping linked to the deleted attribute (clears `linked*`).
 - `UPDATE_ATTRIBUTE` type change: resets `linkedColors`/`linkedMin`/`linkedMax` (keeps the link) so a stale palette can't mismatch the new type — handled in both the tag/bool branch and the fall-through (covers float↔integer).
-- `UPDATE_ATTRIBUTE` tagOptions change: remaps `linkedColors.tag[]` by the same `indexMap` (renamed/reordered keep their color, deleted drop out, new options get `defaultTagColor`).
+- `UPDATE_ATTRIBUTE` tagOptions change: rebuilds `linkedColors.tag[]` from the edit plan's `fromOld` (renamed/reordered keep their color, deleted drop out — including option 0 — and new options get `defaultTagColor`).
 
 ### Gotchas
 - The viewer control's entries come from `model.mappings.filter(isAttributeToColor)` ([SimulatorView.tsx](src/simulator/SimulatorView.tsx) — the transport bar's viewer popup since 2026-09-07; it was a row of tabs in a top bar before, same list), so a linked mapping is selectable with no node placed; the worker dispatches the OM by `mappingId === activeViewer` exactly like a standalone OM (no new runtime path).

@@ -43,3 +43,11 @@ export function clearHistory(): void {
   undoStack = [];
   redoStack = [];
 }
+
+/** Rewrite the nodes of every stored snapshot — used when the MODEL changed node
+ *  settings underneath the editor, so an undo cannot bring the old ones back. */
+export function mapHistoryNodes(fn: (nodes: GraphNode[]) => GraphNode[]): void {
+  const apply = (s: Snapshot): Snapshot => ({ ...s, nodes: fn(s.nodes) });
+  undoStack = undoStack.map(apply);
+  redoStack = redoStack.map(apply);
+}

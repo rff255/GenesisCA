@@ -114,7 +114,7 @@ The **Colour→Attribute direction** (brush / image import): `InputColor`'s `(_r
 
 `{ id, name, description?, kind: 'scalar' | 'array', dataType: 'bool' | 'integer' | 'float' | 'tag', length?, initialValue, attributeId? }`. The `initialValue` string follows the same encoding as `Attribute.defaultValue` (bools as `"true"`/`"false"`, tag indices as `"0"`/`"1"`/..., numbers as decimal strings). For arrays, ALL elements reset to that one value (uniform fill — per-index init is a v1 limitation).
 
-`model.variables` is the top-level array on CAModel. Cascade rules in ModelContext: removing the attribute a tag variable references demotes the variable to integer + clears `attributeId`; remapping the parent attr's `tagOptions` remaps the variable's `initialValue` via the same indexMap used for graph nodes; changing the attr's type away from tag also detaches.
+`model.variables` is the top-level array on CAModel. Cascade rules in ModelContext: removing the attribute a tag variable references demotes the variable to integer + clears `attributeId`; remapping the parent attr's `tagOptions` remaps the variable's `initialValue` via the same edit plan used for graph nodes (`planTagOptionsEdit`: a rename leaves the index alone); changing the attr's type away from tag also detaches.
 
 ### Three new node types
 

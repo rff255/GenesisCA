@@ -55,6 +55,33 @@ function CustomLabelInput({ value, onCommit }: { value: string; onCommit: (v: st
   );
 }
 
+/** The NAME field of one tag option. Every keystroke reaches the model (a rename
+ *  moves nothing that is stored by index), but the model never holds a blank or
+ *  duplicate option name (`planTagOptionsEdit`), so what it stores can differ
+ *  from what is being typed: clearing the field, or passing through another
+ *  option's name. The local draft keeps the text the user typed until they leave
+ *  the field, which then shows the stored name. */
+function TagOptionNameInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const nameOnFocus = useRef(value);
+  return (
+    <input
+      className={styles.textInput}
+      style={{ flex: 1 }}
+      value={draft ?? value}
+      onFocus={() => { nameOnFocus.current = value; }}
+      onChange={e => { setDraft(e.target.value); onChange(e.target.value); }}
+      onBlur={() => {
+        // Left empty: back to the name it had, not to the last letter that was
+        // still there while it was being erased.
+        if (draft !== null && draft.trim() === '') onChange(nameOnFocus.current);
+        setDraft(null);
+      }}
+      title="Option name. Renaming keeps every use of this option. Names must be unique: a duplicate gets a suffix, an empty name keeps the previous one."
+    />
+  );
+}
+
 /** Row/column key-source picker for a Lookup Table attribute. Lists the model's
  *  face-label palettes (only when Variegated Cells is enabled) plus every tag
  *  attribute. An axis keyed by a tag attribute needs no faces at all. */
@@ -946,17 +973,15 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
                   </label>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {(selected.tagOptions || []).map((tag, i) => (
-                      <div key={i} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                      <div key={`${selected.id}:${i}`} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                         <span style={{ fontSize: '0.7rem', color: '#6080a0', width: 16 }}>{i}</span>
-                        <input
-                          className={styles.textInput}
+                        <TagOptionNameInput
                           value={tag}
-                          onChange={e => {
+                          onChange={name => {
                             const opts = [...(selected.tagOptions || [])];
-                            opts[i] = e.target.value;
+                            opts[i] = name;
                             updateAttribute(selected.id, { tagOptions: opts });
                           }}
-                          style={{ flex: 1 }}
                         />
                         {isVariegationSource && (
                           <select

@@ -34,6 +34,7 @@ import type {
 import { DEFAULT_MODEL, EMPTY_MODEL } from './defaultModel';
 import { deepEqualPlain, graphWriteIsNoop } from './graphEquality';
 import { defaultCenterBasedConfig } from './centerBased';
+import { applyTagRenames, countsTagOptionsOf, planTagOptionsEdit, rekeyByTagOption, remapTagIndex, type TagOptionsEdit } from './tagOptions';
 import { defaultAgentCapabilities, migrateAgentCapabilities } from './agentCapabilities';
 import { defaultTagColor } from '../modeler/vpl/compiler/linkedOutputMappings';
 import { MULTI_ATTR_TYPES } from '../modeler/vpl/compiler/multiAttrExpand';
@@ -387,6 +388,18 @@ type ModelAction =
   | { type: 'DUPLICATE_FACE_PATTERN'; sourceId: string }
   | { type: 'UPDATE_TOPOLOGY_MODE'; changes: Partial<TopologyMode> };
 
+/** Normalise an attribute update that edits its tag options: the stored list is
+ *  the PLANNED one (never a blank or duplicate new name). `edit` is null when
+ *  the update does not change an existing option list. */
+function planTagOptionsChange(
+  oldAttr: Attribute | undefined,
+  changes: Partial<Attribute>,
+): { edit: TagOptionsEdit | null; changes: Partial<Attribute> } {
+  if (!oldAttr?.tagOptions || !changes.tagOptions) return { edit: null, changes };
+  const edit = planTagOptionsEdit(oldAttr.tagOptions, changes.tagOptions);
+  return { edit, changes: { ...changes, tagOptions: edit.options } };
+}
+
 /** Lookup-Table cascade for a tagOptions change on the tag attribute `attrId`
  *  (CELL or AGENT — tables always live in `model.attributes` but an axis may
  *  be keyed by either scope's tag attribute): remaps 2-axis `tableValues` keys
@@ -399,12 +412,10 @@ function remapLookupTableForTagChange(
   sa: Attribute,
   attrId: string,
   oldOpts: readonly string[],
-  newOpts: readonly string[],
-  newOptsSet: Set<string>,
-  remap: (val: string | number | boolean | undefined) => string,
-  remapTagKey: (k: string) => string | null,
+  edit: TagOptionsEdit,
   preModel: CAModel,
 ): Attribute {
+  const remap = (val: number) => remapTagIndex(edit, val);
   let next = sa;
   // Legacy 2-axis tableValues: remap row/col keys when an axis is keyed by
   // THIS tag attribute (rename → new name, deleted → drop).
@@ -412,23 +423,17 @@ function remapLookupTableForTagChange(
     const rowIsTag = sa.rowKeySource?.kind === 'tagAttribute' && sa.rowKeySource.attributeId === attrId;
     const colIsTag = sa.colKeySource?.kind === 'tagAttribute' && sa.colKeySource.attributeId === attrId;
     if (rowIsTag || colIsTag) {
-      const nextTV: Record<string, Record<string, number>> = {};
-      for (const [rk, row] of Object.entries(sa.tableValues)) {
-        const newRk = rowIsTag ? remapTagKey(rk) : rk;
-        if (newRk === null) continue;
-        const nextRow: Record<string, number> = {};
-        for (const [ck, val] of Object.entries(row)) {
-          const newCk = colIsTag ? remapTagKey(ck) : ck;
-          if (newCk === null) continue;
-          nextRow[newCk] = val;
-        }
-        nextTV[newRk] = { ...(nextTV[newRk] || {}), ...nextRow };
+      let nextTV = sa.tableValues;
+      if (colIsTag) {
+        nextTV = Object.fromEntries(
+          Object.entries(nextTV).map(([rk, row]) => [rk, rekeyByTagOption(row, oldOpts, edit)]));
       }
+      if (rowIsTag) nextTV = rekeyByTagOption(nextTV, oldOpts, edit);
       next = { ...next, tableValues: nextTV };
     }
     // Tag-VALUED table drawing its value labels from THIS tag attribute:
     // the stored cell values are tag INDICES, so a reorder/removal shifts
-    // them (a rename is index-stable). Remap by the same indexMap.
+    // them (a rename is index-stable). Remap by the same edit.
     if (next.valueType === 'tag' && next.valueTagAttributeId === attrId && next.tableValues) {
       const remappedTV: Record<string, Record<string, number>> = {};
       for (const [rk, row] of Object.entries(next.tableValues)) {
@@ -449,19 +454,11 @@ function remapLookupTableForTagChange(
     if (axIdxs.length > 0 && next.tableData) {
       // Old dims resolve against the PRE-update model (labels = oldOpts).
       const rOld = resolveAxes(sa, preModel);
-      // New label j → old index: name match, else the index-paired
-      // rename heuristic, else -1 (new option, zero-fill).
-      const axisIdxMap = newOpts.map((name, j) => {
-        const oi = oldOpts.indexOf(name);
-        if (oi >= 0) return oi;
-        if (oldOpts[j] !== undefined && !newOptsSet.has(oldOpts[j]!)) return j;
-        return -1;
-      });
       let data = [...next.tableData];
       const dims = rOld.dims.slice();
       for (const ai of axIdxs) {
-        data = remapTableDataAxis(data, dims, ai, axisIdxMap);
-        dims[ai] = axisIdxMap.length;
+        data = remapTableDataAxis(data, dims, ai, edit.fromOld);
+        dims[ai] = edit.fromOld.length;
       }
       next = { ...next, tableData: data };
     }
@@ -667,6 +664,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
 
     case 'UPDATE_ATTRIBUTE': {
       const oldAttr = state.model.attributes.find(a => a.id === action.id);
+      const { edit: tagEdit, changes } = planTagOptionsChange(oldAttr, action.changes);
       // Lookup Table CUSTOM-axis rename: when this attribute's own row/col key
       // source is a `custom`-labels axis whose labels changed (a rename), remap
       // tableValues keys by the same index-paired name heuristic used for tag
@@ -728,80 +726,37 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       const updatedModel = {
         ...state.model,
         attributes: state.model.attributes.map(a =>
-          a.id === action.id ? applyAxesRemap(applyCustomAxisRemap({ ...a, ...action.changes })) : a,
+          a.id === action.id ? applyAxesRemap(applyCustomAxisRemap({ ...a, ...changes })) : a,
         ),
       };
 
       // If tagOptions changed, remap tag indices in node configs AND in any
       // sub-attribute's parentValues that points at this attribute as parent.
-      if (oldAttr && action.changes.tagOptions && oldAttr.tagOptions) {
+      if (oldAttr?.tagOptions && tagEdit) {
         const oldOpts = oldAttr.tagOptions;
-        const newOpts = action.changes.tagOptions;
-        // Build mapping: old index Ã¢â€ â€™ new index (or 0 if deleted)
-        const indexMap = new Map<number, number>();
-        for (let oi = 0; oi < oldOpts.length; oi++) {
-          const ni = newOpts.indexOf(oldOpts[oi]!);
-          indexMap.set(oi, ni >= 0 ? ni : 0);
-        }
-        const remap = (val: string | number | boolean | undefined): string => {
-          const oldIdx = Number(val) || 0;
-          return String(indexMap.get(oldIdx) ?? 0);
-        };
+        // What the edit MEANS (rename / add / delete / reorder) is decided once,
+        // in tagOptions.ts, for all three attribute kinds.
+        const remap = (val: string | number | boolean | undefined) => remapTagIndex(tagEdit, val);
         const attrId = action.id;
-        // Remap parentValues on sub-attributes that use this attribute as parent.
-        // Also drop parentValues entries whose tag was deleted (indexMap value 0
-        // is the fallback; if multiple old indices collapse to 0 we dedupe).
-        // Variegation source: facePatternAssignments uses STRING keys (tag
-        // option names, not indices), so deleted-tag entries get pruned and
-        // renamed-tag entries that map to a new name at the same index get
-        // ported across. The tag-options edit UI only adds/removes, but the
-        // index-pairing rename heuristic survives reorderings cleanly.
-        const variegationSourceId = state.model.variegatedCells?.sourceAttributeId;
-        const newOptsSet = new Set(newOpts);
-        // Old tag-option NAME Ã¢â€ â€™ new name (or null when deleted). Same index-pairing
-        // rename heuristic as facePatternAssignments. Used to remap Lookup Table
-        // tableValues keys when this tag attribute is a table's row/col key source.
-        const tagNameRemap = new Map<string, string | null>();
-        for (let oi = 0; oi < oldOpts.length; oi++) {
-          const oldName = oldOpts[oi]!;
-          if (newOptsSet.has(oldName)) tagNameRemap.set(oldName, oldName);
-          else if (newOpts[oi] && !oldOpts.includes(newOpts[oi]!)) tagNameRemap.set(oldName, newOpts[oi]!);
-          else tagNameRemap.set(oldName, null);
-        }
-        const remapTagKey = (k: string): string | null => (tagNameRemap.has(k) ? tagNameRemap.get(k)! : k);
         const remappedAttrs = updatedModel.attributes.map(sa => {
           let next: Attribute = sa;
           if (sa.parentAttributeId === attrId && sa.parentValues) {
-            const deletedOld = new Set<number>();
-            for (let oi = 0; oi < oldOpts.length; oi++) {
-              if (newOpts.indexOf(oldOpts[oi]!) < 0) deletedOld.add(oi);
-            }
-            const nextParentValues = Array.from(new Set(
+            // Entries naming a deleted option are dropped, not re-pointed.
+            const nextParentValues = tagEdit.indexStable ? sa.parentValues : Array.from(new Set(
               sa.parentValues
-                .filter(v => !deletedOld.has(parseInt(v, 10)))
+                .filter(v => tagEdit.toNew[parseInt(v, 10)] !== -1)
                 .map(v => remap(v)),
             ));
             next = { ...next, parentValues: nextParentValues };
           }
-          if (sa.id === attrId && variegationSourceId === attrId && sa.facePatternAssignments) {
-            const nextAssign: Record<string, string> = {};
-            for (let oi = 0; oi < oldOpts.length; oi++) {
-              const oldName = oldOpts[oi]!;
-              const v = sa.facePatternAssignments[oldName];
-              if (!v) continue;
-              if (newOptsSet.has(oldName)) {
-                nextAssign[oldName] = v;
-              } else if (newOpts[oi] && !oldOpts.includes(newOpts[oi]!)) {
-                // Same index, new name not present in oldOpts Ã¢â€ â€™ rename detected.
-                nextAssign[newOpts[oi]!] = v;
-              }
-              // else: deleted tag, drop assignment.
-            }
-            next = { ...next, facePatternAssignments: nextAssign };
+          // Face patterns are keyed by option NAME (whether or not this is the
+          // variegation source right now).
+          if (sa.id === attrId && sa.facePatternAssignments) {
+            next = { ...next, facePatternAssignments: rekeyByTagOption(sa.facePatternAssignments, oldOpts, tagEdit) };
           }
           // Lookup Tables keyed by / valued from THIS tag attribute (shared
           // cascade with UPDATE_AGENT_ATTRIBUTE).
-          next = remapLookupTableForTagChange(next, attrId, oldOpts, newOpts, newOptsSet, remap, remapTagKey, state.model);
+          next = remapLookupTableForTagChange(next, attrId, oldOpts, tagEdit, state.model);
           return next;
         });
         // Variables cascade: tag variables referencing this attr get their
@@ -817,22 +772,33 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
             ? { ...v, initialValue: remap(v.initialValue) }
             : v,
         );
-        // Linked Output Mappings cascade: remap per-tag colors by the same
-        // indexMap (renamed/reordered options keep their color; deleted options
+        // Linked Output Mappings cascade: each option takes its color along
+        // (renamed/reordered options keep their color; deleted options
         // drop out; newly-added options get the transform's default color).
         const remappedMappings = updatedModel.mappings.map(m => {
           if (m.linkedAttributeId !== attrId || !m.linkedColors?.tag) return m;
           const oldTag = m.linkedColors.tag;
-          const nextTag: RGB[] = newOpts.map((_opt, ni) => {
-            for (const [oi, mappedNi] of indexMap.entries()) {
-              if (mappedNi === ni) { const c = oldTag[oi]; if (c) return c; }
-            }
-            return defaultTagColor(ni, newOpts.length);
-          });
+          const nextTag: RGB[] = tagEdit.fromOld.map((oi, ni) => oldTag[oi] ?? defaultTagColor(ni, tagEdit.fromOld.length));
           return { ...m, linkedColors: { ...m.linkedColors, tag: nextTag } };
         });
-        const remappedModel = { ...updatedModel, attributes: remappedAttrs, variables: remappedVariables, agentVariables: remappedAgentVariables, mappings: remappedMappings };
-        const patched = patchAllNodes(
+        const renamedModel = applyTagRenames(
+          { ...updatedModel, attributes: remappedAttrs, variables: remappedVariables, agentVariables: remappedAgentVariables, mappings: remappedMappings },
+          attrId, tagEdit.renames,
+        );
+        // The Overseer's two measurement nodes name a category, i.e. an option NAME.
+        const countingIds = new Set((renamedModel.indicators ?? []).filter(i => countsTagOptionsOf(i, attrId)).map(i => i.id));
+        const remappedModel = {
+          ...renamedModel,
+          ...patchAllNodes(
+            renamedModel,
+            (cfg, nt) => (nt === 'ovReadIndicator' || nt === 'ovCollectSpatial')
+              && countingIds.has(String(cfg.indicatorId)) && !!cfg.category && tagEdit.renames.has(String(cfg.category)),
+            cfg => { cfg.category = tagEdit.renames.get(String(cfg.category))!; return cfg; },
+          ),
+        };
+        // Indices only move on a delete / reorder: a rename or an added option
+        // must leave every stored one alone.
+        const patched = tagEdit.indexStable ? {} : patchAllNodes(
           remappedModel,
           (cfg, nt) => {
             if ((nt === 'getConstant' && cfg.constType === 'tag' && cfg.tagAttributeId === attrId) ||
@@ -864,9 +830,9 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
           },
         );
         // Skip-Isolated-Empty: remap emptyValue if this IS the empty (tag) attr
-        // and its options were reordered/removed (index-stable rename is a no-op).
+        // and its options were reordered/removed.
         let sieRemapProps = remappedModel.properties;
-        if (sieRemapProps.skipIsolatedEmpty?.emptyAttributeId === attrId) {
+        if (!tagEdit.indexStable && sieRemapProps.skipIsolatedEmpty?.emptyAttributeId === attrId) {
           sieRemapProps = { ...sieRemapProps, skipIsolatedEmpty: { ...sieRemapProps.skipIsolatedEmpty, emptyValue: remap(sieRemapProps.skipIsolatedEmpty.emptyValue) } };
         }
         return {
@@ -1002,10 +968,11 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
 
     case 'UPDATE_AGENT_ATTRIBUTE': {
       const oldAttr = (state.model.agentAttributes || []).find(a => a.id === action.id);
-      let updatedModel = {
+      const { edit: tagEdit, changes } = planTagOptionsChange(oldAttr, action.changes);
+      let updatedModel: CAModel = {
         ...state.model,
         agentAttributes: (state.model.agentAttributes || []).map(a =>
-          a.id === action.id ? { ...a, ...action.changes } : a),
+          a.id === action.id ? { ...a, ...changes } : a),
       };
       // Type change: reset any LINKED agent mapping's palette/range (a stale tag
       // palette can't describe the new type Ã¢â‚¬â€ mirrors the cell UPDATE_ATTRIBUTE
@@ -1028,37 +995,23 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       // Compare / setAttribute inline values) + agent tag
       // variables' initialValue. patchAllNodes scans both graphs; the cell graph
       // never references an agent-attribute id, so only the agent graph is affected.
-      if (oldAttr && action.changes.tagOptions && oldAttr.tagOptions) {
-        const oldOpts = oldAttr.tagOptions, newOpts = action.changes.tagOptions;
-        const indexMap = new Map<number, number>();
-        for (let oi = 0; oi < oldOpts.length; oi++) {
-          const ni = newOpts.indexOf(oldOpts[oi]!);
-          indexMap.set(oi, ni >= 0 ? ni : 0);
-        }
-        const remap = (val: string | number | boolean | undefined): string =>
-          String(indexMap.get(Number(val) || 0) ?? 0);
+      if (oldAttr?.tagOptions && tagEdit) {
+        const oldOpts = oldAttr.tagOptions;
+        const remap = (val: string | number | boolean | undefined) => remapTagIndex(tagEdit, val);
         const attrId = action.id;
         // Lookup-Table cascade: tables live in model.attributes but an axis /
         // value-tag source may be keyed by THIS agent tag attribute (Particle
-        // Life-style species matrices). Same name-remap heuristic + shared
-        // helper as the cell UPDATE_ATTRIBUTE path.
-        const newOptsSet = new Set(newOpts);
-        const tagNameRemap = new Map<string, string | null>();
-        for (let oi = 0; oi < oldOpts.length; oi++) {
-          const oldName = oldOpts[oi]!;
-          if (newOptsSet.has(oldName)) tagNameRemap.set(oldName, oldName);
-          else if (newOpts[oi] && !oldOpts.includes(newOpts[oi]!)) tagNameRemap.set(oldName, newOpts[oi]!);
-          else tagNameRemap.set(oldName, null);
-        }
-        const remapTagKey = (k: string): string | null => (tagNameRemap.has(k) ? tagNameRemap.get(k)! : k);
+        // Life-style species matrices). Same shared helper as UPDATE_ATTRIBUTE.
         updatedModel = {
           ...updatedModel,
           attributes: updatedModel.attributes.map(sa =>
-            remapLookupTableForTagChange(sa, attrId, oldOpts, newOpts, newOptsSet, remap, remapTagKey, state.model)),
+            remapLookupTableForTagChange(sa, attrId, oldOpts, tagEdit, state.model)),
           agentVariables: (updatedModel.agentVariables ?? []).map(v =>
             v.attributeId === attrId && v.dataType === 'tag' ? { ...v, initialValue: remap(v.initialValue) } : v),
         };
-        const patched = patchAllNodes(
+        // An agent tag can key a table, whose values a preset may hold by name.
+        updatedModel = applyTagRenames(updatedModel, attrId, tagEdit.renames);
+        const patched = tagEdit.indexStable ? {} : patchAllNodes(
           updatedModel,
           (cfg, nt) =>
             (nt === 'getConstant' && cfg.constType === 'tag' && cfg.tagAttributeId === attrId) ||
@@ -1160,23 +1113,17 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
 
     case 'UPDATE_BOND_ATTRIBUTE': {
       const oldAttr = (state.model.bondAttributes || []).find(a => a.id === action.id);
+      const { edit: tagEdit, changes } = planTagOptionsChange(oldAttr, action.changes);
       const updatedModel = {
         ...state.model,
         bondAttributes: (state.model.bondAttributes || []).map(a =>
-          a.id === action.id ? { ...a, ...action.changes } : a),
+          a.id === action.id ? { ...a, ...changes } : a),
       };
-      // Tag-options remap — the SAME indexMap rule the agent path uses, applied to
+      // Tag-options remap — the SAME edit plan the cell and agent paths use, applied to
       // the node configs that store a tag INDEX for this attribute (Get Constant /
       // Switch / Compare in tag mode, and the Set/Form Bond Attribute inline value).
-      if (oldAttr && action.changes.tagOptions && oldAttr.tagOptions) {
-        const oldOpts = oldAttr.tagOptions, newOpts = action.changes.tagOptions;
-        const indexMap = new Map<number, number>();
-        for (let oi = 0; oi < oldOpts.length; oi++) {
-          const ni = newOpts.indexOf(oldOpts[oi]!);
-          indexMap.set(oi, ni >= 0 ? ni : 0);
-        }
-        const remap = (val: string | number | boolean | undefined): string =>
-          String(indexMap.get(Number(val) || 0) ?? 0);
+      if (tagEdit && !tagEdit.indexStable) {
+        const remap = (val: string | number | boolean | undefined) => remapTagIndex(tagEdit, val);
         const attrId = action.id;
         const patched = patchAllNodes(
           updatedModel,
@@ -1201,7 +1148,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
             if (nt === 'setBondAttribute' && cfg._port_value !== undefined) cfg._port_value = remap(cfg._port_value);
             if (nt === 'formBond') cfg[`_port_bondAttr_${attrId}`] = remap(cfg[`_port_bondAttr_${attrId}`]);
             // P5 — the Divide Agent per-tag-option daughter table is keyed by
-            // OPTION INDEX, so a rename/reorder must PERMUTE it. Without this a
+            // OPTION INDEX, so a reorder must PERMUTE it. Without this a
             // reorder would silently send the wrong bonds to the wrong daughter —
             // exactly the "never silently mis-partition" rule.
             if (nt === 'divideAgent') {
@@ -1209,8 +1156,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
               for (const k of Object.keys(cfg)) {
                 if (!k.startsWith('partTag_')) continue;
                 const oi = Number(k.slice('partTag_'.length));
-                const ni = indexMap.get(oi);
-                if (ni !== undefined && cfg[k]) moved[`partTag_${ni}`] = true;
+                if (tagEdit.toNew[oi] !== undefined && cfg[k]) moved[`partTag_${remap(oi)}`] = true;
                 delete cfg[k];
               }
               for (const [k, v] of Object.entries(moved)) cfg[k] = v;

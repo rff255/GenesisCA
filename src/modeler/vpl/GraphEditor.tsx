@@ -235,7 +235,8 @@ import { setIsConnecting, setConnectingFrom, isConnectingGlobal, setShowPortLabe
 import { modelerUiState } from '../modelerUiState';
 import type { QuickAddPayload } from './graphState';
 import { detectEdgeHazard, isNodeAvailable } from './nodes/nodeValidation';
-import { pushSnapshot, undo, redo, pushToRedo, pushToUndo, clearHistory } from './graphHistory';
+import { pushSnapshot, undo, redo, pushToRedo, pushToUndo, clearHistory, mapHistoryNodes } from './graphHistory';
+import { adoptModelConfigs } from './adoptModelConfigs';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { NameInputDialog } from '../../components/NameInputDialog';
 
@@ -1074,6 +1075,15 @@ export function GraphEditorInner() {
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The shown graph as the editor and the model last AGREED on it (loaded from
+  // the model, or written back to it), plus every array this editor wrote: a
+  // model graph that is not one of those was changed by the reducer.
+  const syncedNodesRef = useRef(initialGraph.nodes);
+  const ownWritesRef = useRef(new WeakSet<GraphNode[]>());
+  const noteWriteBack = useCallback((gn: GraphNode[]) => {
+    syncedNodesRef.current = gn;
+    ownWritesRef.current.add(gn);
+  }, []);
   // Latest-ref for the model — the connection-drag callbacks resolve a port's
   // config-derived COMPOSITE type (a picked vector attribute / variable) and must
   // not close over a stale model. Assigned during render, before any handler runs.
@@ -2142,6 +2152,7 @@ export function GraphEditorInner() {
       const scopeId = currentScopeRef.current[currentScopeRef.current.length - 1];
       const gn = toGraphNodes(nodesRef.current);
       const ge = toGraphEdges(edgesRef.current);
+      noteWriteBack(gn);
       if (!scopeId || scopeId === 'root') {
         // Root scope writes back to the ACTIVE graph (Cells / Agents / Overseer);
         // macro scopes write to the shared macroDef regardless of which graph is
@@ -2153,7 +2164,7 @@ export function GraphEditorInner() {
         updateMacro(scopeId, { nodes: gn, edges: ge });
       }
     }, delay);
-  }, [setGraph, setAgentGraph, setOverseerGraph, updateMacro]);
+  }, [setGraph, setAgentGraph, setOverseerGraph, updateMacro, noteWriteBack]);
 
   // The pointer-held signal the stretch above reads, plus the COLLAPSE on
   // release: a pending write-back armed at 400 ms is re-armed at the normal
@@ -2199,13 +2210,14 @@ export function GraphEditorInner() {
     if (!scopeId || scopeId === 'root') {
       const gn = toGraphNodes(nodesRef.current);
       const ge = toGraphEdges(edgesRef.current);
+      noteWriteBack(gn);
       if (activeGraphRef.current === 'agents') setAgentGraph(gn, ge);
       else if (activeGraphRef.current === 'overseer') setOverseerGraph(gn, ge);
       else setGraph(gn, ge);
     }
     // Macro scope: the shared macroDef is already debounce-written; no need to
     // flush on a graph swap (the swap stays within the macro until popped).
-  }, [setGraph, setAgentGraph, setOverseerGraph]);
+  }, [setGraph, setAgentGraph, setOverseerGraph, noteWriteBack]);
 
   const setActiveGraph = useCallback((g: ActiveGraphKind) => {
     if (g === activeGraphRef.current) return;
@@ -2767,11 +2779,13 @@ export function GraphEditorInner() {
         : activeGraph === 'overseer'
           ? [model.overseerGraphNodes ?? [], model.overseerGraphEdges ?? []]
           : [model.graphNodes, model.graphEdges];
+      syncedNodesRef.current = nds;
       setNodes(toRFNodes(nds));
       setEdges(toRFEdges(eds));
     } else {
       const macroDef = (model.macroDefs || []).find(m => m.id === scopeId);
       if (macroDef) {
+        syncedNodesRef.current = macroDef.nodes;
         setNodes(toRFNodes(macroDef.nodes));
         setEdges(toRFEdges(macroDef.edges));
       }
@@ -2790,6 +2804,27 @@ export function GraphEditorInner() {
     }, 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScope, modelVersion, activeGraph]);
+
+  // THE CANVAS FOLLOWS THE REDUCER. A model edit can rewrite node settings (a
+  // deleted tag option shifts every stored index); the canvas holds its own copy
+  // and its next write-back would silently restore the old ones. Runs AFTER the
+  // effect above, so a scope / graph / model swap has already re-based and is a
+  // no-op here, as is this editor's own write-back.
+  const shownScopeId = currentScope[currentScope.length - 1] ?? 'root';
+  const shownModelNodes = shownScopeId !== 'root'
+    ? model.macroDefs?.find(m => m.id === shownScopeId)?.nodes
+    : activeGraph === 'agents' ? model.agentGraphNodes
+      : activeGraph === 'overseer' ? model.overseerGraphNodes : model.graphNodes;
+  useEffect(() => {
+    const base = syncedNodesRef.current;
+    if (!shownModelNodes || shownModelNodes === base || ownWritesRef.current.has(shownModelNodes)) return;
+    syncedNodesRef.current = shownModelNodes;
+    // The ref too, not only the state: a write-back timer may fire before the
+    // re-render that would refresh it.
+    nodesRef.current = adoptModelConfigs(nodesRef.current, base, shownModelNodes);
+    setNodes(nds => adoptModelConfigs(nds, base, shownModelNodes));
+    mapHistoryNodes(nds => adoptModelConfigs(nds, base, shownModelNodes));
+  }, [shownModelNodes, setNodes]);
 
   // EXPLICIT CONTROLS — Esc cancels pick mode, and the editor is torn down with
   // it cancelled (R10). ONE listener here rather than one per CaNode; it is
