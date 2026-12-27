@@ -1,6 +1,6 @@
 # State machines
 
-> Area doc for **GenesisCA**. A tag attribute (of the cells or of the agents) can carry a **state
+> Area doc for **GenesisCA**. A tag attribute (of the cells, of the agents or of the model) can carry a **state
 > diagram**: its options are states, states sit in groups, arrows lead from one to another, and
 > attributes can belong to some states. This doc covers what a diagram means, how it becomes ordinary
 > nodes before any compiler sees it, and the editor that draws it.
@@ -27,6 +27,7 @@
 - The editor on screen
 - Traps
 - Tests
+- Whole-model machines
 
 ---
 
@@ -75,7 +76,7 @@ An arrow to a **group** arrives at the group's start state (`initialStateId`, el
 - `ALLOWED_IN_CHECK` is an **allowlist**: a check only reads. A new node is refused in a check until somebody adds it; the harness fails when a node that only reads is missing.
 - `NEEDS_THE_STEP.division` ([agentAbi.ts](src/modeler/vpl/compiler/agentAbi.ts)) lists what the Division Event cannot do: forces, and creating, dividing or killing agents. The editor and the compiler read the same list. The harness runs every agent node there.
 - A new arrow has **no condition yet**. That is an error, never an arrow that always fires.
-- Run State Machine works under Generation Step, Behaviour Step, Agent Periodic Step and Division Event only; a machine cannot run itself.
+- Run State Machine works under Generation Step, Behaviour Step, Agent Periodic Step and Division Event only, that of a machine of the model under a Grid or Population Periodic Event only; a machine cannot run itself.
 
 ## Editing: pure functions, one history
 
@@ -217,6 +218,21 @@ engine, not only on WebGPU. A value outside the attribute's bounds is cut off to
 - One machine may be run from both graphs. Its macro and variables (`sm_<id>`) are shared, so both
   graphs get the variables.
 - `modelAttrWrites.ts` and `needsOne.ts` must not import the node registry: nodes import them.
+
+### In the editor
+
+One question decides everything: `subjectOf(model, attrId)` in [diagramEdits.ts](src/model/diagramEdits.ts)
+answers `cell`, `agent` or `model`, and `rulesOf` says which rules run the machine (for the model: the
+cells' rules, or the agents' in a model without cells). ⚠ Do not ask whether an attribute is in
+`agentAttributes`: a Model Attribute is in `attributes`, like a cell's.
+
+- "Add Run State Machine" makes a periodic event of period 1, and never uses one of another period.
+- The panel has no "Attributes of this state" and no "when divided": the model has neither.
+- `whyNotHere` greys what `needsOne.ts` lists, and `failAt` refuses the same.
+- A formula offers model attributes, indicators (with a value to count, where the indicator counts each
+  value), the generation, random numbers and states of the model's machines.
+- ⚠ `repairDiagrams` rebuilds each formula input from the fields it knows. **A new kind of input, or a
+  new field of one, must be added there**, or it is gone after the next load.
 
 ### One category of an indicator
 
