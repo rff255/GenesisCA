@@ -683,8 +683,7 @@ class Lowering {
     };
     const counted = (values: Port, a: Attribute, t: DiagramTest): Port => {
       option(a, t);
-      const operation = { '==': 'equals', '!=': 'notEquals', '>': 'greater', '<': 'lesser' }[t.op as string]
-        ?? no('a count can use ==, !=, > or <.');
+      const operation = { '==': 'equals', '!=': 'notEquals', '>': 'greater', '<': 'lesser', '>=': 'greaterEqual', '<=': 'lesserEqual' }[t.op];
       const k = b.node('getConstant', readable && a.type === 'tag'
         ? { constType: 'tag', tagAttributeId: a.id, constValue: fixed(t) } : { constType: 'float', constValue: fixed(t) });
       const id = b.node('groupCounting', { operation });

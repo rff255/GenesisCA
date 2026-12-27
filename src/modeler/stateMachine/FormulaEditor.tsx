@@ -215,13 +215,13 @@ function InputEditor({ arrow, check, index, store, onRemove }: {
         </select>
       </Row>
       <Row label="Where"><AttributeSelect arrow={arrow} list={own.filter(single)} value={x.attributeId} onChange={a => put({ ...x, attributeId: a.id, test: testOf(a) ?? { op: '>', value: '0' } })} /></Row>
-      <Row label=""><Test a={own.find(a => a.id === x.attributeId)} test={x.test} counts onChange={test => put({ ...x, test: test! }, typing)} /></Row>
+      <Row label=""><Test a={own.find(a => a.id === x.attributeId)} test={x.test} onChange={test => put({ ...x, test: test! }, typing)} /></Row>
     </>}
     {x.kind === 'agentCount' && <>
       {x.among === 'nearby' && <Row label="Within"><NumberField className={styles.input} value={x.radius} min={0} onNumber={n => put({ ...x, radius: String(n) }, typing)} title="Distance from the middle of the agent" /></Row>}
       <Row label="Where"><AttributeSelect arrow={arrow} list={own.filter(single)} value={x.attributeId ?? ''} none="any agent"
         onChange={a => put({ ...x, attributeId: a.id, test: testOf(a) ?? { op: '>', value: '0' } })} onNone={() => put({ ...x, attributeId: undefined, test: undefined })} /></Row>
-      {x.test && <Row label=""><Test a={own.find(a => a.id === x.attributeId)} test={x.test} counts onChange={test => put({ ...x, test }, typing)} /></Row>}
+      {x.test && <Row label=""><Test a={own.find(a => a.id === x.attributeId)} test={x.test} onChange={test => put({ ...x, test }, typing)} /></Row>}
     </>}
     {x.kind === 'state' && <>
       {diagrams.length > 1 && (
@@ -264,14 +264,14 @@ function AttributeSelect({ arrow, list, value, onChange, narrow, none, onNone }:
   );
 }
 
-/** `optional`: a number can also be used as it is. `counts`: what a count can compare with. */
-function Test({ a, test, onChange, optional, counts }: {
-  a: Attribute | undefined; test: DiagramTest | undefined; onChange: (test: DiagramTest | undefined) => void; optional?: boolean; counts?: boolean;
+/** `optional`: a number can also be used as it is. */
+function Test({ a, test, onChange, optional }: {
+  a: Attribute | undefined; test: DiagramTest | undefined; onChange: (test: DiagramTest | undefined) => void; optional?: boolean;
 }) {
   const choice = isChoice(a);
   // The attribute got another type, so there is no value until the user picks one.
   const choose = test?.value === '' && <option value="">(choose)</option>;
-  const ops = OPERATORS.filter(o => (choice ? o.op === '==' || o.op === '!=' : !counts || !['>=', '<='].includes(o.op)));
+  const ops = OPERATORS.filter(o => !choice || o.op === '==' || o.op === '!=');
   return <>
     <select className={styles.input} value={test?.op ?? ''} aria-label="Comparison"
       onChange={e => onChange(e.target.value ? { op: e.target.value as DiagramTest['op'], value: test?.value ?? '0' } : undefined)}>

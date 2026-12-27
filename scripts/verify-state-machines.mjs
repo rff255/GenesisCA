@@ -152,7 +152,7 @@ function graphWriter(prefix) {
   return w;
 }
 const AND = { '>=': 1, '<=': 1 };
-const COUNT_OP = { '==': 'equals', '!=': 'notEquals', '>': 'greater', '<': 'lesser' };
+const COUNT_OP = { '==': 'equals', '!=': 'notEquals', '>': 'greater', '<': 'lesser', '>=': 'greaterEqual', '<=': 'lesserEqual' };
 
 function modelOf(rule, opts) {
   const { agents, sync, d3, attrs, machines } = opts;
@@ -830,6 +830,17 @@ const cases = {
     rule: [{ run: 'p', changed: [note(10)] }, { run: 'q', changed: [note(100)] }, { run: 'p', changed: [note(1000)] }, { when: { is: ['p', 'C'] }, do: [{ add: 'copy', v: 1 }] }],
   }),
 
+  // Everybody counts days up by one, so the neighbours meet the bound itself.
+  'counts of others with at least and at most': kind => {
+    const n = kind.agents ? 'near' : 'nbr';
+    return {
+      attrs: NUMBERS,
+      machines: [{ id: 'm', states: [{ name: 'A' }, { name: 'B' }, { name: 'C' }],
+        arrows: [{ from: 'A', to: 'B', if: ['>=', { [n]: 'days', op: '>=', v: 2 }, 1], do: [note(1)] }, { from: 'B', to: 'C', if: ['<', { [n]: 'days', op: '<=', v: 4 }, 1], do: [note(10)] }] }],
+      rule: [{ run: 'm' }, { add: 'days', v: 1 }],
+    };
+  },
+
   'counts of others, a model attribute, an indicator, numbers at random': kind => {
     const n = kind.agents ? 'near' : 'nbr', m = kind.agents ? 'bonded' : 'nbr';
     return {
@@ -1279,7 +1290,6 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
     badFormula('an attribute that is gone', { expression: 'v > 1', inputs: [{ name: 'v', kind: 'attribute', attributeId: 'nope' }] }, '"v"', 'missing');
     badFormula('an indicator that is gone', { expression: 'v > 1', inputs: [{ name: 'v', kind: 'indicator', indicatorId: 'nope' }] }, 'missing');
     badFormula('a count of agents, for cells', { expression: 'v > 1', inputs: [{ name: 'v', kind: 'agentCount', among: 'bonded' }] }, 'agents');
-    badFormula('a count with >=', { expression: 'v > 1', inputs: [{ name: 'v', kind: 'neighborCount', neighborhoodId: 'hood', attributeId: 'energy', test: { op: '>=', value: '1' } }] }, '>');
     badFormula('a value that is no number', { expression: 'v', inputs: [{ name: 'v', kind: 'attribute', attributeId: 'energy', test: { op: '>', value: 'abc' } }] }, 'not a number');
     badFormula('a state that is not there', { expression: 'v', inputs: [{ name: 'v', kind: 'attribute', attributeId: 'm', test: { op: '==', value: '9' } }] }, 'no such value');
     badFormula('a count of a state that is not there', { expression: 'v > 1', inputs: [{ name: 'v', kind: 'neighborCount', neighborhoodId: 'hood', attributeId: 'm', test: { op: '==', value: '9' } }] }, 'no such value');
@@ -1710,6 +1720,8 @@ const CONTROLS = [
   breaks('inner arrows are tested before group arrows', 'A',
     ['      ...groupsWithArrows.map((g, i) => b.when(isIn(g.options), arrowsFrom(g.id, i === 0))),\n', ''],
     ['arrowsFrom(s.id, groupsWithArrows.length === 0)])),\n', 'arrowsFrom(s.id, true)])),\n      ...groupsWithArrows.map(g => b.when(isIn(g.options), arrowsFrom(g.id, false))),\n']),
+  breaks('at least is more than', 'A', ["'>=': 'greaterEqual'", "'>=': 'greater'"]),
+  breaks('at most is less than', 'A', ["'<=': 'lesserEqual'", "'<=': 'lesser'"]),
   breaks('inner groups come before outer ones', 'A', ['.sort((x, y) => depth(x.id) - depth(y.id))', '.sort((x, y) => depth(y.id) - depth(x.id))']),
   breaks("the user's order of the arrows is ignored", 'A', ['d.arrows.filter(a => a.from === id && a.exits.length > 0)', 'd.arrows.filter(a => a.from === id && a.exits.length > 0).reverse()']),
   breaks('a second arrow replaces the first', 'A', ['return first && i === 0 ? f : b.when(undecided, f);', 'return f;']),
