@@ -2644,7 +2644,12 @@ function runAgentStep(): void {
   // (still staged at alive=0). freeStagedSlot pushes it to the free-list, where the
   // structural phase (division) or the next Reset reclaims it. The common
   // Create ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ configure ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ Add sequence stages nothing, so this is usually a no-op.
-  for (const id of spawnCreatedList) if (!s.alive[id]) freeStagedSlot(s, id);
+  for (const id of spawnCreatedList) {
+    if (!s.alive[id]) { freeStagedSlot(s, id); continue; }
+    // The force pass does not visit a new agent, so the position commit below would
+    // put back the place it was created at: a Set Agent Position by its handle counts.
+    s.xNext[id] = s.x[id]!; s.yNext[id] = s.y[id]!; s.zNext[id] = s.z[id]!;
+  }
 
   // Sync update mode: swap the double-buffered attrs in, so the values the
   // behaviour just wrote become the live (read) buffer for the structural phase,
@@ -3591,15 +3596,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
   const rt = agentWebgpuRuntime;
   if (!s || !rt || !rt.ready) return false;
   const cfg = centerBasedConfig;
-  // C9 / STEP 6 - under Static the shader writes NO xNext, and readbackAgentStep
-  // commits xNext into x. Refresh the back buffer from the LIVE x before the
-  // upload so that commit is an identity and a graph Set Agent Position write
-  // survives (the Ant Necrophoresis hazard, GPU edition).
   const gpuMotionMode = motionModeCode(cfg);
-  if (gpuMotionMode === 0) {
-    s.xNext.set(s.x); s.yNext.set(s.y);
-    if (s.worldDepth > 1) s.zNext.set(s.z);
-  }
   const bonding = usesBondingPhysics(cfg) && gpuMotionMode === 2;
   const muR = cbNum(cfg, 'repulsionStiffness');
   const muA = cbNum(cfg, 'adhesionStiffness');
@@ -3753,7 +3750,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
     if (dispatchErr) {
       self.postMessage({ type: 'error', message: '[agents][gpu] dispatch validation error: ' + dispatchErr.message });
     }
-    const rb = await readbackAgentStep(rt, s);   // x/y (from xNext/yNext) + vx/vy/radius/density/age + attrsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢attrWrite + requests + colours + spawn reconcile + stop
+    const rb = await readbackAgentStep(rt, s, gpuMotionMode !== 0);   // x/y (from xNext/yNext) + vx/vy/radius/density/age + attrsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢attrWrite + requests + colours + spawn reconcile + stop
     if (rb.spawnOverflow) self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached during a Behaviour spawn (maxAgents=${s.maxAgents}). Some Create Agent calls were skipped.` });
     // Merge the GPU Stop Event into the shared stopFlag (first-match); drainAgentStop
     // in the batch loop reads stopFlag[0] BEFORE the cell step resets it.

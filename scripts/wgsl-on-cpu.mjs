@@ -17,18 +17,23 @@ const HELPERS = {
   floatToBits: x => { word.setFloat32(0, x); return word.getUint32(0); },
   select: (no, yes, test) => (test ? yes : no), clamp: (x, low, high) => Math.min(Math.max(x, low), high),
   round: x => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r; }, // to even
+  addTo: (list, i, by) => { const old = list[i]; list[i] += by; return old; },
+  swapIf: (list, i, was, now) => { const old_value = list[i], exchanged = old_value === was; if (exchanged) list[i] = now; return { old_value, exchanged }; },
   fract: x => x - Math.floor(x), copy: x => (ArrayBuffer.isView(x) ? x.slice() : x),
   ...Object.fromEntries(['abs', 'min', 'max', 'floor', 'ceil', 'trunc', 'sqrt', 'sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'atan2', 'sign'].map(f => [f, Math[f]])),
 };
 
-/** `entry` of `shader` as a JavaScript function of its buffers and `gid.x`. `buffers`: every
- *  binding by name; a `u32` buffer holds the bits, an `f32` one the numbers. */
-export function shaderOnCpu(shader, entry, buffers) {
+/** `entry` of `shader` as a JavaScript function of its buffers, `gid.x` and `gid.y`. `buffers`:
+ *  every binding by name; a `u32` buffer holds the bits, an `f32` one the numbers, and a single
+ *  atomic is a list of one. `groups`: into how many workgroups the work is divided. */
+export function shaderOnCpu(shader, entry, buffers, groups = { x: 1, y: 1, z: 1 }) {
+  const isDecimal = name => new RegExp(`\\b${name}: f32\\b`).test(shader);
   const zero = type => {
     const list = /^array<(\w+), *(\d+)u?>$/.exec(type);
     return list ? `new ${{ i32: 'Int32Array', u32: 'Uint32Array', f32: 'Float32Array' }[list[1]]}(${list[2]})` : type === 'bool' ? 'false' : '0';
   };
   const js = shader.replace(/\/\/[^\n]*/g, '')
+    .replace(/&(\w+)(?=[,)])/g, '&$1[0]')
     // The random numbers: whole numbers without a sign, from which every product keeps its
     // lowest 32 bits. In JavaScript's own numbers they would be rounded.
     .replace(/\bfn \w+\(\w+: u32\) -> u32 \{[^}]*\}/g, f => f.replace(/ >> /g, ' >>> ')
@@ -39,8 +44,11 @@ export function shaderOnCpu(shader, entry, buffers) {
     .replace(/@builtin\(\w+\) /g, '')
     .replace(/\bfn (\w+)\(([^)]*)\)\s*(?:-> [\w<>, ]+)?\s*\{/g, (_, name, list) => `function ${name}(${list.replace(/:\s*(?:vec\d<\w+>|\w+)/g, '')}) {`)
     .replace(/\b(\d+)u\b/g, '$1').replace(/\b(0x[\da-fA-F]+)u\b/g, '$1')
+    .replace(/\bloop \{/g, 'while (true) {')
+    .replace(/bitcast<([iu]32)>\((\w+)\)/g, (same, _, name) => (isDecimal(name) ? `floatToBits(${name})` : same))
     .replace(/bitcast<f32>\(/g, 'bitsToFloat(').replace(/bitcast<u32>\((?=f32\()/g, 'floatToBits(').replace(/bitcast<(\w+)>\(/g, 'bits_$1(')
-    .replace(/\batomicStore\(&(\w+\[[^;]*?\]), /g, '($1 = ').replace(/\batomicLoad\(&/g, '(').replace(/\batomicAdd\(&(\w+\[[^;]*?\]), /g, '($1 += ')
+    .replace(/\batomicStore\(&(\w+\[[^;]*?\]), /g, '($1 = ').replace(/\batomicLoad\(&/g, '(')
+    .replace(/\batomicAdd\(&(\w+)\[([^;]*?)\], /g, 'addTo($1, $2, ').replace(/\batomicCompareExchangeWeak\(&(\w+)\[([^;]*?)\], /g, 'swapIf($1, $2, ')
     .replace(/\b(?:let|var(?:<function>)?) (\w+)(?:: ([\w<>, ]+?))? = ([^;]*);/g, (_, name, type, value) => `let ${name} = ${type === 'f32' ? `f32(${value})` : type === 'i32' || type === 'u32' ? `Math.trunc(${value})` : value};`) // / between whole numbers drops the rest
     // An array is copied where it is assigned. Where it is declared (`var b = a;`) it should be too, but cards were seen that then
     // read `a`, so here it stays the same one.
@@ -48,5 +56,5 @@ export function shaderOnCpu(shader, entry, buffers) {
     .replace(/\bvar(?:<function>)? (\w+): ([^;=]+);/g, (_, name, type) => `let ${name} = ${zero(type.trim())};`);
   const names = [...Object.keys(HELPERS), ...Object.keys(buffers)];
   const run = new Function(...names, `${js}\nreturn ${entry};`)(...Object.values(HELPERS), ...Object.values(buffers));
-  return x => run({ x, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
+  return (x, y = 0) => run({ x, y, z: 0 }, groups);
 }

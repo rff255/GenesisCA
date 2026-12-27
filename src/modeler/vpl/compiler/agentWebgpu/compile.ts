@@ -83,7 +83,7 @@ import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY } from
 import { resolveKeyLabels, resolveAxes, isMultiAxisTable } from '../variegation';
 import { computeAgentWebGPULayout, type AgentWebGPULayout } from './layout';
 import { resolveMaxBonds, usesGlobalCharge } from '../../../../model/centerBased';
-import { agentOctreeNodeReserve } from '../../../../simulator/engine/agentEngine';
+import { agentOctreeNodeReserve, DEFAULT_AGENT_COLOR } from '../../../../simulator/engine/agentEngine';
 import { resolveAgentFieldGates } from '../../../../model/agentFieldGating';
 import { encodeAttrValue } from '../../../../model/attrValueEncoding';
 import { wiresOf } from '../wiresOf';
@@ -2801,6 +2801,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
       const ay = resolveOptionalF32(ctx, node, 'axisY');
       ctx.lines.push(`  ${f32At(ctx, 'divideAxisX', 'idx')} = ${ax ?? '0.0'};`);
       ctx.lines.push(`  ${f32At(ctx, 'divideAxisY', 'idx')} = ${ay ?? '0.0'};`);
+      if (ctx.is3d) ctx.lines.push(`  ${f32At(ctx, 'divideAxisZ', 'idx')} = ${resolveOptionalF32(ctx, node, 'axisZ') ?? '0.0'};`);
       ctx.lines.push(`  ${f32At(ctx, 'divideAsym', 'idx')} = ${inF32(ctx, node, 'asymmetry', 0.5)};`);
       compileFlowChain(ctx, node.id, 'next');
       break;
@@ -2881,6 +2882,10 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
       ctx.lines.push(`    ${f32At(ctx, 'vx', raw)} = 0.0; ${f32At(ctx, 'vy', raw)} = 0.0;`);
       if (z) ctx.lines.push(`    ${f32At(ctx, 'vz', raw)} = 0.0;`);
       if (hasF32(ctx, 'age')) ctx.lines.push(`    ${f32At(ctx, 'age', raw)} = 0.0;`);
+      // Opaque, in the colour every agent begins with: Set Agent Sprite can change the
+      // alpha alone, by the handle, and the colour is read back with it.
+      const [red, green, blue] = DEFAULT_AGENT_COLOR;
+      ctx.lines.push(`    agentColors[${raw}] = ${(255 << 24 | blue << 16 | green << 8 | red) >>> 0}u;`);
       // Reset the child's agent attributes to their compile-time defaults (the
       // GPU analogue of initAgentSlot's attr reset — the CPU never runs it here).
       // A later Set Attribute by handle overrides, exactly like the JS path.

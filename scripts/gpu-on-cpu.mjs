@@ -1,0 +1,83 @@
+// A GRAPHICS DEVICE FOR NODE, just enough for the simulation worker to run its compute passes.
+//
+// With it a harness runs the WHOLE generation of the WebGPU engine -- upload, behaviour, force
+// pass, reading back, bonds and divisions -- and not only a shader by itself: a value that the
+// shader writes and nobody reads back is a fault no comparison of shaders can see. Buffers are
+// plain memory, a shader runs through wgsl-on-cpu.mjs. It says nothing about what a driver
+// accepts; there is no rendering.
+import { shaderOnCpu } from './wgsl-on-cpu.mjs';
+
+const VIEWS = { f32: Float32Array, i32: Int32Array, u32: Uint32Array };
+const BINDING = /@group\(0\)\s*@binding\((\d+)\)\s*var<[^>]*>\s*(\w+)\s*:\s*([^;]+);/g;
+
+/** What the shader sees at a binding: a list, one number that several agents change, or the fields of a struct. */
+function seenAs(type, memory, shader) {
+  const [, list, of, one] = /^(?:(array)<(?:atomic<)?(\w+)>*|atomic<(\w+)>)$/.exec(type) ?? [];
+  if (list || one) return new VIEWS[of ?? one](memory);
+  const fields = new RegExp(`struct ${type} \\{([^}]*)\\}`).exec(shader)[1].replace(/\/\/[^\n]*/g, '').matchAll(/(\w+)\s*:\s*(\w+)/g);
+  return Object.fromEntries([...fields].map(([, name, kind], k) => [name, new VIEWS[kind](memory)[k]]));
+}
+
+class Buffer {
+  constructor(size) { this.memory = new ArrayBuffer(size); }
+  mapAsync() { return Promise.resolve(); }
+  getMappedRange(from = 0, size = this.memory.byteLength - from) { return this.memory.slice(from, from + size); }
+  unmap() {}
+  destroy() {}
+}
+
+/** Puts `navigator.gpu` and its constants in place. The device counts its passes in `passes`. */
+export function installGpu() {
+  const passes = {}, lost = new Promise(() => {});
+  const bytes = (data, from = 0, count) => {
+    const unit = ArrayBuffer.isView(data) ? data.BYTES_PER_ELEMENT : 1, start = (data.byteOffset ?? 0) + from * unit;
+    return new Uint8Array(data.buffer ?? data, start, count === undefined ? data.byteLength - from * unit : count * unit);
+  };
+  const copy = (from, at, to, there, size) => {
+    if (at + size > from.memory.byteLength || there + size > to.memory.byteLength) throw new Error('a copy goes past the end of a buffer');
+    new Uint8Array(to.memory).set(new Uint8Array(from.memory, at, size), there);
+  };
+  const dispatch = ({ code, entry }, { layout, entries }, x, y) => {
+    passes[entry] = (passes[entry] ?? 0) + 1;
+    const wanted = [...code.matchAll(BINDING)], bound = new Map(entries.map(e => [e.binding, e.resource.buffer]));
+    // As a card does: what is bound is what the layout says, and the shader finds all it names there.
+    if (layout.entries.map(e => e.binding).join() !== entries.map(e => e.binding).join()) throw new Error(`${entry}: the bind group is not as its layout`);
+    const buffers = Object.fromEntries(wanted.map(([, at, name, type]) => {
+      if (!bound.has(+at)) throw new Error(`${entry}: nothing is bound at ${at}`);
+      return [name, seenAs(type.trim(), bound.get(+at).memory, code)];
+    }));
+    const size = +/@workgroup_size\((\d+)/.exec(code)[1], run = shaderOnCpu(code, entry, buffers, { x, y, z: 1 });
+    for (let row = 0; row < y; row++) for (let i = 0; i < x * size; i++) run(i, row);
+  };
+  const device = {
+    limits: {}, features: new Set(), lost, addEventListener() {}, destroy() {}, passes,
+    pushErrorScope() {}, popErrorScope: async () => null,
+    createBuffer: ({ size }) => new Buffer(size),
+    createShaderModule: ({ code }) => ({ code, getCompilationInfo: async () => ({ messages: [] }) }),
+    createBindGroupLayout: x => x, createPipelineLayout: x => x, createBindGroup: x => x,
+    createComputePipelineAsync: async ({ compute }) => ({ code: compute.module.code, entry: compute.entryPoint }),
+    queue: {
+      writeBuffer(to, at, data, from, count) { new Uint8Array(to.memory).set(bytes(data, from, count), at); },
+      submit(lists) { for (const list of lists) for (const command of list) command(); },
+    },
+    createCommandEncoder() {
+      const commands = [];
+      return {
+        finish: () => commands,
+        clearBuffer: b => commands.push(() => new Uint8Array(b.memory).fill(0)),
+        copyBufferToBuffer: (...a) => commands.push(() => copy(...a)),
+        beginComputePass() {
+          let pipeline, group;
+          return { setPipeline: p => { pipeline = p; }, setBindGroup: (_, g) => { group = g; }, end() {},
+            dispatchWorkgroups(x, y = 1) { const [p, g] = [pipeline, group]; commands.push(() => dispatch(p, g, x, y)); } };
+        },
+      };
+    },
+  };
+  Object.assign(globalThis, {
+    GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 },
+    GPUMapMode: { READ: 1, WRITE: 2 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+  });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { gpu: { requestAdapter: async () => ({ limits: {}, requestDevice: async () => device }) } } });
+  return device;
+}

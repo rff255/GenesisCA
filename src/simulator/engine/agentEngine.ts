@@ -2038,17 +2038,22 @@ export function divideAgent(
   if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz) || !Number.isFinite(store.radius[i]!)) return -1;
   const halfW = W / 2, halfH = H / 2, halfD = D / 2;
 
-  // 1. axis — explicit override if wired (finite + non-zero), else the eigensolve
+  // 1. axis — explicit override if any component is wired and non-zero (one that is
+  //    not wired arrives as NaN from JS / WASM and as 0 from WebGPU, and counts as 0
+  //    beside the others), else the eigensolve
   let mx: number, my: number, mz: number;
+  if (!Number.isFinite(axisX)) axisX = 0;
+  if (!Number.isFinite(axisY)) axisY = 0;
+  if (!Number.isFinite(axisZ)) axisZ = 0;
   if (is3d) {
-    if (Number.isFinite(axisX) && Number.isFinite(axisY) && Number.isFinite(axisZ) && (axisX !== 0 || axisY !== 0 || axisZ !== 0)) {
+    if (axisX !== 0 || axisY !== 0 || axisZ !== 0) {
       const n = Math.sqrt(axisX * axisX + axisY * axisY + axisZ * axisZ) || 1; mx = axisX / n; my = axisY / n; mz = axisZ / n;
     } else {
       [mx, my, mz] = tensionAxis(store, i, torus, W, H, D);
     }
   } else {
     mz = 0;
-    if (Number.isFinite(axisX) && Number.isFinite(axisY) && (axisX !== 0 || axisY !== 0)) {
+    if (axisX !== 0 || axisY !== 0) {
       const n = Math.hypot(axisX, axisY) || 1; mx = axisX / n; my = axisY / n;
     } else {
       [mx, my] = tensionAxis(store, i, torus, W, H, 1);

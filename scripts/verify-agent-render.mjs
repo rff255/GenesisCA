@@ -641,7 +641,7 @@ check('runtime: uploadAgentSoA seeds the agent colour buffer [invisible-agents b
     && !/copyBufferToBuffer\(rt\.agentF32Buf, 0, stagingF, 0, f32ByteLen\)/.test(rbs));
   check('readback: every f32 base is rebased through the plan [active-window]',
     /const CB = \(b: number\): number => compactBase\(plan, b\)/.test(rbs)
-    && /const xB = CB\(L\.f32Base\['xNext'\]!\)/.test(rbs)
+    && /const xB = moves \? CB\(L\.f32Base\['xNext'\]!\) : x0/.test(rbs)
     && /const base = CB\(L\.agentAttrBase\[id\]!\)/.test(rbs));
   check('readback: the cursor is NOT re-mapped a second time [active-window]',
     !/cursorArr = new Uint32Array\(pooledCursor\.buffer\.getMappedRange/.test(rbs));

@@ -125,7 +125,7 @@ export interface AgentForceDispatchParams {
   /** C9 / STEP 6 — the resolved MOTION mode: 0 static | 1 velocity | 2 force.
    *  Absent ⇒ 2 (the historical engine). `static` makes the shader write neither
    *  the velocity nor `xNext`, and the caller must skip the CPU position commit
-   *  with it (`readbackAgentStep({ commitPositions: false })`) — the two MUST be
+   *  with it (`readbackAgentStep(rt, s, false)`) — the two MUST be
    *  skipped together or a graph `Set Agent Position` write is reverted by a
    *  stale `xNext` (the documented Ant Necrophoresis hazard). */
   motionMode?: number;
@@ -4285,7 +4285,13 @@ function acquireStaging(rt: AgentWebGPURuntime, byteSize: number): PooledBuffer 
 /** Read the f32 agent SoA back + commit the evolved fields into the CPU store.
  *  `xNext/yNext` → `x/y` (the GPU force pass wrote the integrated position into
  *  the Next slots; we commit them as the new live position, the JS `swapPositions`
- *  analogue) and `vx/vy/radius/density/age` are read in place.
+ *  analogue) and `vx/vy/radius/targetRadius/density/age` are read in place. `moves`
+ *  is false under Motion = Static: no xNext is written there, and `x` itself holds
+ *  what a Set Agent Position wrote.
+ *
+ *  EVERY field a behaviour node can write must be read here, for the agents that were
+ *  there and for the new ones: the next upload sends the CPU's value of all of them,
+ *  so a write that is not read back lasts one generation.
  *
  *  G4: ALSO reads back (a) the structural-request runs → the engine's CPU request
  *  arrays (`divideRequest`/`bondFormReq`/`killRequest`/…) so `runAgentStructuralPhase`
@@ -4300,7 +4306,7 @@ function acquireStaging(rt: AgentWebGPURuntime, byteSize: number): PooledBuffer 
  *  ran past maxAgents (some Create Agent calls were dropped), and `agentStop` — the
  *  1-based Stop Event index the behaviour shader wrote (0 = none), which the worker
  *  merges into the shared stopFlag. */
-export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore): Promise<{ spawnOverflow: boolean; agentStop: number }> {
+export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore, moves: boolean): Promise<{ spawnOverflow: boolean; agentStop: number }> {
   const L = rt.layout, hw = s.highWater;
   const wantI32 = rt.usesI32Write;
   const i32ByteLen = i32Bytes(L);
@@ -4356,18 +4362,27 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore): 
   const col = new Uint32Array(stagingC.getMappedRange(0, colByteLen));
   // Every base below is rebased into the compacted staging buffer.
   const CB = (b: number): number => compactBase(plan, b);
-  const xB = CB(L.f32Base['xNext']!), yB = CB(L.f32Base['yNext']!);
+  const x0 = CB(L.f32Base['x']!), y0 = CB(L.f32Base['y']!);
+  const xB = moves ? CB(L.f32Base['xNext']!) : x0, yB = moves ? CB(L.f32Base['yNext']!) : y0;
   const vxB = CB(L.f32Base['vx']!), vyB = CB(L.f32Base['vy']!);
   const radB = CB(L.f32Base['radius']!), denB = CB(L.f32Base['density']!), ageB = CB(L.f32Base['age']!);
+  const trB = CB(L.f32Base['targetRadius']!);
   // 3D z fields (present only when gridDepth>1).
   const is3d = L.gridDepth > 1;
-  const zB = is3d ? CB(L.f32Base['zNext']!) : -1, vzB = is3d ? CB(L.f32Base['vz']!) : -1;
+  const z0 = is3d ? CB(L.f32Base['z']!) : -1, zB = is3d && moves ? CB(L.f32Base['zNext']!) : z0, vzB = is3d ? CB(L.f32Base['vz']!) : -1;
+  const dazB = is3d ? CB(L.f32Base['divideAxisZ']!) : -1;
   // Structural-request bases (G4) — match AGENT_GPU_REQUEST_FIELDS / the emitters.
   const drB = CB(L.f32Base['divideRequest']!), daxB = CB(L.f32Base['divideAxisX']!), dayB = CB(L.f32Base['divideAxisY']!);
   const dasymB = CB(L.f32Base['divideAsym']!), bfrB = CB(L.f32Base['bondFormReq']!), bflB = CB(L.f32Base['bondFormL']!);
   const bfkB = CB(L.f32Base['bondFormK']!), bbrB = CB(L.f32Base['bondBreakReq']!), krB = CB(L.f32Base['killRequest']!);
   // P4 - queue entries per agent, shared by the GPU runs and the CPU arrays.
   const nq = Math.min(L.bondReqSlots, s.bondReqSlots);
+  /** Per-agent packed RGBA → the snapshot colour buffer (s.colors is Uint8 RGBA). */
+  const readColor = (i: number): void => {
+    const c = col[i]! >>> 0, ci = i * 4;
+    s.colors[ci] = c & 0xff; s.colors[ci + 1] = (c >>> 8) & 0xff;
+    s.colors[ci + 2] = (c >>> 16) & 0xff; s.colors[ci + 3] = (c >>> 24) & 0xff;
+  };
   for (let i = 0; i < hw; i++) {
     if (!s.alive[i]) continue;
     s.x[i] = f[xB + i]!; s.y[i] = f[yB + i]!;
@@ -4375,6 +4390,9 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore): 
     s.vx[i] = f[vxB + i]!; s.vy[i] = f[vyB + i]!;
     if (is3d) { s.z[i] = f[zB + i]!; s.zNext[i] = f[zB + i]!; s.vz[i] = f[vzB + i]!; }
     s.radius[i] = f[radB + i]!;
+    // Set Target Radius / Set Agent Radius write it, and the next upload sends the
+    // CPU's value again: without this line it would last one generation.
+    s.targetRadius[i] = f[trB + i]!;
     s.density[i] = f[denB + i]!;
     s.age[i] = f[ageB + i]!;
     // Structural requests — round flags to ints (the engine arrays are Uint8/Int32).
@@ -4388,6 +4406,7 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore): 
       s.divideRequest[i] = dr >= 0.5 ? Math.min(255, Math.round(dr)) : 0;
     }
     s.divideAxisX[i] = f[daxB + i]!; s.divideAxisY[i] = f[dayB + i]!;
+    if (is3d) s.divideAxisZ[i] = f[dazB + i]!;
     s.divideAsym[i] = f[dasymB + i]!;
     // P4 - the STRUCTURAL REQUEST QUEUE: copy the agent's WHOLE entry block, not
     // just entry 0. Both sides are agent-major with the same stride (each derived
@@ -4403,10 +4422,7 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore): 
       }
     }
     s.killRequest[i] = f[krB + i]! >= 0.5 ? 1 : 0;
-    // Per-agent packed RGBA → the snapshot colour buffer (s.colors is Uint8 RGBA).
-    const c = col[i]! >>> 0, ci = i * 4;
-    s.colors[ci] = c & 0xff; s.colors[ci + 1] = (c >>> 8) & 0xff;
-    s.colors[ci + 2] = (c >>> 16) & 0xff; s.colors[ci + 3] = (c >>> 24) & 0xff;
+    readColor(i);
   }
   // User AGENT attributes → the WRITE buffer (the caller swaps read↔write after).
   for (const id of L.agentAttrIds) {
@@ -4473,18 +4489,20 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore): 
     const cursor = cursorVal;
     if (cursor > ma) spawnOverflow = true;   // some Create Agent calls got no slot
     const end = Math.min(cursor, ma);
-    const x0 = CB(L.f32Base['x']!), y0 = CB(L.f32Base['y']!), z0 = is3d ? CB(L.f32Base['z']!) : -1;
-    const trB = CB(L.f32Base['targetRadius']!);
     for (let k = hw; k < end; k++) {
       if (aliveArr[k] === 1) {
         // A committed newborn — initialise the CPU slot's identity (initAgentSlot
-        // resets attrs→defaults + colour + sprites, the GPU analogue), then overlay
-        // the GPU-read attribute values (createAgent defaults + any setter overrides).
+        // resets everything a slot holds), then overlay what the shader wrote: the
+        // values Create Agent began with, or what a node set by the new agent's handle.
         const nx = f[x0 + k]!, ny = f[y0 + k]!, nz = is3d ? f[z0 + k]! : 0, nr = f[radB + k]!;
         initAgentSlot(s, k, nx, ny, nz, nr, k);
         s.alive[k] = 1;
         s.liveCount++;
-        s.targetRadius[k] = f[trB + k]!;   // a Set Agent Radius by handle may have changed it
+        s.targetRadius[k] = f[trB + k]!;
+        s.vx[k] = f[vxB + k]!; s.vy[k] = f[vyB + k]!;
+        if (is3d) s.vz[k] = f[vzB + k]!;
+        s.killRequest[k] = f[krB + k]! >= 0.5 ? 1 : 0;
+        readColor(k);
         for (const id of L.agentAttrIds) {
           const base = CB(L.agentAttrBase[id]!);   // compacted staging, like every other read
           const dstR = s.attrRead[id] as { [i: number]: number } | undefined;
@@ -4757,9 +4775,11 @@ function emitRelaxCommitWGSL(layout: AgentWebGPULayout): string {
 fn relaxCommit(${RESIDENT_ENTRY}) {
 ${RESIDENT_IDX}
   if (i >= fc.highWater) { return; }
-  agentF32[${xB}u + i] = agentF32[${xnB}u + i];
-  agentF32[${yB}u + i] = agentF32[${ynB}u + i];${is3d ? `
-  agentF32[${zB}u + i] = agentF32[${znB}u + i];` : ''}
+  if (fc.motionMode != 0u) { // static: xNext is not written, x is the position
+    agentF32[${xB}u + i] = agentF32[${xnB}u + i];
+    agentF32[${yB}u + i] = agentF32[${ynB}u + i];${is3d ? `
+    agentF32[${zB}u + i] = agentF32[${znB}u + i];` : ''}
+  }
   if (agentAlive[i] != 0u) { agentF32[${ageB}u + i] = agentF32[${ageB}u + i] - 1.0; }
 }`;
 }

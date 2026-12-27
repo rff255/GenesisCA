@@ -231,6 +231,8 @@ genesis-ca/
 │   ├── verify-meeting-paths.mjs      # Where flow wires meet, every path reads what it stored itself: and one variable read is right before and after a write; hand-written + random rules against an interpreter of the rule, 13 roots, JS + WASM + WebGPU, sync/async, 2D/3D; source-mutation controls; --write <dir> for state-machine-gpu-page.mjs
 │   ├── verify-nearby-in-events.mjs   # Nearby agents asked for in a Division Event and an agent Input Mapping: the real worker against a loop over all agents, JS + WASM, sync/async, 2D/3D, torus/bounded; source-mutation controls
 │   ├── wgsl-names.mjs               # Shared by harnesses: names a WGSL shader uses outside the block that declares them (a real card rejects those; Node cannot tell)
+│   ├── verify-agent-webgpu-step.mjs # One whole generation of the agents on WebGPU: the real worker on a device in memory (gpu-on-cpu.mjs), JS / WASM / WebGPU against own values, 2D/3D; source-mutation controls
+│   ├── gpu-on-cpu.mjs               # Shared by harnesses: a WebGPU device in memory for the agent runtime; its compute passes run through wgsl-on-cpu.mjs
 │   ├── wgsl-on-cpu.mjs              # Shared by harnesses: runs a shader of ours in Node (WGSL turned into JS), so WebGPU output is checked by value; f64, one thread, not a card
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --write <dir> for state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
 │   ├── verify-diagram-edits.mjs      # Every edit of a state diagram, undo and redo, the deletion dialog, the problems, the drawn arrows; source-mutation controls
