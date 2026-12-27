@@ -142,7 +142,7 @@ interface CompileCtx {
    *  every source-disambiguation site (resolveInputArray gate, aggregate /
    *  groupOperator / groupStatement dispatch, pre-emit walk). Shared with WASM
    *  via `compiler/arrayRelay.ts`. */
-  producesArray: (node: GraphNode) => boolean;
+  producesArray: (node: GraphNode, portId?: string) => boolean;
 
   /** Lines accumulated for the current entry point's body. */
   lines: string[];
@@ -799,7 +799,7 @@ function compileArrayNode(ctx: CompileCtx, nodeId: string, portId?: string): Arr
         // elseValue relaying arrays): skip scalar-resolution — the emitter reads
         // it via resolveInputArray. (Static `isArray` ports are skipped above.)
         const portSrcNode = ctx.nodeMap.get(src.nodeId);
-        if (portSrcNode && ctx.producesArray(portSrcNode)) continue;
+        if (portSrcNode && ctx.producesArray(portSrcNode, src.portId)) continue;
         const r = compileValueNode(ctx, src.nodeId, src.portId);
         if (r) inputs[port.id] = r;
       } else {
@@ -835,7 +835,7 @@ function resolveInputArray(ctx: CompileCtx, node: GraphNode, portId: string): Ar
   if (!src) return null;
   const srcNode = ctx.nodeMap.get(src.nodeId);
   if (!srcNode) return null;
-  if (!ctx.producesArray(srcNode)) return null;
+  if (!ctx.producesArray(srcNode, src.portId)) return null;
   return compileArrayNode(ctx, src.nodeId, src.portId);
 }
 
@@ -1069,7 +1069,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     if (isNbrPath) {
       const nbrSrc = getNbr(ctx.layout, firstSrcNode!.data.config.neighborhoodId as string);
       gcCap = nbrSrc?.size;
-    } else if (sources.length === 1 && firstSrcNode && ctx.producesArray(firstSrcNode)) {
+    } else if (sources.length === 1 && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)) {
       const arrSrc = compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId);
       gcCap = arrSrc?.maxLen;
     }
@@ -1116,7 +1116,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
       emitMatch(n, elemF);
       ctx.lines.push(`  }`);
     } else {
-      const arrSrc = firstSrcNode && ctx.producesArray(firstSrcNode) && sources.length === 1
+      const arrSrc = firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId) && sources.length === 1
         ? compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId) : null;
       if (!arrSrc) {
         ctx.errors.push(`groupCounting (array): only single nbr/array source supported`);
@@ -1887,7 +1887,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
       if (sources.length === 1) {
         const src = sources[0]!;
         const srcNode = ctx.nodeMap.get(src.nodeId);
-        if (srcNode && ctx.producesArray(srcNode)) {
+        if (srcNode && ctx.producesArray(srcNode, src.portId)) {
           // Single array source: pick at random with fallback guard for empty.
           // For len == 0 the idx evaluates to 0; the static `array<T, maxLen>`
           // is zero-initialised, so the `arr[0]` read is well-defined garbage
@@ -2532,7 +2532,7 @@ function materialiseFoldInput(
   firstSrcNode: GraphNode | undefined,
 ): ArrayRef | null {
   const firstSrc = sources[0]!;
-  if (sources.length === 1 && !isNbrPath && firstSrcNode && ctx.producesArray(firstSrcNode)) {
+  if (sources.length === 1 && !isNbrPath && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)) {
     const ar = compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId);
     if (!ar) { ctx.errors.push(`${op}: array source ${firstSrc.nodeId} did not materialise`); return null; }
     return ar;
@@ -2741,7 +2741,7 @@ function emitAggregateOrCount(
   // Path: single ArrayRef-producing source (e.g. groupCounting.indexes,
   // getNeighborsAttrByIndexes, filterNeighbors).
   const isArrayPath = sources.length === 1 && !isNbrPath
-    && firstSrcNode && ctx.producesArray(firstSrcNode);
+    && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId);
   let arrRef: ArrayRef | null = null;
   // O6: fuse aggregate over getNeighborsAttrByIndexes when this is the only
   // consumer and the op is associative. Skips the per-thread var array
@@ -2989,7 +2989,7 @@ function emitGroupStatement(c: NodeEmitContext): ValueRef | null {
     : `${acc.name} = ${acc.name} || (cmp_${acc.name});`;
 
   const arrRef = sources.length === 1 && !isNbrPath
-    && firstSrcNode && ctx.producesArray(firstSrcNode)
+    && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)
     ? compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId) : null;
 
   if (isNbrPath) {
@@ -3479,7 +3479,7 @@ function compileValueNode(ctx: CompileCtx, nodeId: string, portId: string = 'val
       // valueSwitch array relay: its `result` port produces an array even though
       // it isn't statically isArray — leave it to the emitter's resolveInputArray
       // (→ compileArrayNode); scalar-resolving it would hit the value emitter.
-      if (sn.data.nodeType === 'valueSwitch' && ctx.producesArray(sn)) continue;
+      if (sn.data.nodeType === 'valueSwitch' && ctx.producesArray(sn, s.portId)) continue;
       const sp = getNodeDef(sn.data.nodeType)?.ports.find(p => p.id === s.portId);
       if (sp?.isArray) continue; // array producer → leave to emitter (fusion)
       compileValueNode(ctx, s.nodeId, s.portId);
@@ -3528,12 +3528,12 @@ function preEmitValueNodes(ctx: CompileCtx, sourceNodeId: string, sourcePortId: 
       // branch references resolve same as scalar values do).
       if (port.isArray) {
         const arraySrcNode = src ? ctx.nodeMap.get(src.nodeId) : undefined;
-        if (src && arraySrcNode && ctx.producesArray(arraySrcNode)) {
+        if (src && arraySrcNode && ctx.producesArray(arraySrcNode, src.portId)) {
           compileArrayNode(ctx, src.nodeId, src.portId);
         }
         if (srcs) for (const s of srcs) {
           const sn = ctx.nodeMap.get(s.nodeId);
-          if (sn && ctx.producesArray(sn)) compileArrayNode(ctx, s.nodeId, s.portId);
+          if (sn && ctx.producesArray(sn, s.portId)) compileArrayNode(ctx, s.nodeId, s.portId);
         }
         continue;
       }
@@ -4238,6 +4238,7 @@ export function compileGraphWebGPU(
       isArrayProducer,
       inputToSource: adj.inputToSource,
       nodeMap: adj.nodeMap,
+      arrayVariables: new Set((model.variables ?? []).filter(v => v.kind === 'array').map(v => v.id)),
     }),
     graphNodes: nodes,
     graphEdges: edges,

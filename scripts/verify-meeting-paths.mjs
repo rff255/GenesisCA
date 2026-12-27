@@ -94,12 +94,14 @@ async function load(edits = []) {
 //              | ['move', E] the agent goes to that x (only in D)
 //              | ['loop', E, [..]] | ['range', E, E, [..]] | ['macro', [..]]
 //              | ['each', LIST, [..]]         LIST: { arr: 1 } the array, { nearby: E } the agents that near,
-//                                             { join: [LIST, LIST] } the agents of both
+//                                             { join: [LIST, LIST] } the agents of both, { around: E } the
+//                                             neighbours of a cell that hold E in `a`
 //              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
 //              | ['casesOf', E, [E, ..], [[..], ..], [..] otherwise]   the same for every case equal to the first E
 //   E          number | { a: attribute } | { v: variable } | { at: E } array element
 //              | { k: indicator } | { i: 1 } the loop's index | { x: 1 } the element walked | { sum: [E, E] }
-//              | { near: E } how many agents are that near | { len: LIST }
+//              | { near: E } how many agents are that near | { len: LIST } | { count: FILTERED LIST }
+//              | { choose: [E, E, E] } a Value Switch
 //              | { chance: 1 } a whole number from 0 to 999
 //              | { one: name, of: E } the SAME node wherever the name is used, but read where it is used
 //   COND       [op, E, number]
@@ -124,6 +126,9 @@ function interpret(program, read, write, indicators, near) {
     if (e.arr) return [...arr];
     if (e.nearby !== undefined) return near(value(e.nearby));
     if (e.join) return [...new Set(e.join.flatMap(value))];
+    if (e.around !== undefined) return near(value(e.around));
+    if (e.count) return value(e.count).length;
+    if (e.choose) return value(e.choose[0]) !== 0 ? value(e.choose[1]) : value(e.choose[2]);
     if (e.near !== undefined) return near(value(e.near)).length;
     if (e.len) return value(e.len).length;
     if (e.at !== undefined) return arr[value(e.at)];
@@ -228,8 +233,21 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
       return [id, 'agents'];
     }
     if (e.join) {
-      const id = g.node('joinAgents', { operation: 'union' });
+      const id = g.node(agents ? 'joinAgents' : 'joinNeighbors', { operation: 'union' });
       e.join.forEach((list, k) => g.wire('value', output(g, list), [id, 'ab'[k]]));
+      return [id, 'result'];
+    }
+    if (e.around !== undefined) {
+      const config = { attributeId: 'a', operation: 'equals' }, id = g.node('filterNeighbors', config);
+      value(g, e.around, id, 'compare', config);
+      if (!g.shared.has('ring')) g.shared.set('ring', [g.node('getAllNeighborIndexes', { neighborhoodId: 'ring' }), 'indexes']);
+      g.wire('value', g.shared.get('ring'), [id, 'indexes']);
+      return [id, 'result'];
+    }
+    if (e.count) return [output(g, e.count)[0], 'count'];
+    if (e.choose) {
+      const config = {}, id = g.node('valueSwitch', config);
+      ['condition', 'ifValue', 'elseValue'].forEach((port, k) => value(g, e.choose[k], id, port, config));
       return [id, 'result'];
     }
     if (e.chance) return [g.node('getRandom', { randomType: 'integer', _port_min: '0', _port_max: '999' }), 'value'];
@@ -336,7 +354,8 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
       agentCapabilities: { motion: 'static', body: true, collision: 'off', bonds: 'manual', autoBond: false, growth: false, division: true, lifespan: false, populationBirth: true, populationDeath: false },
     } } : {}),
     attributes: agents ? [] : attributes, agentAttributes: agents ? attributes : [], bondAttributes: [],
-    neighborhoods: [{ id: 'hood', name: 'hood', description: '', coords: [[0, 1]], ...(d3 ? { coords3d: [[0, 0, 1]] } : {}), margin: 1, tags: {} }],
+    neighborhoods: [{ id: 'hood', name: 'hood', description: '', coords: [[0, 1]], ...(d3 ? { coords3d: [[0, 0, 1]] } : {}), margin: 1, tags: {} },
+      { id: 'ring', name: 'ring', description: '', coords: RING, ...(d3 ? { coords3d: RING.map(([y, x]) => [0, y, x]) } : {}), margin: 1, tags: {} }],
     mappings: agents ? [] : [mapping], agentMappings: agents ? [mapping] : [],
     indicators: INDICATORS.map(id => ({ id, name: id, kind: 'standalone', dataType: 'integer', defaultValue: '0', accumulationMode: 'accumulated', watched: true })),
     variables: agents ? [] : variables, agentVariables: agents ? variables : [],
@@ -346,6 +365,7 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
 }
 
 // --- running it ---------------------------------------------------------------
+const RING = [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1]];
 const START = { a: i => i % 4, b: () => 0, c: () => 0 };
 const NAMES = Object.keys(START);
 
@@ -367,7 +387,9 @@ function expected(program, opts, count) {
       for (let j = 0; j < count; j++) if (j !== i && Math.hypot(gap(at(i).x, at(j).x, W), gap(at(i).y, at(j).y, H)) <= radius) found.push(j);
       return found;
     };
-    interpret(program, read, write, indicators, near);
+    /** Cells: which of the ring hold this value in `a`. The board is 4 × 3, layers above each other. */
+    const around = v => RING.map(([y, x]) => Math.floor(i / 12) * 12 + ((Math.floor((i % 12) / 4) + y + 3) % 3) * 4 + ((i % 4) + x + 4) % 4).filter(j => (atOnce ? now.a[j] : START.a(j)) === v);
+    interpret(program, read, write, indicators, spec.kind === 'cells' ? around : near);
     if (spec.entity) for (const n of NAMES) now[n][i] = write[n];
   }
   return { ...now, ind: Object.values(indicators) };
@@ -408,20 +430,23 @@ async function runCells(M, model, opts) {
     out.push(['JS', { ...write, ind: indicators }]);
   } catch (e) { out.push(['JS', e.message]); }
   if (spec.wasm) {
-    const layout = M.computeLayoutFromModel(model);
+    // A page of nothing behind the model, so that writing past the room for lists is seen.
+    const real = M.computeLayoutFromModel(model), layout = { ...real, totalBytes: real.totalBytes + 65536, pages: real.pages + 1 };
     const wasm = M.compileGraphWasm(model.graphNodes, model.graphEdges, model, layout, M.buildViewerIds(model));
     if (wasm.error) out.push(['WASM', wasm.error ?? 'no code']);
     else {
-      const mem = new WebAssembly.Memory({ initial: layout.pages });
+      const mem = new WebAssembly.Memory({ initial: wasm.minMemoryPages });
+      const behind = new Uint8Array(mem.buffer, layout.scratchOffset + layout.scratchBytes, layout.totalBytes - layout.scratchOffset - layout.scratchBytes).fill(171);
       const { pow, exp, log, sin, cos, tan, tanh } = Math;
       const { instance } = await WebAssembly.instantiate(wasm.bytes, { env: { mem, pow, exp, log, sin, cos, tan, tanh, fmod: (a, b) => a % b } });
       new Int32Array(mem.buffer, layout.orderOffset, N).set(order);
       new Uint32Array(mem.buffer, layout.rngStateOffset, 1)[0] = 1;
       const first = fresh();
       for (const n of NAMES) for (const at of [layout.attrReadOffset, layout.attrWriteOffset]) new Int32Array(mem.buffer, at[n], N).set(first[n]);
-      if (opts.root === 'inputColor') for (let i = 0; i < N; i++) instance.exports[spec.wasm](i, 0, 0, 0); else instance.exports[spec.wasm](N);
+      let stopped = '';
+      try { if (opts.root === 'inputColor') for (let i = 0; i < N; i++) instance.exports[spec.wasm](i, 0, 0, 0); else instance.exports[spec.wasm](N); } catch (e) { stopped = e.message; }
       const got = Object.fromEntries(NAMES.map(n => [n, new Int32Array(mem.buffer, layout.attrWriteOffset[n], N)]));
-      out.push(['WASM', { ...got, ind: INDICATORS.map(n => new Float64Array(mem.buffer, layout.indicatorOffset[n], 1)[0]) }]);
+      out.push(['WASM', behind.some(b => b !== 171) ? 'wrote behind the room for lists' : stopped || { ...got, ind: INDICATORS.map(n => new Float64Array(mem.buffer, layout.indicatorOffset[n], 1)[0]) }]);
     }
   }
   if (opts.root === 'step' && opts.sync) {
@@ -571,6 +596,7 @@ Object.assign(RULES, {
 });
 /** A list that is walked stays as it was when the loop started. */
 const EACH_RULES = {
+  'a Value Switch between two variables': [['var', 'w', 3], ['var', 'v', plus(V, 1)], ['set', 'b', { choose: [{ v: 'w' }, V, W_] }], ['var', 'w', 0], ['set', 'c', { choose: [W_, V, plus(W_, 9)] }]],
   'an array is walked while it changes': [['arr', 0, 1], ['arr', 1, 2], ['each', ARR, [['arr', 3, 100], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_], ['set', 'c', { at: 3 }]],
   'one node is the array walked and the array asked': [['each', one('arr', ARR), [['arr', plus({ i: 1 }, 0), plus({ i: 1 }, 10)], ['arr', 2, plus(W_, 1)], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_], ['set', 'c', { at: 2 }]],
   'one array is walked in either branch': [['if', ['>', A_, 1], [['each', one('arr', ARR), [['var', 'w', plus(W_, { x: 1 })]]]], [['each', one('arr', ARR), [['var', 'w', plus(W_, plus({ x: 1 }, 1))]]]]], ['set', 'b', W_]],
@@ -601,6 +627,21 @@ const ROOM_RULES = {
   'lists in the branches of a loop': [
     ['loop', 900, [['if', ['>', { i: 1 }, 450], [['var', 'w', plus(W_, { len: BOTH })]], [['var', 'v', { len: BOTH }], ['var', 'w', plus(W_, 1)]]]]], ['set', 'b', W_], ['set', 'c', V]],
   'an array is copied to be walked, with every pass': [['loop', 900, [['each', ARR, [['arr', 0, plus({ x: 1 }, 1)]]]]], ['set', 'b', { at: 0 }]],
+};
+/** The same for cells. A list that is the same in every pass is made once, before the loop, so
+ *  here they ask for a variable that the loop sets. */
+const MANY = { join: [{ around: 1 }, { join: [{ around: 2 }, { around: 3 }] }] }, OF_V = { join: [{ around: V }, one('l', { around: 1 })] };
+const CELL_LIST_RULES = {
+  'a Value Switch between two arrays': [['var', 'w', 1], ['arr', 1, 8], ['each', { choose: [W_, ARR, ARR] }, [['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_]],
+  'neighbours that hold the number in a variable': [['var', 'v', plus(A_, 1)], ['set', 'b', { len: { around: V } }], ['set', 'c', { count: { around: V } }]],
+  'neighbours that hold the count of others': [['set', 'b', { len: { around: { count: { around: 1 } } } }]],
+};
+const CELL_ROOM_RULES = {
+  'a loop fills a new list with every pass': [['var', 'v', 3], ['loop', 900, [['var', 'w', plus(W_, { len: OF_V })], ['var', 'v', 2]]], ['set', 'b', W_], ['set', 'c', { len: MANY }]],
+  'a list from before the loop, read in it and after it': [
+    ['set', 'c', { len: one('l', { around: 1 }) }], ['loop', 900, [['var', 'v', 2], ['var', 'w', plus(W_, { len: OF_V })]]], ['set', 'b', plus(W_, { len: { join: [one('l', { around: 1 }), { around: 3 }] } })]],
+  'loops in loops, around a list that is walked': [['var', 'v', 2], ['each', OF_V, [['loop', 300, [['each', { join: [{ around: V }, { around: 1 }] }, [['var', 'w', plus(W_, 1)]]], ['var', 'v', 0]]], ['var', 'w', plus(W_, 1)]]], ['set', 'b', W_]],
+  'lists in the branches of a loop': ROOM_RULES['lists in the branches of a loop'].map(function swap(x) { return x === BOTH ? MANY : Array.isArray(x) ? x.map(swap) : x?.len || x?.sum ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, swap(v)])) : x; }),
 };
 /** KNOWN FAULT, not of meeting points: an indicator read after it was set gives the value
  *  from before, on every engine. Only compared with the same rule drawn by hand. */
@@ -704,7 +745,7 @@ async function sections(M, report, only) {
     const name = nameOf(o), agents = ROOTS[o.root].kind === 'agents';
     const rules = [];
     if (wants('A')) {
-      const near = agents && (o.root === 'behaviourStep' || o.root === 'periodicStep') ? { ...NEAR_RULES, ...ROOM_RULES } : {};
+      const near = agents && (o.root === 'behaviourStep' || o.root === 'periodicStep') ? { ...NEAR_RULES, ...ROOM_RULES } : o.root === 'step' || o.root === 'initEvent' ? { ...CELL_LIST_RULES, ...CELL_ROOM_RULES } : {};
       for (const [rule, program] of Object.entries({ ...RULES, ...EACH_RULES, ...near, ...(seesWrites(o) ? ATTRIBUTE_RULES : {}) })) {
         if (!(mergesReads(o) && READS_TWICE.includes(rule))) rules.push([`A ${rule} [${name}]`, program]);
       }
@@ -732,11 +773,19 @@ async function sections(M, report, only) {
 /** E. The room WebAssembly has for lists: it holds what a rule may need, and its end is an end. */
 async function room(M, report) {
   const agent = { root: 'behaviourStep', sync: true, d3: false };
-  const wasm = async (M, model, o = agent) => (await runAgents(M, model, o)).find(([engine]) => engine === 'WASM')[1];
-  const long = [['arr', 0, 1], ['arr', 3, plus(A_, 2)], ['each', BOTH, [['var', 'w', plus(W_, 1)]]], ['set', 'b', plus({ at: 0 }, { at: 3 })], ['set', 'c', plus({ at: 1 }, W_)]];
-  const model = modelOf(long, agent);
-  model.agentVariables.find(v => v.kind === 'array').length = 5000;
-  report('E an array variable longer than there are agents', differs(await wasm(M, model), expected(long, agent, N_AGENTS)));
+  const wasm = async (M, model, o) => (await (o.root === 'step' ? runCells : runAgents)(M, model, o)).find(([engine]) => engine === 'WASM')[1];
+  for (const [o, lists] of [[agent, BOTH], [{ root: 'step', sync: true, d3: false }, MANY], [{ root: 'step', sync: false, d3: true }, MANY]]) {
+    const long = [['arr', 0, 1], ['arr', 3, plus(A_, 2)], ['each', lists, [['var', 'w', plus(W_, 1)]]], ['set', 'b', plus({ at: 0 }, { at: 3 })], ['set', 'c', plus({ at: 1 }, W_)]];
+    const model = modelOf(long, o);
+    [...model.variables, ...model.agentVariables].find(v => v.kind === 'array').length = 5000;
+    report(`E an array variable of 5000 numbers [${nameOf(o)}]`, differs(await wasm(M, model, o), expected(long, o, countOf(o))));
+  }
+  // Many short lists. Each filter asks for the same number in another way, or they would be one.
+  const cell = { root: 'step', sync: true, d3: false }, many = f => Array.from({ length: 300 }, (_, k) => f(k)), near1 = one('l', { around: 1 });
+  for (const [what, e] of [['filtered', many(k => ({ len: { around: plus(k, 1 - k) } })).reduce((x, y) => plus(x, y))], ['joined', { len: many(() => near1).reduce((x, y) => ({ join: [x, y] })) }]]) {
+    const crowd = [['set', 'b', e]];
+    report(`E 300 ${what} lists at the same time`, differs(await wasm(M, modelOf(crowd, cell), cell), expected(crowd, cell, countOf(cell))));
+  }
   // More lists that are full, all at the same time, than there is room for by default: the
   // rule gets more, and is not stopped.
   for (const [what, o] of [['', agent], [', asynchronous', { ...agent, sync: false }], [', asynchronous, 3D', { ...agent, sync: false, d3: true }]]) {
@@ -747,7 +796,7 @@ async function room(M, report) {
   }
   // Were the count wrong: stopped, with a reason, and nothing written behind the room.
   const small = await load([...M.edits, { file: 'agentWasm/compile.ts', from: 'maxAgents * 8 * 16', to: 'maxAgents * 8 / 100' }, { file: 'agentWasm/compile.ts', from: 'if (needed <= result.layout.scratchBytes) return result;', to: 'if (needed) return result;' }]);
-  const got = await wasm(small, modelOf([['set', 'b', { len: { join: [CLOSE, { join: [CLOSE, CLOSE] }] } }]], agent));
+  const got = await wasm(small, modelOf([['set', 'b', { len: { join: [CLOSE, { join: [CLOSE, CLOSE] }] } }]], agent), agent);
   report('E a rule that fills more lists than there is room for is stopped', /more lists of agents at the same time/.test(got) ? '' : typeof got === 'string' ? got : 'not stopped');
 }
 
@@ -860,6 +909,14 @@ const CONTROLS = [
   ...['wasm', 'webgpu'].map(engine => breaks(`the length of an array variable is known in one branch only: ${engine}`, 'A', `${engine}/compile.ts`, "if (node.data.nodeType !== 'getVariable') ctx.arrayRefs", 'ctx.arrayRefs')),
   breaks('what is computed from an element is never declared', 'A', 'webgpu/compile.ts', "preEmitValueNodes(ctx, node.id, 'body', new Set());", ''),
   breaks('a loop whose bound is a variable is taken for a value', 'A', 'volatileHoist.ts', "|| getNodeDef(nodeMap.get(c)?.data.nodeType ?? '')?.ports.some(p => p.category === 'flow')", ''),
+  breaks('a scalar variable is taken for an array', 'A', 'arrayRelay.ts', "return arrayVariables.has(String(node.data.config.variableId));", 'return true;'),
+  breaks('the count of a list is taken for the list', 'A', 'arrayRelay.ts', 'return !port || !!port.isArray;', 'return true;'),
+  breaks('the room of a pass of a loop is not free again, WASM cells', 'A', 'wasm/compile.ts', 'if (ctx.room > room) {', 'if (false) {'),
+  breaks('the room of the block around is given back too, WASM cells', 'A', 'wasm/compile.ts', 'em.insertAt(start, () => { em.localGet(ctx.scratchTopLocal); em.localSet(top); });', 'em.insertAt(start, () => { em.i32Const(ctx.layout.scratchOffset); em.localSet(top); });'),
+  breaks('the room is not made bigger, WASM cells', 'E', 'wasm/compile.ts', 'if (room > layout.scratchBytes) {', 'if (false) {'),
+  breaks('an array variable is not counted, WASM cells', 'E', 'wasm/compile.ts', 'takeRoom(ctx, slot.length * slot.elemBytes);', ''),
+  breaks('a filtered list is not counted, WASM cells', 'E', 'wasm/compile.ts', 'takeRoom(ctx, inArr.most * 4);', ''),
+  breaks('a joined list is not counted, WASM cells', 'E', 'wasm/compile.ts', 'takeRoom(ctx, (a.most + b.most) * 4);', ''),
   breaks('the room of a pass of a loop is not free again, WASM agents', 'A', 'agentWasm/compile.ts', 'if (ctx.arraysMade === snap.arraysBefore) return;', 'return;'),
   breaks('the room of the block around is given back too, WASM agents', 'A', 'agentWasm/compile.ts', 'em.insertAt(snap.start, () => { em.localGet(ctx.scratchTopLocal); em.localSet(top); });', 'em.insertAt(snap.start, () => { em.i32Const(ctx.layout.scratchOffset); em.localSet(top); });'),
   breaks('the room is not made bigger, WASM agents', 'E', 'agentWasm/compile.ts', 'if (needed <= result.layout.scratchBytes) return result;', 'if (needed) return result;'),

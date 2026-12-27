@@ -199,7 +199,7 @@ interface WasmCompileCtx {
    *  at every source-disambiguation site (resolveInputArray gate, aggregate /
    *  groupOperator dispatch, setNeighbor*ByIndex index arrays). See
    *  `compiler/arrayRelay.ts`. */
-  producesArray: (node: GraphNode) => boolean;
+  producesArray: (node: GraphNode, portId?: string) => boolean;
   /** "Skip Isolated Empty Cells" (inline-neighbour mode): the nbr region holds
    *  COMPACT packed per-slot offsets (`size` i32 NIs), not `total × size`
    *  per-cell indices. Every table-read site branches on this: inline mode
@@ -212,6 +212,9 @@ interface WasmCompileCtx {
    *  layout.scratchOffset at the top of each cell iteration; advanced by array
    *  producers. None means scratch hasn't been used in this entry point. */
   scratchTopLocal: number;
+  /** Bytes of scratch in use at this point of the code, at most, and the most so far. */
+  room: number;
+  peakRoom: number;
   /** Param indices forwarded from the entry point function (e.g. inputColor's
    *  r/g/b params). When a value node maps to a param (InputColor's r/g/b
    *  outputs), it's recorded here so consumers see the param value directly
@@ -681,16 +684,42 @@ function setCachedPort(ctx: WasmCompileCtx, nodeId: string, portId: string, ref:
   m.set(portId, ref);
 }
 
-/** Allocate a fresh ArrayRef in scratch with `lenLocal` elements of `elemBytes`
- *  bytes each. Captures current scratchTop into a new local (the offsetLocal),
+/** Count the scratch an array takes. Every length is known to be at most something, so the
+ *  compiler knows the most a rule can need and `compileGraphWasm` makes the region that big:
+ *  nothing is checked while the rule runs. Call it wherever `scratchTop` moves up. */
+function takeRoom(ctx: WasmCompileCtx, bytes: number): void {
+  ctx.room += bytes;
+  ctx.peakRoom = Math.max(ctx.peakRoom, ctx.room);
+}
+
+/** Emit the block behind a flow output. The arrays it fills are used nowhere else (that is
+ *  what the sink scopes say), so their room is free again at its end. Without this, a loop
+ *  takes new room with every pass and runs out of it. */
+function compileBlock(ctx: WasmCompileCtx, nodeId: string, portId: string): boolean {
+  const em = ctx.emitter, start = em.position, { room } = ctx;
+  emitValuesForScope(ctx, `${nodeId}:${portId}`);
+  const ok = compileFlowChain(nodeId, portId, ctx);
+  if (ctx.room > room) {
+    const top = em.allocLocal(I32);
+    em.insertAt(start, () => { em.localGet(ctx.scratchTopLocal); em.localSet(top); });
+    em.localGet(top); em.localSet(ctx.scratchTopLocal);
+  }
+  ctx.room = room;
+  return ok;
+}
+
+/** Allocate a fresh ArrayRef in scratch with `lenLocal` elements (never more than `most`)
+ *  of `elemBytes` bytes each. Captures current scratchTop into a new local (the offsetLocal),
  *  then advances scratchTop past the allocated region. The producer is
  *  responsible for actually filling the elements. */
 function allocArrayInScratch(
   ctx: WasmCompileCtx,
   lenLocal: number,
+  most: number,
   elemValtype: ValType,
   elemBytes: number,
 ): ArrayRef {
+  takeRoom(ctx, most * elemBytes);
   const offsetLocal = ctx.emitter.allocLocal(I32);
   // offsetLocal := scratchTop
   ctx.emitter.localGet(ctx.scratchTopLocal);
@@ -704,12 +733,12 @@ function allocArrayInScratch(
   }
   ctx.emitter.op(OP_I32_ADD);
   ctx.emitter.localSet(ctx.scratchTopLocal);
-  return { kind: 'array', offsetLocal, lenLocal, elemValtype, elemBytes };
+  return { kind: 'array', offsetLocal, lenLocal, most, elemValtype, elemBytes };
 }
 
 /** The array as it is now, in room of its own. */
 function copyOfArray(ctx: WasmCompileCtx, from: ArrayRef): ArrayRef {
-  const em = ctx.emitter, to = allocArrayInScratch(ctx, from.lenLocal, from.elemValtype, from.elemBytes), k = em.allocLocal(I32);
+  const em = ctx.emitter, to = allocArrayInScratch(ctx, from.lenLocal, from.most, from.elemValtype, from.elemBytes), k = em.allocLocal(I32);
   em.i32Const(0); em.localSet(k);
   em.block(() => em.loop(() => {
     em.localGet(k); em.localGet(from.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
@@ -734,7 +763,7 @@ function allocArrayInScratchConst(
   const lenLocal = ctx.emitter.allocLocal(I32);
   ctx.emitter.i32Const(constLen);
   ctx.emitter.localSet(lenLocal);
-  return allocArrayInScratch(ctx, lenLocal, elemValtype, elemBytes);
+  return allocArrayInScratch(ctx, lenLocal, constLen, elemValtype, elemBytes);
 }
 
 /** Emit a load from an ArrayRef element at i32 index on the top of stack.
@@ -1826,7 +1855,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
       if (sources.length === 1) {
         const src = sources[0]!;
         const srcNode = ctx.nodeMap.get(src.nodeId);
-        if (srcNode && ctx.producesArray(srcNode)) {
+        if (srcNode && ctx.producesArray(srcNode, src.portId)) {
           // Single array source: idx = i32(uniform * len); guard len > 0.
           const arr = compileArrayNode(src.nodeId, ctx, src.portId);
           if (!arr) return null;
@@ -2836,7 +2865,7 @@ function emitGroupStatement(
   let arrayPath: { arr: ArrayRef } | null = null;
   if (sources.length === 1 && !isNbrPath) {
     const srcNode = firstSrcNode;
-    if (srcNode && ctx.producesArray(srcNode)) {
+    if (srcNode && ctx.producesArray(srcNode, firstSrc.portId)) {
       const a = compileArrayNode(firstSrc.nodeId, ctx, firstSrc.portId);
       if (a) arrayPath = { arr: a };
     }
@@ -3053,7 +3082,7 @@ function emitAggregateOrCount(
 
   // Path 2: single ArrayRef-producing source
   if (sources.length === 1 && !isNbrPath
-      && firstSrcNode && ctx.producesArray(firstSrcNode)) {
+      && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)) {
     // Pass src.portId so multi-output array sources (e.g., getAllFacingLabels'
     // myFaceLabels vs theirFaceLabels) resolve to the correct ArrayRef.
     const arr = compileArrayNode(firstSrc.nodeId, ctx, firstSrc.portId);
@@ -3461,7 +3490,7 @@ function emitMedianViaScratchFromNbr(
   const lenLocal = em.allocLocal(I32);
   em.i32Const(nbr.size);
   em.localSet(lenLocal);
-  const arr = allocArrayInScratch(ctx, lenLocal, elemValtype, elemBytes);
+  const arr = allocArrayInScratch(ctx, lenLocal, nbr.size, elemValtype, elemBytes);
 
   // Sub-attr: track the "next write" slot. Without sub, slot == kLoc.
   const filledLocal = sub ? em.allocLocal(I32) : -1;
@@ -3600,7 +3629,7 @@ function emitRandomViaScratchFromSubAttrNbr(
   const lenLocal = em.allocLocal(I32);
   em.i32Const(nbr.size);
   em.localSet(lenLocal);
-  const arr = allocArrayInScratch(ctx, lenLocal, elemValtype, elemBytes);
+  const arr = allocArrayInScratch(ctx, lenLocal, nbr.size, elemValtype, elemBytes);
 
   const filledLocal = em.allocLocal(I32);
   em.i32Const(0);
@@ -3772,7 +3801,7 @@ function emitArrayAggregate(
       // Materialise sort + take middle (in place if elemValtype == F64).
       // For simplicity, copy into a fresh f64 scratch slice.
       // Slow path but rarely used; correctness > speed.
-      const fresh = allocArrayInScratch(ctx, arr.lenLocal, F64, 8);
+      const fresh = allocArrayInScratch(ctx, arr.lenLocal, arr.most, F64, 8);
       const k = em.allocLocal(I32);
       em.i32Const(0); em.localSet(k);
       em.block(() => {
@@ -4395,7 +4424,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     em.localGet(ifArr.lenLocal); em.localGet(elseArr.lenLocal);
     pushValueAs(em, cond, I32); em.op(OP_SELECT);
     em.localSet(lenLocal);
-    return { kind: 'array', offsetLocal, lenLocal, elemValtype: ifArr.elemValtype, elemBytes: ifArr.elemBytes };
+    return { kind: 'array', offsetLocal, lenLocal, most: Math.max(ifArr.most, elseArr.most), elemValtype: ifArr.elemValtype, elemBytes: ifArr.elemBytes };
   },
 
   // Compile-time constant: writes the resolved tag indexes into scratch once.
@@ -4461,8 +4490,8 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     em.ifThen(() => { em.localGet(inArr.lenLocal); em.localSet(kLocal); });
 
     // Allocate work[L] and result[K] in scratch (i32 elements, 4 bytes).
-    const work = allocArrayInScratch(ctx, inArr.lenLocal, I32, 4);
-    const result = allocArrayInScratch(ctx, kLocal, I32, 4);
+    const work = allocArrayInScratch(ctx, inArr.lenLocal, inArr.most, I32, 4);
+    const result = allocArrayInScratch(ctx, kLocal, inArr.most, I32, 4);
 
     // Copy input -> work
     const ci = em.allocLocal(I32);
@@ -4564,6 +4593,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     const outLenLocal = ctx.emitter.allocLocal(I32);
     ctx.emitter.i32Const(0); ctx.emitter.localSet(outLenLocal);
     // Reserve scratch up-front: inArr.lenLocal * 4
+    takeRoom(ctx, inArr.most * 4);
     ctx.emitter.localGet(ctx.scratchTopLocal);
     ctx.emitter.localGet(inArr.lenLocal);
     ctx.emitter.i32Const(4); ctx.emitter.op(OP_I32_MUL);
@@ -4644,7 +4674,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     // bouncing through `arrayLength`.
     setCachedPort(ctx, node.id, 'count', { localIdx: outLenLocal, valtype: I32 });
 
-    return { kind: 'array', offsetLocal: outOffsetLocal, lenLocal: outLenLocal, elemValtype: I32, elemBytes: 4 };
+    return { kind: 'array', offsetLocal: outOffsetLocal, lenLocal: outLenLocal, most: inArr.most, elemValtype: I32, elemBytes: 4 };
   },
 
   // Join (intersection or union) of two i32 index arrays.
@@ -4661,6 +4691,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     em.i32Const(0); em.localSet(outLenLocal);
     // Worst-case scratch: union = a.len + b.len; intersection = min(a, b).len.
     // Reserve max(a.len, a.len + b.len) = a.len + b.len bytes (common upper bound).
+    takeRoom(ctx, (a.most + b.most) * 4);
     em.localGet(ctx.scratchTopLocal);
     em.localGet(a.lenLocal); em.localGet(b.lenLocal); em.op(OP_I32_ADD);
     em.i32Const(4); em.op(OP_I32_MUL);
@@ -4770,7 +4801,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     // downstream scalar consumers read `_v<id>_count` directly without bouncing
     // through `arrayLength`.
     setCachedPort(ctx, node.id, 'count', { localIdx: outLenLocal, valtype: I32 });
-    return { kind: 'array', offsetLocal: outOffsetLocal, lenLocal: outLenLocal, elemValtype: I32, elemBytes: 4 };
+    return { kind: 'array', offsetLocal: outOffsetLocal, lenLocal: outLenLocal, most: a.most + b.most, elemValtype: I32, elemBytes: 4 };
   },
 
   // groupCounting array output: for each element matching the comparison,
@@ -4792,7 +4823,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
 
     if (!isNbrPath) {
       // Try ArrayRef source
-      const arrSrc = firstSrcNode && ctx.producesArray(firstSrcNode) && sources.length === 1
+      const arrSrc = firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId) && sources.length === 1
         ? compileArrayNode(firstSrc.nodeId, ctx, firstSrc.portId) : null;
       if (!arrSrc) {
         ctx.errors.push(`groupCounting (array): only single nbr/array source supported for indexes output`);
@@ -4804,6 +4835,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
       const cmpRef = inputs['compare'] ?? { inline: true, value: 0, valtype: elemValtype };
       const cmpHighRef = inputs['compareHigh'] ?? { inline: true, value: 0, valtype: elemValtype };
       // Reserve worst-case scratch up-front
+      takeRoom(ctx, arrSrc.most * 4);
       const outOff = em.allocLocal(I32);
       em.localGet(ctx.scratchTopLocal); em.localSet(outOff);
       const outLen = em.allocLocal(I32);
@@ -4850,7 +4882,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
           em.br(0);
         });
       });
-      return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, elemValtype: I32, elemBytes: 4 };
+      return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, most: arrSrc.most, elemValtype: I32, elemBytes: 4 };
     }
 
     // Nbr-source path
@@ -4871,6 +4903,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     const subGC = getSubAttrWasm(ctx, attrId2);
 
     // Reserve worst-case scratch up-front
+    takeRoom(ctx, nbr.size * 4);
     const outOff = em.allocLocal(I32);
     em.localGet(ctx.scratchTopLocal); em.localSet(outOff);
     const outLen = em.allocLocal(I32);
@@ -4939,7 +4972,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         em.br(0);
       });
     });
-    return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, elemValtype: I32, elemBytes: 4 };
+    return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, most: nbr.size, elemValtype: I32, elemBytes: 4 };
   },
 
   // Read neighbor attribute values for a list of packed NIs (Wave A.6).
@@ -4962,6 +4995,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     const outLen = ctx.emitter.allocLocal(I32);
     ctx.emitter.i32Const(0); ctx.emitter.localSet(outLen);
     // Reserve worst-case scratch: inArr.lenLocal * elemBytes
+    takeRoom(ctx, inArr.most * elemBytes);
     ctx.emitter.localGet(ctx.scratchTopLocal);
     ctx.emitter.localGet(inArr.lenLocal);
     if (elemBytes !== 1) { ctx.emitter.i32Const(elemBytes); ctx.emitter.op(OP_I32_MUL); }
@@ -5013,7 +5047,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         ctx.emitter.br(0);
       });
     });
-    return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, elemValtype, elemBytes };
+    return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, most: inArr.most, elemValtype, elemBytes };
   },
 
   // -- Variegated Cells: Interaction Table Map ----------------------------
@@ -5049,6 +5083,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
       kind: 'array',
       offsetLocal: slot.offsetLocal,
       lenLocal,
+      most: slot.length,
       elemValtype: slot.elemValtype,
       elemBytes: slot.elemBytes,
     };
@@ -5084,6 +5119,8 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     ctx.emitter.localSet(n);
 
     // Reserve scratch: n * 8 (f64 elements)
+    const most = Math.min(myArr.most, theirArr.most);
+    takeRoom(ctx, most * 8);
     ctx.emitter.localGet(ctx.scratchTopLocal);
     ctx.emitter.localGet(n);
     ctx.emitter.i32Const(8);
@@ -5095,7 +5132,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
       // Tableless — or a multi-axis table with N≠2 axes (the node's shape is
       // two parallel index arrays; nodeValidation badges it): output stays
       // empty (len = 0).
-      return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, elemValtype: F64, elemBytes: 8 };
+      return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, most, elemValtype: F64, elemBytes: 8 };
     }
     // Multi-axis N=2 table: clamped indices + intRange offsets (D-NDT-5).
     // Legacy 2-axis: raw indices, byte-identical to the pre-N-D emit.
@@ -5161,7 +5198,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         ctx.emitter.br(0);
       });
     });
-    return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, elemValtype: F64, elemBytes: 8 };
+    return { kind: 'array', offsetLocal: outOff, lenLocal: outLen, most, elemValtype: F64, elemBytes: 8 };
   },
 
   // -- Variegated Cells: Get All Facing Labels (multi-output arrays) -----
@@ -5405,7 +5442,7 @@ function resolveInputArray(
   if (!src) return null;
   const srcNode = ctx.nodeMap.get(src.nodeId);
   if (!srcNode) return null;
-  if (!ctx.producesArray(srcNode)) return null;
+  if (!ctx.producesArray(srcNode, src.portId)) return null;
   return compileArrayNode(src.nodeId, ctx, src.portId);
 }
 
@@ -5453,7 +5490,7 @@ function compileArrayNode(nodeId: string, ctx: WasmCompileCtx, portId?: string):
         // elseValue relaying arrays): skip scalar-resolution — the emitter reads
         // it via resolveInputArray. (Static `isArray` ports are skipped above.)
         const portSrcNode = ctx.nodeMap.get(src.nodeId);
-        if (portSrcNode && ctx.producesArray(portSrcNode)) continue;
+        if (portSrcNode && ctx.producesArray(portSrcNode, src.portId)) continue;
         const srcRef = compileValueNode(src.nodeId, ctx, src.portId);
         if (srcRef) inputs[port.id] = srcRef;
       } else {
@@ -5914,7 +5951,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     let indexArr: ArrayRef | null = null;
     if (indexSrc) {
       const srcNode = ctx.nodeMap.get(indexSrc.nodeId);
-      if (srcNode && ctx.producesArray(srcNode)) {
+      if (srcNode && ctx.producesArray(srcNode, indexSrc.portId)) {
         indexArr = compileArrayNode(indexSrc.nodeId, ctx, indexSrc.portId);
       }
     }
@@ -5988,7 +6025,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     let indexArr: ArrayRef | null = null;
     if (indexSrc) {
       const srcNode = ctx.nodeMap.get(indexSrc.nodeId);
-      if (srcNode && ctx.producesArray(srcNode)) {
+      if (srcNode && ctx.producesArray(srcNode, indexSrc.portId)) {
         indexArr = compileArrayNode(indexSrc.nodeId, ctx, indexSrc.portId);
       }
     }
@@ -6206,7 +6243,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     let indexArr: ArrayRef | null = null;
     if (indexSrc) {
       const srcNode = ctx.nodeMap.get(indexSrc.nodeId);
-      if (srcNode && ctx.producesArray(srcNode)) {
+      if (srcNode && ctx.producesArray(srcNode, indexSrc.portId)) {
         indexArr = compileArrayNode(indexSrc.nodeId, ctx, indexSrc.portId);
       }
     }
@@ -6564,18 +6601,15 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
       if (hasElse) {
         ctx.emitter.ifThenElse(
           () => {
-            emitValuesForScope(ctx, `${node.id}:then`);
-            compileFlowChain(node.id, 'then', ctx);
+            compileBlock(ctx, node.id, 'then');
           },
           () => {
-            emitValuesForScope(ctx, `${node.id}:else`);
-            compileFlowChain(node.id, 'else', ctx);
+            compileBlock(ctx, node.id, 'else');
           },
         );
       } else {
         ctx.emitter.ifThen(() => {
-          emitValuesForScope(ctx, `${node.id}:then`);
-          compileFlowChain(node.id, 'then', ctx);
+          compileBlock(ctx, node.id, 'then');
         });
       }
     } else if (node.data.nodeType === 'assertActiveViewer') {
@@ -6597,8 +6631,7 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
           ctx.emitter.op(OP_I32_EQ);
         }
         ctx.emitter.ifThen(() => {
-          emitValuesForScope(ctx, `${node.id}:then`);
-          compileFlowChain(node.id, 'then', ctx);
+          compileBlock(ctx, node.id, 'then');
         });
       }
     } else if (node.data.nodeType === 'sequence') {
@@ -6648,8 +6681,7 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
           // loopBody scope, so their emit below sees the cached local.
           setCachedPort(ctx, node.id, 'index', { localIdx: li, valtype: I32 });
           // body
-          emitValuesForScope(ctx, `${node.id}:body`);
-          compileFlowChain(node.id, 'body', ctx);
+          compileBlock(ctx, node.id, 'body');
           // li++; br loop
           ctx.emitter.localGet(li);
           ctx.emitter.i32Const(1);
@@ -6706,8 +6738,7 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
           // that index parallel arrays by slot read this instead of `element`.
           setCachedPort(ctx, node.id, 'index', { localIdx: fi, valtype: I32 });
           // Body
-          emitValuesForScope(ctx, `${node.id}:body`);
-          compileFlowChain(node.id, 'body', ctx);
+          compileBlock(ctx, node.id, 'body');
           // fi++; br loop
           ctx.emitter.localGet(fi);
           ctx.emitter.i32Const(1);
@@ -6806,16 +6837,14 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
         const open = (ci: number): boolean => {
           if (ci >= caseCount) {
             if (hasDefault) {
-              emitValuesForScope(ctx, `${node.id}:default`);
-              return compileFlowChain(node.id, 'default', ctx);
+              return compileBlock(ctx, node.id, 'default');
             }
             return true;
           }
           pushValueAs(ctx.emitter, caseConds[ci]!, I32);
           ctx.emitter.ifThenElse(
             () => {
-              emitValuesForScope(ctx, `${node.id}:case_${ci}`);
-              compileFlowChain(node.id, `case_${ci}`, ctx);
+              compileBlock(ctx, node.id, `case_${ci}`);
             },
             () => { open(ci + 1); },
           );
@@ -6833,16 +6862,14 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
           ctx.emitter.ifThen(() => {
             ctx.emitter.i32Const(1);
             ctx.emitter.localSet(matched);
-            emitValuesForScope(ctx, `${node.id}:case_${ci}`);
-            compileFlowChain(node.id, `case_${ci}`, ctx);
+            compileBlock(ctx, node.id, `case_${ci}`);
           });
         }
         if (hasDefault) {
           ctx.emitter.localGet(matched);
           ctx.emitter.op(OP_I32_EQZ);
           ctx.emitter.ifThen(() => {
-            emitValuesForScope(ctx, `${node.id}:default`);
-            compileFlowChain(node.id, 'default', ctx);
+            compileBlock(ctx, node.id, 'default');
           });
         }
       }
@@ -6970,7 +6997,7 @@ function compileEntry(
   flowOutputToTargets: Map<string, Array<{ nodeId: string; portId: string }>>,
   loopInvariant: Set<string>,
   sinkAnalysis: SinkAnalysisResult,
-): { body: Uint8Array; errors: string[] } {
+): { body: Uint8Array; errors: string[]; peakRoom: number } {
   const emitter = new WasmEmitter(opts.numParams);
 
   let outerCounter = -1;
@@ -7039,12 +7066,17 @@ function compileEntry(
     inputToSource,
     inputToSources,
     flowOutputToTargets,
-    producesArray: makeProducesArray({ isArrayProducer, inputToSource, nodeMap }),
+    producesArray: makeProducesArray({
+      isArrayProducer, inputToSource, nodeMap,
+      arrayVariables: new Set((model.variables ?? []).filter(v => v.kind === 'array').map(v => v.id)),
+    }),
     // "Skip Isolated Empty Cells": the layout carries the mode — nbr regions
     // hold compact packed offsets, table-read sites branch to pushInlineNbrCellIdx.
     inlineNbr: layout.sparseStepping,
     errors: [],
     scratchTopLocal,
+    room: 0,
+    peakRoom: 0,
     paramRefs,
     loopInvariant,
     viewerLocals: new Map(),
@@ -7092,6 +7124,7 @@ function compileEntry(
   // iteration). Allocated upfront so emitBody can reference it via closure;
   // the actual value gets stored after invariant emission completes.
   const perCellScratchBase = emitter.allocLocal(I32);
+  let invariantRoom = 0;
 
   // Local Variables — allocate function-locals for each variable in
   // model.variables, register in ctx.variableLocals. Scalar variables get
@@ -7134,6 +7167,7 @@ function compileEntry(
         emitter.localSet(slot.localIdx);
       } else {
         // offsetLocal := scratchTop; scratchTop += length * elemBytes
+        takeRoom(ctx, slot.length * slot.elemBytes);
         emitter.localGet(scratchTopLocal);
         emitter.localSet(slot.offsetLocal);
         emitter.localGet(scratchTopLocal);
@@ -7171,6 +7205,7 @@ function compileEntry(
     ctx.arrayRefs.clear();
     emitter.localGet(perCellScratchBase);
     emitter.localSet(scratchTopLocal);
+    ctx.room = invariantRoom;
     // Pre-initialise the cached `idx * itemBytes` locals for every itemBytes
     // the model uses. Must run BEFORE any value emission so cell-body code
     // that consumes a cached offset always reads a freshly-computed local —
@@ -7475,6 +7510,7 @@ function compileEntry(
     // layout.scratchOffset, so the snapshot is a no-op in that case.
     emitter.localGet(scratchTopLocal);
     emitter.localSet(perCellScratchBase);
+    invariantRoom = ctx.room;
     // The per-cell loop, parameterised over its bound + index source so the
     // sparse variant ("Skip Isolated Empty Cells") can reuse it verbatim:
     //   boundParam  — the param index holding the iteration count
@@ -7570,7 +7606,7 @@ function compileEntry(
     emitBody();
   }
 
-  return { body: emitter.buildBody(), errors: ctx.errors };
+  return { body: emitter.buildBody(), errors: ctx.errors, peakRoom: ctx.peakRoom };
 }
 
 // ---------------------------------------------------------------------------
@@ -7584,6 +7620,7 @@ export function compileGraphWasm(
   layout: MemoryLayout,
   viewerIds: Record<string, number>,
 ): WasmCompileResult {
+  const asGiven = [graphNodes, graphEdges, model] as const;
   // Sub-attribute iteration is supported on WASM across the whole node
   // catalogue via per-emitter parent_match guards: sum, product, min, max,
   // average, and, or, count, filter, allIs/noneIs/etc., AND median + random.
@@ -7741,6 +7778,7 @@ export function compileGraphWasm(
   // Build each entry function body
   const exportEntries: Array<{ name: string; typeIdx: number; body: Uint8Array }> = [];
   const allErrors: string[] = [];
+  let room = 0;
 
   // "Skip Isolated Empty Cells": the loop entries (step + outputMapping) gain a
   // 2nd `activeCount` param + the runtime-selected sparse/full loop. Init +
@@ -7764,6 +7802,7 @@ export function compileGraphWasm(
     layout, viewerIds, model, nodeMap, inputToSource, inputToSources, flowOutputToTargets, loopInvariant, stepSink,
   );
   allErrors.push(...stepRes.errors);
+  room = Math.max(room, stepRes.peakRoom);
   exportEntries.push({ name: 'step', typeIdx: sparse ? TYPE_IDX_TOTAL_COUNT : TYPE_IDX_TOTAL, body: stepRes.body });
 
   // OutputMapping (one per mapping) — always sequential, no copy lines.
@@ -7785,6 +7824,7 @@ export function compileGraphWasm(
       layout, viewerIds, model, nodeMap, inputToSource, inputToSources, flowOutputToTargets, loopInvariant, omSink,
     );
     allErrors.push(...omRes.errors);
+    room = Math.max(room, omRes.peakRoom);
     exportEntries.push({ name: `outputMapping_${sanitiseExportName(mappingId)}`, typeIdx: sparse ? TYPE_IDX_TOTAL_COUNT : TYPE_IDX_TOTAL, body: omRes.body });
   }
 
@@ -7809,6 +7849,7 @@ export function compileGraphWasm(
       layout, viewerIds, model, nodeMap, inputToSource, inputToSources, flowOutputToTargets, loopInvariant, initSink,
     );
     allErrors.push(...initRes.errors);
+    room = Math.max(room, initRes.peakRoom);
     exportEntries.push({ name: 'init', typeIdx: TYPE_IDX_TOTAL, body: initRes.body });
   }
 
@@ -7870,6 +7911,7 @@ export function compileGraphWasm(
       layout, viewerIds, model, nodeMap, inputToSource, inputToSources, flowOutputToTargets, loopInvariant, icSink,
     );
     allErrors.push(...icRes.errors);
+    room = Math.max(room, icRes.peakRoom);
     exportEntries.push({
       name: `inputColor_${sanitiseExportName(mappingId)}`,
       typeIdx: resolved.legacy ? TYPE_IDX_IDX_RGB : paramTypeIdxFor(resolved.channels.length),
@@ -7885,6 +7927,14 @@ export function compileGraphWasm(
       viewerIds,
       exports: [],
     };
+  }
+
+  // More arrays than the layout has room for, or longer ones: compile again with the region
+  // behind everything else, as big as it has to be. The run's memory is made big enough for
+  // `minMemoryPages` (`wasmMinPages` in the worker).
+  if (room > layout.scratchBytes) {
+    const scratchOffset = Math.ceil(layout.totalBytes / 8) * 8;
+    return compileGraphWasm(...asGiven, { ...layout, scratchOffset, scratchBytes: room, pages: Math.ceil((scratchOffset + room) / 65536) }, viewerIds);
   }
 
   // Assemble the module.

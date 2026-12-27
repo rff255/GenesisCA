@@ -153,6 +153,8 @@ export interface ArrayRef {
   kind: 'array';
   offsetLocal: number;
   lenLocal: number;
+  /** No run makes it longer than this. */
+  most: number;
   elemValtype: ValType;
   elemBytes: number;
 }

@@ -1,4 +1,5 @@
 import type { GraphNode } from '../../../model/types';
+import { getNodeDef } from '../nodes/registry';
 
 /** Dependencies for {@link makeProducesArray}. The two backends pass their own
  *  `isArrayProducer` (the lists differ slightly) plus the post-expansion
@@ -10,11 +11,15 @@ export interface ProducesArrayDeps {
   /** "<targetNodeId>:<targetPortId>" → first source. */
   inputToSource: Map<string, { nodeId: string; portId: string }>;
   nodeMap: Map<string, GraphNode>;
+  /** The ids of the array variables of this graph. */
+  arrayVariables: ReadonlySet<string>;
 }
 
 /**
  * Build a context-aware "does this node emit an array?" predicate, shared by
- * the WASM and WebGPU compilers so the two stay in lockstep.
+ * the WASM and WebGPU compilers so the two stay in lockstep. Give the PORT that is
+ * wired wherever there is one: Filter Neighbors and Group Counting have a list and a
+ * number. Get Variable is what its variable is.
  *
  * Static array producers are answered by the target's `isArrayProducer`.
  * `valueSwitch` is a **dual-mode relay**: `result = cond ? ifValue : elseValue`
@@ -33,8 +38,8 @@ export interface ProducesArrayDeps {
  * `resolveInputArray` plus the aggregate / groupOperator / groupStatement /
  * setNeighbor*ByIndex disambiguators and the pre-emit walks).
  */
-export function makeProducesArray(deps: ProducesArrayDeps): (node: GraphNode) => boolean {
-  const { isArrayProducer, inputToSource, nodeMap } = deps;
+export function makeProducesArray(deps: ProducesArrayDeps): (node: GraphNode, portId?: string) => boolean {
+  const { isArrayProducer, inputToSource, nodeMap, arrayVariables } = deps;
   const memo = new Map<string, boolean>();
   const inProgress = new Set<string>();
 
@@ -42,11 +47,15 @@ export function makeProducesArray(deps: ProducesArrayDeps): (node: GraphNode) =>
     const src = inputToSource.get(`${nodeId}:${portId}`);
     if (!src) return false; // unconnected branch ⇒ inline scalar ⇒ scalar mode
     const srcNode = nodeMap.get(src.nodeId);
-    return !!srcNode && producesArray(srcNode);
+    return !!srcNode && producesArray(srcNode, src.portId);
   }
 
-  function producesArray(node: GraphNode): boolean {
-    if (isArrayProducer(node.data.nodeType)) return true;
+  function producesArray(node: GraphNode, portId?: string): boolean {
+    if (node.data.nodeType === 'getVariable') return arrayVariables.has(String(node.data.config.variableId));
+    if (isArrayProducer(node.data.nodeType)) {
+      const port = getNodeDef(node.data.nodeType)?.ports.find(p => p.kind === 'output' && p.id === portId);
+      return !port || !!port.isArray;
+    }
     if (node.data.nodeType !== 'valueSwitch') return false;
     const cached = memo.get(node.id);
     if (cached !== undefined) return cached;

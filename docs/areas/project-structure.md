@@ -111,7 +111,7 @@ genesis-ca/
 │   │           ├── bondRequestQueue.ts # GRA P4/P4b: the per-agent STRUCTURAL REQUEST QUEUE shape (slots/base/overflow bucket, the +2 lane encoding, the NEGATIVE-break-lane Form-Between op kind, the usage gate) — the ONE definition the 4 consumers derive from
 │   │           ├── bondRequestEmitJS.ts # GRA P4/P4b: the ONE JS emitter for Form / Break / Rewire / Form-Between Bond (one queue entry carries both sides, so a rewire is atomic by construction; a NEGATIVE break lane marks Form Between)
 │   │           ├── dividePartition.ts # GRA P5: the DIVISION BOND PARTITION — the spec (tension / alternate / byBondAttribute + the D4 daughter-bond policy), the MODEL-derived key-sorted TABLE + the idempotent code assignment all 3 agent front-ends call, consumed by the engine's divideAgent
-│   │           ├── arrayRelay.ts      # Shared makeProducesArray — context-aware "does this source emit an array?" (valueSwitch dual-mode relay)
+│   │           ├── arrayRelay.ts      # Shared makeProducesArray — context-aware "does this port emit an array?" (Value Switch relays; a list and its count; scalar or array variable)
 │   │           ├── linkedOutputMappings.ts # Synthesizes the auto color pass for Linked Output Mappings
 │   │           ├── agentLinkedOutputMappings.ts # Synthesizes the per-mapping agent colour-pass graph for Agent Output Mappings (reuses the cell linked-OM helpers over agentAttributes)
 │   │           ├── agentAbi.ts        # Agent Capability Profiles STEP 0: the shared layout-agnostic agent ABI descriptor (deriveAgentAbi) — the ONE source the 3 CPU ABI mirrors + parity harness derive from (GRA P2 adds the _bondAttr_/_bondFormAttr_ blocks)

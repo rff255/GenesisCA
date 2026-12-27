@@ -218,6 +218,8 @@ interface InitMsg {
   /** Wave 2: optional pre-compiled WASM step bytes (compiled on main thread). */
   wasmStepBytes?: Uint8Array;
   wasmStepError?: string;
+  /** Pages of memory the module asks for: more than the layout has when a rule fills many lists. */
+  wasmMinPages?: number;
   /** Names of every exported function in the WASM module ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â `step`,
    *  `inputColor_<sanitisedMappingId>`, `outputMapping_<sanitisedMappingId>`. */
   wasmExports?: string[];
@@ -423,7 +425,7 @@ interface PaintManualMsg {
   activeViewer: string;
 }
 interface ResetMsg { type: 'reset'; activeViewer: string; reqId?: number }
-interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentUsesField?: boolean; agentUsesDensity?: boolean; rulesReadComputedIndicator?: boolean; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
+interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmMinPages?: number; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentUsesField?: boolean; agentUsesDensity?: boolean; rulesReadComputedIndicator?: boolean; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
 interface UpdateLookupTableMsg {
   type: 'updateLookupTable';
   attrId: string;
@@ -4256,6 +4258,8 @@ function syncVariegationToGPU(): void {
 // module is rebuilt on every init/recompile because it imports the linear
 // memory and assumes the current attribute layout.
 let wasmStepFn: ((total: number) => void) | null = null;
+/** Pages of memory the init message's module asks for (`minMemoryPages`). */
+let wasmMinPages = 1;
 // Per-mapping WASM exports. Keys are SANITISED mapping ids (matching the
 // `inputColor_<id>` / `outputMapping_<id>` export names the compiler emits).
 // VARIADIC in the CHANNEL count: the compiled entry is `(i32 idx, …channels)`,
@@ -4733,7 +4737,8 @@ function initGrid(): void {
     // Frees the ~9 B/cell double-buffer that keeps 600³ over the 4 GiB cap.
     attrWriteAliased,
   );
-  wasmMemory = new WebAssembly.Memory({ initial: wasmLayout.pages });
+  // One page to spare, so that a rule edited during a run can fill some more lists.
+  wasmMemory = new WebAssembly.Memory({ initial: Math.max(wasmLayout.pages, wasmMinPages) + 1 });
   const buf = wasmMemory.buffer;
   colorsDirty = gridCellsEnabled;   // fresh grid ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ ship colours on the next sendColors (never when the grid is off)
 
@@ -5082,12 +5087,16 @@ function buildCellArgs(idx: number, traceNbrIdx?: number): unknown[] {
 
 /** Instantiate WASM bytes (compiled on main thread) against the current memory.
  *  Splits the resulting exports into wasmStepFn / wasmInputColorFns / wasmOutputMappingFns. */
-function tryInstantiateWasmModule(bytes: Uint8Array | undefined, exportNames: string[] | undefined): void {
+function tryInstantiateWasmModule(bytes: Uint8Array | undefined, exportNames: string[] | undefined, minPages = 1): void {
   wasmStepFn = null;
   wasmInputColorFns = {};
   wasmOutputMappingFns = {};
   wasmInitFn = null;
   if (!bytes || bytes.length === 0 || !wasmMemory) return;
+  if (minPages * 65536 > wasmMemory.buffer.byteLength) {
+    postFallback('[wasm] the edited rule fills more lists than this run has room for. It runs on JS until you press Recompile.');
+    return;
+  }
   const names = exportNames ?? [];
   instantiateWasmModule({ bytes, minMemoryPages: 1, viewerIds: {}, exports: names }, wasmMemory).then(
     inst => {
@@ -8159,6 +8168,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         attrWriteAliased = !!msg.useWebGPU && gridCellsEnabled && !isAsyncInit;
       }
       try {
+        wasmMinPages = msg.wasmMinPages ?? 1;
         initGrid();
       } catch (e) {
         // Surface allocation failures LOUDLY (e.g. a grid so large the layout
@@ -9220,7 +9230,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       }
       // Agents-only: skip the lattice WASM instantiate (see the init handler ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â
       // the compiler layout carries nbr tables the worker layout omits).
-      if (gridCellsEnabled) tryInstantiateWasmModule((msg as RecompileMsg).wasmStepBytes, (msg as RecompileMsg).wasmExports);
+      if (gridCellsEnabled) tryInstantiateWasmModule((msg as RecompileMsg).wasmStepBytes, (msg as RecompileMsg).wasmExports, (msg as RecompileMsg).wasmMinPages);
       if ((msg as RecompileMsg).wasmStepError && gridCellsEnabled) {
         postFallback('[wasm] recompile failed, falling back to JS: ' + (msg as RecompileMsg).wasmStepError);
       }

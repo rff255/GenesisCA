@@ -37,7 +37,7 @@ export function shaderOnCpu(shader, entry, buffers) {
     .replace(/\b(\d+)u\b/g, '$1').replace(/\b(0x[\da-fA-F]+)u\b/g, '$1')
     .replace(/bitcast<f32>\(/g, 'bitsToFloat(').replace(/bitcast<u32>\((?=f32\()/g, 'floatToBits(').replace(/bitcast<(\w+)>\(/g, 'bits_$1(')
     .replace(/\batomicStore\(&(\w+\[[^;]*?\]), /g, '($1 = ').replace(/\batomicLoad\(&/g, '(').replace(/\batomicAdd\(&(\w+\[[^;]*?\]), /g, '($1 += ')
-    .replace(/\b(?:let|var(?:<function>)?) (\w+)(?:: ([\w<>, ]+?))? = ([^;]*);/g, (_, name, type, value) => `let ${name} = ${type === 'f32' ? `f32(${value})` : `copy(${value})`};`)
+    .replace(/\b(?:let|var(?:<function>)?) (\w+)(?:: ([\w<>, ]+?))? = ([^;]*);/g, (_, name, type, value) => `let ${name} = ${type === 'f32' ? `f32(${value})` : type === 'i32' || type === 'u32' ? `Math.trunc(${value})` : `copy(${value})`};`) // / between whole numbers drops the rest
     .replace(/\bvar(?:<function>)? (\w+): ([^;=]+);/g, (_, name, type) => `let ${name} = ${zero(type.trim())};`);
   const names = [...Object.keys(HELPERS), ...Object.keys(buffers)];
   const run = new Function(...names, `${js}\nreturn ${entry};`)(...Object.values(HELPERS), ...Object.values(buffers));
