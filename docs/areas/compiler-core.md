@@ -90,7 +90,7 @@ All three compile targets share `src/modeler/vpl/compiler/sinkAnalysis.ts` — a
 - **[unshareFlow.ts](src/modeler/vpl/compiler/unshareFlow.ts) gives every path its own copy** of the nodes from the meeting point on. Every front-end runs it, for every root: JS cells and agents, WASM, WebGPU, agent WASM, agent WebGPU. It sits after all lowerings and before accessor CSE. The generated code hardly grows; it was written once per path already.
 - **It copies only where it matters.** Something after the split must be able to change what is read after the meeting point, or a loop after it must need its own index or random number per pass. Every shipped model compiles to the same bytes.
 - **What a meeting point owns**: a value whose users can ALL be reached only through that point. An attribute read that is also used elsewhere stays ONE read, taken before the first use. What comes from a Local Variable is copied in either case, see the next section. A meeting point that only LEADS to one that needs copies is split too.
-- **A copy** is `<id>_path<n>` and carries `data.pathCopyOf`, the original id (`originalId(node)`). Three readers depend on it: accessor CSE never merges a copy, the agent engines give all copies of one node ONE of their few array slots, and Rule Trace gets an `origin` entry so that the user's node lights up.
+- **A copy** is `<id>_path<n>` and carries `data.pathCopyOf`, the original id (`originalId(node)`). Two readers depend on it: the agent engines give all copies of one node ONE of their few array slots, and Rule Trace gets an `origin` entry so that the user's node lights up.
 - **What is NOT copied is placed by the two scope walks**, which know a node by its FIRST path only. `forEachMeetingUse` (sinkAnalysis.ts) adds the scopes of the other paths. A volatile value then goes to the lowest scope that covers its uses and no higher: above the branch that writes it, it would read the old value. A plain value never leaves a loop that gives it a new value per pass.
 - **`sharedPlainInputs`** (volatileHoist.ts): a plain value that only volatile ones read, in several branches, is declared at its own scope in the JS and WebGPU cell compilers. It used to be declared inside the first branch (`_v… is not defined`).
 - **A wire from an output its node no longer has** (a Sequence or Switch made shorter) stays in the file and is not a path. Chromatography has one.
@@ -107,9 +107,8 @@ All three compile targets share `src/modeler/vpl/compiler/sinkAnalysis.ts` — a
 
 **Known, not caused by meeting points, not fixed** (each reproduces without one):
 - Agents on WASM and WebGPU: a random number wired both into a branch and to something after it is drawn twice, JS draws it once.
-- WebGPU agents: the engine choice accepts Aggregate over an array Local Variable, but compiling it fails with a message.
+- WebGPU agents: the engine choice accepts Aggregate or Filter Agents over an array Local Variable, but compiling it fails with a message.
 - Get Indicator after Set Indicator in the same rule gives the old value on every engine.
-- Accessor CSE merges two reads of one attribute although a write between them is seen: agents on WASM when the agents are asynchronous and the CELLS are not (it asks only for the cells' mode; the WebGPU agent compiler calls the same code, not measured), and Division Event and agent input mappings on JS when the agents are synchronous.
 
 ### Iterating flow outputs / value inputs of a flow node
 - `def.ports` only lists STATIC ports. Switch's `case_N` flow outputs and `case_N_cond` / `case_N_val` value inputs are DYNAMIC — they exist in the edge maps (`flowOutputToTargets`, `inputToSource`, `inputToSources`) but NOT in `def.ports`. Walkers that iterate `def.ports` will silently skip them.
@@ -156,6 +155,7 @@ All three compile targets run `canonicalizeAccessorEdges` from [accessorCSE.ts](
 
 ### Async-mode gate
 - The pass is a no-op when `model.properties.updateMode === 'asynchronous'`. Async-mode Step shares one buffer, so a `GetCellAttribute` read can change after an intervening write within the same cell body — CSE would silently merge them, breaking the model. InputColor / OutputMapping / Init are individually safe to CSE in async mode (no in-loop mutation), but the global edge rewrite spans all roots, so the simplest sound design is "all-or-nothing per model".
+- **Where a write is seen at once in a model whose CELLS are synchronous** (asynchronous agents on WASM and WebGPU; Division Event and agent Input Mapping in every mode), the pass runs, but a read that may come after a write to the same attribute is never merged (`readsAfterWrites`, which asks the hazard analysis of `asyncWriteHazard.ts`). So two nodes that read one attribute, one before and one after a write, give two values. `writesAreSeen(rootType, model)` is the ONE rule for which roots those are; the hazard analysis, `unshareFlow` and this pass all ask it. **A new node that reads an attribute must be in `DIRECT_READER_TYPES` + `attrKeysRead`, a new loop in the walk of `asyncWriteHazard.ts`**: Filter Agents and For Each Bond were missing, and their reads were moved above the write.
 
 ### Per-target wiring
 - **JS** ([compile.ts](src/modeler/vpl/compiler/compile.ts)): runs at the top of `compileGraph` right after async-validation, before `buildAdjacency`. Macros aren't pre-expanded in JS, so CSE only sees top-level nodes — fine because macros are impure anyway.

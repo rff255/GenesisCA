@@ -35,7 +35,7 @@
  * sibling analyzers.
  */
 
-import type { GraphNode } from '../../../model/types';
+import type { CAModel, GraphNode } from '../../../model/types';
 import { getNodeDef } from '../nodes/registry';
 import { wiresOf } from './wiresOf';
 
@@ -79,6 +79,7 @@ const DIRECT_READER_TYPES = new Set<string>([
   // doubles as the own-agent attribute read on the Agents graph.
   'getAgentAttribute',
   'getAgentsAttribute',
+  'filterAgents',
   'getVelocity',
   'getSelfPosition',
   'getAgentPosition',
@@ -110,7 +111,8 @@ export function attrKeysRead(node: GraphNode): string[] {
       return [ORIENTATION_KEY];
     // --- Bond-Graph Agents ---
     case 'getAgentAttribute':
-    case 'getAgentsAttribute': {
+    case 'getAgentsAttribute':
+    case 'filterAgents': {
       const a = cfg.attributeId as string | undefined;
       return a ? [a] : [];
     }
@@ -187,6 +189,18 @@ export function attrKeysWritten(node: GraphNode): string[] {
   }
 }
 
+/** Can a write to an attribute be read again under this root? Cells and agents each have
+ *  their own update mode; right after a division and while painting, reads and writes share
+ *  one buffer in every mode. */
+export function writesAreSeen(rootType: string, model: CAModel | undefined): boolean {
+  switch (rootType) {
+    case 'step': case 'initEvent': return model?.properties?.updateMode === 'asynchronous';
+    case 'behaviourStep': return model?.centerBased?.agentUpdateMode !== 'sync';
+    case 'divisionEvent': case 'agentInputMapping': return true;
+    default: return false;
+  }
+}
+
 export interface AsyncHazardInput {
   /** Flat (post-macro-expansion) node map. */
   nodeMap: Map<string, GraphNode>;
@@ -197,7 +211,7 @@ export interface AsyncHazardInput {
   rootNodeId: string;
   /** Flow output port on the root that starts the chain (e.g. 'do'). */
   rootFlowPortId: string;
-  /** Only async-mode step/init roots have the single-buffer hazard. */
+  /** `writesAreSeen` of the root: without it nothing can be read too early. */
   isAsync: boolean;
   /** `ownerIdsOf` (subAttribute.ts): reading a sub-attribute also reads the parents
    *  that decide whether it is there. */
@@ -365,7 +379,7 @@ export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<strin
       walkOutput(nodeId, 'else', entry);
       // DONE chain runs after the construct: branches MAY have written.
       walkOutput(nodeId, 'next', unionWith(entry, bodyWrites(nodeId, ['then', 'else'])));
-    } else if (type === 'loop' || type === 'forEachInArray') {
+    } else if (type === 'loop' || type === 'forEachInArray' || type === 'forEachBond') {
       // A write anywhere in the body precedes a read anywhere in the body on the
       // next iteration → seed the body prefix with the whole body's writes.
       const bodyPrefix = unionWith(entry, bodyWrites(nodeId, ['body']));

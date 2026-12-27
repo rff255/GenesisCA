@@ -36,6 +36,10 @@
  * Init are non-loop or read-only), but global edge rewriting spans all roots,
  * so the simplest sound design is "all-or-nothing per model".
  *
+ * Agents have an update mode of their own, and a Division Event or an agent Input Mapping
+ * sees its writes at once in every mode. There a read that may come after a write to the
+ * same attribute is left alone (`readsAfterWrites`); all others are merged.
+ *
  * # Purity rules
  *
  * Impure (each instance must emit independently):
@@ -78,7 +82,8 @@
 import type { GraphNode, GraphEdge, CAModel } from '../../../model/types';
 import { parseHandleId } from '../types';
 import { getNodeDef } from '../nodes/registry';
-import { originalId } from './flowCopies';
+import { computeAsyncReadWriteHazards, writesAreSeen } from './asyncWriteHazard';
+import { attrsUnderRoot, ownerIdsOf } from './subAttribute';
 import { wiresOf } from './wiresOf';
 
 /** Node types that are NEVER eligible for CSE, regardless of config or inputs. */
@@ -156,11 +161,22 @@ const NEVER_PURE_TYPES = new Set<string>([
  *  and so must NEVER be CSE'd across instances. */
 const IMPURE_OPS = new Set<string>(['random', 'weightedRandom']);
 
+/** The reads of attributes that may come after a write to the same attribute, under a root
+ *  where that write is seen at once: they can give another value than the same read before it. */
+function readsAfterWrites(nodes: GraphNode[], adj: Adj, model: CAModel | undefined): Set<string> {
+  const late = new Set<string>();
+  for (const root of nodes) {
+    const type = root.data.nodeType;
+    if (!model || !writesAreSeen(type, model)) continue;
+    const ownersOf = ownerIdsOf(attrsUnderRoot(model, type));
+    for (const id of computeAsyncReadWriteHazards({ ...adj, rootNodeId: root.id, rootFlowPortId: 'do', isAsync: true, ownersOf })) late.add(id);
+  }
+  return late;
+}
+
 /** True iff the node TYPE is structurally pure (modulo config / inputs). */
 function isPureType(node: GraphNode): boolean {
   const t = node.data.nodeType;
-  // A copy made because its path reads another value (unshareFlow.ts).
-  if (originalId(node) !== node.id) return false;
   if (NEVER_PURE_TYPES.has(t)) return false;
   if ((t === 'aggregate' || t === 'groupOperator') && IMPURE_OPS.has(String(node.data.config.operation))) {
     return false;
@@ -187,6 +203,7 @@ interface Adj {
   nodeMap: Map<string, GraphNode>;
   inputToSource: Map<string, { nodeId: string; portId: string }>;
   inputToSources: Map<string, Array<{ nodeId: string; portId: string }>>;
+  flowOutputToTargets: Map<string, Array<{ nodeId: string; portId: string }>>;
 }
 
 function buildAdj(nodes: GraphNode[], edges: GraphEdge[]): Adj {
@@ -194,11 +211,16 @@ function buildAdj(nodes: GraphNode[], edges: GraphEdge[]): Adj {
   for (const n of nodes) nodeMap.set(n.id, n);
   const inputToSource = new Map<string, { nodeId: string; portId: string }>();
   const inputToSources = new Map<string, Array<{ nodeId: string; portId: string }>>();
+  const flowOutputToTargets = new Map<string, Array<{ nodeId: string; portId: string }>>();
   for (const e of edges) {
     const sh = parseHandleId(e.sourceHandle);
     const th = parseHandleId(e.targetHandle);
     if (!sh || !th) continue;
-    if (th.category !== 'value') continue;
+    if (th.category !== 'value') {
+      const from = `${e.source}:${sh.portId}`, targets = flowOutputToTargets.get(from), to = { nodeId: e.target, portId: th.portId };
+      if (targets) targets.push(to); else flowOutputToTargets.set(from, [to]);
+      continue;
+    }
     const key = `${e.target}:${th.portId}`;
     // First source wins for the single-source map (matches the main compiler).
     if (!inputToSource.has(key)) {
@@ -208,7 +230,7 @@ function buildAdj(nodes: GraphNode[], edges: GraphEdge[]): Adj {
     arr.push({ nodeId: e.source, portId: sh.portId });
     inputToSources.set(key, arr);
   }
-  return { nodeMap, inputToSource, inputToSources };
+  return { nodeMap, inputToSource, inputToSources, flowOutputToTargets };
 }
 
 /**
@@ -323,9 +345,10 @@ function purityKey(
 export function buildCanonicalRemap(
   nodes: GraphNode[],
   edges: GraphEdge[],
+  model: CAModel | undefined,
 ): Map<string, string> {
   const adj = buildAdj(nodes, edges);
-  const cache = new Map<string, string | null>();
+  const cache = new Map<string, string | null>([...readsAfterWrites(nodes, adj, model)].map(id => [id, null]));
   const visiting = new Set<string>();
 
   const groups = new Map<string, string[]>();
@@ -370,7 +393,7 @@ export function canonicalizeAccessorEdges(
 ): GraphEdge[] {
   if (model?.properties.updateMode === 'asynchronous') return edges;
 
-  const remap = buildCanonicalRemap(nodes, edges);
+  const remap = buildCanonicalRemap(nodes, edges, model);
   if (remap.size === 0) return edges;
 
   return edges.map(e => {

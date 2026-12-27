@@ -31,7 +31,7 @@ import { BOND_REQUEST_NODE_TYPES, bondReqSlotsForModel } from './bondRequestQueu
 import { assignDividePartitionCodes, type DividePartitionSpec } from './dividePartition';
 import { lowerVectorAttrs } from './vectorAttr';
 import { lowerFacingSource } from './facingSource';
-import { computeAsyncReadWriteHazards } from './asyncWriteHazard';
+import { computeAsyncReadWriteHazards, writesAreSeen } from './asyncWriteHazard';
 import { walksCopy } from './flowCopies';
 import { unshareFlow } from './unshareFlow';
 import { sparseSteppingEnabled } from './sparseStepping';
@@ -611,7 +611,6 @@ function compileRoot(
   // Seed them into the volatile set so the existing machinery pins them. Empty
   // for sync mode and for inputColor/outputMapping roots (no single-buffer step
   // hazard) → byte-identical there.
-  const isAsyncRoot = model?.properties.updateMode === 'asynchronous';
   // Bond-Graph Agents: the behaviour loop's own-attr reads alias the write
   // buffer in ASYNC agent mode (the default), and the engine buffers (velocity /
   // position / radius) are live in BOTH modes — so a behaviour read after a
@@ -620,19 +619,13 @@ function compileRoot(
   // (division is JS-on-CPU everywhere), so it is ALWAYS eligible. The agent
   // WASM/WebGPU compilers seed the SAME analyzer into their volatile sets under
   // the SAME eligibility, keeping cross-target emission in lockstep.
-  const agentAttrsAsync = model?.centerBased?.agentUpdateMode !== 'sync';
-  const hazardEligible = (!!isAsyncRoot
-    && (rootNode.data.nodeType === 'step' || rootNode.data.nodeType === 'initEvent'))
-    || (rootNode.data.nodeType === 'behaviourStep' && agentAttrsAsync)
-    || rootNode.data.nodeType === 'divisionEvent'
-    // An Agent INPUT Mapping's `w_` block ALIASES `attrRead` too (the 'input' ABI
-    // kind), which is the exact reason divisionEvent is listed: a Set Attribute
-    // followed by a Get Self Attribute on the SAME attr would otherwise be
-    // sink-hoisted above the write and read the pre-write value.
-    || rootNode.data.nodeType === 'agentInputMapping';
+  // An Agent INPUT Mapping's `w_` block ALIASES `attrRead` too (the 'input' ABI
+  // kind), which is the exact reason divisionEvent is listed: a Set Attribute
+  // followed by a Get Self Attribute on the SAME attr would otherwise be
+  // sink-hoisted above the write and read the pre-write value.
   const hazardReads = computeAsyncReadWriteHazards({
     nodeMap, inputToSource, inputToSources, flowOutputToTargets,
-    rootNodeId: rootNode.id, rootFlowPortId: rootFlowPort, isAsync: hazardEligible, ownersOf: ownerIdsOf(own),
+    rootNodeId: rootNode.id, rootFlowPortId: rootFlowPort, isAsync: writesAreSeen(rootNode.data.nodeType, model), ownersOf: ownerIdsOf(own),
   });
   // RNG DRAW ORDER — agent behaviour only. Evaluating an RNG node is a SIDE
   // EFFECT (it advances the shared `_rs` stream), so WHERE it is emitted decides

@@ -1,5 +1,5 @@
 import type { CAModel, GraphEdge, GraphNode } from '../../../model/types';
-import { attrKeysRead, attrKeysWritten } from './asyncWriteHazard';
+import { attrKeysRead, attrKeysWritten, writesAreSeen } from './asyncWriteHazard';
 import { copyNode, isFlow, isFollowed } from './flowCopies';
 import { readWhenUsed } from './readWhenUsed';
 import { isRngNode } from './sinkAnalysis';
@@ -31,17 +31,6 @@ import type { TraceOriginMap } from './traceOrigin';
  *
  * Every compiler runs this at the same point: after all lowerings, before accessor CSE.
  */
-
-/** Can a write to an attribute be read again under this root? The rule of `compileRoot`
- *  in compile.ts (`hazardEligible`); the other compilers have the same one. */
-function writesAreSeen(rootType: string, model: CAModel): boolean {
-  switch (rootType) {
-    case 'step': case 'initEvent': return model.properties?.updateMode === 'asynchronous';
-    case 'behaviourStep': return model.centerBased?.agentUpdateMode !== 'sync';
-    case 'divisionEvent': case 'agentInputMapping': return true;
-    default: return false;
-  }
-}
 
 const variableKey = (n: GraphNode): string => `variable ${String(n.data.config.variableId ?? '')}`;
 

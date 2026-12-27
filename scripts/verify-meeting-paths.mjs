@@ -55,7 +55,7 @@ export { compileGraphWebGPU } from './src/modeler/vpl/compiler/webgpu/compile.ts
 export { isAgentGraphWebGPUSupported, compileAgentGraphWebGPUForModel } from './src/modeler/vpl/compiler/agentWebgpu/compile.ts';
 export { compileAgentGraphWasmForModel, agentWasmFailure, instantiateAgentWasm, buildAgentLayoutExtras, isAgentGraphWasmSupported } from './src/modeler/vpl/compiler/agentWasm/compile.ts';
 export { buildAgentAbiArgs, findsNearby } from './src/modeler/vpl/compiler/agentAbi.ts';
-export { createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents } from './src/simulator/engine/agentEngine.ts';
+export { createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents, formBond } from './src/simulator/engine/agentEngine.ts';
 `;
 
 let bundles = 0;
@@ -96,6 +96,7 @@ async function load(edits = []) {
 //              | ['each', LIST, [..]]         LIST: { arr: 1 } the array, { nearby: E } the agents that near,
 //                                             { join: [LIST, LIST] } the agents of both, { around: E } the
 //                                             neighbours of a cell that hold E in `a`
+//              | ['bonds', [..]]              once for every bond of an agent: two passes
 //              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
 //              | ['casesOf', E, [E, ..], [[..], ..], [..] otherwise]   the same for every case equal to the first E
 //   E          number | { a: attribute } | { v: variable } | { at: E } array element
@@ -155,7 +156,7 @@ function interpret(program, read, write, indicators, near) {
       branches.forEach((branch, k) => { if (runs[k]) run(branch); });
       if (!runs.includes(true)) run(otherwise);
     } else {
-      const passes = s[0] === 'each' ? value(s[1]).map((element, index) => ({ index, element }))
+      const passes = s[0] === 'bonds' ? [{ index: 0 }, { index: 1 }] : s[0] === 'each' ? value(s[1]).map((element, index) => ({ index, element }))
         : s[0] === 'loop' ? Array.from({ length: Math.max(0, value(s[1])) }, (_, index) => ({ index }))
           : (first => Array.from({ length: Math.max(0, value(s[2]) - first + 1) }, (_, k) => ({ index: first + k })))(value(s[1]));
       for (const pass of passes) { loops.push(pass); run(s.at(-1)); loops.pop(); }
@@ -305,9 +306,9 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
         tests.forEach((t, k) => { config[`case_${k}_op`] = '=='; value(g, t, id, `case_${k}_${s[0] === 'cases' ? 'cond' : 'val'}`, config); if (s[0] === 'cases' && typeof t === 'number') config[`_port_case_${k}_cond`] = String(t !== 0); draw(g, [[id, `case_${k}`]], branches[k]); });
         draw(g, [[id, 'default']], otherwise);
         from = [[id, 'next']];
-      } else if (s[0] === 'loop' || s[0] === 'range' || s[0] === 'each') {
-        const config = { mode: s[0] === 'range' ? 'range' : 'count' }, id = step(s[0] === 'each' ? 'forEachInArray' : 'loop', config);
-        (s[0] === 'each' ? ['array'] : s[0] === 'loop' ? ['count'] : ['from', 'to']).forEach((port, k) => value(g, s[1 + k], id, port, config));
+      } else if (s[0] === 'loop' || s[0] === 'range' || s[0] === 'each' || s[0] === 'bonds') {
+        const config = { mode: s[0] === 'range' ? 'range' : 'count' }, id = step({ each: 'forEachInArray', bonds: 'forEachBond' }[s[0]] ?? 'loop', config);
+        (s[0] === 'bonds' ? [] : s[0] === 'each' ? ['array'] : s[0] === 'loop' ? ['count'] : ['from', 'to']).forEach((port, k) => value(g, s[1 + k], id, port, config));
         loops.push(id);
         draw(g, [[id, 'body']], s.at(-1));
         loops.pop();
@@ -472,6 +473,7 @@ async function runAgents(M, model, opts) {
     const s = M.createAgentStore(model.centerBased, specs, { ...more, ...common });
     s.worldWidth = W; s.worldHeight = H; s.worldDepth = D;
     M.seedAgents(s, Array.from({ length: N }, (_, i) => place(i, D)), 0.5);
+    for (let i = 0; i < N; i++) M.formBond(s, i, (i + 1) % N, 1, 1);
     for (const n of NAMES) for (let i = 0; i < N; i++) { s.attrRead[n][i] = START[n](i); s.attrWrite[n][i] = START[n](i); }
     return s;
   };
@@ -508,8 +510,11 @@ async function runAgents(M, model, opts) {
       const L = gpu.layout, first = store({ wasmBacked: false }), agentF32 = new Float32Array(L.f32Len), indicators = new Uint32Array(3);
       for (const n of ['x', 'y', 'z', 'radius']) if (first[n] && L.f32Base[n] !== undefined) agentF32.set(first[n], L.f32Base[n]);
       for (const n of NAMES) for (const at of [L.agentAttrBase[n], L.agentAttrWriteBase[n]]) agentF32.set(first.attrRead[n], at);
+      const agentI32 = new Int32Array(L.i32Len), bondStore = new Int32Array(L.bondStoreLen);
+      agentI32.set(first.bondCount, L.i32Base.bondCount);
+      first.bondPartner.forEach((partner, slot) => { bondStore[slot * L.bondSlotStride] = partner; });
       const step = shaderOnCpu(gpu.shaderCode, 'behaviour', {
-        agentF32, indicators, agentI32: new Int32Array(L.i32Len), agentAlive: first.alive, hashBins: [], rngState: new Uint32Array(100).fill(1), agentColors: new Uint32Array(100), genCounter: [0],
+        agentF32, indicators, agentI32, bondStore, agentAlive: first.alive, hashBins: [], rngState: new Uint32Array(100).fill(1), agentColors: new Uint32Array(100), genCounter: [0],
         control: { highWater: first.highWater, maxAgents: 100, hashValid: 0, fieldTorus: 1, fieldW: W, fieldH: H, fieldD: D, maxBonds: 4 },
       });
       for (let i = 0; i < first.highWater; i++) step(i);
@@ -652,6 +657,11 @@ const ATTRIBUTE_RULES = {
   'a meeting point in one branch, the attribute read behind the next': [['meet', ['>', A_, 1], [['meet', ['>', A_, 2], [['set', 'c', 1]], [['set', 'c', 2]]], ['set', 'a', 9]], [['set', 'c', 3]]], ['set', 'b', { a: 'c' }]],
   'an attribute and a variable': [['meet', ['>', A_, 1], [['set', 'c', 1], ['var', 'v', 3]], [['set', 'c', 2]]], ['set', 'b', plus({ a: 'c' }, V)]],
 };
+/** Agents only: read again in a loop over the bonds. Everyone has two. */
+const AGENT_ATTRIBUTE_RULES = {
+  'an attribute read before a loop over the bonds and in it, after a write': [['set', 'b', { a: 'c' }], ['bonds', [['set', 'c', plus({ a: 'c' }, 1)], ['var', 'v', plus(V, { a: 'c' })]]], ['set', 'b', V]],
+  'an attribute that the loop over the bonds writes last': [['var', 'w', { a: 'c' }], ['bonds', [['var', 'v', plus(V, { a: 'c' })], ['set', 'c', plus(W_, 4)]]], ['set', 'b', V]],
+};
 const cases = function* () {
   for (const root of Object.keys(ROOTS)) if (!ONLY || root === ONLY) for (const d3 of [false, true]) for (const sync of [true, false]) {
     yield { root, sync, d3 };
@@ -662,12 +672,6 @@ const nameOf = o => `${o.root} ${o.sync ? 'sync' : 'async'}${o.cells === undefin
 const isStep = o => ['step', 'initEvent', 'behaviourStep', 'periodicStep'].includes(o.root);
 /** Does the rule see its own writes to an attribute? */
 const seesWrites = o => (isStep(o) ? !o.sync : o.root === 'divisionEvent' || o.root === 'agentInputMapping');
-/** KNOWN FAULT, not of meeting points: two nodes that read one attribute are merged into
- *  one read (accessor CSE) although a write between them is seen — on WASM and WebGPU when
- *  the agents are asynchronous and the CELLS are not, on JS in a Division Event or an input
- *  mapping of synchronous agents. */
-const mergesReads = o => ROOTS[o.root].kind === 'agents' && (isStep(o) ? !o.sync && o.cells === true : o.sync);
-const READS_TWICE = ['an attribute read, written and read again, without a meeting point', 'an attribute set in one branch'];
 
 // ===========================================================================
 // B. Random rules
@@ -684,7 +688,7 @@ function anyRule(seed, o) {
   let state = (seed * 2654435761) >>> 0 || 1, meetings = 0;
   const int = n => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n; };
   const pickOne = list => list[int(list.length)];
-  const attributes = ['a', ...(mergesReads(o) || (o.root === 'inputColor' && !o.sync) ? [] : ['b', 'c'])];
+  const attributes = ['a', ...(o.root === 'inputColor' && !o.sync ? [] : ['b', 'c'])];
   const E = (depth, inLoop) => pickOne([
     () => int(9), () => ({ a: pickOne(attributes) }), () => ({ v: pickOne(['v', 'w']) }), () => ({ v: pickOne(['v', 'w']) }), () => ({ at: pickOne([int(4), A_]) }),
     () => (inLoop ? { i: 1 } : { v: 'v' }), () => pickOne(shared), () => (depth > 0 ? { sum: [E(depth - 1, inLoop), E(depth - 1, inLoop)] } : { v: 'w' }),
@@ -740,14 +744,13 @@ async function sections(M, report, only) {
     const rules = [];
     if (wants('A')) {
       const near = agents && ROOTS[o.root].entity ? { ...NEAR_RULES, ...ROOM_RULES } : !agents && (ROOTS[o.root].entity || ROOTS[o.root].reads) ? { ...CELL_LIST_RULES, ...CELL_ROOM_RULES } : {};
-      for (const [rule, program] of Object.entries({ ...RULES, ...EACH_RULES, ...near, ...(seesWrites(o) ? ATTRIBUTE_RULES : {}) })) {
-        if (!(mergesReads(o) && READS_TWICE.includes(rule))) rules.push([`A ${rule} [${name}]`, program]);
-      }
+      const reads = seesWrites(o) ? { ...ATTRIBUTE_RULES, ...(agents && AGENT_ATTRIBUTE_RULES) } : {};
+      for (const [rule, program] of Object.entries({ ...RULES, ...EACH_RULES, ...near, ...reads })) rules.push([`A ${rule} [${name}]`, program]);
     }
     if (wants('B')) for (let seed = 1; seed <= SEEDS; seed++) rules.push([`B rule ${seed} [${name}]`, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), o)]);
     for (const [label, program] of rules) {
       report(label, await check(M, program, o));
-      if (WRITE && (o.root === 'step' ? o.sync : ['behaviourStep', 'periodicStep'].includes(o.root))) {
+      if (WRITE && !label.includes('the bonds') && (o.root === 'step' ? o.sync : ['behaviourStep', 'periodicStep'].includes(o.root))) {
         const n = countOf(o), want = expected(program, o, n);
         written.push({ label, opts: { agents, sync: o.sync, d3: o.d3 }, model: modelOf(program, o), attrs: NAMES.map(id => [id, 'integer']), start: NAMES.map(id => Array.from({ length: n }, (_, i) => START[id](i))), want: NAMES.map(id => Array.from(want[id])) });
       }
@@ -762,6 +765,27 @@ async function sections(M, report, only) {
   }
   if (wants('D')) await unchanged(M, report);
   if (wants('E')) await room(M, report);
+  if (wants('F')) await others(M, report);
+}
+
+/** F. An agent changes another one, and asks the same Filter Agents before and after it. */
+async function others(M, report) {
+  for (const o of [{ root: 'behaviourStep', sync: false, d3: false, cells: true }, { root: 'divisionEvent', sync: true, d3: false }, { root: 'agentInputMapping', sync: false, d3: true }]) {
+    const model = modelOf([], o), nodes = model.agentGraphNodes, edges = model.agentGraphEdges;
+    const node = (nodeType, config = {}) => { const id = `x${nodes.length}`; nodes.push({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } }); return id; };
+    const wire = (cat, a, out, b, into) => edges.push({ id: `w${edges.length}`, source: a, target: b, sourceHandle: `output_${cat}_${out}`, targetHandle: `input_${cat}_${into}` });
+    const bonded = node('getBondedAgents');
+    const fives = () => { const id = node('filterAgents', { attributeId: 'c', operation: 'equals', _port_compare: '5' }); wire('value', bonded, 'agents', id, 'agents'); return id; };
+    const first = node('arrayElement', { _port_position: '0' }), before = node('setAttribute', { attributeId: 'b' }), change = node('setAttribute', { attributeId: 'c', _port_value: '5' }), after = node('setAttribute', { attributeId: 'a' });
+    wire('value', bonded, 'agents', first, 'array'); wire('value', first, 'value', change, 'agentId');
+    wire('value', fives(), 'count', before, 'value'); wire('value', fives(), 'count', after, 'value');
+    wire('flow', nodes.find(n => n.data.nodeType === o.root).id, 'do', before, 'do'); wire('flow', before, 'next', change, 'do'); wire('flow', change, 'next', after, 'do');
+    // Bonds as the test makes them: 0-1, 1-2, .. and last the one back to 0.
+    const N = N_AGENTS, partners = Array.from({ length: N }, (_, i) => (i === 0 ? [1, N - 1] : i === N - 1 ? [N - 2, 0] : [i - 1, i + 1]));
+    const want = { a: Array(N).fill(0), b: Array(N).fill(0), c: Array(N).fill(0), ind: [0, 0, 0] }, count = i => partners[i].filter(j => want.c[j] === 5).length;
+    for (let i = 0; i < N; i++) { want.b[i] = count(i); want.c[partners[i][0]] = 5; want.a[i] = count(i); }
+    for (const [engine, got] of await runAgents(M, model, o)) if (engine !== 'WebGPU') report(`F Filter Agents before and after a write to another agent [${nameOf(o)}] ${engine}`, differs(got, want)); // side by side on a card: no order
+  }
 }
 
 /** E. The room WebAssembly has for lists: it holds what a rule may need, and its end is an end. */
@@ -856,9 +880,13 @@ const IN = 'unshareFlow.ts', WHEN = 'readWhenUsed.ts';
 const CONTROLS = [
   breaks('a wire from one macro to another is lost', 'A', 'macroExpand.ts', '? sourcesOf(e.source, portOf(e.sourceHandle), on)', '? []'),
   breaks('a wire straight through a macro is lost', 'A', 'macroExpand.ts', "typeOf(e.source) === 'macroInput' ? feedersOf(instance, portOf(e.sourceHandle), seen)", "typeOf(e.source) === 'macroInput' ? []"),
-  ...['Init Event', 'Output Mapping'].map((root, k) => breaks(`JS declares no variable under an ${root}`, `A only one branch sets it [${['initEvent', 'outputMapping'][k]}`, 'compile.ts',
+  ...['Init Event', 'Output Mapping'].map((root, k) => breaks(`JS declares no variable under an ${root}`, 'A', 'compile.ts',
     ["      ...subAttrSyncCopyLines,\n      ...variableBlocks.inLoopReset,\n", "      ...decodeCoordLines(is3d, '    '),\n      ...variableBlocks.inLoopReset,\n"][k], ['      ...subAttrSyncCopyLines,\n', "      ...decodeCoordLines(is3d, '    '),\n"][k])),
   breaks('JS declares no list under an Input Mapping', 'A', 'compile.ts', '      ...scratchNodes.map(s => buildScratchDecl(s, model)),\n      ...variableBlocks.preLoop,\n', '      ...variableBlocks.preLoop,\n'),
+  breaks('two reads are one although a write is between them', 'A', 'accessorCSE.ts', 'if (!model || !writesAreSeen(type, model)) continue;', 'if (true) continue;'),
+  breaks('only the update mode of the cells is asked', 'A', 'asyncWriteHazard.ts', "case 'behaviourStep': return model?.centerBased?.agentUpdateMode !== 'sync';", "case 'behaviourStep': return model?.properties?.updateMode === 'asynchronous';"),
+  breaks('a loop over bonds writes nothing', 'A', 'asyncWriteHazard.ts', "type === 'forEachInArray' || type === 'forEachBond') {\n      // A write", "type === 'forEachInArray') {\n      // A write"),
+  breaks('Filter Agents reads no attribute', 'F', 'asyncWriteHazard.ts', "  'getAgentsAttribute',\n  'filterAgents',\n", "  'getAgentsAttribute',\n"),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
     ['compile.ts', 'unshareFlow(agentNodes, agentEdges, model)', '{ nodes: agentNodes, edges: agentEdges, origin: undefined }', 'JS agents'],
@@ -868,7 +896,7 @@ const CONTROLS = [
     ['agentWebgpu/compile.ts', 'unshareFlow(n, e, model)', '{ nodes: n, edges: e }', 'WebGPU agents']]
     .map(([file, from, to, engine, hits = 'A']) => breaks(`one compiler does not do it: ${engine}`, hits, file, from, to)),
   breaks('an array element is not something a path can change', 'A', IN, "t === 'setVariable' || t === 'setArrayElement'", "t === 'setVariable'"),
-  breaks('nor is an attribute', 'A', IN, "case 'behaviourStep': return model.centerBased?.agentUpdateMode !== 'sync';", ''),
+  breaks('nor is an attribute', 'A', IN, 'attributes ? attrKeysRead(n).flatMap(k => [k, ...ownersOf(k)]) : []', '[]'),
   breaks('only what is set right before the meeting point counts', 'A', IN, 'following(split.get(id)!)', 'new Set(wiresIn.get(id)!)'),
   breaks('a copy keeps reading the shared value', 'A', IN, 'source: value(e.source, c), target: copy', 'source: e.source, target: copy'),
   breaks("a copied loop's index comes from the first path", 'A', IN, 'if (position.has(id)) return flowCopy(id, c) ?? id;', 'if (position.has(id)) return id;'),
@@ -879,7 +907,6 @@ const CONTROLS = [
   breaks('the same for a plain value', 'A', 'sinkAnalysis.ts', 'forEachMeetingUse(walked, flowNodeContainingScopes, recordValueInputs);', ''),
   breaks("a loop's index leaves the loop", 'A', 'sinkAnalysis.ts', '&& (isLoopPinned(valueId) || elementDependentsByForEach.get(k.flowNodeId)?.has(valueId))) break;', '&& isLoopPinned(valueId)) break;'),
   breaks('a random number leaves the loop', 'C', IN, '|| (isRngNode(n) &&', '|| (false &&'),
-  breaks('copies of a read are merged again', 'A', 'accessorCSE.ts', 'if (originalId(node) !== node.id) return false;', ''),
   breaks('a plain value is declared inside the first branch', 'A', 'compile.ts', 'for (const s of shared) compileValueNode(s.nodeId);', ''),
   breaks('a wire left over from a removed output counts', 'D', IN, 'if (isFlow(e) && !isFollowed(e, byId.get(e.source))) continue;', ''),
   breaks('everything is copied, needed or not', 'D', IN, 'const written = new Set<string>();\n    for (const x of following(split.get(id)!))', 'const written = new Set<string>();\n    for (const x of order)'),
