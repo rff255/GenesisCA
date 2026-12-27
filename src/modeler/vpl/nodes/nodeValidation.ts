@@ -8,7 +8,7 @@ import { defaultCenterBasedConfig } from '../../../model/centerBased';
 import { CURRENT_VIEWER_SENTINEL } from './SetCellLooksNode';
 import { buildVarMap, parseExpression, clampVisibleCount } from '../compiler/expression/parser';
 import { buildLogicVarMap, parseLogicExpression } from '../compiler/expression/logicParser';
-import { getActiveGraphKind } from '../graphState';
+import { getActiveGraphKind, getOpenMacroScope } from '../graphState';
 import { VECTOR_LOWERED } from '../compiler/vectorAttr';
 import { multiAttrSlotIndices, slotAttrKey } from '../compiler/multiAttrExpand';
 import { censusAttribute, censusOptions } from '../compiler/censusExpand';
@@ -1197,7 +1197,7 @@ function agentInitSelfOnlyNodeIds(model: CAModel): Map<string, string> {
 export function detectAgentInitContextIssue(nodeId: string, model: CAModel): string[] {
   if (getActiveGraphKind() !== 'agents' || !model.topologyMode?.agents) return [];
   const reason = agentInitSelfOnlyNodeIds(model).get(nodeId);
-  return [...(reason ? [reason] : []), ...needsTheStepIssues(nodeId, model)];
+  return [...(reason ? [reason] : []), ...needsTheStepIssues(nodeId, model, getOpenMacroScope().slice(-1)[0])];
 }
 
 /** How many node types the model's SETUP hides on the ACTIVE graph — the

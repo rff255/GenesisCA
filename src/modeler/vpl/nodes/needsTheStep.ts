@@ -16,8 +16,9 @@ export function stepNodesUnder(root: GraphNode, kind: 'division' | 'input', node
 
 let last: { of: unknown[]; issues: Map<string, Set<string>> } | null = null;
 
-/** The same for a node of the Agents canvas. A macro is marked for a node inside it. */
-export function needsTheStepIssues(nodeId: string, model: CAModel): string[] {
+/** The same for a node of the Agents canvas, or of the macro `openMacro` that is open there.
+ *  A macro is marked for a node inside it. */
+export function needsTheStepIssues(nodeId: string, model: CAModel, openMacro = ''): string[] {
   const of = [model.agentGraphNodes, model.agentGraphEdges, model.macroDefs, model.agentMappings];
   if (!last || of.some((part, k) => part !== last!.of[k])) {
     const { nodes, edges, origin } = expandMacros(model.agentGraphNodes ?? [], model.agentGraphEdges ?? [], model);
@@ -26,11 +27,17 @@ export function needsTheStepIssues(nodeId: string, model: CAModel): string[] {
       const kind = root.data.nodeType === 'divisionEvent' ? 'division'
         : root.data.nodeType === 'agentInputMapping' && inputBrushKindForNode('agentInputMapping', root.data.config, model) === 'editor' ? 'input' : null;
       for (const { id, why } of kind ? stepNodesUnder(root, kind, nodes, edges) : []) {
-        const onCanvas = origin?.get(id)?.macroPath?.[0] ?? id;
-        issues.set(onCanvas, (issues.get(onCanvas) ?? new Set()).add(why));
+        const from = origin?.get(id);
+        let shownIn = '', level = model.agentGraphNodes; // the canvas, then the macro of each step inwards
+        for (const step of from ? [...from.macroPath ?? [], from.nodeId] : [id]) {
+          const key = `${shownIn}/${step}`;
+          issues.set(key, (issues.get(key) ?? new Set()).add(why));
+          shownIn = String(level?.find(n => n.id === step)?.data.config.macroDefId ?? '');
+          level = model.macroDefs?.find(d => d.id === shownIn)?.nodes;
+        }
       }
     }
     last = { of, issues };
   }
-  return [...last.issues.get(nodeId) ?? []];
+  return [...last.issues.get(`${openMacro}/${nodeId}`) ?? []];
 }

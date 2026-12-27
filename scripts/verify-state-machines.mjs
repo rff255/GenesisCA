@@ -49,7 +49,7 @@ export { compileOverseerGraph } from './src/modeler/vpl/compiler/overseer/compil
 export { migrateForHarness } from './src/dev/compileHarness.ts';
 export { getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
 export { isNodeAvailable, detectMissingConfig, detectAgentInitContextIssue } from './src/modeler/vpl/nodes/nodeValidation.ts';
-export { setActiveGraphKind } from './src/modeler/vpl/graphState.ts';
+export { setActiveGraphKind, setOpenMacroScope } from './src/modeler/vpl/graphState.ts';
 export { withStateMachines, stateMachineView, ALLOWED_IN_CHECK } from './src/modeler/vpl/compiler/stateMachines.ts';
 export { agentUsesDivisionRequests } from './src/modeler/vpl/compiler/divisionUse.ts';
 export { resolveAgentFieldGates } from './src/model/agentFieldGating.ts';
@@ -1451,6 +1451,12 @@ function whenDivided(M, check) {
   twoDeep(canvas, graph, graph.nodes.find(n => n.data.nodeType === 'divisionEvent').id, kill, configOf(kill));
   const onMacro = badge(canvas, 'deep');
   check('D the editor marks a macro that has such a node in it, two macros deep', onMacro === `"${kill.label}" does not work right after a division. Use it in the Behaviour Step.`, onMacro || 'no mark');
+  for (const [scope, id, want] of [[['outer'], 'm', onMacro], [['outer', 'inner'], 'probe', onMacro], [['outer'], 'probe', ''], [[], 'probe', '']]) {
+    M.setOpenMacroScope(['root', ...scope]);
+    const said = badge(canvas, id);
+    check(`D with ${scope.at(-1) ?? 'no macro'} open, the editor marks "${id}" ${want ? 'too' : 'not, it is elsewhere'}`, said === want, said || 'no mark');
+  }
+  M.setOpenMacroScope([]);
   const free = make();
   place({ nodes: free.agentGraphNodes, edges: free.agentGraphEdges }, free.agentGraphNodes.find(n => n.data.nodeType === 'behaviourStep').id, kill, configOf(kill));
   check('D the editor does not mark it in the Behaviour Step', badge(free, 'probe') === '', badge(free, 'probe'));
@@ -1677,7 +1683,8 @@ const CONTROLS = [
   breaks('one node may run under two events', 'D one node under two events', ['if (divided.has(placed) && stepped.has(placed)) {', 'if (divided.has(placed) && false) {']),
   breaks('one node too few is refused', 'D under a Division Event', ["'addAgentToWorld', 'killAgent']", "'addAgentToWorld']", ABI]),
   breaks('one node too many is refused', 'D "when divided": some nodes', ["'addAgentToWorld', 'killAgent']", "'addAgentToWorld', 'killAgent', 'secreteToField']", ABI]),
-  breaks('the editor does not look into macros', 'D the editor marks a macro', ['origin?.get(id)?.macroPath?.[0] ?? id', 'id', MARKS]),
+  breaks('the editor does not look into macros', 'D the editor marks a macro', ['from ? [...from.macroPath ?? [], from.nodeId] : [id]', '[id]', MARKS]),
+  breaks('the editor marks only the macro on the canvas', 'D with inner open', ['from ? [...from.macroPath ?? [], from.nodeId]', 'from ? from.macroPath', MARKS]),
   breaks('the editor does not mark what an Input Mapping refuses', 'D the editor marks applyForce under an Input Mapping', ["=== 'editor' ? 'input' : null", "=== 'spawner' ? 'input' : null", MARKS]),
   breaks('one node too few is refused while painting', 'D under an Input Mapping', ["'rewireBond', 'transferBond']", "'rewireBond']", ABI]),
   breaks('a node inside a macro is not looked at', 'D "when divided" with', ['    walkNodes(this.model, def.nodes, n => {\n      const type', '    walkNodes({ ...this.model, macroDefs: [] }, def.nodes, n => {\n      const type']),
