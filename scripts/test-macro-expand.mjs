@@ -18,6 +18,12 @@
 //     convergence Create Macro can now emit) with unique edge ids.
 //   Tier D — the product rule end to end (F feeders x B bridges), nesting, and
 //     an instance whose port is fed by nothing.
+//   Tier E — A DEFINITION NOTHING USES IS INVISIBLE. Create Macro keeps the ids of the
+//     nodes, and Undo leaves the definition behind, so a leftover holds OLD copies of
+//     nodes that are still in the graph. Editing or deleting one of those must give the
+//     same output with and without the leftover, on every engine and both graphs of
+//     every shipped model; and a leftover holding every node type changes neither an
+//     output nor the engine. Always runs its own negative control, in memory.
 //
 // NEGATIVE CONTROL: `node scripts/test-macro-expand.mjs --mutate` patches the
 // SHIPPED source back to first-match-wins, re-runs and asserts it FAILS, then
@@ -25,7 +31,7 @@
 //
 // Run from the repo root:  node scripts/test-macro-expand.mjs
 import { build } from 'esbuild';
-import { writeFileSync, readFileSync, mkdtempSync, rmSync } from 'fs';
+import { writeFileSync, readFileSync, readdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
@@ -301,4 +307,111 @@ if (MUTATE) {
   if (caught !== MUTATIONS.length) process.exitCode = 1;
 }
 
-if (base.failures.length > 0) process.exitCode = 1;
+// --- Tier E ------------------------------------------------------------------
+
+/** `mutate`: [source file, the fixed text, the text that brings the fault back]. */
+async function loadCompilers(mutate) {
+  const dir = mkdtempSync(join(tmpdir(), 'gca-leftover-'));
+  const out = join(dir, 'bundle.mjs');
+  let patched = !mutate;
+  await build({
+    stdin: { contents: `
+      export { compileAll, migrateForHarness } from './src/dev/compileHarness.ts';
+      export { getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
+      export { resolveEngines } from './src/model/engineResolution.ts';`, resolveDir: ROOT, loader: 'ts' },
+    bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'error', absWorkingDir: ROOT,
+    plugins: mutate ? [{ name: 'mutate', setup(b) {
+      b.onLoad({ filter: /[\\/]vpl[\\/]compiler[\\/].*\.ts$/ }, args => {
+        if (!args.path.replaceAll('\\', '/').endsWith(`/compiler/${mutate[0]}`)) return undefined;
+        const src = readFileSync(args.path, 'utf8');
+        const contents = src.replace(mutate[1], () => mutate[2]);
+        patched = contents !== src;
+        return { contents, loader: 'ts' };
+      });
+    } }] : [],
+  });
+  if (!patched) throw new Error(`the leftover mutation no longer matches ${mutate[0]}`);
+  const mod = await import(pathToFileURL(out).href);
+  rmSync(dir, { recursive: true, force: true });
+  return mod;
+}
+
+const flatten = (o, path = '', out = {}) => {
+  for (const [k, v] of Object.entries(o ?? {})) {
+    if (ArrayBuffer.isView(v)) out[path + k] = Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64');
+    else if (v && typeof v === 'object') flatten(v, `${path}${k}.`, out);
+    else out[path + k] = v;
+  }
+  return out;
+};
+const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => a[k] !== b[k]);
+const definition = (nodes, edges) => ({ id: 'leftover', name: 'leftover', nodes, edges, exposedInputs: [], exposedOutputs: [] });
+
+function leftoverChecks({ compileAll, migrateForHarness, getAllNodeDefs, resolveEngines }, onlyUnused = false) {
+  let passed = 0, edits = 0;
+  const failed = [], felt = { graph: 0, agentGraph: 0 };
+  const outputs = model => {
+    const { js, wasm, webgpu, agent, overseer } = compileAll(model);
+    return flatten({ js, wasm, webgpu, agent, overseer });
+  };
+  const withDefinition = (model, def) => ({ ...structuredClone(model), macroDefs: [...structuredClone(model.macroDefs ?? []), structuredClone(def)] });
+  const every = definition(getAllNodeDefs().filter(d => !d.type.startsWith('macro')).map((d, i) => (
+    { id: `unused_${i}`, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: d.type, config: { ...d.defaultConfig, ...(d.type === 'setCellLooks' ? { useGlyph: true } : d.type === 'divideAgent' ? { partition: 'alternate' } : {}) } } })), []);
+  const dir = join(ROOT, 'public', 'models');
+  for (const file of readdirSync(dir).filter(f => f.endsWith('.gcaproj')).sort()) {
+    const model = migrateForHarness(JSON.parse(readFileSync(join(dir, file), 'utf8')));
+    const original = outputs(structuredClone(model));
+    const crowded = withDefinition(model, every);
+    const blocked = differing(original, outputs(crowded));
+    if (blocked.length || JSON.stringify(resolveEngines(crowded)) !== JSON.stringify(resolveEngines(model))) failed.push(`${file}: an unused macro changes ${blocked.join(', ') || 'the engine'}`);
+    else passed++;
+    for (const graph of onlyUnused ? [] : ['graph', 'agentGraph']) {
+      const nodes = model[`${graph}Nodes`] ?? [], edges = model[`${graph}Edges`] ?? [];
+      const leftover = definition(nodes, edges);
+      const possible = nodes.flatMap(n => {
+        const c = n.data?.config ?? {};
+        const key = Object.keys(c).find(k => /^(_port_|value|constValue)/.test(k) && c[k] !== '' && Number.isFinite(Number(c[k])));
+        const change = !key ? [] : [[`${n.data.nodeType}.${key}`, m => { m[`${graph}Nodes`].find(x => x.id === n.id).data.config[key] = String(Number(c[key]) + 1); }]];
+        return [...change, [`delete ${n.data?.nodeType}`, m => {
+          m[`${graph}Nodes`] = m[`${graph}Nodes`].filter(x => x.id !== n.id);
+          m[`${graph}Edges`] = m[`${graph}Edges`].filter(e => e.source !== n.id && e.target !== n.id);
+        }]];
+      });
+      const every12th = Math.max(1, Math.ceil(possible.length / 12));
+      for (const [what, edit] of possible.filter((_, i) => i % every12th === 0)) {
+        const edited = structuredClone(model);
+        edit(edited);
+        const plain = outputs(structuredClone(edited));
+        const wrong = differing(plain, outputs(withDefinition(edited, leftover)));
+        edits++;
+        if (differing(original, plain).length > 0) felt[graph]++;
+        if (wrong.length > 0) failed.push(`${file}, ${graph}, ${what}: a leftover macro changes ${wrong.join(', ')}`);
+        else passed++;
+      }
+    }
+  }
+  if (!onlyUnused && (felt.graph < 50 || felt.agentGraph < 50)) failed.push(`too few edits change anything to prove a point: ${JSON.stringify(felt)}`);
+  return { passed, failed, edits, felt };
+}
+
+const leftover = leftoverChecks(await loadCompilers(null));
+console.log(`leftover macros: ${leftover.passed} checks passed, ${leftover.failed.length} failed (${leftover.edits} edits; changing the output: ${leftover.felt.graph} cells, ${leftover.felt.agentGraph} agents)`);
+for (const f of leftover.failed.slice(0, 20)) console.log(`  FAIL ${f}`);
+const EVERY = 'model.macroDefs ?? []';
+const LEFTOVER_CONTROLS = [
+  ['WebGPU cells look up nodes of any definition', /, graph, .*webgpu\.shaderCode/, 'webgpu/compile.ts', 'const adj = buildAdjacency(nodes, edges);',
+    'const adj = buildAdjacency(nodes, edges); for (const m of model.macroDefs || []) for (const n of m.nodes) adj.nodeMap.set(n.id, n);'],
+  ['the generation is counted in any definition', /stepCode/, 'generationUse.ts', 'placedMacroDefs(nodes, model.macroDefs)', `(${EVERY})`],
+  ['glyphs are counted in any definition', /wasm\.bytesLen/, 'glyphsUsage.ts', 'placedMacroDefs(model.graphNodes, model.macroDefs)', EVERY],
+  ['bond requests are counted in any definition', /agent\./, 'bondRequestQueue.ts', 'placedMacroDefs(model.agentGraphNodes, model.macroDefs)', EVERY],
+  ['partitions are counted in any definition', /divisionCode|behaviourCode/, 'dividePartition.ts', 'placedMacroDefs(model.agentGraphNodes, model.macroDefs)', EVERY],
+  ['division events are counted in any definition', /divisionCode/, 'divisionUse.ts', 'placedMacroDefs(model.agentGraphNodes, model.macroDefs)', `(${EVERY})`],
+];
+let missed = 0;
+for (const [what, hits, ...mutation] of LEFTOVER_CONTROLS) {
+  const failed = leftoverChecks(await loadCompilers(mutation), hits !== LEFTOVER_CONTROLS[0][1]).failed.filter(f => hits.test(f));
+  if (failed.length === 0) missed++;
+  console.log(`  control ${failed.length > 0 ? 'caught' : 'NOT CAUGHT'} (${failed.length}): ${what}`);
+}
+
+if (base.failures.length > 0 || leftover.failed.length > 0 || missed > 0) process.exitCode = 1;

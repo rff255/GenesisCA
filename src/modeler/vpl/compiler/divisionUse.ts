@@ -48,6 +48,7 @@
 import type { CAModel, GraphNode, GraphEdge, MacroDef } from '../../../model/types';
 import { parseHandleId } from '../types';
 import { BOND_REQUEST_NODE_TYPES } from './bondRequestQueue';
+import { placedMacroDefs } from './macroExpand';
 import { stateMachineView } from './stateMachines';
 
 /** The Division Event root's `siblingId` value output (D3). */
@@ -108,12 +109,12 @@ function anyNodeType(
   return false;
 }
 
-/** Every macroDef that itself contains a `divisionEvent` root. Bizarre but
+/** Every PLACED macroDef that itself contains a `divisionEvent` root. Bizarre but
  *  possible (`compileAgentGraph` finds the root on the FLATTENED node list, so
  *  such a def's root is real), and the conservative arm that keeps the scans a
  *  superset of the flattened graph. */
 function macroDefsWithDivisionRoot(model: AgentGraphModel): MacroDef[] {
-  return (model.macroDefs ?? []).filter(d => (d.nodes ?? []).some(n => n.data?.nodeType === 'divisionEvent'));
+  return placedMacroDefs(model.agentGraphNodes, model.macroDefs).filter(d => (d.nodes ?? []).some(n => n.data?.nodeType === 'divisionEvent'));
 }
 
 /** Is a value output of a `divisionEvent` node WIRED to anything, in one

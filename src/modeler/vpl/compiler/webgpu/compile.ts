@@ -122,7 +122,7 @@ interface CompileCtx {
    *  array. */
   maxArraySize: number;
 
-  /** All graph nodes (top level + macroDefs flattened) keyed by id. */
+  /** Every node of the flat graph (macros already expanded), keyed by id. */
   nodeMap: Map<string, GraphNode>;
   /** "<targetNodeId>:<targetPortId>" → first source. */
   inputToSource: Map<string, { nodeId: string; portId: string }>;
@@ -196,7 +196,7 @@ interface CompileCtx {
 // ---------------------------------------------------------------------------
 
 function buildAdjacency(
-  graphNodes: GraphNode[], graphEdges: GraphEdge[], model: CAModel,
+  graphNodes: GraphNode[], graphEdges: GraphEdge[],
 ): {
   nodeMap: Map<string, GraphNode>;
   inputToSource: Map<string, { nodeId: string; portId: string }>;
@@ -205,12 +205,10 @@ function buildAdjacency(
   outDegree: Map<string, number>;
 } {
   const nodeMap = new Map<string, GraphNode>();
+  // ONLY the nodes being compiled. Macros are expanded before this, and the nodes of a
+  // definition keep the ids they had in the graph (Create Macro, then Undo), so adding
+  // `model.macroDefs` here lets a leftover copy replace the node the user sees.
   for (const n of graphNodes) nodeMap.set(n.id, n);
-  // Macros — register internal nodes too so detectIncompatibilities can find
-  // them. We don't currently inline macros; they're rejected.
-  for (const m of model.macroDefs || []) {
-    for (const n of m.nodes || []) nodeMap.set(n.id, n);
-  }
 
   const inputToSource = new Map<string, { nodeId: string; portId: string }>();
   const inputToSources = new Map<string, Array<{ nodeId: string; portId: string }>>();
@@ -4177,7 +4175,7 @@ export function compileGraphWebGPU(
     if (issues.length > 0) return { ...baseResult, error: `Node "${n.data.nodeType}": ${issues[0]}` };
   }
 
-  const adj = buildAdjacency(nodes, edges, model);
+  const adj = buildAdjacency(nodes, edges);
 
   // Max neighbourhood size — used to size per-thread `var arr<T, N>` arrays for
   // array-producing nodes (filterNeighbors, getNeighborsAttrByIndexes, etc).

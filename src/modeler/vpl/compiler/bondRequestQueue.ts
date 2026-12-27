@@ -127,6 +127,7 @@
 
 import type { CAModel } from '../../../model/types';
 import { resolveBondRequestDepth } from '../../../model/centerBased';
+import { placedMacroDefs } from './macroExpand';
 import { stateMachineView } from './stateMachines';
 
 /** The flow nodes that append an entry to the queue. Adding a verb means adding
@@ -155,11 +156,10 @@ export const BOND_REQ_TRANSFER_SIGN = -1;
 export const BOND_REQ_BREAK_BETWEEN_SIGN = -1;
 
 /** Does this model's AGENT graph use any queue verb? Scans the top-level agent
- *  graph AND every macro definition's nodes — a macro instance on the agent graph
- *  expands to its internals at compile time, and this runs BEFORE expansion. Over-
- *  counting (a macro def that is never instantiated) only makes the queue bigger,
- *  never wrong; under-counting would silently truncate it, so the scan is
- *  deliberately conservative. */
+ *  graph AND every macro placed in it (`placedMacroDefs`) — an instance expands to its
+ *  internals at compile time, and this runs BEFORE expansion. Over-counting (a node
+ *  nothing reaches) only makes the queue bigger, never wrong; under-counting would
+ *  silently truncate it. */
 export function agentGraphUsesBondRequests(model: CAModel | null | undefined): boolean {
   if (!model) return false;
   if (model.topologyMode && model.topologyMode.agents === false) return false;
@@ -167,7 +167,7 @@ export function agentGraphUsesBondRequests(model: CAModel | null | undefined): b
   for (const n of model.agentGraphNodes ?? []) {
     if (BOND_REQUEST_NODE_TYPES.has(n.data?.nodeType ?? '')) return true;
   }
-  for (const def of model.macroDefs ?? []) {
+  for (const def of placedMacroDefs(model.agentGraphNodes, model.macroDefs)) {
     for (const n of def.nodes ?? []) {
       if (BOND_REQUEST_NODE_TYPES.has(n.data?.nodeType ?? '')) return true;
     }

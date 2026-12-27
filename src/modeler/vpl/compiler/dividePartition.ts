@@ -58,6 +58,7 @@
 import type { CAModel, Attribute } from '../../../model/types';
 import { bondAttrsOf } from '../../../model/attributeScope';
 import { is3dModelLike } from './niCodec';
+import { placedMacroDefs } from './macroExpand';
 import { stateMachineView } from './stateMachines';
 
 /** How a dividing agent's bonds are split between its two daughters. */
@@ -220,7 +221,7 @@ export function dividePartitionKey(spec: DividePartitionSpec): string {
  *  in a CANONICAL (key-sorted) order.
  *
  *  Derived from the MODEL — the top-level agent graph plus every macro
- *  definition's nodes — exactly like `bondReqSlotsForModel`, and for the same
+ *  placed in it (`placedMacroDefs`) — exactly like `bondReqSlotsForModel`, and for the same
  *  reason: it must give the SAME answer no matter which target asks, and macro
  *  instances expand to their internals at compile time. Two properties follow,
  *  and both matter:
@@ -234,9 +235,9 @@ export function dividePartitionKey(spec: DividePartitionSpec): string {
  *    IDEMPOTENT. Re-running the assignment over the same model rewrites the same
  *    numbers, so a second compile of the same graph is a no-op.
  *
- *  Over-counting (a macro def that is never instantiated) only makes the table
- *  longer — it never changes an assigned code, because the code is the sorted
- *  position of the node's OWN spec. */
+ *  Over-counting (a Divide Agent nothing reaches) makes the table longer and can
+ *  shift the codes, since a code is a sorted position. That is harmless: the engine
+ *  indexes the same table. */
 export function dividePartitionTableForModel(model: CAModel): DividePartitionSpec[] {
   model = stateMachineView(model);
   const byKey = new Map<string, DividePartitionSpec>();
@@ -249,7 +250,7 @@ export function dividePartitionTableForModel(model: CAModel): DividePartitionSpe
     }
   };
   scan(model.agentGraphNodes as never);
-  for (const def of model.macroDefs ?? []) scan(def.nodes as never);
+  for (const def of placedMacroDefs(model.agentGraphNodes, model.macroDefs)) scan(def.nodes as never);
   return [...byKey.keys()].sort().map(k => byKey.get(k)!);
 }
 

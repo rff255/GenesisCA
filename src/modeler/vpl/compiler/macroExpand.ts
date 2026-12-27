@@ -16,7 +16,7 @@
  * lazy macro-inlining path), so all three targets share one implementation.
  */
 
-import type { CAModel, GraphNode, GraphEdge } from '../../../model/types';
+import type { CAModel, GraphNode, GraphEdge, MacroDef } from '../../../model/types';
 import type { TraceOrigin, TraceOriginMap } from './traceOrigin';
 
 /** Parse a React Flow handle id of the form `<input|output>_<value|flow>_<portId>`. */
@@ -45,6 +45,22 @@ function composeMacroOrigins(own: TraceOriginMap, deeper: TraceOriginMap | undef
     out.set(id, path.length > 0 ? { ...o, macroPath: path } : o);
   }
   return out;
+}
+
+/** The definitions `expandMacros` will place for `nodes`, nested ones included. A scan
+ *  that runs BEFORE expansion must use this, not `model.macroDefs`: Create Macro followed
+ *  by Undo leaves a definition nothing uses, and it must not change what is compiled. */
+export function placedMacroDefs(nodes: ReadonlyArray<GraphNode> | undefined, macroDefs: ReadonlyArray<MacroDef> | undefined): MacroDef[] {
+  const placed = new Set<MacroDef>();
+  const walk = (list: ReadonlyArray<GraphNode> | undefined): void => {
+    for (const n of list ?? []) {
+      if (n.data?.nodeType !== 'macro') continue;
+      const def = macroDefs?.find(d => d.id === n.data.config?.macroDefId);
+      if (def && !placed.has(def)) { placed.add(def); walk(def.nodes); }
+    }
+  };
+  walk(nodes);
+  return [...placed];
 }
 
 export function expandMacros(

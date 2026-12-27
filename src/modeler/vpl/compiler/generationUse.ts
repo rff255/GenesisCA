@@ -13,10 +13,10 @@
  * Two rules the implementation keeps:
  *
  *  1. **It is a SUPERSET, deliberately.** It scans the graph's own nodes AND
- *     every `macroDefs` entry, without resolving which macros are actually
- *     instantiated or reachable. An over-eager `true` costs one unread param;
- *     a false negative would emit code referencing an undeclared identifier.
- *     Erring toward `true` is the safe direction.
+ *     every macro placed in it (`placedMacroDefs`, the same set `expandMacros`
+ *     inlines), without resolving which nodes are reached. An over-eager `true`
+ *     costs one unread param; a false negative would emit code referencing an
+ *     undeclared identifier. Erring toward `true` is the safe direction.
  *  2. **`periodicStep` counts.** The Agent Periodic Step lowering synthesizes a
  *     `getGeneration`, so a graph holding only Agent Periodic Steps still needs
  *     the generation threaded. The predicate runs BEFORE the lowering, so it must
@@ -33,6 +33,7 @@
  */
 
 import type { CAModel, GraphNode } from '../../../model/types';
+import { placedMacroDefs } from './macroExpand';
 import { stateMachineView } from './stateMachines';
 
 /** The node types whose presence means the generation must be threaded. */
@@ -48,19 +49,18 @@ function scan(nodes: ReadonlyArray<GraphNode> | undefined): boolean {
   return false;
 }
 
-function scanMacros(model: Pick<CAModel, 'macroDefs'>): boolean {
-  for (const def of model.macroDefs ?? []) if (scan(def.nodes)) return true;
-  return false;
+function scanWithMacros(nodes: ReadonlyArray<GraphNode> | undefined, model: Pick<CAModel, 'macroDefs'>): boolean {
+  return scan(nodes) || placedMacroDefs(nodes, model.macroDefs).some(def => scan(def.nodes));
 }
 
-/** Does the CELL graph (or any macro it could instantiate) read the generation? */
+/** Does the CELL graph (or any macro placed in it) read the generation? */
 export function cellUsesGeneration(model: Pick<CAModel, 'graphNodes' | 'macroDefs'>): boolean {
   model = stateMachineView(model);
-  return scan(model.graphNodes) || scanMacros(model);
+  return scanWithMacros(model.graphNodes, model);
 }
 
-/** Does the AGENT graph (or any macro it could instantiate) read the generation? */
+/** Does the AGENT graph (or any macro placed in it) read the generation? */
 export function agentUsesGeneration(model: Pick<CAModel, 'agentGraphNodes' | 'macroDefs'>): boolean {
   model = stateMachineView(model);
-  return scan(model.agentGraphNodes) || scanMacros(model);
+  return scanWithMacros(model.agentGraphNodes, model);
 }
