@@ -4778,6 +4778,9 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
 
     const n = em.allocLocal(I32);
     em.i32Const(0); em.localSet(n);
+    // The place in the list the user sees: that of the neighbours that have the attribute.
+    const place = subGC ? em.allocLocal(I32) : n;
+    if (subGC) { em.i32Const(0); em.localSet(place); }
     em.block(() => {
       em.loop(() => {
         em.localGet(n); em.i32Const(nbr.size); em.op(OP_I32_GE_S); em.brIf(1);
@@ -4811,10 +4814,15 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         em.ifThen(() => {
           em.localGet(outLen); em.i32Const(4); em.op(OP_I32_MUL);
           em.localGet(outOff); em.op(OP_I32_ADD);
-          em.localGet(n);
+          em.localGet(place);
           em.i32Store(0, 2);
           em.localGet(outLen); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(outLen);
         });
+        if (subGC) {
+          em.localGet(place);
+          emitParentMatchAtIdxWasm(ctx, subGC, cellIdxLocal, false);
+          em.op(OP_I32_ADD); em.localSet(place);
+        }
         em.localGet(n); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(n);
         em.br(0);
       });

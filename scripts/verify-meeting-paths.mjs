@@ -966,7 +966,7 @@ const LONG = {
 // ===========================================================================
 const half = x => ({ half: x }), HALVES = { these: [half(A_), 1.5, plus(half(A_), 1), 2] };
 const HOLDING = { 'an array of whole numbers': ARR, 'several whole numbers': { these: [A_, plus(A_, 1), 3, 0] }, 'one whole number': { these: [A_] }, 'several decimals': HALVES, 'one decimal': { these: [half(A_)] } };
-const HELD_BY_CELLS = { 'what neighbours hold': { held: 'ring' }, 'the same, by their places': { held: 'ring', places: 1 } };
+const HELD_BY_CELLS = { 'what neighbours hold': { held: 'ring' }, 'the same, by their places': { held: 'ring', places: 1 }, 'what only some neighbours have': { held: 'ring', of: 'd' }, 'the same of those, by their places': { held: 'ring', of: 'd', places: 1 } };
 const HELD_BY_AGENTS = { 'what agents hold': { attr: NEAR2 }, 'what only some agents have': { attr: NEAR2, of: 'd' } };
 /** [compared with, the high end of a range] */
 const FOLDED = [['aggregate', ['sum', 'product', 'min', 'max', 'and', 'or', 'average', 'median']], ['groupOperator', ['sum', 'product', 'min', 'max', 'and', 'or', 'average']]].flatMap(([fold, ops]) => ops.map(op => ({ fold, op })));
@@ -1247,6 +1247,8 @@ const CONTROLS = [
   breaks('only the last of several wires says whether a value is the same everywhere', 'I', 'loopInvariant.ts', '...sources.map(s => s.nodeId)', 'sources.at(-1)!.nodeId'),
   ...[['compareWith', "onStack === I32 && (x.valtype === I32 ||", "onStack === I32 && (true ||", 'a list'], ['truthy', 'if (onStack === F64) { em.op(OP_F64_ABS); em.f64Const(0); em.op(OP_F64_GT); }', 'if (onStack === F64) { em.f64ToI32(); em.i32Const(0); em.op(OP_I32_NE_OP); }', 'Yes and No']]
     .map(([, from, to, where]) => breaks(`the fraction of a number is lost, ${where}: WASM cells`, 'J', 'wasm/compile.ts', from, to)),
+  breaks('Positions among those that have the attribute count the others too: WASM cells', 'J', 'wasm/compile.ts', 'const place = subGC ? em.allocLocal(I32) : n;', 'const place = n;'),
+  breaks('the same: WebGPU cells', 'J', 'webgpu/compile.ts', 'emitMatch(place, elemF);', 'emitMatch(n, elemF);'),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],

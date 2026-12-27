@@ -1077,7 +1077,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     }
     const out = allocArray(ctx, 'i32', 'arrGC', gcCap);
 
-    const emitMatch = (loopVar: string, elemFExpr: string) => {
+    const emitMatch = (place: string, elemFExpr: string) => {
       const cmpF = castTo(cmpRef, 'f32');
       let cond: string;
       switch (cmpOp) {
@@ -1095,7 +1095,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         default: cond = `(${elemFExpr} == ${cmpF})`; break;
       }
       ctx.lines.push(`    if (${cond}) {`);
-      ctx.lines.push(`      ${out.name}[${out.lenName}] = ${loopVar};`);
+      ctx.lines.push(`      ${out.name}[${out.lenName}] = ${place};`);
       ctx.lines.push(`      ${out.lenName} = ${out.lenName} + 1;`);
       ctx.lines.push(`    }`);
     };
@@ -1106,16 +1106,18 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
       const attr = getAttr(ctx.layout, srcNode.data.config.attributeId as string);
       if (!nbr || !attr) { ctx.errors.push(`groupCounting (array): unknown nbr/attr`); return null; }
       const n = fresh(ctx, 'gcn');
+      // Sub-attribute: the neighbours that do not have it are not in the list, and take no place in it.
+      const has = subAttrIterMatchExpr(ctx, srcNode.data.config.attributeId as string, `u32(_nci_${n})`, false);
+      const place = has ? emitVar(ctx, 'i32', '-1', 'gcp').name : n;
       ctx.lines.push(`  for (var ${n}: i32 = 0; ${n} < ${nbr.size}; ${n} = ${n} + 1) {`);
       ctx.lines.push(`    let _nci_${n}: i32 = ${emitNbrCellIdx(nbr, n)};`);
-      // Sub-attribute: non-matching neighbours don't appear in the counted set.
-      const subGcSkip = subAttrIterMatchExpr(ctx, srcNode.data.config.attributeId as string, `u32(_nci_${n})`, false);
-      if (subGcSkip) {
-        ctx.lines.push(`    if (!${subGcSkip}) { continue; }`);
+      if (has) {
+        ctx.lines.push(`    if (!${has}) { continue; }`);
+        ctx.lines.push(`    ${place} = ${place} + 1;`);
       }
       const elem = readAttr(attr, `u32(_nci_${n})`, false);
       const elemF = castTo({ expr: elem.expr, type: elem.type }, 'f32');
-      emitMatch(n, elemF);
+      emitMatch(place, elemF);
       ctx.lines.push(`  }`);
     } else {
       const arrSrc = firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId) && sources.length === 1
