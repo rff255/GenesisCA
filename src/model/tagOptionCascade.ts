@@ -83,16 +83,18 @@ function positionKeys(nodeType: string, cfg: Config, h: Holders): string[] {
       return h.tableInputs.get(String(cfg.tableId)) ?? [];
     case 'formBond':
     case 'rewireBond': {
-      // Unset means "the attribute's default", which follows on its own.
+      // Unset or blank means "the attribute's default", which follows on its own.
       const key = `_port_${bondAttrPortId(h.attrId)}`;
-      return cfg[key] !== undefined ? [key] : [];
+      return isUnset(cfg[key]) ? [] : [key];
     }
     default:
       return [];
   }
 }
 
-/** What an unset inline value means: the port's own default. */
+const isUnset = (v: unknown): boolean => v === undefined || v === '';
+
+/** What an unset (or blank) inline value means: the port's own default. */
 const unsetValue = (nodeType: string): string => (nodeType === 'affectCellsUnder' ? '1' : '0');
 
 function remapNode(n: GraphNode, h: Holders): GraphNode {
@@ -106,7 +108,7 @@ function remapNode(n: GraphNode, h: Holders): GraphNode {
 
   if (!edit.indexStable) {
     for (const key of positionKeys(nt, cfg, h)) {
-      const held = cfg[key] ?? unsetValue(nt);
+      const held = isUnset(cfg[key]) ? unsetValue(nt) : cfg[key]!;
       const moved = remapTagIndex(edit, held);
       if (moved !== String(held)) set(key, moved);
     }
@@ -253,13 +255,17 @@ function mapPresetTables(presets: Preset[] | undefined, model: CAModel, fn: (t: 
 }
 
 /** The attribute's OWN stored values. One the same edit sets itself is left alone,
- *  and an absent one stays absent (it means "use the default"). */
+ *  and an absent one stays absent (it means "use the default"). BLANK means option 0,
+ *  so it moves like a stored '0' — except as the boundary value, where every reader
+ *  takes blank for "use the default", which follows on its own. */
 function remapOwnValues(a: Attribute, was: Attribute | undefined, edit: TagOptionsEdit): Attribute {
   if (edit.indexStable || a.type !== 'tag' || was?.type !== 'tag') return a;
   const next = { ...a };
   for (const key of ['defaultValue', 'boundaryValue', 'undefinedValue'] as const) {
     const v = a[key];
-    if (v !== undefined && v !== '' && v === was[key]) next[key] = remapTagIndex(edit, v);
+    if (v === undefined || v !== was[key] || (v === '' && key === 'boundaryValue')) continue;
+    const moved = remapTagIndex(edit, v);
+    if (v !== '' || moved !== '0') next[key] = moved;
   }
   return next;
 }

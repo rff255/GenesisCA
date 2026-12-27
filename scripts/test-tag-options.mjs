@@ -243,6 +243,20 @@ const own = (list, id, key) => ({
   build: (m, i) => { m[list].find(a => a.id === id)[key] = String(i); },
   read: m => m[list].find(a => a.id === id)[key],
 });
+/** BLANK in the same place. It means option 0 and must keep naming it… */
+const blank = (h, means = 0) => ({
+  fixed: true,
+  build: m => { h.build(m, ''); },
+  read: m => { const v = h.read(m); return v === '' ? String(means) : v; },
+  want: final => String(Math.max(0, final.indexOf(OPTS[means]))),
+});
+/** …unless every reader takes blank (or absent) for "use the default": then it stays. */
+const stays = (h, value) => ({
+  fixed: true,
+  build: m => { if (value !== undefined) h.build(m, value); },
+  read: m => [h.read(m)],
+  want: () => [value],
+});
 const slotCfg = a => ({ attributeId: 'sub', _port_value: '4', extraCount: 2, attr_2: 'otherTag', _port_value_2: '1', attr_3: a });
 const param = (list, tagSource) => ({
   build: (m, i) => { m[list].push({ id: 'hIn', name: 'in', isAttributeToColor: false, parameters: [{ key: 'k', name: 'k', type: 'tag', defaultValue: String(i), ...tagSource }] }); },
@@ -300,6 +314,22 @@ const HOLDERS = {
   cell: {
     ...cellSettings,
     'the default value': own('attributes', 'cTag', 'defaultValue'),
+    'the default value left blank': blank(own('attributes', 'cTag', 'defaultValue')),
+    'the value outside the parent left blank': blank(own('attributes', 'cTag', 'undefinedValue')),
+    'a blank boundary value (= the default)': stays(own('attributes', 'cTag', 'boundaryValue'), ''),
+    'an absent boundary value': stays(own('attributes', 'cTag', 'boundaryValue')),
+    'an absent value outside the parent': stays(own('attributes', 'cTag', 'undefinedValue')),
+    'input parameter default left blank': blank(param('mappings', { tagAttributeId: 'cTag' })),
+    'variable initial value left blank': blank({
+      build: (m, v) => { m.variables[0].initialValue = v; }, read: m => m.variables[0].initialValue,
+    }),
+    'skip-empty value left blank': blank({
+      build: (m, v) => { m.properties.skipIsolatedEmpty.emptyValue = v; }, read: m => m.properties.skipIsolatedEmpty.emptyValue,
+    }),
+    'Set Attribute, value blank': blank(setting('graphNodes', 'setAttribute', '_port_value', { attributeId: 'cTag' })),
+    // Its port default is 1, so a blank value is option 1, not option 0.
+    'Affect Cells Under (set), value blank':
+      blank(setting('agentGraphNodes', 'affectCellsUnder', '_port_value', { attributeId: 'cTag', op: 'set' }), 1),
     'the boundary value': own('attributes', 'cTag', 'boundaryValue'),
     'its value outside the parent (sub-attribute)': own('attributes', 'cTag', 'undefinedValue'),
     'input parameter default': param('mappings', { tagAttributeId: 'cTag' }),
@@ -334,6 +364,7 @@ const HOLDERS = {
     'Set Variable (tag variable)': setting('agentGraphNodes', 'setVariable', '_port_value', { variableId: 'av1' }),
     'Table Lookup, typed row': setting('agentGraphNodes', 'lookupInteraction', '_port_labelA', { tableId: 'tAgent' }),
     'the default value': own('agentAttributes', 'aTag', 'defaultValue'),
+    'the default value left blank': blank(own('agentAttributes', 'aTag', 'defaultValue')),
     'input parameter default': param('agentMappings', { tagAttributeId: 'aTag' }),
     'linked colours': colours('agentMappings', 'aTag'),
     'Update Attribute wrap count': wrapCount('agentGraphNodes', 'aTag'),
@@ -342,6 +373,8 @@ const HOLDERS = {
   },
   bond: {
     'the default value': own('bondAttributes', 'bTag', 'defaultValue'),
+    'the default value left blank': blank(own('bondAttributes', 'bTag', 'defaultValue')),
+    'Rewire Bond, blank (= the default)': stays(setting('agentGraphNodes', 'rewireBond', '_port_bondAttr_bTag', {}), ''),
     'Set Bond Attribute, value left unset': unset('agentGraphNodes', 'setBondAttribute', '_port_value', { attributeId: 'bTag' }),
     'Rewire Bond, the new bond\'s value': setting('agentGraphNodes', 'rewireBond', '_port_bondAttr_bTag', {}),
   },
@@ -356,6 +389,7 @@ const HOLDERS = {
       act: (m, l) => ({ type: 'UPDATE_AGENT_MAPPING', id: 'hIn', changes: { parameters: m.agentMappings.find(x => x.id === 'hIn').parameters.map(p => ({ ...p, tagOptions: l })) } }),
     },
     ...Object.fromEntries(Object.entries({
+      'indicator default left blank': blank(own('indicators', 'hInd', 'defaultValue')),
       'indicator default': { build: (m, i, ind) => { ind.defaultValue = String(i); }, read: m => m.indicators.find(x => x.id === 'hInd').defaultValue },
       'Set Indicator': setting('graphNodes', 'setIndicator', '_port_value', { indicatorId: 'hInd' }),
       'end condition on the indicator': {
@@ -721,7 +755,7 @@ const CONTROLS = [
     }],
   })),
   forgets('Set Attribute, extra slot', "return slot && cfg[k] === h.attrId ?", 'return false ?'),
-  forgets('Set Attribute, value left unset', "cfg[key] ?? unsetValue(nt);", "cfg[key]; if (held === undefined) continue;"),
+  forgets('Set Attribute, value left unset', "isUnset(cfg[key]) ? unsetValue(nt) : cfg[key]!;", "cfg[key]; if (held === undefined) continue;"),
   forgets('Set Cell At Position', "    case 'setCellAtPosition':\n", ''),
   forgets('Switch, its own inline value', "? ['_port_value', ...Array.from(", '? [...Array.from('),
   forgets('Filter Neighbors', "    case 'filterNeighbors':\n", ''),
@@ -735,6 +769,12 @@ const CONTROLS = [
   forgets('Overseer Set Model Attribute', "    case 'ovSetModelAttribute':\n", ''),
   forgets("Rewire Bond, the new bond's value", "    case 'rewireBond': {", "    case 'none': {"),
   forgets('the default value', "['defaultValue', 'boundaryValue'", "['boundaryValue'"),
+  forgets('the default value left blank', "if (v === undefined || v !== was[key] || (v === '' && key === 'boundaryValue')) continue;", "if (v === undefined || v !== was[key] || v === '') continue;"),
+  forgets('the value outside the parent left blank', "(v === '' && key === 'boundaryValue')", "(v === '' && key !== 'defaultValue')"),
+  forgets('a blank boundary value (= the default)', " || (v === '' && key === 'boundaryValue')", ''),
+  forgets('an absent boundary value', 'if (v === undefined || v !== was[key]', 'if (v !== was[key]'),
+  forgets('Affect Cells Under (set), value blank', "v === undefined || v === '';", 'v === undefined;'),
+  forgets('Rewire Bond, blank (= the default)', "v === undefined || v === '';", 'v === undefined;'),
   forgets('the boundary value', "'boundaryValue', 'undefinedValue'] as", "'undefinedValue'] as"),
   forgets('its value outside the parent (sub-attribute)', "'boundaryValue', 'undefinedValue'] as", "'boundaryValue'] as"),
   forgets('input parameter default', "mappings: after.mappings.map(x => remapMapping(x, attrId, edit)),", ''),
