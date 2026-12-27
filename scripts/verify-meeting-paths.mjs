@@ -261,12 +261,12 @@ const FORMULAS = { 'a and (b or not a)': (a, b) => a && (b || !a), 'a xor b': (a
 const GROW = { increment: (y, x) => y + x, decrement: (y, x) => y - x, max: (y, x) => Math.max(y, x), min: (y, x) => Math.min(y, x), or: (y, x) => +Boolean(y || x), and: (y, x) => +Boolean(y && x) };
 /** Which numbers Count Matching counts and Group Assert means. */
 const PASSES = {
-  equals: (y, x) => y === x, notEquals: (y, x) => y !== x, greater: (y, x) => y > x, lesser: (y, x) => y < x,
+  equals: (y, x) => y === x, notEquals: (y, x) => y !== x, greater: (y, x) => y > x, lesser: (y, x) => y < x, greaterEqual: (y, x) => y >= x, lesserEqual: (y, x) => y <= x,
   allIs: (y, x) => y === x, noneIs: (y, x) => y !== x, hasA: (y, x) => y === x, allGreater: (y, x) => y > x, anyGreater: (y, x) => y > x, allLesser: (y, x) => y < x, anyLesser: (y, x) => y < x,
 };
-const ASSERTS = Object.keys(PASSES).slice(4);
+const ASSERTS = Object.keys(PASSES).slice(6);
 /** Which Filter Neighbors and Filter Agents keep. */
-const KEEPS = { equals: PASSES.equals, notEquals: PASSES.notEquals, greater: PASSES.greater, lesser: PASSES.lesser, greaterEqual: (y, x) => y >= x, lesserEqual: (y, x) => y <= x };
+const KEEPS = { equals: PASSES.equals, notEquals: PASSES.notEquals, greater: PASSES.greater, lesser: PASSES.lesser, greaterEqual: PASSES.greaterEqual, lesserEqual: PASSES.lesserEqual };
 /** From `is` to `to`, each end with or without the number itself: [operation, lowOp, highOp]. */
 const RANGES = ['between', 'notBetween'].flatMap(op => ['>=', '>'].flatMap(low => ['<=', '<'].map(high => [op, low, high])));
 for (const [op, low, high] of RANGES) PASSES[`${op} ${low} ${high}`] = (y, x, to) => (op === 'between') === ((y > x || (low === '>=' && y === x)) && (y < to || (high === '<=' && y === to)));
@@ -1306,6 +1306,12 @@ const CONTROLS = [
   breaks('only the last of several wires says whether a value is the same everywhere', 'I', 'loopInvariant.ts', '...sources.map(s => s.nodeId)', 'sources.at(-1)!.nodeId'),
   ...[['compareWith', "onStack === I32 && (x.valtype === I32 ||", "onStack === I32 && (true ||", 'a list'], ['truthy', 'if (onStack === F64) { em.op(OP_F64_ABS); em.f64Const(0); em.op(OP_F64_GT); }', 'if (onStack === F64) { em.f64ToI32(); em.i32Const(0); em.op(OP_I32_NE_OP); }', 'Yes and No']]
     .map(([, from, to, where]) => breaks(`the fraction of a number is lost, ${where}: WASM cells`, 'J', 'wasm/compile.ts', from, to)),
+  ...[
+    ['JS', 'compile.ts', '${elem} >= ${compareVar}', '${elem} > ${compareVar}'],
+    ['WASM cells', 'wasm/compile.ts', "test('>=', compare)", "test('>', compare)"], ['WebGPU cells', 'webgpu/compile.ts', '(${elemExpr} <= ${cmpExpr})', '(${elemExpr} < ${cmpExpr})'],
+    ['WebGPU cells, Positions', 'webgpu/compile.ts', '(${elemFExpr} >= ${cmpF})', '(${elemFExpr} > ${cmpF})'],
+  ].map(([where, file, from, to]) => breaks(`at least and at most leave the number itself out: ${where}`, 'J', file, from, to)),
+  { what: 'at least and at most leave the number itself out: JS, from any list', hits: 'J', edits: [{ file: 'nodes/GroupCountingNode.ts', from: '${elem} <= ${compareVar}', to: '${elem} < ${compareVar}' }] },
   breaks('Positions among those that have the attribute count the others too: WASM cells', 'J', 'wasm/compile.ts', 'const place = subGC ? em.allocLocal(I32) : n;', 'const place = n;'),
   breaks('the same: WebGPU cells', 'J', 'webgpu/compile.ts', 'emitMatch(place, elemF);', 'emitMatch(n, elemF);'),
   breaks('a list of single numbers loses its first one: WASM cells', 'J', 'wasm/compile.ts', 'em.f64Store(i * 8, 3);', 'em.f64Store((i || 1) * 8, 3);'),

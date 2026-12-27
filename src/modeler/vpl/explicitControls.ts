@@ -673,7 +673,7 @@ export interface ScalarKeySpec {
 
 const opt = (value: string, label: string): ControlOption => ({ value, label });
 
-/** `==` / `!=` / `>` / `<` — the comparison ops, in the two spellings the two
+/** `==` / `!=` / `>` / `<` / `>=` / `<=` — the comparison ops, in the two spellings the two
  *  families of nodes store them in. */
 const CMP_WORD_OPS: ControlOption[] = [
   opt('equals', '=='), opt('notEquals', '!='), opt('greater', '>'), opt('lesser', '<'),
@@ -731,7 +731,7 @@ export const SCALAR_CONFIG_KEYS: ReadonlyMap<string, ReadonlyMap<string, ScalarK
   ['readCellsUnder', new Map([['reduce', sel('Reduce', [opt('mean', 'Mean'), opt('sum', 'Sum'), opt('max', 'Max'), opt('min', 'Min')], 'mean')]])],
   ['affectCellsUnder', new Map([['op', sel('Operation', [opt('set', 'Set'), opt('add', 'Add'), opt('subtract', 'Subtract'), opt('max', 'Max'), opt('min', 'Min')], 'set')]])],
   ['groupCounting', new Map<string, ScalarKeySpec>([
-    ['operation', sel('Operation', [opt('equals', '=='), opt('notEquals', '!='), opt('greater', '>'), opt('lesser', '<'), opt('between', 'Between'), opt('notBetween', 'Not Between')], 'equals')],
+    ['operation', sel('Operation', [...CMP_WORD_OPS, opt('between', 'Between'), opt('notBetween', 'Not Between')], 'equals')],
     ['lowOp', sel('Low bound', LOW_OPS, '>=')],
     ['highOp', sel('High bound', HIGH_OPS, '<=')],
   ])],

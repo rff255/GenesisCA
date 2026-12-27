@@ -1095,6 +1095,8 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         case 'notEquals': cond = `(${elemFExpr} != ${cmpF})`; break;
         case 'greater':   cond = `(${elemFExpr} > ${cmpF})`; break;
         case 'lesser':    cond = `(${elemFExpr} < ${cmpF})`; break;
+        case 'greaterEqual': cond = `(${elemFExpr} >= ${cmpF})`; break;
+        case 'lesserEqual':  cond = `(${elemFExpr} <= ${cmpF})`; break;
         case 'between': {
           const cmpHF = castTo(cmpHighRef, 'f32');
           cond = `((${elemFExpr} ${lo} ${cmpF}) && (${elemFExpr} ${hi} ${cmpHF}))`; break;
@@ -2919,6 +2921,8 @@ function emitAccumStep(
       case 'notEquals': cond = `(${elemExpr} != ${cmpExpr})`; break;
       case 'greater':   cond = `(${elemExpr} > ${cmpExpr})`; break;
       case 'lesser':    cond = `(${elemExpr} < ${cmpExpr})`; break;
+      case 'greaterEqual': cond = `(${elemExpr} >= ${cmpExpr})`; break;
+      case 'lesserEqual':  cond = `(${elemExpr} <= ${cmpExpr})`; break;
       case 'between': {
         const cmpH = cmpHighRef ? castTo(cmpHighRef, 'f32') : '0.0';
         cond = `((${elemExpr} ${lo} ${cmpExpr}) && (${elemExpr} ${hi} ${cmpH}))`; break;

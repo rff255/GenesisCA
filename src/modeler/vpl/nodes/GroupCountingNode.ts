@@ -28,6 +28,8 @@ export const GroupCountingNode: NodeTypeDef = {
       case 'notEquals': cond = `${elem} !== ${compareVar}`; break;
       case 'greater':   cond = `${elem} > ${compareVar}`; break;
       case 'lesser':    cond = `${elem} < ${compareVar}`; break;
+      case 'greaterEqual': cond = `${elem} >= ${compareVar}`; break;
+      case 'lesserEqual':  cond = `${elem} <= ${compareVar}`; break;
       case 'between':
       case 'notBetween': {
         const compareHighVar = inputs['compareHigh'] || '0';

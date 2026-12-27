@@ -41,7 +41,7 @@ export type FusableConsumerType = 'aggregate' | 'groupOperator' | 'groupCounting
 const FUSABLE_OPS_BY_TYPE: Record<FusableConsumerType, Set<string>> = {
   aggregate:      new Set(['sum', 'product', 'max', 'min', 'average', 'and', 'or']),
   groupOperator:  new Set(['sum', 'mul', 'mean', 'max', 'min', 'and', 'or', 'random']),
-  groupCounting:  new Set(['equals', 'notEquals', 'greater', 'lesser', 'between', 'notBetween']),
+  groupCounting:  new Set(['equals', 'notEquals', 'greater', 'lesser', 'greaterEqual', 'lesserEqual', 'between', 'notBetween']),
   groupStatement: new Set(['allIs', 'noneIs', 'hasA', 'allGreater', 'anyGreater', 'allLesser', 'anyLesser']),
 };
 

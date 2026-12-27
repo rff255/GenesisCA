@@ -353,6 +353,8 @@ function buildFusedGroupCountingJS(
     case 'notEquals': cond = `${elem} !== ${compareVar}`; break;
     case 'greater':   cond = `${elem} > ${compareVar}`; break;
     case 'lesser':    cond = `${elem} < ${compareVar}`; break;
+    case 'greaterEqual': cond = `${elem} >= ${compareVar}`; break;
+    case 'lesserEqual':  cond = `${elem} <= ${compareVar}`; break;
     case 'between': {
       const inside = `(${elem} ${lowOp} ${compareVar} && ${elem} ${highOp} ${compareHighVar})`;
       cond = inside;

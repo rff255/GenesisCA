@@ -1893,6 +1893,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       const op = (nodeData.config.operation as string) || 'equals';
       const opLabels: Record<string, string> = {
         equals: '==', notEquals: '!=', greater: '>', lesser: '<',
+        greaterEqual: '>=', lesserEqual: '<=',
       };
       const cmpConn = connectedInputHandles.has(handleId({ id: 'compare', kind: 'input', category: 'value' }));
       const cmpVal = cmpConn ? '?' : ((nodeData.config._port_compare as string) ?? '0');
@@ -2706,6 +2707,8 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
                 <option value="notEquals">!=</option>
                 <option value="greater">&gt;</option>
                 <option value="lesser">&lt;</option>
+                <option value="greaterEqual">&gt;=</option>
+                <option value="lesserEqual">&lt;=</option>
                 <option value="between">Between</option>
                 <option value="notBetween">Not Between</option>
               </select>

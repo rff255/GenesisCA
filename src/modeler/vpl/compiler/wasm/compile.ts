@@ -152,6 +152,8 @@ function pushCounts(em: WasmEmitter, value: LocalRef, config: GraphNode['data'][
     case 'notEquals': test('!=', compare); break;
     case 'greater':   test('>', compare); break;
     case 'lesser':    test('<', compare); break;
+    case 'greaterEqual': test('>=', compare); break;
+    case 'lesserEqual':  test('<=', compare); break;
     case 'between':
     case 'notBetween':
       test(config.lowOp === '>' ? '>' : '>=', compare);
