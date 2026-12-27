@@ -38,7 +38,9 @@ export function whyNotHere(nodeType: string, model: CAModel): string | undefined
   const open = openOwnedGraph(model), role = open?.owner.role;
   if (!open || !role) return undefined;
   if (role === 'check' && !ALLOWED_IN_CHECK.has(nodeType)) return 'A check may only change local variables';
-  if (getNodeDef(nodeType)?.category === 'event') return 'This graph starts at its own start node';
+  // An event that is run by a flow (Stop Event) does something; the others start a rule.
+  const def = getNodeDef(nodeType);
+  if (def?.category === 'event' && !def.ports.some(p => p.kind === 'input' && p.category === 'flow')) return 'This graph starts at its own start node';
   if (open.attr.isModelAttribute && nodeType !== 'runStateMachine' && nodeType !== 'isInState') { // these two also work for the model
     const agents = rulesOf(model, open.attr.id) === 'agents';
     if ((agents ? AGENT_SELF_ONLY_TYPES : CELL_SELF_ONLY_TYPES).has(nodeType)) return `It needs one ${agents ? 'agent' : 'cell'}, and this diagram runs once for the whole model`;

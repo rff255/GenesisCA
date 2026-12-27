@@ -696,7 +696,7 @@ function suite(M, sections, log) {
     check(`I its formula becomes nodes, ${on}`, !graph.error && graph.nodes.some(n => n.data.nodeType === 'getIndicator' && n.data.config.category === value), JSON.stringify(graph.error));
     // What may stand in its graphs: the menu and the compiler agree
     const withAction = type => { const x = M.addGraph(a, { attributeId: 'season', elementId: wet, role: 'while' }, 'act'); return { ...x, macroDefs: x.macroDefs.map(d => (d.id === 'act' ? { ...d, nodes: [...d.nodes, node('inside', type, type === 'setAttribute' ? { attributeId: 'season' } : {})], edges: [{ id: 'q', source: d.nodes[0].id, sourceHandle: 'output_flow_do', target: 'inside', targetHandle: 'input_flow_do' }] } : d)) }; };
-    for (const [type, fine] of [['getCellAttribute', false], ['updateAttribute', false], ['setAttribute', true], ['getIndicator', true], ['isInState', true], ['getModelAttribute', true]]) {
+    for (const [type, fine] of [['getCellAttribute', false], ['updateAttribute', false], ['setAttribute', true], ['getIndicator', true], ['isInState', true], ['getModelAttribute', true], ['stopEvent', true]]) {
       const x = withAction(type);
       M.setOpenMacroScope(['root', 'diagram:season', 'act']);
       const menu = M.whyNotHere(type, x), refused = say(x).some(t => t.startsWith(`E ${wet}`) && t.includes('needs one'));
@@ -783,6 +783,7 @@ const CONTROLS = [
   breaks('the model counts as a cell', 'I it is the model', E, "a.id === attrId && a.isModelAttribute) ? 'model'", "a.id === attrId && a.isModelAttribute) ? 'cell'"),
   breaks('a diagram of the model runs under any periodic event', 'I not under one of every tenth', E, '(!whole || Number(', '(true || Number('),
   breaks('the menu offers nodes that need one cell', 'I getCellAttribute', 'src/modeler/vpl/ownedGraph.ts', 'if (open.attr.isModelAttribute &&', 'if (false &&'),
+  breaks('the menu refuses a Stop Event', 'I stopEvent', 'src/modeler/vpl/ownedGraph.ts', "&& p.category === 'flow')) return", "&& p.category === 'flow') || true) return"),
   breaks('the compiler lets in nodes that need one cell', 'I getCellAttribute', 'src/modeler/vpl/compiler/stateMachines.ts', "if (!attr.isModelAttribute) return;", 'return;'),
 ];
 let bad = 0;
