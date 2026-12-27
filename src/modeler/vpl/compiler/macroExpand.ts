@@ -19,13 +19,10 @@
 import type { CAModel, GraphNode, GraphEdge, MacroDef } from '../../../model/types';
 import type { TraceOrigin, TraceOriginMap } from './traceOrigin';
 
-/** Parse a React Flow handle id of the form `<input|output>_<value|flow>_<portId>`. */
-function parseHandle(handleId: string | undefined): { category: 'value' | 'flow'; portId: string } | null {
-  if (!handleId) return null;
-  const m = handleId.match(/^(?:input|output)_(value|flow)_(.+)$/);
-  if (!m) return null;
-  return { category: m[1] as 'value' | 'flow', portId: m[2]! };
-}
+/** The port id in a React Flow handle id, `<input|output>_<value|flow>_<portId>`. */
+const portOf = (handleId: string | undefined): string => /^(?:input|output)_(?:value|flow)_(.+)$/.exec(handleId ?? '')?.[1] ?? handleId ?? '';
+
+interface Source { source: string; sourceHandle: string }
 
 /** Rule Trace (S2): compose this level's prefix map with the map the RECURSION
  *  produced. A deeper entry's `macroPath` names instance ids in THIS level's
@@ -97,30 +94,34 @@ export function expandMacros(
     if (!removedNodeIds.has(e.source) && !removedNodeIds.has(e.target)) newEdges.push(e);
   }
 
+  const defOf = new Map(macroInstances.map(m => [m.id, macroDefs.find(d => d.id === m.data.config.macroDefId)]));
+  /** The nodes that really feed a macro's input port. ⚠ There may be SEVERAL: a flow input
+   *  takes any number of wires (Create Macro emits exactly that for a component with several
+   *  sources), and keeping only one made a whole path vanish with no error anywhere. */
+  const feedersOf = (instance: string, port: string, seen: ReadonlySet<string> = new Set()): Source[] => {
+    // A circle of wires through macros feeds nothing (the graph is refused elsewhere).
+    if (seen.has(`${instance}:${port}`)) return [];
+    const on = new Set(seen).add(`${instance}:${port}`);
+    return (edgesByTarget.get(instance) ?? []).filter(e => portOf(e.targetHandle) === port)
+      .flatMap(e => (removedNodeIds.has(e.source) ? sourcesOf(e.source, portOf(e.sourceHandle), on) : [{ source: e.source, sourceHandle: e.sourceHandle ?? '' }]));
+  };
+  /** The nodes behind a macro's OUTPUT port: inside it, or, where a wire runs straight
+   *  through the macro, whatever feeds it from outside. */
+  const sourcesOf = (instance: string, port: string, seen: ReadonlySet<string>): Source[] => {
+    const def = defOf.get(instance);
+    const typeOf = (id: string) => def?.nodes.find(n => n.id === id)?.data.nodeType;
+    return (def?.edges ?? []).filter(e => typeOf(e.target) === 'macroOutput' && portOf(e.targetHandle) === port)
+      .flatMap(e => (typeOf(e.source) === 'macroInput' ? feedersOf(instance, portOf(e.sourceHandle), seen) : [{ source: `m${instance}_${e.source}`, sourceHandle: e.sourceHandle }]));
+  };
+
   for (const m of macroInstances) {
-    const def = macroDefs.find(d => d.id === m.data.config.macroDefId);
+    const def = defOf.get(m.id);
     if (!def) continue;
     const prefix = `m${m.id}_`;
 
-    // Map external sources for each input port (via outer edges arriving at the
-    // macro instance). ⚠ A macro input port may have SEVERAL outer feeders — a
-    // FLOW input is multi-occupancy, so two outer flow sources legitimately
-    // converge on one port (Create Macro emits exactly that for a component with
-    // several sources, and a user could always hand-wire it). So this is one
-    // ARRAY of feeders per port id, not one feeder: keying by `targetHandle` and
-    // taking the first match silently dropped every feeder but one, and a whole
-    // flow path just vanished at compile time with no error anywhere.
-    const extInMap = new Map<string, Array<{ source: string; sourceHandle: string }>>();
-    const extInArr = edgesByTarget.get(m.id) ?? [];
-    for (const e of extInArr) {
-      const pid = parseHandle(e.targetHandle)?.portId ?? e.targetHandle ?? '';
-      const feeder = { source: e.source, sourceHandle: e.sourceHandle ?? '' };
-      const cur = extInMap.get(pid);
-      if (cur) cur.push(feeder); else extInMap.set(pid, [feeder]);
-    }
-
-    // Outer edges consuming the macro instance's output ports.
-    const extOutArr = edgesBySource.get(m.id) ?? [];
+    // Outer edges consuming the macro instance's output ports. A consumer that is a macro
+    // itself is wired from ITS side, where `feedersOf` looks through this one.
+    const extOutArr = (edgesBySource.get(m.id) ?? []).filter(e => !removedNodeIds.has(e.target));
     // How many internal bridges into each macro OUTPUT port have been emitted so
     // far — used only to keep the expanded edge ids unique (see that arm).
     const outBridgeSeen = new Map<string, number>();
@@ -137,20 +138,15 @@ export function expandMacros(
     for (const e of def.edges) {
       const srcInner = def.nodes.find(n => n.id === e.source);
       const tgtInner = def.nodes.find(n => n.id === e.target);
-      const srcIsBoundary = srcInner?.data.nodeType === 'macroInput' || srcInner?.data.nodeType === 'macroOutput';
-      const tgtIsBoundary = tgtInner?.data.nodeType === 'macroInput' || tgtInner?.data.nodeType === 'macroOutput';
-      if (srcIsBoundary && tgtIsBoundary) continue; // pure boundary-to-boundary — no work
 
-      if (srcInner?.data.nodeType === 'macroInput') {
+      if (srcInner?.data.nodeType === 'macroInput' && tgtInner?.data.nodeType !== 'macroOutput') {
         // MacroInput output → wire from EVERY outer source feeding the matching
         // instance port. Structurally symmetric with the macroOutput arm below,
         // which already loops over every outer consumer: a port with F feeders
         // and B bridges expands to F x B edges, which IS what one merged port
         // means (Create Macro only ever merges a COMPLETE bipartite component,
         // so every one of those pairs is a wire the user really drew).
-        const ep = parseHandle(e.sourceHandle);
-        const epPortId = ep?.portId ?? e.sourceHandle ?? '';
-        const feeders = extInMap.get(epPortId) ?? [];
+        const feeders = feedersOf(m.id, portOf(e.sourceHandle));
         feeders.forEach((ext, fi) => {
           newEdges.push({
             ...e,
@@ -167,29 +163,19 @@ export function expandMacros(
       }
 
       if (tgtInner?.data.nodeType === 'macroOutput') {
-        // Internal source → MacroOutput input: re-target every outer consumer of
-        // that macro output port to the internal source directly.
-        //
-        // This arm was ALREADY correct for a port with SEVERAL internal sources
-        // (the flow-convergence case on the output side): it is driven by
-        // `def.edges`, so each such bridge visits this arm and emits its own edge
-        // per consumer. Only the ids needed care — every push reused `eOut.id`,
-        // so two bridges produced two edges with the SAME id. Nothing in the
-        // compilers keys on an edge id (`buildAdjacency` maps by node+port only),
-        // but a duplicate id is a trap for any future consumer, so a second and
-        // later bridge gets a suffix while the first keeps the historical id.
-        const epPortId = parseHandle(e.targetHandle)?.portId ?? e.targetHandle ?? '';
-        const seen = outBridgeSeen.get(epPortId) ?? 0;
-        outBridgeSeen.set(epPortId, seen + 1);
-        for (const eOut of extOutArr) {
-          const epExt = parseHandle(eOut.sourceHandle);
-          if (epExt?.portId !== epPortId) continue;
-          newEdges.push({
-            ...eOut,
-            ...(seen === 0 ? {} : { id: `${eOut.id}_s${seen}` }),
-            source: prefix + e.source,
-            sourceHandle: e.sourceHandle,
-          });
+        // → MacroOutput input: wire every outer consumer of that port to the source behind
+        // it, which is an internal node, or an outer one for a wire that runs straight
+        // through. The first source keeps the outer edge's id, a later one gets a suffix.
+        const port = portOf(e.targetHandle);
+        const sources: Source[] = srcInner?.data.nodeType === 'macroInput'
+          ? feedersOf(m.id, portOf(e.sourceHandle)) : [{ source: prefix + e.source, sourceHandle: e.sourceHandle }];
+        for (const from of sources) {
+          const seen = outBridgeSeen.get(port) ?? 0;
+          outBridgeSeen.set(port, seen + 1);
+          for (const eOut of extOutArr) {
+            if (portOf(eOut.sourceHandle) !== port) continue;
+            newEdges.push({ ...eOut, ...(seen === 0 ? {} : { id: `${eOut.id}_s${seen}` }), ...from });
+          }
         }
         continue;
       }

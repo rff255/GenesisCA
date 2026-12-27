@@ -111,7 +111,6 @@ All three compile targets share `src/modeler/vpl/compiler/sinkAnalysis.ts` — a
 - Get Indicator after Set Indicator in the same rule gives the old value on every engine.
 - Under Init Event, Input Mapping and Output Mapping of cells, JS does not declare the Local Variables: one that is read before it is set throws.
 - Accessor CSE merges two reads of one attribute although a write between them is seen: agents on WASM when the agents are asynchronous and the CELLS are not (it asks only for the cells' mode; the WebGPU agent compiler calls the same code, not measured), and Division Event and agent input mappings on JS when the agents are synchronous.
-- `expandMacros` loses a flow wire that runs straight from one macro instance to another.
 
 ### Iterating flow outputs / value inputs of a flow node
 - `def.ports` only lists STATIC ports. Switch's `case_N` flow outputs and `case_N_cond` / `case_N_val` value inputs are DYNAMIC — they exist in the edge maps (`flowOutputToTargets`, `inputToSource`, `inputToSources`) but NOT in `def.ports`. Walkers that iterate `def.ports` will silently skip them.

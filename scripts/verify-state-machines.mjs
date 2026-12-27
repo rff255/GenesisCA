@@ -1618,7 +1618,7 @@ const CONTROLS = [
   breaks('"while here" of a group runs after that of the state', 'A', swap(WHILE_GROUPS, WHILE_STATE)),
   breaks('the last exit reached wins', 'A', ['b.flow(at, x.id, b.when(undecided, take(arrow, i)))', 'b.flow(at, x.id, take(arrow, i))']),
   breaks('the last true answer wins', 'A', ['answers.push(b.when(undecided, b.when(() => ({ node: at, port: x.id }), take(arrow, i))))', 'answers.push(b.when(() => ({ node: at, port: x.id }), take(arrow, i)))']),
-  breaks('a check that is just a wire never answers', 'A', ['if (!now.edges.some(straight)) return now;', 'if (now) return now;']),
+  breaks('a check that is just a wire never answers', 'A', ["? feedersOf(m.id, portOf(e.sourceHandle)) : [", '? [] : [', 'src/modeler/vpl/compiler/macroExpand.ts']),
   breaks('the initial state of a group is ignored', 'A', ['inside?.find(i => d.states[i]!.id === initial) ?? inside?.[0]', 'inside?.[0]', ST]),
   breaks('"just changed" compares states instead of saying an arrow fired', 'A',
     ["b.formula('a != 0', [b.read(this.names(attr).choice)])", "b.formula('a != b', [b.read(this.names(attr).from), this.own(b, attr.id)])"]),

@@ -243,15 +243,6 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
     return [id, 'result'];
   };
   /** Draw `list` after `from`, a list of flow outputs; returns the open ends. */
-  // KNOWN FAULT, not of meeting points: expandMacros loses a flow wire that goes straight
-  // from one macro to another, or through an empty one. A Sequence goes between them.
-  const macros = new Set();
-  const apart = (g, from) => {
-    if (!from.some(([id]) => macros.has(id))) return from;
-    const id = g.node('sequence', {});
-    g.into(from, id, 'do');
-    return [[id, 'first']];
-  };
   const draw = (g, from, list) => {
     for (const s of list) {
       const step = (type, config, port = 'do') => { const id = g.node(type, config); g.into(from, id, port); return id; };
@@ -301,12 +292,10 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
         from = [[id, 'next']];
       } else if (s[0] === 'macro') {
         const id = `macro${made++}`, inner = writer(), start = inner.node('macroInput', { macroDefId: id }), end = inner.node('macroOutput', { macroDefId: id });
-        inner.into(apart(inner, draw(inner, [[start, 'do']], s[1])), end, 'next');
+        inner.into(draw(inner, [[start, 'do']], s[1]), end, 'next');
         const port = (portId, internalNodeId) => ({ portId, label: portId, dataType: 'any', category: 'flow', internalNodeId, internalPortId: portId });
         macroDefs.push({ id, name: id, nodes: inner.nodes, edges: inner.edges, exposedInputs: [port('do', start)], exposedOutputs: [port('next', end)] });
-        from = apart(g, from);
         from = [[step('macro', { macroDefId: id }), 'next']];
-        macros.add(from[0][0]);
       } else {
         const id = step('sequence', {});
         from = [...draw(g, [[id, 'first']], s[1]), ...draw(g, [[id, 'then']], s[2])];
@@ -537,6 +526,8 @@ const RULES = {
   'the same nodes run twice, one after the other': [['twice', [['var', 'v', 1]], [['var', 'v', 2]]], ['var', 'w', plus(W_, V)], ['set', 'b', W_]],
   'the same nodes run twice and count for themselves': [['var', 'v', 0], ['twice', [], []], ['var', 'v', plus(V, 1)], ['set', 'b', V]],
   'the branches are in a macro': [['macro', [['meet', ['>', A_, 1], [['var', 'v', 1]], [['var', 'v', 2]]], ['set', 'b', V]]], ['set', 'c', V]],
+  'one macro leads straight into the next, through an empty one': [['macro', [['var', 'v', 1]]], ['macro', []], ['macro', [['var', 'v', plus(V, 1)], ['macro', []], ['macro', [['set', 'b', V]]]]], ['set', 'c', V]],
+  'branches that meet in macros end in one': [['meet', ['>', A_, 1], [['macro', [['var', 'v', 1]]]], [['macro', []]]], ['macro', [['set', 'b', V]]], ['macro', [['set', 'c', plus(V, 1)]]]],
   'the branches meet at a macro': [['meet', ['>', A_, 1], [['var', 'v', 1]], [['var', 'v', 2]]], ['macro', [['set', 'b', V]]]],
   'the DONE of the If runs last': [['meet', ['>', A_, 1], [['var', 'v', 1]], [['var', 'v', 2]], [['set', 'c', plus(W_, V)]]], ['var', 'w', plus(V, 10)], ['set', 'b', W_], ['var', 'v', 50]],
   "a loop's index after the meeting point": [['meet', ['>', A_, 1], [['var', 'v', 1]], [['var', 'v', 2]]], ['loop', 4, [['arr', { i: 1 }, plus(V, { i: 1 })]]], ['set', 'b', { at: 3 }], ['set', 'c', { at: 1 }]],
@@ -769,6 +760,8 @@ const dirOf = 'src/modeler/vpl/compiler/';
 const breaks = (what, hits, file, from, to) => ({ what, hits, edits: [{ file: dirOf + file, from, to }] });
 const IN = 'unshareFlow.ts', WHEN = 'readWhenUsed.ts';
 const CONTROLS = [
+  breaks('a wire from one macro to another is lost', 'A', 'macroExpand.ts', '? sourcesOf(e.source, portOf(e.sourceHandle), on)', '? []'),
+  breaks('a wire straight through a macro is lost', 'A', 'macroExpand.ts', "typeOf(e.source) === 'macroInput' ? feedersOf(instance, portOf(e.sourceHandle), seen)", "typeOf(e.source) === 'macroInput' ? []"),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
     ['compile.ts', 'unshareFlow(agentNodes, agentEdges, model)', '{ nodes: agentNodes, edges: agentEdges, origin: undefined }', 'JS agents'],

@@ -18,6 +18,10 @@
 //     convergence Create Macro can now emit) with unique edge ids.
 //   Tier D — the product rule end to end (F feeders x B bridges), nesting, and
 //     an instance whose port is fed by nothing.
+//   Tier D3.. — STRAIGHT WIRES: from one macro to another, and through a macro from its
+//     input to its output, for flow and values, in chains, nested and mixed. Both ends
+//     used to be a macro, so no node was left to wire and the wire was lost. The expected
+//     wires come from walking the user's own graph (`reach`), not from the expansion.
 //   Tier E — A DEFINITION NOTHING USES IS INVISIBLE. Create Macro keeps the ids of the
 //     nodes, and Undo leaves the definition behind, so a leftover holds OLD copies of
 //     nodes that are still in the graph. Editing or deleting one of those must give the
@@ -260,6 +264,80 @@ async function run(M) {
     eq(r.nodes.length, 1, 'D2 …but the internal node is still expanded');
   }
 
+  // =========================================================================
+  // Straight wires between macros, and through them
+  // =========================================================================
+  /** Every wire between two REAL nodes that a graph means, found by walking it from each
+   *  real output: into a macro at its input port, out of it at its output port. */
+  const reach = (nodes, edges, defs) => {
+    const out = [];
+    const real = n => !['macro', 'macroInput', 'macroOutput'].includes(n.data.nodeType);
+    const port = h => /^(?:input|output)_(?:value|flow)_(.+)$/.exec(h)[1];
+    /** `up`: the instances around this level, as { nodes, edges, id, prefix, up }. */
+    const go = (level, id, handle, from, seen) => {
+      for (const e of level.edges.filter(x => x.source === id && port(x.sourceHandle) === port(handle))) {
+        const to = level.nodes.find(n => n.id === e.target), key = `${level.prefix}${e.id}`;
+        if (!to || seen.has(key)) continue;
+        const on = new Set(seen).add(key);
+        if (real(to)) out.push(`${from} > ${level.prefix}${to.id} ${e.targetHandle}`);
+        else if (to.data.nodeType === 'macro') {
+          const def = defs.find(d => d.id === to.data.config.macroDefId);
+          const inside = { nodes: def.nodes, edges: def.edges, id: to.id, prefix: `${level.prefix}m${to.id}_`, up: level };
+          for (const mi of def.nodes.filter(n => n.data.nodeType === 'macroInput')) go(inside, mi.id, e.targetHandle, from, on);
+        } else if (to.data.nodeType === 'macroOutput') go(level.up, level.id, e.targetHandle, from, on);
+      }
+    };
+    const start = level => {
+      for (const n of level.nodes) {
+        if (n.data.nodeType === 'macro') {
+          const def = defs.find(d => d.id === n.data.config.macroDefId);
+          start({ nodes: def.nodes, edges: def.edges, id: n.id, prefix: `${level.prefix}m${n.id}_`, up: level });
+        } else if (real(n)) for (const h of new Set(level.edges.filter(e => e.source === n.id).map(e => e.sourceHandle))) go(level, n.id, h, `${level.prefix}${n.id} ${h}`, new Set());
+      }
+    };
+    start({ nodes, edges, prefix: '' });
+    return out;
+  };
+  /** The expansion's ids nest as `mINNER` inside `mOUTER_…`, in another order than `reach`
+   *  writes them: compare without the instance prefixes being glued differently. */
+  const flat = id => { const parts = []; let m; while ((m = /^m((?:m[^_]*_)*[^_]+)_(.+)$/.exec(id))) { parts.push(...m[1].split('_').map(x => x.replace(/^m+/, ''))); id = m[2]; } return [...parts, id].join('/'); };
+  const same = (label, nodes, edges, defs) => {
+    const r = expandMacros(nodes, edges, { macroDefs: defs });
+    const got = r.edges.map(e => `${flat(e.source)} ${e.sourceHandle} > ${flat(e.target)} ${e.targetHandle}`).sort();
+    const want = reach(nodes, edges, defs).map(w => { const [a, b] = w.split(' > '), [s, sh] = a.split(' '), [t, th] = b.split(' '); return `${flat(s)} ${sh} > ${flat(t)} ${th}`; }).sort();
+    eq(got.join('\n'), want.join('\n'), label);
+    const ids = new Set(r.nodes.map(n => n.id));
+    eq(r.edges.filter(e => !ids.has(e.source) || !ids.has(e.target)).length, 0, `${label}: every wire has two ends`);
+    eq(new Set(r.edges.map(e => e.id)).size, r.edges.length, `${label}: the ids are unique`);
+  };
+  for (const [kind, I, O, inPort, outPort] of [['flow', fIn, fOut, 'do', 'next'], ['value', vIn, vOut, 'x', 'result']]) {
+    // A holds one node; T is empty: a wire from its input to its output; H has both.
+    const step = kind === 'flow' ? 'setAttribute' : 'arithmeticOperator';
+    const ports = { exposedInputs: [port('p', 'mi', kind)], exposedOutputs: [port('q', 'mo', kind)] };
+    const A = { id: 'A', name: 'A', nodes: [node('mi', 'macroInput'), node('N', step), node('mo', 'macroOutput')], edges: [edge('i', 'mi', O('p'), 'N', I(inPort)), edge('o', 'N', O(outPort), 'mo', I('q'))], ...ports };
+    const T = { id: 'T', name: 'T', nodes: [node('mi', 'macroInput'), node('mo', 'macroOutput')], edges: [edge('t', 'mi', O('p'), 'mo', I('q'))], ...ports };
+    const H = { id: 'H', name: 'H', nodes: [...A.nodes, node('N2', step)], edges: [...A.edges, edge('t', 'mi', O('p'), 'mo', I('q')), edge('o2', 'N2', O(outPort), 'mo', I('q'))], ...ports };
+    // W wraps: its input goes into an A, that into a T, that into another A.
+    const W = { id: 'W', name: 'W', nodes: [node('mi', 'macroInput'), node('a', 'macro', { macroDefId: 'A' }), node('t', 'macro', { macroDefId: 'T' }), node('b', 'macro', { macroDefId: 'A' }), node('mo', 'macroOutput')],
+      edges: [edge('1', 'mi', O('p'), 'a', I('p')), edge('2', 'a', O('q'), 't', I('p')), edge('3', 't', O('q'), 'b', I('p')), edge('4', 'b', O('q'), 'mo', I('q'))], ...ports };
+    const defs = [A, T, H, W];
+    const chain = list => {
+      const nodes = [node('S', step), ...list.map((d, i) => node(`I${i}`, 'macro', { macroDefId: d })), node('E', step), node('F', step)];
+      const ids = ['S', ...list.map((_, i) => `I${i}`)];
+      const edges = ids.slice(1).map((id, i) => edge(`c${i}`, ids[i], O(i === 0 ? outPort : 'q'), id, I('p')));
+      const last = ids.at(-1), port = last === 'S' ? outPort : 'q';
+      return [nodes, [...edges, edge('e', last, O(port), 'E', I(inPort)), edge('f', last, O(port), 'F', I(inPort))]];
+    };
+    for (const list of [['A', 'A'], ['T'], ['T', 'T'], ['A', 'T', 'A'], ['H'], ['H', 'H'], ['H', 'T', 'A'], ['W'], ['W', 'W'], ['T', 'W', 'H']]) same(`D3 ${kind} ${list.join(' > ')}`, ...chain(list), defs);
+    // Two feeders into the first, and one of them also straight into the second.
+    const [nodes, edges] = chain(['H', 'A']);
+    same(`D4 ${kind} several ways in`, [...nodes, node('S2', step)], [...edges, edge('s2', 'S2', O(outPort), 'I0', I('p')), edge('s3', 'S2', O(outPort), 'I1', I('p'))], defs);
+    // A circle through empty macros feeds nothing and must end.
+    const ring = expandMacros([node('t1', 'macro', { macroDefId: 'T' }), node('t2', 'macro', { macroDefId: 'T' }), node('E', step)],
+      [edge('1', 't1', O('q'), 't2', I('p')), edge('2', 't2', O('q'), 't1', I('p')), edge('3', 't2', O('q'), 'E', I(inPort))], { macroDefs: defs });
+    eq(ring.edges.length, 0, `D5 ${kind} a circle of empty macros`);
+  }
+
   return { pass, failures: [...failures] };
 }
 
@@ -284,15 +362,21 @@ if (MUTATE) {
   const original = readFileSync(SRC_PATH);
   const MUTATIONS = [
     ['first-match-wins: only ONE outer feeder per input port reaches inside',
-      'const feeders = extInMap.get(epPortId) ?? [];',
-      'const feeders = (extInMap.get(epPortId) ?? []).slice(0, 1);'],
+      'const feeders = feedersOf(m.id, portOf(e.sourceHandle));',
+      'const feeders = feedersOf(m.id, portOf(e.sourceHandle)).slice(0, 1);'],
     ['the output arm stops looping its internal bridges',
-      'const seen = outBridgeSeen.get(epPortId) ?? 0;',
-      'const seen = outBridgeSeen.get(epPortId) ?? 0; if (seen > 0) { outBridgeSeen.set(epPortId, seen + 1); continue; }'],
+      'const seen = outBridgeSeen.get(port) ?? 0;',
+      'const seen = outBridgeSeen.get(port) ?? 0; if (seen > 0) continue;'],
+    ['a wire from one macro to another is lost',
+      '? sourcesOf(e.source, portOf(e.sourceHandle), on)', '? []'],
+    ['a wire between macros is wired from both sides',
+      '.filter(e => !removedNodeIds.has(e.target));', ';'],
+    ['a wire straight through a macro is lost',
+      "const sources: Source[] = srcInner?.data.nodeType === 'macroInput'\n          ? feedersOf(m.id, portOf(e.sourceHandle)) :", "const sources: Source[] = srcInner?.data.nodeType === 'macroInput'\n          ? [] :"],
   ];
   let caught = 0;
   for (const [label, from, to] of MUTATIONS) {
-    const txt = original.toString('utf8');
+    const txt = original.toString('utf8').replace(/\r\n/g, '\n');
     if (!txt.includes(from)) { console.log(`  MUTATION ANCHOR MISSING: ${label}`); continue; }
     writeFileSync(SRC_PATH, Buffer.from(txt.replace(from, to), 'utf8'));
     try {

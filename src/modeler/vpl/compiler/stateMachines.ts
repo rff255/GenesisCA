@@ -668,8 +668,7 @@ class Lowering {
     return def;
   }
 
-  /** The owned graph for `role`, if it does anything. Macro expansion drops a wire that
-   *  goes straight from a macro's input to its output, so an empty one must not be placed. */
+  /** The owned graph for `role`, if it does anything. */
   private action(b: Builder, attr: Attribute, role: MacroOwner['role'], elementId: string): Flow {
     const def = ownedDef(this.model, attr.id, role, elementId);
     const inputs = new Set(def?.nodes.filter(n => n.data.nodeType === 'macroInput').map(n => n.id));
@@ -687,29 +686,6 @@ class Lowering {
       b.value(b.read(DAUGHTER), at, 'daughterIndex');
     }
     return { node: at, port: 'do' };
-  }
-
-  /** A check whose exit is wired straight to its start: put a node in between, for the
-   *  same reason. */
-  private checkDef(def: MacroDef): MacroDef {
-    this.macro(def.id);
-    const now = this.defs.get(def.id)!;
-    const typeOf = new Map(now.nodes.map(n => [n.id, n.data.nodeType]));
-    const straight = (e: GraphEdge): boolean => e.sourceHandle.startsWith('output_flow_')
-      && typeOf.get(e.source) === 'macroInput' && typeOf.get(e.target) === 'macroOutput';
-    if (!now.edges.some(straight)) return now;
-    const b = new Builder('sm_through');
-    const edges = now.edges.flatMap(e => {
-      if (!straight(e)) return [e];
-      const id = b.node('sequence', { extraCount: 0 });
-      return [
-        { ...e, target: id, targetHandle: 'input_flow_do' },
-        { ...e, id: `${e.id}_through`, source: id, sourceHandle: 'output_flow_first' },
-      ];
-    });
-    const fixed = { ...now, nodes: [...now.nodes, ...b.nodes], edges };
-    this.defs.set(def.id, fixed);
-    return fixed;
   }
 
   /** States with their number, and groups in reading order: an outer one before the ones
@@ -779,7 +755,8 @@ class Lowering {
       const saved = ownedDef(this.model, attr.id, 'check', arrow.id)
         ?? fail(`"${attr.name}", arrow ${arrowName(attr, arrow)}: its check is missing.`);
       this.rejectWritesInCheck(attr, arrow, saved);
-      const at = b.macro(this.checkDef(saved));
+      this.macro(saved.id);
+      const at = b.macro(this.defs.get(saved.id)!);
       const answers: Flow[] = [];
       arrow.exits.forEach((x, i) => {
         const port = saved.exposedOutputs.find(p => p.portId === x.id);
