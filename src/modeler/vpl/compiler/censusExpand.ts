@@ -104,7 +104,7 @@ export function buildCensusPorts(
 }
 
 /** Source-handle → option index, for the "which counts are consumed?" scan. */
-const COUNT_HANDLE = /^output_value_count_(\d+)$/;
+export const CENSUS_COUNT_HANDLE = /^output_value_count_(\d+)$/;
 
 export function expandNeighbourCensus(
   nodes: GraphNode[], edges: GraphEdge[], model: CAModel,
@@ -137,7 +137,7 @@ export function expandNeighbourCensus(
     for (const e of edges) {
       if (e.source !== nd.id) continue;
       if (e.sourceHandle === 'output_value_total') { wantsTotal = true; continue; }
-      const m = COUNT_HANDLE.exec(e.sourceHandle ?? '');
+      const m = CENSUS_COUNT_HANDLE.exec(e.sourceHandle ?? '');
       if (m) {
         const i = Number(m[1]);
         if (i >= 0 && i < options.length) wantedCounts.add(i);

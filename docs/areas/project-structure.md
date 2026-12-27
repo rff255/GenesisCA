@@ -74,7 +74,7 @@ genesis-ca/
 │   │       ├── types.ts              # Port/node type definitions
 │   │       ├── GraphEditor.tsx
 │   │       ├── graphState.ts          # Shared mutable state (avoids circular imports between GraphEditor/CaNode)
-│   │       ├── adoptModelConfigs.ts    # Three-way merge that brings reducer rewrites of node settings onto the canvas's own copy (and its undo stacks)
+│   │       ├── adoptModelConfigs.ts    # Three-way merge that brings reducer rewrites of node settings and wires onto the canvas's own copy (and its undo stacks)
 │   │       ├── alignmentSnap.ts        # Pure Ctrl-drag alignment-guide geometry (computeAlignmentSnap + sameGuides)
 │   │       ├── autoLayout.ts           # "Organize": the DOM-free auto-layout (computeAutoLayout + STYLE_PADDING + clusterByX + rectContainsCentre, the ONE group-containment predicate GraphEditor's group drag also uses)
 │   │       ├── hoverHighlight.ts       # Hover highlight: the DOM-free half of the graph-canvas hover gesture (buildHoverIndex incl. the per-HANDLE index, computeHoverMarks for a node's thirds / one port / one wire, zoneForRatio's hysteresis, hoverGlowColor's HSL lift + hoverSoftColor, the dwell/zone/colour constants)
@@ -166,7 +166,8 @@ genesis-ca/
 │   ├── model/
 │   │   ├── ModelContext.tsx           # React Context + useReducer
 │   │   ├── typeLabels.ts             # typeDisplayName(): 'bool'→Binary, 'float'→Decimal (UI-only names)
-│   │   ├── tagOptions.ts             # Tag option edits: planTagOptionsEdit (rename vs add/delete/reorder, the ONE classifier the 3 attribute reducers share) + the name-keyed rename helpers
+│   │   ├── tagOptions.ts             # Tag option edits: planTagOptionsEdit (rename vs add/delete/reorder, the ONE classifier) + the name-keyed rename helpers
+│   │   ├── tagOptionCascade.ts       # …carried to everything that refers to an option: the ONE inventory of stored tag positions (node settings, wires, elements, presets)
 │   │   ├── thumbnail.ts              # Thumbnail media rules: accept list, size cap, isVideoThumbnail (WebM)
 │   │   ├── spriteSheet.ts            # Sprite-sheet cell GEOMETRY (derived OR explicit) + the frame SELECTION (the ONE definition; decoder + dialog both derive from it)
 │   │   ├── spriteCrop.ts             # Sprite CROP rect rules (resolve / clamp-for-editing / the whole-image FOLD) — the ONE definition; decoder + dialog + previews derive from it
@@ -202,7 +203,7 @@ genesis-ca/
 │   ├── check-no-unseeded-random.mjs  # C7 (P7): no Math.random() on a simulation-semantic path (allowlist + stale-entry check)
 │   ├── test-global-periodic.mjs      # Global Periodic Events: the two roots RUN — the grid fn over a real WASM module's memory (and the WASM step reads its write), the agent fn spawning through the real engine primitives (5 source-mutation negative controls)
 │   ├── test-macro-references.mjs     # M1: macro reference collection + closure + the .gcamacro round trip (5 source-mutation negative controls)
-│   ├── test-tag-options.mjs          # Tag option edits through the real reducer: rename / add / delete / reorder on cell, agent and bond attributes + the canvas adoption merge (11 source-mutation negative controls)
+│   ├── test-tag-options.mjs          # Tag option edits through the real reducer: rename / add / delete / reorder on cell, agent and bond attributes + every holder of an option position + the canvas adoption merge (46 source-mutation negative controls)
 │   ├── test-explicit-controls.mjs    # Explicit Controls: the schema/resolver/clone fix, the 3 control classes, groups, chaining, and that M1/M2/the clipboard need no new pass (8 source-mutation negative controls)
 │   ├── test-sprite-sheet.mjs         # Sprite-sheet gridding: geometry, back-compat vs an independent legacy transcription, the selection, the decode signature
 │   ├── test-sprite-crop.mjs          # Sprite CROP + COLORIZE: the rect rules by value, the per-frame sequence clamp, the fold, the decode signature (crop yes / colorize no), the multiply + 5-bit quantisation bound, the decoder ordering pins

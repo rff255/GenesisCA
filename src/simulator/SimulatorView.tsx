@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { useModel } from '../model/ModelContext';
-import { countsTagOptionsOf, planTagOptionsEdit, renameSeriesColors, renameTableValues } from '../model/tagOptions';
+import { countsTagOptionsOf, planTagOptionsEdit, remapTagIndex, renameSeriesColors } from '../model/tagOptions';
+import { remapTableForTagEdit } from '../model/tagOptionCascade';
 import { hexToRgba, rgbaToHex, OPAQUE } from '../model/colorHex';
 import { ColorField } from '../modeler/vpl/widgets/ColorField';
 import { compileGraph, compileAgentGraph, type CompileResult, type PeriodicEventCode } from '../modeler/vpl/compiler/compile';
@@ -3875,28 +3876,51 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const interactionTableDefaultsRef = useRef<Record<string, { tableValues?: Record<string, Record<string, number>>; tableData?: number[] }>>({});
   const lastSnapshottedVersionRef = useRef<number>(-1);
 
-  // TAG OPTION RENAME — the reducer carries a rename through the MODEL; three
-  // things kept HERE hold option NAMES too: the Reset-to-Default table snapshot
-  // above (a stale row key would restore as zeros), the per-indicator chart
-  // colours and the dimmed legend categories. Same decision, same module
-  // (tagOptions.ts). A model load replaces the options wholesale, so it is not
-  // a rename.
-  const tagSourcesRef = useRef({ version: modelVersion, attrs: model.attributes, agentAttrs: model.agentAttributes });
+  // TAG OPTION EDITS — the reducer carries an edit through the MODEL; what is kept
+  // HERE follows by the same decision (tagOptions.ts): the Reset-to-Default table
+  // snapshot above (stale rows would restore as zeros, or on another option), the
+  // brush and seed values (option positions), the per-indicator chart colours and
+  // the dimmed legend categories (option names). A model load replaces the options
+  // wholesale, so it is not an edit.
+  const tagSourcesRef = useRef({ version: modelVersion, model });
   useEffect(() => {
     const prev = tagSourcesRef.current;
-    tagSourcesRef.current = { version: modelVersion, attrs: model.attributes, agentAttrs: model.agentAttributes };
+    tagSourcesRef.current = { version: modelVersion, model };
     if (prev.version !== modelVersion) return;
-    if (prev.attrs === model.attributes && prev.agentAttrs === model.agentAttributes) return;
-    const before = new Map([...prev.attrs, ...(prev.agentAttrs ?? [])].map(a => [a.id, a.tagOptions]));
+    if (prev.model.attributes === model.attributes && prev.model.agentAttributes === model.agentAttributes) return;
+    const before = new Map([...prev.model.attributes, ...(prev.model.agentAttributes ?? [])].map(a => [a.id, a.tagOptions]));
     for (const { id: attrId, tagOptions } of [...model.attributes, ...(model.agentAttributes ?? [])]) {
       const old = before.get(attrId);
       if (!old || !tagOptions || old === tagOptions) continue;
-      const { renames } = planTagOptionsEdit(old, tagOptions);
-      if (renames.size === 0) continue;
+      const edit = planTagOptionsEdit(old, tagOptions);
+      const { renames } = edit;
       for (const a of model.attributes) {
         const def = interactionTableDefaultsRef.current[a.id];
-        if (def?.tableValues) def.tableValues = renameTableValues(a, def.tableValues, attrId, renames);
+        if (!def) continue;
+        const { tableValues, tableData } = remapTableForTagEdit(
+          { ...a, tableValues: def.tableValues, tableData: def.tableData }, attrId, old, edit, prev.model);
+        interactionTableDefaultsRef.current[a.id] = { tableValues, tableData };
       }
+      if (!edit.indexStable) {
+        const follow = (cur: ManualBrushModelState): ManualBrushModelState => (cur[attrId]
+          ? { ...cur, [attrId]: { ...cur[attrId]!, value: remapTagIndex(edit, cur[attrId]!.value) } } : cur);
+        setManualBrush(follow);
+        setAgentSeedAttrs(follow);
+        setAgentEditAttrs(follow);
+        const params = [...model.mappings, ...(model.agentMappings ?? [])]
+          .flatMap(m => (m.parameters ?? []).filter(p => p.type === 'tag' && p.tagAttributeId === attrId).map(p => ({ mapId: m.id, key: p.key })));
+        if (params.length > 0) {
+          setInputParamValues(cur => {
+            const next = { ...cur };
+            for (const { mapId, key } of params) {
+              const v = next[mapId]?.[key];
+              if (v !== undefined) next[mapId] = { ...next[mapId], [key]: remapTagIndex(edit, v) };
+            }
+            return next;
+          });
+        }
+      }
+      if (renames.size === 0) continue;
       const ids = (model.indicators ?? []).filter(i => countsTagOptionsOf(i, attrId)).map(i => i.id);
       if (ids.length === 0) continue;
       setIndicatorChartOverrides(cur => (ids.some(id => cur[id]?.seriesColors)
@@ -3907,7 +3931,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           [id, ids.includes(id) ? new Set([...cats].map(c => renames.get(c) ?? c)) : cats]))
         : cur));
     }
-  }, [modelVersion, model.attributes, model.agentAttributes, model.indicators]);
+  }, [modelVersion, model]);
 
   // F5: Simulator dimension overrides
   const [simWidth, setSimWidth] = useState(100);

@@ -1,12 +1,12 @@
 import type {
-  Attribute, CAModel, Indicator, IndicatorChartSettings, IndicatorEndCondition, Preset,
+  CAModel, Indicator, IndicatorChartSettings, IndicatorEndCondition, Preset,
 } from './types';
 
 /**
  * THE meaning of an edit to a tag attribute's option list — one pure decision,
- * shared by the three reducer cases that apply it (UPDATE_ATTRIBUTE,
- * UPDATE_AGENT_ATTRIBUTE, UPDATE_BOND_ATTRIBUTE) and by SimulatorView, which
- * holds option NAMES of its own.
+ * shared by the reducer (tagOptionCascade.ts carries it to everything that refers
+ * to an option) and by SimulatorView, which holds option names and positions of
+ * its own.
  *
  * WHY THIS EXISTS. A tag value is stored by option INDEX in some places (node
  * settings, variables, `parentValues`, linked colours, `skipIsolatedEmpty`) and
@@ -100,10 +100,11 @@ export function planTagOptionsEdit(oldOpts: readonly string[], requested: readon
 }
 
 /** Re-derive one stored tag index. A deleted option's uses fall back to option 0
- *  (long-standing behaviour). */
+ *  (long-standing behaviour); a number that names no option is kept. */
 export function remapTagIndex(edit: TagOptionsEdit, val: string | number | boolean | undefined): string {
   if (edit.indexStable && val !== undefined) return String(val);
-  return String(Math.max(0, edit.toNew[Number(val) || 0] ?? 0));
+  const ni = edit.toNew[Number(val) || 0];
+  return ni === undefined ? String(val ?? 0) : String(Math.max(0, ni));
 }
 
 /** Re-key a record whose keys are option NAMES: each option takes its data along,
@@ -135,22 +136,6 @@ export function renameSeriesColors(cs: IndicatorChartSettings, renames: Renames)
   return cs.seriesColors ? { ...cs, seriesColors: renameKeys(cs.seriesColors, renames) } : cs;
 }
 
-/** Rename the row / column keys of a rows × columns table's values, along the
- *  axes keyed by tag attribute `attrId`. (A multi-axis table is positional.) */
-export function renameTableValues(
-  table: Pick<Attribute, 'rowKeySource' | 'colKeySource'>,
-  values: Record<string, Record<string, number>>,
-  attrId: string,
-  renames: Renames,
-): Record<string, Record<string, number>> {
-  const keyed = (s: Attribute['rowKeySource']): boolean => s?.kind === 'tagAttribute' && s.attributeId === attrId;
-  let next = values;
-  if (keyed(table.colKeySource)) {
-    next = Object.fromEntries(Object.entries(next).map(([rk, row]) => [rk, renameKeys(row, renames)]));
-  }
-  return keyed(table.rowKeySource) ? renameKeys(next, renames) : next;
-}
-
 /** Is this an indicator whose categories are the option names of `attrId`? */
 export function countsTagOptionsOf(ind: Indicator, attrId: string): boolean {
   return ind.kind === 'linked' && ind.linkedAttributeId === attrId;
@@ -159,8 +144,8 @@ export function countsTagOptionsOf(ind: Indicator, attrId: string): boolean {
 /**
  * Carry a rename into every store OUTSIDE the graphs that holds an option NAME:
  * indicator categories and series colours, end-condition categories, and the
- * table values / chart colours saved inside presets. The Overseer nodes that
- * name a category live in graphs, so the reducer patches those itself.
+ * chart colours saved inside presets. (Graphs and table values:
+ * tagOptionCascade.ts.)
  */
 export function applyTagRenames(model: CAModel, attrId: string, renames: Renames): CAModel {
   if (renames.size === 0) return model;
@@ -185,27 +170,14 @@ export function applyTagRenames(model: CAModel, attrId: string, renames: Renames
     }
     : model.properties;
 
-  const tables = new Map(model.attributes.filter(a => a.type === 'lookupTable').map(a => [a.id, a]));
-  const presets = model.presets?.map((p): Preset => {
-    const { interactionTables, indicatorChartOverrides } = p.state;
-    if (!interactionTables && !indicatorChartOverrides) return p;
-    return {
-      ...p,
-      state: {
-        ...p.state,
-        ...(interactionTables ? {
-          interactionTables: Object.fromEntries(Object.entries(interactionTables).map(([id, v]) => {
-            const t = tables.get(id);
-            return [id, t ? renameTableValues(t, v, attrId, renames) : v];
-          })),
-        } : {}),
-        ...(indicatorChartOverrides ? {
-          indicatorChartOverrides: Object.fromEntries(Object.entries(indicatorChartOverrides).map(([id, cs]) =>
-            [id, mine.has(id) ? renameSeriesColors(cs, renames) : cs])),
-        } : {}),
-      },
-    };
-  });
+  const presets = model.presets?.map((p): Preset => (p.state.indicatorChartOverrides ? {
+    ...p,
+    state: {
+      ...p.state,
+      indicatorChartOverrides: Object.fromEntries(Object.entries(p.state.indicatorChartOverrides).map(([id, cs]) =>
+        [id, mine.has(id) ? renameSeriesColors(cs, renames) : cs])),
+    },
+  } : p));
 
   return { ...model, indicators, properties, ...(presets ? { presets } : {}) };
 }

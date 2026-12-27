@@ -262,7 +262,7 @@ First-class, user-facing color node: input `index` (int), multi-output `r`/`g`/`
 ### Cascade ([ModelContext.tsx](src/model/ModelContext.tsx))
 - `REMOVE_ATTRIBUTE`: unlinks any mapping linked to the deleted attribute (clears `linked*`).
 - `UPDATE_ATTRIBUTE` type change: resets `linkedColors`/`linkedMin`/`linkedMax` (keeps the link) so a stale palette can't mismatch the new type — handled in both the tag/bool branch and the fall-through (covers float↔integer).
-- `UPDATE_ATTRIBUTE` tagOptions change: rebuilds `linkedColors.tag[]` from the edit plan's `fromOld` (renamed/reordered keep their color, deleted drop out — including option 0 — and new options get `defaultTagColor`).
+- A tagOptions change (cell or AGENT attribute): rebuilds `linkedColors.tag[]` from the edit plan's `fromOld` (renamed/reordered keep their color, deleted drop out — including option 0 — and new options get `defaultTagColor`).
 
 ### Gotchas
 - The viewer control's entries come from `model.mappings.filter(isAttributeToColor)` ([SimulatorView.tsx](src/simulator/SimulatorView.tsx) — the transport bar's viewer popup since 2026-09-07; it was a row of tabs in a top bar before, same list), so a linked mapping is selectable with no node placed; the worker dispatches the OM by `mappingId === activeViewer` exactly like a standalone OM (no new runtime path).

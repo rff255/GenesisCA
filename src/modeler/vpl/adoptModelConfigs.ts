@@ -1,4 +1,4 @@
-import type { GraphNode } from '../../model/types';
+import type { GraphEdge, GraphNode } from '../../model/types';
 
 type Config = Record<string, unknown>;
 type NodeLike = { id: string; data?: unknown };
@@ -17,7 +17,8 @@ const configOf = (n: NodeLike): Config | undefined => (n.data as { config?: Conf
  * `next` the model's new one. Only a key the model changed is taken over, and
  * only where `nodes` still holds the base value — an edit made meanwhile wins.
  * Returns `nodes` itself when there is nothing to adopt; an untouched node keeps
- * its identity. Positions, sizes, wires and node add / remove stay the editor's.
+ * its identity. Positions, sizes and node add / remove stay the editor's; wires:
+ * `adoptModelEdges` below.
  */
 export function adoptModelConfigs<T extends NodeLike>(
   nodes: T[], base: readonly GraphNode[], next: readonly GraphNode[],
@@ -43,4 +44,36 @@ export function adoptModelConfigs<T extends NodeLike>(
     return { ...n, data: { ...(n.data as object), config } };
   });
   return any ? out : nodes;
+}
+
+type EdgeLike = { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null };
+
+const sameWire = (a: EdgeLike, b: EdgeLike): boolean =>
+  a.source === b.source && a.target === b.target
+  && (a.sourceHandle ?? '') === (b.sourceHandle ?? '') && (a.targetHandle ?? '') === (b.targetHandle ?? '');
+
+/**
+ * The wire half of the same rule: a cascade can DROP a wire (its port is gone) or
+ * move it to another port of the same node (a Neighbour Census has one output per
+ * tag option). Matched by id, and only where the editor still holds the wire the
+ * model started from. Wires the model ADDS are not adopted — no cascade does.
+ */
+export function adoptModelEdges<T extends EdgeLike>(
+  edges: T[], base: readonly GraphEdge[], next: readonly GraphEdge[],
+): T[] {
+  if (base === next) return edges;
+  const nextById = new Map(next.map(e => [e.id, e]));
+  const changed = new Map(base.flatMap(b => {
+    const n = nextById.get(b.id);
+    return n && sameWire(b, n) ? [] : [[b.id, { was: b, now: n }] as const];
+  }));
+  if (changed.size === 0) return edges;
+  let any = false;
+  const out = edges.flatMap(e => {
+    const c = changed.get(e.id);
+    if (!c || !sameWire(e, c.was)) return [e];
+    any = true;
+    return c.now ? [{ ...e, source: c.now.source, target: c.now.target, sourceHandle: c.now.sourceHandle, targetHandle: c.now.targetHandle }] : [];
+  });
+  return any ? out : edges;
 }

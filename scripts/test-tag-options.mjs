@@ -14,9 +14,14 @@
 //       EMPTY field. Every index-keyed store must not move at all; every
 //       name-keyed one must still answer for the same option.
 //   C — add / delete / reorder: the long-standing behaviour, pinned.
+//   H — EVERY HOLDER of an option position, one row each (`HOLDERS`): delete the
+//       first / a middle / the last option, two in a row, reorder — the holder must
+//       still name the option it named, or option 0 when that one is gone. A new
+//       node setting that stores a tag index gets a row here.
 //   D — a file that already holds duplicate names.
-//   E — `adoptModelConfigs`: the canvas follows what the reducer rewrote, so its
-//       next write-back (or an undo) cannot restore the old indices.
+//   E — `adoptModelConfigs` / `adoptModelEdges`: the canvas follows what the
+//       reducer rewrote, so its next write-back (or an undo) cannot restore the
+//       old indices.
 //   Z — NEGATIVE CONTROLS, always run: the same suite over a source mutated in
 //       memory (an esbuild load hook; nothing on disk is touched) must FAIL.
 //
@@ -32,7 +37,8 @@ const dir = mkdtempSync(join(tmpdir(), 'gca-tagopts-'));
 const ENTRY = `
 export { modelReducer } from './src/model/ModelContext.tsx';
 export { planTagOptionsEdit } from './src/model/tagOptions.ts';
-export { adoptModelConfigs } from './src/modeler/vpl/adoptModelConfigs.ts';
+export { adoptModelConfigs, adoptModelEdges } from './src/modeler/vpl/adoptModelConfigs.ts';
+export { pushSnapshot, undo, mapHistory, clearHistory } from './src/modeler/vpl/graphHistory.ts';
 export { resolveKeyLabels, normalizeLookupTable } from './src/modeler/vpl/compiler/variegation.ts';
 `;
 
@@ -205,6 +211,182 @@ function indexStores(m) {
     colors: m.mappings[0].linkedColors.tag, axes: a('tAxes').tableData, valued: a('tValued').tableValues.value.value,
   };
 }
+
+// ---------------------------------------------------------------------------
+// H — the holders. `build(m, i)` makes the model hold option i, `read(m)` returns
+// what it holds afterwards; the default expectation is "the same option's new
+// position, or 0 when that option is gone".
+// ---------------------------------------------------------------------------
+const allNodes = m => [...m.graphNodes, ...m.agentGraphNodes, ...m.overseerGraphNodes, ...m.macroDefs.flatMap(d => d.nodes)];
+const NEW_MACRO = 'mHolder';
+/** One node setting, placed on the graph AND inside a macro — both must move. */
+const setting = (graph, nodeType, key, config, prep) => ({
+  build: (m, i) => {
+    prep?.(m);
+    const cfg = { ...config, [key]: String(i) };
+    m[graph].push(node('h_top', nodeType, cfg));
+    m.macroDefs.push(macro(NEW_MACRO, [node('h_in', nodeType, { ...cfg })]));
+  },
+  read: m => {
+    const [a, b] = ['h_top', 'h_in'].map(id => allNodes(m).find(n => n.id === id).data.config[key]);
+    return a === b ? a : `${a} on the graph, ${b} in the macro`;
+  },
+});
+/** The same setting left at its default (absent ⇒ option 0). */
+const unset = (graph, nodeType, key, config) => ({
+  fixed: true,
+  build: m => { m[graph].push(node('h_top', nodeType, { ...config })); },
+  read: m => String(allNodes(m).find(n => n.id === 'h_top').data.config[key] ?? 0),
+  want: final => String(Math.max(0, final.indexOf(OPTS[0]))),
+});
+const own = (list, id, key) => ({
+  build: (m, i) => { m[list].find(a => a.id === id)[key] = String(i); },
+  read: m => m[list].find(a => a.id === id)[key],
+});
+const slotCfg = a => ({ attributeId: 'sub', _port_value: '4', extraCount: 2, attr_2: 'otherTag', _port_value_2: '1', attr_3: a });
+const param = (list, tagSource) => ({
+  build: (m, i) => { m[list].push({ id: 'hIn', name: 'in', isAttributeToColor: false, parameters: [{ key: 'k', name: 'k', type: 'tag', defaultValue: String(i), ...tagSource }] }); },
+  read: m => m[list].find(x => x.id === 'hIn').parameters[0].defaultValue,
+});
+const colours = (list, a) => ({
+  fixed: true,
+  build: m => { m[list] = [{ id: 'hCol', name: 'v', isAttributeToColor: true, linked: true, linkedAttributeId: a, linkedColors: { tag: COLORS } }]; },
+  read: m => m[list][0].linkedColors.tag.map(c => COLORS.findIndex(k => eq(k, c))),
+  // an option added since has a colour of its own (-1 here)
+  want: final => final.map(o => OPTS.indexOf(o)),
+});
+/** Update Attribute's Next / Previous wraps at a CACHED option count. */
+const wrapCount = (graph, a) => ({
+  fixed: true,
+  build: m => { m[graph].push(node('h_top', 'updateAttribute', { attributeId: a, operation: 'next', _tagLen: N })); },
+  read: m => allNodes(m).find(n => n.id === 'h_top').data.config._tagLen,
+  want: final => final.length,
+});
+const lookupPrep = (id, extra) => m => { m.attributes.push(attr(id, 'lookupTable', { isModelAttribute: true, ...extra })); };
+const isModelTag = m => { m.attributes[0].isModelAttribute = true; };
+
+const cellSettings = {
+  'Set Attribute, extra slot': setting('graphNodes', 'setAttribute', '_port_value_3', slotCfg('cTag')),
+  'Set Attribute, value left unset': unset('graphNodes', 'setAttribute', '_port_value', { attributeId: 'cTag' }),
+  'Set Attribute, extra slot left unset': unset('graphNodes', 'setAttribute', '_port_value_3', slotCfg('cTag')),
+  'Set Cell At Position': setting('graphNodes', 'setCellAtPosition', '_port_value', { attributeId: 'cTag' }),
+  'Switch, its own inline value': setting('graphNodes', 'switch', '_port_value', { mode: 'value', valueType: 'tag', tagAttributeId: 'cTag', caseCount: 0 }),
+  'Filter Neighbors': setting('graphNodes', 'filterNeighbors', '_port_compare', { attributeId: 'cTag', operation: 'equals' }),
+  'Set Variable (tag variable)': setting('graphNodes', 'setVariable', '_port_value', { variableId: 'v1' }),
+  'Set Array Element (tag array)': setting('graphNodes', 'setArrayElement', '_port_value', { variableId: 'vArr' },
+    m => m.variables.push({ id: 'vArr', name: 'vArr', kind: 'array', size: 3, dataType: 'tag', initialValue: '0', attributeId: 'cTag' })),
+  'Table Lookup, typed row': setting('graphNodes', 'lookupInteraction', '_port_labelA', { tableId: 'tCell' }),
+  'Table Lookup, typed column': setting('graphNodes', 'lookupInteraction', '_port_labelB', { tableId: 'tCell' }),
+  'Table Lookup, typed index on a multi-axis table': setting('graphNodes', 'lookupInteraction', '_port_axis_0', { tableId: 'tAxes' }),
+  'Affect Cells Under (set)': setting('agentGraphNodes', 'affectCellsUnder', '_port_value', { attributeId: 'cTag', op: 'set' }),
+  'Overseer Set Model Attribute': setting('overseerGraphNodes', 'ovSetModelAttribute', '_port_value', { attributeId: 'cTag' }, isModelTag),
+};
+/** `count_<i>` output handles of a Neighbour Census: a WIRE holds the position.
+ *  A deleted option's wire is DROPPED (never re-aimed), the others follow. */
+const censusWires = graph => ({
+  fixed: true,
+  build: m => {
+    const g = { nodes: [node('h_cns', 'neighbourCensus', { attributeId: 'aTag', source: 'bonded' }), node('h_sink', 'mathExpression', {})],
+      edges: [...OPTS.map((_, i) => ({ id: `e${i}`, source: 'h_cns', sourceHandle: `output_value_count_${i}`, target: 'h_sink', targetHandle: `input_value_x${i}` })),
+        { id: 'eT', source: 'h_cns', sourceHandle: 'output_value_total', target: 'h_sink', targetHandle: 'input_value_t' },
+        { id: 'eO', source: 'h_other', sourceHandle: 'output_value_count_3', target: 'h_sink', targetHandle: 'input_value_o' }] };
+    if (graph === 'macro') m.macroDefs.push({ ...macro(NEW_MACRO, g.nodes), edges: g.edges });
+    else { m.agentGraphNodes.push(...g.nodes); m.agentGraphEdges = g.edges; }
+  },
+  read: m => (graph === 'macro' ? m.macroDefs.find(d => d.id === NEW_MACRO).edges : m.agentGraphEdges).map(e => `${e.id}:${e.sourceHandle.replace('output_value_', '')}`),
+  want: final => [...OPTS.map((o, i) => [o, i]).filter(([o]) => final.includes(o)).map(([o, i]) => `e${i}:count_${final.indexOf(o)}`), 'eT:total', 'eO:count_3'],
+});
+const HOLDERS = {
+  cell: {
+    ...cellSettings,
+    'the default value': own('attributes', 'cTag', 'defaultValue'),
+    'the boundary value': own('attributes', 'cTag', 'boundaryValue'),
+    'its value outside the parent (sub-attribute)': own('attributes', 'cTag', 'undefinedValue'),
+    'input parameter default': param('mappings', { tagAttributeId: 'cTag' }),
+    'agent input parameter default': param('agentMappings', { tagAttributeId: 'cTag' }),
+    'linked colours': colours('mappings', 'cTag'),
+    'Update Attribute wrap count': wrapCount('graphNodes', 'cTag'),
+    'preset: the parameter value': {
+      build: (m, i) => { isModelTag(m); m.presets[0].state.modelAttrs = { cTag: i, sub: 3 }; },
+      read: m => String(m.presets[0].state.modelAttrs.cTag),
+    },
+    'preset: a tag-valued table': {
+      build: (m, i) => { m.presets[0].state.interactionTables.tValued = { value: { value: i } }; },
+      read: m => String(m.presets[0].state.interactionTables.tValued.value.value),
+    },
+    'preset: a multi-axis table': {
+      fixed: true,
+      build: m => { m.presets[0].state.lookupTableData = { tAxes: OPTS.flatMap((_, i) => [100 + i, 200 + i]) }; },
+      read: m => m.presets[0].state.lookupTableData.tAxes,
+      want: final => final.flatMap(o => { const i = OPTS.indexOf(o); return i < 0 ? [0, 0] : [100 + i, 200 + i]; }),
+    },
+    'preset: a rows x columns table': {
+      fixed: true,
+      read: m => Object.keys(m.presets[0].state.interactionTables.tCell).sort(),
+      want: final => final.filter(o => OPTS.includes(o)).sort(),
+    },
+  },
+  agent: {
+    'Set Attribute, extra slot': setting('agentGraphNodes', 'setAttribute', '_port_value_3', slotCfg('aTag')),
+    'Set Attribute, value left unset': unset('agentGraphNodes', 'setAttribute', '_port_value', { attributeId: 'aTag' }),
+    'Switch, its own inline value': setting('agentGraphNodes', 'switch', '_port_value', { mode: 'value', valueType: 'tag', tagAttributeId: 'aTag', caseCount: 0 }),
+    'Filter Agents': setting('agentGraphNodes', 'filterAgents', '_port_compare', { attributeId: 'aTag', operation: 'equals' }),
+    'Set Variable (tag variable)': setting('agentGraphNodes', 'setVariable', '_port_value', { variableId: 'av1' }),
+    'Table Lookup, typed row': setting('agentGraphNodes', 'lookupInteraction', '_port_labelA', { tableId: 'tAgent' }),
+    'the default value': own('agentAttributes', 'aTag', 'defaultValue'),
+    'input parameter default': param('agentMappings', { tagAttributeId: 'aTag' }),
+    'linked colours': colours('agentMappings', 'aTag'),
+    'Update Attribute wrap count': wrapCount('agentGraphNodes', 'aTag'),
+    'Neighbour Census wires': censusWires('graph'),
+    'Neighbour Census wires inside a macro': censusWires('macro'),
+  },
+  bond: {
+    'the default value': own('bondAttributes', 'bTag', 'defaultValue'),
+    'Set Bond Attribute, value left unset': unset('agentGraphNodes', 'setBondAttribute', '_port_value', { attributeId: 'bTag' }),
+    'Rewire Bond, the new bond\'s value': setting('agentGraphNodes', 'rewireBond', '_port_bondAttr_bTag', {}),
+  },
+  // Option lists that do not belong to an attribute — the same edit, the same rule.
+  'other lists': {
+    'input parameter with its own list': {
+      ...param('mappings', { tagOptions: OPTS }),
+      act: (m, l) => ({ type: 'UPDATE_MAPPING', id: 'hIn', changes: { parameters: m.mappings.find(x => x.id === 'hIn').parameters.map(p => ({ ...p, tagOptions: l })) } }),
+    },
+    'agent input parameter with its own list': {
+      ...param('agentMappings', { tagOptions: OPTS }),
+      act: (m, l) => ({ type: 'UPDATE_AGENT_MAPPING', id: 'hIn', changes: { parameters: m.agentMappings.find(x => x.id === 'hIn').parameters.map(p => ({ ...p, tagOptions: l })) } }),
+    },
+    ...Object.fromEntries(Object.entries({
+      'indicator default': { build: (m, i, ind) => { ind.defaultValue = String(i); }, read: m => m.indicators.find(x => x.id === 'hInd').defaultValue },
+      'Set Indicator': setting('graphNodes', 'setIndicator', '_port_value', { indicatorId: 'hInd' }),
+      'end condition on the indicator': {
+        build: (m, i) => { m.properties.endConditions.indicatorConditions.push({ id: 'ecH', indicatorId: 'hInd', op: '==', value: String(i) }); },
+        read: m => m.properties.endConditions.indicatorConditions.find(c => c.id === 'ecH').value,
+      },
+      'Update Indicator wrap count': {
+        fixed: true, build: m => { m.graphNodes.push(node('h_top', 'updateIndicator', { indicatorId: 'hInd', operation: 'next', _tagLen: N })); },
+        read: m => allNodes(m).find(n => n.id === 'h_top').data.config._tagLen, want: final => final.length,
+      },
+    }).map(([k, h]) => [k, {
+      ...h,
+      build: (m, i) => {
+        const ind = { id: 'hInd', name: 'h', kind: 'standalone', dataType: 'tag', defaultValue: '0', tagOptions: OPTS, accumulationMode: 'persistent' };
+        m.indicators.push(ind); h.build(m, i, ind);
+      },
+      act: (_m, l) => ({ type: 'UPDATE_INDICATOR', id: 'hInd', changes: { tagOptions: l } }),
+    }])),
+    'table with its own value list': {
+      build: (m, i) => {
+        lookupPrep('hTab', { valueType: 'tag', valueTagOptions: OPTS, rowKeySource: { kind: 'single' }, colKeySource: { kind: 'single' }, tableValues: { value: { value: i } } })(m);
+        m.presets[0].state.interactionTables.hTab = { value: { value: i } };
+      },
+      act: (_m, l) => ({ type: 'UPDATE_ATTRIBUTE', id: 'hTab', changes: { valueTagOptions: l } }),
+      read: m => {
+        const [a, b] = [m.attributes.find(x => x.id === 'hTab').tableValues, m.presets[0].state.interactionTables.hTab].map(t => String(t.value.value));
+        return a === b ? a : `${a} in the table, ${b} in the preset`;
+      },
+    },
+  },
+};
 
 function run(M, log) {
   let failures = 0, passed = 0;
@@ -379,6 +561,43 @@ function run(M, log) {
     }
   }
 
+  // -------------------------------------------------------------------- H
+  // EVERY HOLDER of an option position, one row each: an option is DELETED
+  // (first / middle / last / two in a row) or the list REORDERED, and the holder
+  // must still name the option it named. The expectation is recomputed here from
+  // the two lists, never read from the plan under test.
+  const EDITS = {
+    'delete the FIRST': [OPTS.slice(1)],
+    'delete a MIDDLE one': [OPTS.filter((_, i) => i !== 1)],
+    'delete the LAST': [OPTS.slice(0, -1)],
+    'delete TWO in a row': [OPTS.filter((_, i) => i !== 1), OPTS.filter((_, i) => i !== 1 && i !== 2)],
+    'reorder': [['Blue', 'Empty', 'Re', 'Waste', 'Red']],
+    'reorder, then delete': [['Blue', 'Empty', 'Re', 'Waste', 'Red'], ['Blue', 'Re', 'Waste', 'Red']],
+    'add, then delete': [[...OPTS, 'New'], ['Empty', 'Waste', 'Red', 'Blue', 'New']],
+  };
+  for (const [scope, holders] of Object.entries(HOLDERS)) {
+    for (const [label, lists] of Object.entries(EDITS)) {
+      for (const [holder, h] of Object.entries(holders)) {
+        // Both a fixture per STARTING option, so no holder passes by luck.
+        const starts = h.fixed ? [null] : OPTS.map((_, i) => i);
+        for (const start of starts) {
+          let m = fixture();
+          if (h.build) h.build(m, start);
+          for (const l of lists) {
+            const r = M.modelReducer({ model: m, isDirty: false, modelVersion: 1 }, h.act ? h.act(m, l)
+              : { type: SCOPES[scope].type, id: SCOPES[scope].id, changes: { tagOptions: l } });
+            m = r.model;
+          }
+          const final = lists.at(-1);
+          const got = h.read(m);
+          const want = h.want ? h.want(final, start) : String(Math.max(0, final.indexOf(OPTS[start])));
+          check(`H ${scope} | ${holder} | ${label}${start === null ? '' : `, holding "${OPTS[start]}"`}`, eq(got, want),
+            `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+        }
+      }
+    }
+  }
+
   // -------------------------------------------------------------------- D
   {
     const p = plan(['A', 'B', 'B'], ['B', 'B']);
@@ -418,6 +637,52 @@ function run(M, log) {
     check('E7 a REMOVED key is removed', eq(Object.keys(div).filter(k => k.startsWith('partTag_')).sort(), ['partTag_0', 'partTag_2']));
     check('E8 a node the model does not have is left alone', adopt([...canvas, { id: 'new', data: { config: { a: 1 } } }], g, after).at(-1).data.config.a === 1);
   }
+  {
+    // Wires: a census wired option by option, 'Waste' (1) deleted.
+    const m = fixture();
+    HOLDERS.agent['Neighbour Census wires'].build(m);
+    const base = m.agentGraphEdges, next = reduce(m, 'agent', OPTS.filter((_, i) => i !== 1)).agentGraphEdges;
+    const adopt = M.adoptModelEdges;
+    const canvas = base.map(e => ({ ...e, style: { strokeWidth: 2 }, selected: true }));
+    const wires = es => es.map(e => `${e.id}:${e.sourceHandle.replace('output_value_', '')}`);
+    const out = adopt(canvas, base, next);
+    check('E9 the canvas takes the moved and the dropped wires', eq(wires(out), wires(next)) && !out.some(e => e.id === 'e1') && out.every(e => e.selected));
+    const mine = { id: 'mine', source: 'h_cns', sourceHandle: 'output_value_count_0', target: 'h_sink', targetHandle: 'input_value_y' };
+    const redrawn = canvas.map(e => (e.id === 'e2' ? { ...e, targetHandle: 'input_value_z' } : e));
+    const e2 = adopt([...redrawn, mine], base, next);
+    check('E10 a wire edited or drawn meanwhile is the editor\'s', e2.find(e => e.id === 'e2').sourceHandle === 'output_value_count_2' && e2.at(-1) === mine);
+    check('E11 no wire is brought back', eq(wires(adopt(canvas.filter(e => e.id !== 'e3'), base, next)), wires(next.filter(e => e.id !== 'e3'))));
+    check('E12 nothing to adopt => the same array', adopt(canvas, base, base) === canvas && adopt(canvas, base, JSON.parse(JSON.stringify(base))) === canvas);
+    M.clearHistory();
+    M.pushSnapshot(m.agentGraphNodes, base);
+    M.mapHistory(n => n, e => adopt(e, base, next));
+    check('E13 an undo restores the moved wires, not the old ones', eq(wires(M.undo().edges), wires(next)));
+    M.clearHistory();
+  }
+
+  // -------------------------------------------------------------------- F
+  // What must NOT move.
+  {
+    const cut = OPTS.filter((_, i) => i !== 1);
+    const put = (nt, cfg, graph = 'graphNodes') => {
+      const m = fixture(); m[graph].push(node('x', nt, cfg));
+      return cfgOf(reduce(m, graph === 'graphNodes' ? 'cell' : 'agent', cut), 'x');
+    };
+    check('F1 another attribute\'s slots', (c => c._port_value === '4' && c._port_value_2 === '1' && c.attr_3 === 'cTag')(put('setAttribute', slotCfg('cTag'))));
+    check('F2 an amount added to a tag field', put('affectCellsUnder', { attributeId: 'cTag', op: 'add', _port_value: '3' })._port_value === '3');
+    check('F3 a typed number that is no option', put('filterNeighbors', { attributeId: 'cTag', _port_compare: '99' })._port_compare === '99');
+    check('F4 a node in number mode', put('switch', { mode: 'value', valueType: 'integer', tagAttributeId: 'cTag', caseCount: 1, case_0_value: '3' }).case_0_value === '3');
+    const m = fixture();
+    m.attributes[0].defaultValue = '3';
+    const set = M.modelReducer({ model: m, isDirty: false, modelVersion: 1 },
+      { type: 'UPDATE_ATTRIBUTE', id: 'cTag', changes: { tagOptions: cut, defaultValue: '1' } }).model.attributes[0];
+    check('F5 a default the same edit sets itself', set.defaultValue === '1' && set.boundaryValue === undefined);
+    const renamed = reduce(fixture(), 'cell', ['Empty', 'Waste', 'Re', 'Red', 'Azure']);
+    check('F6 a rename touches no graph', renamed.graphNodes.every((n, i) => eq(n, fixture().graphNodes[i])));
+    const src = fixture();
+    const same = M.modelReducer({ model: src, isDirty: false, modelVersion: 1 }, { type: 'UPDATE_BOND_ATTRIBUTE', id: 'bTag', changes: { tagOptions: OPTS.slice(0, 4) } }).model;
+    check('F7 an untouched graph keeps its arrays (the canvas re-reads one that changed)', same.graphNodes === src.graphNodes && same.graphEdges === src.graphEdges);
+  }
   return { failures, passed };
 }
 
@@ -425,7 +690,9 @@ function run(M, log) {
 const result = run(await load(), console.log);
 console.log(`${result.passed} checks passed, ${result.failures} failed`);
 
-const PLAN = 'src/model/tagOptions.ts', CTX = 'src/model/ModelContext.tsx';
+const PLAN = 'src/model/tagOptions.ts', CTX = 'src/model/ModelContext.tsx', CASCADE = 'src/model/tagOptionCascade.ts';
+/** The cascade no longer reaches ONE holder ⇒ that holder's own rows must fail. */
+const forgets = (holder, from, to, file = CASCADE) => ({ what: `forgotten: ${holder}`, hits: `| ${holder} |`, edits: [{ file, from, to }] });
 const CONTROLS = [
   { what: 'THE BUG: options matched by name alone, an unmatched one becoming option 0', edits: [
     { file: PLAN, from: 'if (changedAt && changedAt.length <= 1) {', to: 'if (false) {' },
@@ -441,7 +708,7 @@ const CONTROLS = [
   { what: 'the name-keyed stores outside the graphs not renamed', edits: [
     { file: PLAN, from: 'if (renames.size === 0) return model;', to: 'return model;' }] },
   { what: 'the Overseer categories not renamed', edits: [
-    { file: CTX, from: "(nt === 'ovReadIndicator' || nt === 'ovCollectSpatial')", to: 'false' }] },
+    { file: CASCADE, from: "(nt === 'ovReadIndicator' || nt === 'ovCollectSpatial')", to: 'false' }] },
   { what: 'table rows not re-keyed', edits: [
     { file: PLAN, from: 'if (oi >= 0 && Object.prototype', to: 'if (oi === ni && name === oldOpts[oi] && Object.prototype' }] },
   { what: 'the canvas does not adopt what the reducer rewrote', edits: [
@@ -453,6 +720,41 @@ const CONTROLS = [
       to: ['applyCustomAxisRemap({ ...a, ...action.changes })', "agentAttributes: (state.model.agentAttributes || []).map(a =>\n          a.id === action.id ? { ...a, ...action.changes }", "bondAttributes: (state.model.bondAttributes || []).map(a =>\n          a.id === action.id ? { ...a, ...action.changes }"][i],
     }],
   })),
+  forgets('Set Attribute, extra slot', "return slot && cfg[k] === h.attrId ?", 'return false ?'),
+  forgets('Set Attribute, value left unset', "cfg[key] ?? unsetValue(nt);", "cfg[key]; if (held === undefined) continue;"),
+  forgets('Set Cell At Position', "    case 'setCellAtPosition':\n", ''),
+  forgets('Switch, its own inline value', "? ['_port_value', ...Array.from(", '? [...Array.from('),
+  forgets('Filter Neighbors', "    case 'filterNeighbors':\n", ''),
+  forgets('Filter Agents', "    case 'filterAgents':\n", ''),
+  forgets('Set Variable (tag variable)', "    case 'setVariable':\n", ''),
+  forgets('Set Array Element (tag array)', "    case 'setArrayElement':\n", ''),
+  forgets('Table Lookup, typed row', "['_port_labelA']", '[]'),
+  forgets('Table Lookup, typed column', "['_port_labelB']", '[]'),
+  forgets('Table Lookup, typed index on a multi-axis table', '[`_port_axis_${i}`]', '[]'),
+  forgets('Affect Cells Under (set)', "op !== 'add' && op !== 'subtract' ?", 'false ?'),
+  forgets('Overseer Set Model Attribute', "    case 'ovSetModelAttribute':\n", ''),
+  forgets("Rewire Bond, the new bond's value", "    case 'rewireBond': {", "    case 'none': {"),
+  forgets('the default value', "['defaultValue', 'boundaryValue'", "['boundaryValue'"),
+  forgets('the boundary value', "'boundaryValue', 'undefinedValue'] as", "'undefinedValue'] as"),
+  forgets('its value outside the parent (sub-attribute)', "'boundaryValue', 'undefinedValue'] as", "'boundaryValue'] as"),
+  forgets('input parameter default', "mappings: after.mappings.map(x => remapMapping(x, attrId, edit)),", ''),
+  forgets('agent input parameter default', 'agentMappings: after.agentMappings.map(x => remapMapping(x, attrId, edit))', ''),
+  { ...forgets('linked colours', 'agentMappings: after.agentMappings.map(x => remapMapping(x, attrId, edit))', ''), hits: 'H agent | linked colours |' },
+  forgets('Update Attribute wrap count', "if (nt === 'updateAttribute' &&", 'if (false &&'),
+  forgets('Neighbour Census wires', 'mapEdges(agentNodes, model.agentGraphEdges ?? [])', 'model.agentGraphEdges'),
+  forgets('Neighbour Census wires inside a macro', 'edges = mapEdges(d.nodes, d.edges)', 'edges = d.edges'),
+  forgets('preset: the parameter value', 'edit.indexStable || held === undefined ? p', 'true ? p'),
+  forgets('preset: a multi-axis table', "tableValues: undefined, tableData: v }).tableData", "tableValues: undefined, tableData: v }) && v"),
+  forgets('preset: a tag-valued table', "tableValues: v, tableData: undefined }).tableValues", "tableValues: v, tableData: undefined }) && v"),
+  forgets('preset: a rows x columns table', "tableValues: v, tableData: undefined }).tableValues", "tableValues: v, tableData: undefined }) && v"),
+  forgets('input parameter with its own list', 'mappings = state.model.mappings.map(m =>\n        m.id === action.id ? followParamOptions(m, { ...m, ...action.changes })', 'mappings = state.model.mappings.map(m =>\n        m.id === action.id ? ({ ...m, ...action.changes })', CTX),
+  forgets('agent input parameter with its own list', '(state.model.agentMappings ?? []).map(m =>\n        m.id === action.id ? followParamOptions(m, { ...m, ...action.changes })', '(state.model.agentMappings ?? []).map(m =>\n        m.id === action.id ? ({ ...m, ...action.changes })', CTX),
+  forgets('indicator default', 'defaultValue: move(i.defaultValue)', ''),
+  forgets('Set Indicator', "n.data.nodeType === 'setIndicator'", 'false'),
+  forgets('end condition on the indicator', 'value: move(c.value)', ''),
+  forgets('Update Indicator wrap count', "n.data.nodeType === 'updateIndicator'", 'false'),
+  forgets('table with its own value list', 'updatedModel = applyTableValueListEdit(oldAttr, updatedModel);', '', CTX),
+  { what: 'the canvas does not adopt moved wires', hits: ' E9 ', edits: [{ file: 'src/modeler/vpl/adoptModelConfigs.ts', from: 'if (changed.size === 0) return edges;', to: 'return edges;' }] },
 ];
 let controlFailures = 0;
 const mutated = await Promise.allSettled(CONTROLS.map(c => load(c.edits)));
@@ -461,8 +763,10 @@ CONTROLS.forEach((c, i) => {
   if (m.status === 'rejected') { controlFailures++; console.log(`FAIL  control ${i + 1} (${c.what}) — ${m.reason.message}`); return; }
   let r;
   // A throw is not a discriminating check: it would hide what the suite measures.
-  try { r = run(m.value, () => {}); } catch (e) { controlFailures++; console.log(`FAIL  control ${i + 1} (${c.what}) — the suite threw: ${e.message}`); return; }
-  if (r.failures > 0) console.log(`  ok  control ${i + 1} — ${c.what} ⇒ ${r.failures} checks FAIL`);
+  const failed = [];
+  try { r = run(m.value, l => failed.push(l)); } catch (e) { controlFailures++; console.log(`FAIL  control ${i + 1} (${c.what}) — the suite threw: ${e.message}`); return; }
+  if (c.hits && !failed.some(l => l.includes(c.hits))) { controlFailures++; console.log(`FAIL  control ${i + 1} — ${c.what} ⇒ its own rows still PASSED`); }
+  else if (r.failures > 0) console.log(`  ok  control ${i + 1} — ${c.what} ⇒ ${r.failures} checks FAIL`);
   else { controlFailures++; console.log(`FAIL  control ${i + 1} — ${c.what} ⇒ the suite still PASSED`); }
 });
 rmSync(dir, { recursive: true, force: true });
