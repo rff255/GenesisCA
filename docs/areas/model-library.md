@@ -111,9 +111,18 @@ What must stay true when it is changed:
 
 - **The number of stem cells is constant, and that is what keeps the body alive and bounded.** A dividing stem cell leaves one stem cell and one committed cell ("when divided": Committed = daughter 1, and a committed cell always leaves Stem in the next generation), and no arrow lets a stem cell age or die of crowding. All other cells have a limited life. A division in progress shows 15 for one generation.
 - **Metabolism runs last.** Growing asks for a larger size than the cell's Type does, and the last Set Target Radius of a generation counts.
-- **Sizes are said in "while here", in every generation, not once on entering.** On WebGPU a target size set by a rule lasts only for the generation that sets it, because the value is not read back from the graphics card (JS and WASM keep it).
-- **The neurons' connections pull through the macro "Hold the Net", not through the engine's bond springs** (Bonds is on Data): the WebGPU force pass has no springs, and the net would spread across the whole body there.
+- **Sizes are said in "while here", in every generation, not once on entering**, and **the neurons' connections pull through the macro "Hold the Net", not through the engine's bond springs** (Bonds is on Data). Both were made so when WebGPU neither kept a target size nor had springs. It has both since dc2c1ac and 59ab195, so neither is needed any more; they are kept because the body is tuned with them.
 - **`dice < 1`, never `dice == 1`**: a random input of a formula is a decimal number.
 - **Neurons are counted as "nearby agents with Charge > -1"**: agents without the attribute are left out, so the count needs no list of the three neuron states.
 - **The view "Cells" needs its own Agent Output Mapping root**, because a view without one is painted by the first view that has one.
 - Auto runs it on WASM: the model declares nothing, so it counts as Exact.
+
+---
+
+## Chromatography - Automatic Run — the sample for a state machine of the whole model
+
+[scripts/gen-chromatography-run.mjs](scripts/gen-chromatography-run.mjs) → `public/models/Chromatography - Automatic Run.gcaproj`. It READS the shipped Chromatography (never writes it), leaves out its Overseer and presets, makes the column half as long, and adds the tag Model Attribute **Phase** with the diagram Settling → Separating → Washing → Finished, run by a Grid Periodic Event in every generation. The arrows ask for the generation and for the number of S1 and S2 cells (one value of the indicator "Solutes in the Column"); the rules set Solvent Strength, write S1 Out and S2 Out, and end the run with a Stop Event. Asynchronous, so JS and WASM only.
+
+- **The generator finds the nodes it changes by what they are** and throws when the shipped model no longer has exactly one of them. Three changes in the rule of the cells: a solute at the detector becomes solvent (shipped: Stop Event), solutes do not move while Phase is Settling, and a break factor pb becomes `pb + (1 - pb) * Solvent Strength`, which is the paper's at 0.
+- **The model attributes of the experiment are first in the list**, so that they stand above the two large tables in the Settings.
+- The solutes are held by the rule, not by the machine: a machine of the whole model cannot touch a cell.

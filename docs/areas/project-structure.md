@@ -232,6 +232,7 @@ genesis-ca/
 │   ├── gen-graph-metrics-sweep.mjs   # GRA: the measurement half — six graph indicators + the Overseer sweep protocol
 │   ├── gen-growing-graphs.mjs        # GRA: Cousin's binary cubic GRA, ported from znah's demo (topology AND physics)
 │   ├── gen-organism.mjs              # Organism: the sample for state machines (stem cells → blood, nerves, skin, sperm line), written with diagramLib.mjs
+│   ├── gen-chromatography-run.mjs    # Chromatography - Automatic Run: the sample for a state machine of the whole model, made from the shipped Chromatography
 │   ├── verify-graph-rewrite.mjs      # THE GRA harness: I1-I7 + oracles O3/O5/O6/O7/O8/O9/O11, 13 tiers, every check negative-controlled
 │   ├── verify-async-order.mjs        # Random numbers in the worker, computed from the seed alone: the asynchronous visit order; and agents, Grid Init, Grid Periodic, Init Event and cells drawing in one model, JS and WASM; Snake the same on both
 │   ├── test-harness-load.mjs         # A model file loaded by the harnesses (migrateForHarness) compiles as one loaded by the app (LOAD_MODEL): every shipped model and one old file

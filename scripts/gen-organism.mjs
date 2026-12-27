@@ -50,7 +50,7 @@ const paintScale = (g, from, attributeId, stops) => {
   return g.then(from, 'setCellLooks', { mappingId: VIEW, useGlyph: false, setBackground: true, fallbackToGlyphColor: false }, { r: [scale, 'r'], g: [scale, 'g'], b: [scale, 'b'] });
 };
 /** The cell grows or shrinks towards it by itself. Said in EVERY generation ("while here"), not
- *  once on entering: on WebGPU a target size holds only for the generation that sets it. */
+ *  once on entering: made when WebGPU kept a target size only for the generation that set it. */
 const size = (g, from, radius) => g.then(from, 'setTargetRadius', { _port_value: String(radius) });
 
 // ---------------------------------------------------------------------------
@@ -82,7 +82,7 @@ const place = (g, from, where, sideways) => g.then(from, 'macro', { macroDefId: 
 
 /**
  * The net of neurons: they push each other away, so that it covers the whole ring, and pull on
- * their connections. The engine's own bond springs are not used: WebGPU does not have them.
+ * their connections. The engine's own bond springs are not used: WebGPU did not have them when this was made.
  */
 const NET = 'macro_hold_net';
 function holdNet() {

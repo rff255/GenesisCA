@@ -1795,9 +1795,32 @@ export function HelpView() {
             <strong>Is In State</strong> asks about a state or a whole group anywhere in the rules.
           </p>
           <p className={styles.p}>
+            There is no built-in clock: to stay in a state for some time, add an Integer attribute,
+            let <strong>While here</strong> add 1 to it, and let an arrow ask for it. If it belongs to
+            the state, it starts at its default again each time an arrow leads in.
+          </p>
+          <p className={styles.p}>
             Deleting a state shows first what goes with it. It does not change boards or saved states:
             a cell or agent whose stored state no longer exists does nothing in this diagram.
           </p>
+
+          <h3 className={styles.h3}>One state for the whole model</h3>
+          <p className={styles.p}>
+            A Tag among the <strong>Model Attributes</strong> can have a diagram too. Then the model
+            has one state for all: a season, or the phase of an experiment.
+          </p>
+          <ul className={styles.list}>
+            <li>It runs once per event, under a <strong>Grid Periodic Event</strong> or a <strong>Population Periodic Event</strong>, before the agents and the cells. <strong>Add Run State Machine</strong> sets that up for every generation.</li>
+            <li>Its formulas can ask for model attributes, an indicator (also how many cells or agents have one value, such as the number of cells that are Fire) and the <strong>generation</strong>. Neighbours and attributes of one cell or agent are not offered, as there is no current one.</li>
+            <li>Its rules can set <strong>model attributes</strong>, and a <strong>Stop Event</strong> can end the run. The mark &#9673; in the simulator&apos;s Settings shows which values the rules change; you can still change them by hand, and Reset goes back to your value.</li>
+            <li>The rules of the cells and agents ask <strong>Is In State</strong> to behave differently in each phase.</li>
+          </ul>
+
+          <h3 className={styles.h3}>Models to learn from</h3>
+          <ul className={styles.list}>
+            <li><strong>Organism</strong> &mdash; three machines in every cell: its life, its type and its metabolism, with groups, attributes of some states only, and rules for the daughters of a division.</li>
+            <li><strong>Chromatography - Automatic Run</strong> &mdash; one machine for the whole model that leads an experiment through its phases and then stops it.</li>
+          </ul>
         </section>
 
         {/* ============================================================ */}

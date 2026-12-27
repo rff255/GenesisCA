@@ -1,6 +1,6 @@
 # Verification harnesses (`scripts/*.mjs`)
 
-> Area doc for **GenesisCA**. The project's regression net: 76 Node harnesses that run the SHIPPED
+> Area doc for **GenesisCA**. The project's regression net: 83 Node harnesses that run the SHIPPED
 > modules (esbuild-bundled where needed) rather than re-implementations. Generated from the script
 > headers on 2026-09-06 — regenerate rather than hand-editing when scripts are added.
 >
@@ -39,6 +39,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 |---|---|
 | `check-agent-wasm-gate.mjs` | DEV check — for each agent sample model: gate (isAgentGraphWasmSupported) + |
 | `check-compile-identity.mjs` | Cross-target compile BYTE-IDENTITY regression tool. |
+| `check-claude-md-budget.mjs` | CLAUDE.md stays small: 600 lines / 60 KB, because every session loads it. |
 | `check-no-unseeded-random.mjs` | C7 (P7) — DETERMINISM GATE. |
 
 ## Verifiers — structural / invariant harnesses
@@ -49,6 +50,11 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `verify-diagram-edits.mjs` | STATE DIAGRAM EDITS — every edit through the real reducer and undo history, random edits undone and redone to equal models, the deletion dialog against what is really deleted, the list of problems, the drawn arrows. Source-mutation controls always run. |
 | `verify-machine-operations.mjs` | STATE MACHINES CARRIED ABOUT — hand-written and random machines saved and loaded, duplicated with the copy in the original's place, exported and imported into an empty model and onto reversed options: each must hold together and do what the interpreter says, JS and WASM. Layers and dimension switched, 1500 randomly damaged files. Source-mutation controls run unless `--write` or `--sections` is given; `--models=<dir>` takes the models of a `verify-state-machines.mjs --write` run instead of making them. |
 | `verify-meeting-paths.mjs` | FLOW WIRES THAT MEET — every path reads what it stored itself: hand-written and random rules against an interpreter, under every root. Source-mutation controls always run; `--write <dir>` for `state-machine-gpu-page.mjs`. |
+| `verify-model-machines.mjs` | STATE MACHINES OF THE WHOLE MODEL — the real worker through random scripts (steps in batches, changes from outside, Reset) against an interpreter of its own: the order inside a generation, what rules read of an indicator, who may set a model attribute. `--write <dir>` for `model-machine-gpu-page.mjs`. |
+| `verify-kelp-war-machine.mjs` | KELP WAR AS A STATE MACHINE — the diagram, the shipped rule and an interpreter agree on every cell after every generation. `--write <dir>` for `kelp-war-gpu-page.mjs`. |
+| `verify-agent-webgpu-step.mjs` | ONE WHOLE GENERATION OF THE AGENTS ON WEBGPU — upload, rules, forces, reading back, bonds and divisions, in the real worker on `gpu-on-cpu.mjs`, against JS, WebAssembly and an own calculation. |
+| `verify-async-order.mjs` | THE ROW OF RANDOM NUMBERS IN THE WORKER — which cell comes when, and who draws which number, the same on every engine. |
+| `verify-nearby-in-events.mjs` | NEARBY AGENTS OUTSIDE THE AGENTS' STEP — in a Division Event and while painting, both daughters and agents that were moved are found where they are now. |
 | `verify-3d-depth-precision.mjs` | 3D depth-precision harness — the bond-vs-agent occlusion contract. |
 | `verify-agent-render.mjs` | Agent RENDER-LAYER regression harness. |
 | `verify-graph-rewrite.mjs` | GRAPH-REWRITING AUTOMATA — the invariant + oracle harness. |
@@ -124,6 +130,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `test-sprite-crop.mjs` | Sprite CROP + COLORIZE verification — the pure rules the decoder, the dialog and |
 | `test-sprite-sheet.mjs` | Sprite-sheet GRIDDING verification — the pure geometry + frame-selection rules |
 | `test-torus-neighbours.mjs` | TORUS SEAM regression test for the agent NEIGHBOUR QUERY (Get Nearby Agents / |
+| `test-harness-load.mjs` | A file from an older version comes out of the harnesses' loader as it does out of the app's. |
 | `test-vector-attr-compile.mjs` | Compile-level test: a CELL model that WRITES a vector attribute (via Set Vector |
 | `test-vector-attr.mjs` | Unit test for the pure vector-attribute lowering helpers (vectorAttr.ts). |
 | `test-vector-rotate.mjs` | Vector Op — Rotate (2D) + Rotate Around Axis (3D): functional verification. |
@@ -138,6 +145,32 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `bench-lattice.mjs` | LATTICE (CA GRID) END-TO-END PHASE PROFILER — the grid sibling of |
 | `bench-spatial-index.mjs` | SPATIAL INDEX BENCHMARK — C11 / proposal P11 item 2 ("adaptive spatial index"). |
 | `probe-graph-layout.mjs` | PROBE / GATE — does a grown bond-graph lay out readably, or collapse into a |
+
+## Parts the harnesses share
+
+| script | what it is |
+|---|---|
+| `wgsl-on-cpu.mjs` | Translates a compute shader to JS, so that Node can run it. |
+| `gpu-on-cpu.mjs` | A graphics device for Node on top of it, enough for the simulation worker to run whole generations. Finds what the shader writes and nobody reads back. |
+| `wgsl-names.mjs` | Names a shader uses outside their block, and assignments between unlike types: a driver rejects both, a translation does not notice. |
+| `state-machine-interpreter.mjs`, `model-machine-interpreter.mjs` | What a machine means, written without the compilers. The right answer in the state-machine harnesses, in Node and in the app. |
+| `model-machine-follow.mjs` | Gives a script to a running worker and compares it with the interpreter after each part. |
+| `diagram-faults.mjs` | Whether a model with diagrams holds together: ids, owners, places, no ring of groups. |
+| `diagramLib.mjs`, `kelp-war-machine.mjs` | Writing diagrams from a script; Kelp War written with it. |
+| `code-features.mjs` | What a test case adds, as features of the code emitted for it, and the choice of a set from that. |
+
+**The large sets.** `verify-meeting-paths.mjs` and `verify-state-machines.mjs` run a chosen part of their
+random cases (`meeting-paths-cases.json`, `state-machines-random.json`). `--pick` chooses again, needed
+after a change of the cases or of the emitted code; `--full` runs everything, once at the end of a
+large change. `--sections=` and, in the second, `--machines=` run a part while working.
+
+## On a real graphics card
+
+WebGPU is not in Node. `state-machine-gpu-page.mjs`, `model-machine-gpu-page.mjs` and
+`kelp-war-gpu-page.mjs` run inside a page of the dev server and compare the worker there with the
+interpreter. How: the header of each. First a harness writes its models (`--write <dir>`), then
+`pick-gpu-models.mjs <dir>` chooses the few that a card has to run (128 of 15,542). **One tab with a
+model at a time, and stop when the driver was reset**: ask first whether the card is free.
 
 ---
 
