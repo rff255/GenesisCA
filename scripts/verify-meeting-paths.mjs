@@ -1,19 +1,24 @@
-// FLOW WIRES THAT MEET — the compiled rule against an INDEPENDENT interpreter.
+// WHEN A VALUE IS READ — the compiled rule against an INDEPENDENT interpreter: where flow
+// wires meet, and where one Get Variable is used before and after its variable was set.
 //
 // WHY THIS EXISTS: when two flow wires lead into one node, the compilers write that node
 // once per path, but they used to compute a value it reads only once, before the paths
 // split. `if A > 0 then v = 1 else v = 2`, both leading to one Set Attribute that stores
 // v, stored the v from BEFORE the branches, on every engine, with no error. A parity test
-// cannot see that: every engine was wrong alike.
+// cannot see that: every engine was wrong alike. The same without a meeting point: v = 7,
+// store v in A, v = 5, store v in B gave B the 7 on JS and the 5 on WASM.
 //
 // A rule is written once as a small program. `modelOf` draws it as a graph, `interpret`
 // runs the program itself, one statement after another. They share nothing else.
 //
 //   A — hand-written rules: branches, switches, loops, nested meeting points; scalar and
-//       array variables, attributes written and read again, lists of nearby agents.
+//       array variables, attributes written and read again, lists of nearby agents; one
+//       node used at several moments; For Each over a list that its body changes.
 //   B — random rules, fixed seed.
-//       A and B under every root a rule can start from, cells and agents, JS and (where
-//       the root runs on it) WASM, synchronous and asynchronous, 2D and 3D.
+//       A and B under every root a rule can start from, cells and agents, synchronous
+//       and asynchronous, 2D and 3D, on JS and, where the root runs on it, WASM and
+//       WebGPU (Generation Step, Behaviour Step). The shader runs in Node, by a
+//       translation (wgsl-on-cpu.mjs); on a real card with --write.
 //   C — chance: a rule with a meeting point against the same rule drawn out by hand, same
 //       seed. Set Indicator + Get Indicator too: whatever they do, they do it alike.
 //   D — what must stay as it was: nothing is copied where nothing on the way can change
@@ -23,6 +28,8 @@
 //       must fail.
 //
 // Run from the repo root:  node scripts/verify-meeting-paths.mjs
+//   --root <name>   only the rules under that root, and no controls: for work in progress
+//   --control <text> only the controls whose name matches
 //   --write <dir>   also write the models of A and B that run on a graphics card, with the
 //                   values expected after one generation (state-machine-gpu-page.mjs)
 import { build } from 'esbuild';
@@ -31,10 +38,13 @@ import { tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { unresolvedNames } from './wgsl-names.mjs';
+import { shaderOnCpu } from './wgsl-on-cpu.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'gca-meet-'));
 const WRITE = process.argv.includes('--write') ? process.argv[process.argv.indexOf('--write') + 1] : null;
+const ONLY = process.argv.includes('--root') ? process.argv[process.argv.indexOf('--root') + 1] : null;
+const CONTROL = process.argv.includes('--control') ? new RegExp(process.argv[process.argv.indexOf('--control') + 1]) : null;
 const ENTRY = `
 export { compileGraph, compileAgentGraph } from './src/modeler/vpl/compiler/compile.ts';
 export { compileGraphWasm } from './src/modeler/vpl/compiler/wasm/compile.ts';
@@ -79,29 +89,42 @@ async function load(edits = []) {
 //                                             follows; DONE hangs on the If and runs last
 //              | ['pick', E, [[..], [..], …]] a Switch whose every case is wired into what follows
 //              | ['twice', [..], [..]]        a Sequence: both parts lead into what follows, so it runs twice
-//              | ['loop', n, [..]] | ['macro', [..]]
+//              | ['move', E] the agent goes to that x (only in D)
+//              | ['loop', E, [..]] | ['range', E, E, [..]] | ['macro', [..]]
+//              | ['each', LIST, [..]]         LIST: { arr: 1 } the array, { nearby: E } the agents that near
+//              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
+//              | ['casesOf', E, [E, ..], [[..], ..], [..] otherwise]   the same for every case equal to the first E
 //   E          number | { a: attribute } | { v: variable } | { at: E } array element
-//              | { k: indicator } | { i: 1 } the loop's index | { sum: [E, E] }
-//              | { near: E } how many agents are that near | { chance: 1 } a whole number from 0 to 999
-//              | { one: name, of: E } the SAME node wherever the name is used
+//              | { k: indicator } | { i: 1 } the loop's index | { x: 1 } the element walked | { sum: [E, E] }
+//              | { near: E } how many agents are that near | { len: LIST }
+//              | { chance: 1 } a whole number from 0 to 999
+//              | { one: name, of: E } the SAME node wherever the name is used, but read where it is used
 //   COND       [op, E, number]
 // Outputs `b`, `c` are attributes, or indicators under a root that has no entity of its own.
 // ===========================================================================
 const COMPARE = { '==': (x, y) => x === y, '>': (x, y) => x > y, '<': (x, y) => x < y };
 
+/** The largest number a rule has worked with: a graphics card counts exactly up to 2^24. */
+let largest = 0;
 /** `read`/`write`: name → value for this entity. The same object when a write is seen at once. */
 function interpret(program, read, write, indicators, near) {
   const vars = { v: 7, w: 0 }, arr = [5, 5, 5, 5], loops = [];
+  /** Everything a statement needs is taken before it does anything. */
   const value = e => {
     if (typeof e === 'number') return e;
     if (e.a) return read[e.a];
     if (e.v) return vars[e.v];
     if (e.k) return indicators[e.k];
-    if (e.i) return loops.at(-1);
-    if (e.one) return value(e.of); // only used with something no path changes
-    if (e.near !== undefined) return near(value(e.near));
+    if (e.i) return loops.at(-1).index;
+    if (e.x) return loops.at(-1).element;
+    if (e.one) return value(e.of);
+    if (e.arr) return [...arr];
+    if (e.nearby !== undefined) return near(value(e.nearby));
+    if (e.near !== undefined) return near(value(e.near)).length;
     if (e.at !== undefined) return arr[value(e.at)];
-    return value(e.sum[0]) + value(e.sum[1]);
+    const sum = value(e.sum[0]) + value(e.sum[1]);
+    largest = Math.max(largest, Math.abs(sum));
+    return sum;
   };
   /** `then`: what the wires at the end of the list lead into. */
   const run = (list, then = () => {}) => {
@@ -116,7 +139,17 @@ function interpret(program, read, write, indicators, near) {
     else if (s[0] === 'arr') { const at = value(s[1]); arr[at] = value(s[2]); }
     else if (s[0] === 'ind') indicators[s[1]] = value(s[2]);
     else if (s[0] === 'if') run(COMPARE[s[1][0]](value(s[1][1]), s[1][2]) ? s[2] : s[3]);
-    else for (let k = 0; k < s[1]; k++) { loops.push(k); run(s[2]); loops.pop(); }
+    else if (s[0] === 'cases' || s[0] === 'casesOf') {
+      const of = s[0] === 'casesOf' ? value(s[1]) : 0, [tests, branches, otherwise] = s.slice(-3);
+      const runs = tests.map(t => (s[0] === 'casesOf' ? value(t) === of : value(t) !== 0));
+      branches.forEach((branch, k) => { if (runs[k]) run(branch); });
+      if (!runs.includes(true)) run(otherwise);
+    } else {
+      const passes = s[0] === 'each' ? value(s[1]).map((element, index) => ({ index, element }))
+        : s[0] === 'loop' ? Array.from({ length: Math.max(0, value(s[1])) }, (_, index) => ({ index }))
+          : (first => Array.from({ length: Math.max(0, value(s[2]) - first + 1) }, (_, k) => ({ index: first + k })))(value(s[1]));
+      for (const pass of passes) { loops.push(pass); run(s.at(-1)); loops.pop(); }
+    }
     on();
   };
   run(program);
@@ -131,7 +164,7 @@ function byHand(list) {
     if (s[0] === 'pick') return [...out, ['pick', s[1], s[2].map(then)]];
     if (s[0] === 'twice') return [...out, ...then(s[1]), ...then(s[2])];
     if (s[0] === 'macro') return [...out, ...then(s[1])];
-    out.push(s[0] === 'if' ? ['if', s[1], byHand(s[2]), byHand(s[3])] : s[0] === 'loop' ? ['loop', s[1], byHand(s[2])] : s);
+    out.push(s[0] === 'if' ? ['if', s[1], byHand(s[2]), byHand(s[3])] : ['loop', 'range', 'each'].includes(s[0]) ? [...s.slice(0, -1), byHand(s.at(-1))] : s);
   }
   return out;
 }
@@ -163,11 +196,11 @@ const PROLOGUE = [['var', 'v', 7], ['var', 'w', 0], ...[0, 1, 2, 3].map(i => ['a
 function modelOf(program, { root, sync, d3, cells = sync }) {
   const spec = ROOTS[root], agents = spec.kind === 'agents';
   let made = 0;
-  const macroDefs = [], loops = [], shared = new Map();
+  const macroDefs = [], loops = [];
   const writer = () => {
     const nodes = [], edges = [];
     const g = {
-      nodes, edges,
+      nodes, edges, shared: new Map(),
       node: (nodeType, config = {}) => { const id = `n${made++}`; nodes.push({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } }); return id; },
       wire: (cat, from, to) => edges.push({ id: `e${made++}`, source: from[0], target: to[0], sourceHandle: `output_${cat}_${from[1]}`, targetHandle: `input_${cat}_${to[1]}` }),
       into: (froms, id, port) => { for (const f of froms) g.wire('flow', f, [id, port]); },
@@ -180,13 +213,19 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
   };
   const output = (g, e) => {
     if (typeof e === 'number') return [g.node('getConstant', { constType: 'integer', constValue: String(e) }), 'value'];
-    if (e.one) { if (!shared.has(e.one)) shared.set(e.one, output(g, e.of)); return shared.get(e.one); }
+    if (e.one) { if (!g.shared.has(e.one)) g.shared.set(e.one, output(g, e.of)); return g.shared.get(e.one); }
     if (e.i) return [loops.at(-1), 'index'];
+    if (e.x) return [loops.at(-1), 'element'];
+    if (e.arr) return [g.node('getVariable', { variableId: 'arr' }), 'value'];
+    if (e.nearby !== undefined) {
+      const config = {}, id = g.node('getNearbyAgents', config);
+      value(g, e.nearby, id, 'radius', config);
+      return [id, 'agents'];
+    }
     if (e.chance) return [g.node('getRandom', { randomType: 'integer', _port_min: '0', _port_max: '999' }), 'value'];
-    if (e.near !== undefined) {
-      const config = {}, id = g.node('getNearbyAgents', config), count = g.node('arrayLength');
-      value(g, e.near, id, 'radius', config);
-      g.wire('value', [id, 'agents'], [count, 'array']);
+    if (e.near !== undefined || e.len) {
+      const count = g.node('arrayLength');
+      g.wire('value', output(g, e.len ?? { nearby: e.near }), [count, 'array']);
       return [count, 'length'];
     }
     if (e.a) return spec.entity || spec.reads ? [g.node('getCellAttribute', { attributeId: e.a }), 'value'] : [g.node('getConstant', { constType: 'integer', constValue: '1' }), 'value'];
@@ -222,6 +261,11 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
         const id = step(type, config);
         value(g, s[2], id, 'value', config);
         from = [[id, 'next']];
+      } else if (s[0] === 'move') {
+        const config = { _port_y: '4' }, id = step('setAgentPosition', config);
+        g.wire('value', [g.node('getSelfHandle'), 'handle'], [id, 'agentId']);
+        value(g, s[1], id, 'x', config);
+        from = [[id, 'next']];
       } else if (s[0] === 'arr') {
         const config = { variableId: 'arr' }, id = step('setArrayElement', config);
         value(g, s[1], id, 'index', config);
@@ -241,10 +285,18 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
         const id = step('switch', config, 'check');
         value(g, s[1], id, 'value', config);
         from = s[2].flatMap((branch, k) => draw(g, [[id, `case_${k}`]], branch));
-      } else if (s[0] === 'loop') {
-        const id = step('loop', { mode: 'count', _port_count: String(s[1]) });
+      } else if (s[0] === 'cases' || s[0] === 'casesOf') {
+        const [tests, branches, otherwise] = s.slice(-3), config = { mode: s[0] === 'cases' ? 'conditions' : 'value', firstMatchOnly: false, valueType: 'integer', caseCount: tests.length };
+        const id = step('switch', config, 'check');
+        if (s[0] === 'casesOf') value(g, s[1], id, 'value', config);
+        tests.forEach((t, k) => { config[`case_${k}_op`] = '=='; value(g, t, id, `case_${k}_${s[0] === 'cases' ? 'cond' : 'val'}`, config); if (s[0] === 'cases' && typeof t === 'number') config[`_port_case_${k}_cond`] = String(t !== 0); draw(g, [[id, `case_${k}`]], branches[k]); });
+        draw(g, [[id, 'default']], otherwise);
+        from = [[id, 'next']];
+      } else if (s[0] === 'loop' || s[0] === 'range' || s[0] === 'each') {
+        const config = { mode: s[0] === 'range' ? 'range' : 'count' }, id = step(s[0] === 'each' ? 'forEachInArray' : 'loop', config);
+        (s[0] === 'each' ? ['array'] : s[0] === 'loop' ? ['count'] : ['from', 'to']).forEach((port, k) => value(g, s[1 + k], id, port, config));
         loops.push(id);
-        draw(g, [[id, 'body']], s[2]);
+        draw(g, [[id, 'body']], s.at(-1));
         loops.pop();
         from = [[id, 'next']];
       } else if (s[0] === 'macro') {
@@ -312,9 +364,9 @@ function expected(program, opts, count) {
     const read = spec.entity || spec.reads ? Object.fromEntries(NAMES.map(n => [n, now[n][i]])) : { a: 1, b: 1, c: 1 };
     const write = !spec.entity ? indicators : atOnce ? read : { ...read };
     const near = radius => {
-      let n = 0;
-      for (let j = 0; j < count; j++) if (j !== i && Math.hypot(gap(at(i).x, at(j).x, W), gap(at(i).y, at(j).y, H)) <= radius) n++;
-      return n;
+      const found = [];
+      for (let j = 0; j < count; j++) if (j !== i && Math.hypot(gap(at(i).x, at(j).x, W), gap(at(i).y, at(j).y, H)) <= radius) found.push(j);
+      return found;
     };
     interpret(program, read, write, indicators, near);
     if (spec.entity) for (const n of NAMES) now[n][i] = write[n];
@@ -329,6 +381,12 @@ const differs = (got, want) => {
 };
 const N_CELLS = d3 => (d3 ? 24 : 12), N_AGENTS = 10;
 
+/** What a shader gives when it runs, or why it cannot: a name a card would not find, or an error. */
+const attempt = (shader, f) => {
+  const lost = unresolvedNames(shader);
+  if (lost.length) return `the shader does not know ${lost}`;
+  try { return f(); } catch (e) { return e.message; }
+};
 async function runCells(M, model, opts) {
   const spec = ROOTS[opts.root], out = [];
   const { gridWidth: W, gridHeight: H, gridDepth: D } = model.properties, N = W * H * D;
@@ -367,7 +425,17 @@ async function runCells(M, model, opts) {
       out.push(['WASM', { ...got, ind: INDICATORS.map(n => new Float64Array(mem.buffer, layout.indicatorOffset[n], 1)[0]) }]);
     }
   }
-  if (opts.root === 'step' && opts.sync) { const gpu = M.compileGraphWebGPU(model.graphNodes, model.graphEdges, model); const lost = gpu.error ? [] : unresolvedNames(gpu.shaderCode); if (gpu.error || lost.length) out.push(['WebGPU', gpu.error || `the shader does not know ${lost}`]); }
+  if (opts.root === 'step' && opts.sync) {
+    const gpu = M.compileGraphWebGPU(model.graphNodes, model.graphEdges, model);
+    out.push(['WebGPU', gpu.error ?? attempt(gpu.shaderCode, () => {
+      const first = fresh(), attrs = gpu.layout.attrs, words = Math.max(...attrs.map(a => a.wordOffset)) + N, at = id => attrs.find(a => a.id === id).wordOffset;
+      const attrsRead = new Uint32Array(words), attrsWrite = new Uint32Array(words), indicators = new Uint32Array(3);
+      for (const n of NAMES) attrsRead.set(first[n], at(n));
+      const step = shaderOnCpu(gpu.shaderCode, gpu.entryPoints.step, { attrsRead, attrsWrite, indicators, rngState: new Uint32Array(N).fill(1), control: { activeViewer: 0 }, colors: new Uint32Array(N), modelAttrs: [], nbrOffsets: new Int32Array(8), varAux: [], glyphCodes: [], glyphColors: [] });
+      for (let i = 0; i < N; i++) step(i);
+      return { ...Object.fromEntries(NAMES.map(n => [n, new Int32Array(attrsWrite.buffer, at(n) * 4, N)])), ind: [...new Int32Array(indicators.buffer)] };
+    })]);
+  }
   return out;
 }
 
@@ -412,8 +480,18 @@ async function runAgents(M, model, opts) {
       inst.behaviour(B.highWater, 1, hash.nBinsX, hash.nBinsY, hash.nBinsZ, hash.binSizeX, hash.binSizeY, hash.binSizeZ, W, H, D, 1, hash.originX, hash.originY, hash.originZ);
       out.push(['WASM', { ...Object.fromEntries(NAMES.map(n => [n, B.attrWrite[n]])), ind: new Float64Array(B.memory.buffer, L.indicatorsOffset, 3) }]);
     }
-    if (!M.isAgentGraphWebGPUSupported(model)) out.push(['WebGPU', 'not supported']);
-    else { const lost = unresolvedNames(M.compileAgentGraphWebGPUForModel(model).shaderCode); if (lost.length) out.push(['WebGPU', `the shader does not know ${lost}`]); }
+    const gpu = M.isAgentGraphWebGPUSupported(model) ? M.compileAgentGraphWebGPUForModel(model) : { error: 'not supported' };
+    out.push(['WebGPU', gpu.error ?? attempt(gpu.shaderCode, () => {
+      const L = gpu.layout, first = store({ wasmBacked: false }), agentF32 = new Float32Array(L.f32Len), indicators = new Uint32Array(3);
+      for (const n of ['x', 'y', 'z', 'radius']) if (first[n] && L.f32Base[n] !== undefined) agentF32.set(first[n], L.f32Base[n]);
+      for (const n of NAMES) for (const at of [L.agentAttrBase[n], L.agentAttrWriteBase[n]]) agentF32.set(first.attrRead[n], at);
+      const step = shaderOnCpu(gpu.shaderCode, 'behaviour', {
+        agentF32, indicators, agentI32: new Int32Array(L.i32Len), agentAlive: first.alive, hashBins: [], rngState: new Uint32Array(100).fill(1), agentColors: new Uint32Array(100), genCounter: [0],
+        control: { highWater: first.highWater, maxAgents: 100, hashValid: 0, fieldTorus: 1, fieldW: W, fieldH: H, fieldD: D, maxBonds: 4 },
+      });
+      for (let i = 0; i < first.highWater; i++) step(i);
+      return { ...Object.fromEntries(NAMES.map(n => [n, agentF32.subarray(L.agentAttrWriteBase[n])])), ind: [...new Int32Array(indicators.buffer)] };
+    })]);
   }
   return out;
 }
@@ -464,12 +542,46 @@ const RULES = {
   "a loop's index after the meeting point": [['meet', ['>', A_, 1], [['var', 'v', 1]], [['var', 'v', 2]]], ['loop', 4, [['arr', { i: 1 }, plus(V, { i: 1 })]]], ['set', 'b', { at: 3 }], ['set', 'c', { at: 1 }]],
   'a condition reads it after the meeting': [['meet', ['>', A_, 1], [['var', 'v', 1]], [['var', 'v', 2]]], ['if', ['==', V, 1], [['set', 'b', 5]], [['set', 'b', 6]]]],
 };
+/** One node wired to several places, and a variable it depends on set between them. */
+const one = (name, of) => ({ one: name, of });
+const V1 = one('v', V), ARR = { arr: 1 };
+Object.assign(RULES, {
+  'the variable is set between two uses of one node': [['set', 'b', V1], ['var', 'v', 5], ['set', 'c', V1]],
+  'the same with a sum': [['var', 'v', plus(A_, 1)], ['set', 'b', one('s', plus(V, 10))], ['var', 'v', 5], ['set', 'c', one('s', plus(V, 10))]],
+  'the same with an array element': [['set', 'b', one('e', { at: 1 })], ['arr', 1, 8], ['set', 'c', one('e', { at: 1 })]],
+  'it counts itself up': [['var', 'v', plus(V1, 1)], ['var', 'v', plus(V1, 1)], ['set', 'b', V1]],
+  'two sums over one read, one of them used again': [['set', 'b', plus(one('s', plus(V1, 1)), V1)], ['var', 'v', 2], ['set', 'c', plus(one('s', plus(V1, 1)), 100)]],
+  'one read, set in one branch, used in both and after': [['if', ['>', A_, 1], [['var', 'v', 1], ['set', 'b', V1]], [['set', 'b', V1]]], ['set', 'c', V1]],
+  'used before, in and after a loop that sets it': [['set', 'b', V1], ['loop', 3, [['var', 'v', plus(V1, 1)], ['var', 'w', plus(W_, V1)]]], ['set', 'c', plus(V1, { sum: [W_, W_] })]],
+  'used before and in a loop that does not set it': [['set', 'b', V1], ['loop', 3, [['var', 'w', plus(W_, V1)]]], ['set', 'c', plus(V1, W_)]],
+  'a condition and what it guards share one read': [['if', ['>', V1, 5], [['var', 'v', 2], ['set', 'b', V1]], []], ['if', ['>', V1, 5], [['set', 'c', 1]], [['set', 'c', V1]]]],
+  'one read on both sides of a meeting point': [['meet', ['>', A_, 0], [['meet', ['>', A_, 1], [['var', 'v', 3]], [['var', 'v', 4]]], ['set', 'b', V1]], []], ['set', 'c', V1]],
+  'one read after a meeting point and after the If': [['meet', ['>', A_, 1], [['var', 'v', 1]], [['var', 'v', 2]], [['set', 'c', V1]]], ['set', 'b', V1], ['var', 'v', 9]],
+  'how often a loop runs is set in the loop': [['var', 'v', 3], ['loop', V1, [['var', 'v', plus(V1, 1)], ['var', 'w', plus(W_, 1)], ['if', ['>', W_, 20], [['var', 'v', 0]], []]]], ['set', 'b', V1], ['set', 'c', W_]],
+  'so is where it ends': [['var', 'v', 3], ['range', 1, V1, [['var', 'v', plus(V1, -1)], ['var', 'w', plus(W_, { i: 1 })]]], ['set', 'b', V1], ['set', 'c', W_]],
+  'a case sets what the next case asks': [['var', 'w', 1], ['cases', [V1, W_], [[['var', 'w', 0]], [['set', 'b', 1]]], []], ['cases', [W_, V1], [[], [['var', 'w', 1], ['set', 'c', 1]]], [['set', 'c', 2]]]],
+  'the same, by value': [['casesOf', V1, [7, 1, W_], [[['var', 'v', 1]], [['set', 'b', 1]], [['set', 'b', 2]]], []], ['casesOf', V1, [7, 1, W_], [[['set', 'c', 1]], [['var', 'w', 1]], [['set', 'c', plus(W_, 5)]]], []]],
+  'no case matches': [['casesOf', A_, [1, 2], [[['set', 'b', 1]], [['set', 'b', 2]]], [['set', 'b', 3]]]],
+});
+/** A list that is walked stays as it was when the loop started. */
+const EACH_RULES = {
+  'an array is walked while it changes': [['arr', 0, 1], ['arr', 1, 2], ['each', ARR, [['arr', 3, 100], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_], ['set', 'c', { at: 3 }]],
+  'one node is the array walked and the array asked': [['each', one('arr', ARR), [['arr', plus({ i: 1 }, 0), plus({ i: 1 }, 10)], ['arr', 2, plus(W_, 1)], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_], ['set', 'c', { at: 2 }]],
+  'one array is walked in either branch': [['if', ['>', A_, 1], [['each', one('arr', ARR), [['var', 'w', plus(W_, { x: 1 })]]]], [['each', one('arr', ARR), [['var', 'w', plus(W_, plus({ x: 1 }, 1))]]]]], ['set', 'b', W_]],
+  "a loop two paths reach, its index in a sum, no variable": [['meet', ['>', A_, 1], [['meet', ['>', A_, 2], [['set', 'c', 1]], [['set', 'c', 2]]], ['loop', 3, [['if', ['>', A_, 2], [['set', 'b', plus({ i: 1 }, 1)]], [['set', 'c', plus({ i: 1 }, 1)]]]]]], []], ['set', 'c', 7]],
+  'an array is walked in a branch and again after it': [['if', ['>', A_, 1], [['each', one('arr', ARR), [['var', 'w', plus(W_, { x: 1 })]]]], []], ['arr', 0, 1], ['each', one('arr', ARR), [['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_]],
+};
 /** Agents only: how many are near, by a radius that was set on the way. */
 const NEAR_RULES = {
   'the radius of a list is set on the way': [['meet', ['>', A_, 1], [['var', 'v', 1]], [['var', 'v', 2]]], ['set', 'b', { near: V }]],
   'as many lists as the engines have, met four ways': [
     ['pick', A_, [[['var', 'v', 1], ['var', 'w', 2]], [['var', 'v', 2], ['var', 'w', 1]], [['var', 'v', 2], ['var', 'w', 2]], [['var', 'v', 1], ['var', 'w', 1]]]],
     ['set', 'b', plus(plus({ near: V }, { near: W_ }), plus({ near: V }, 100))], ['if', ['>', V, 1], [['set', 'c', { near: W_ }]], [['set', 'c', 3]]]],
+  'one list, its radius set between two uses': [['var', 'v', 2], ['set', 'b', one('n', { near: V })], ['var', 'v', 1], ['set', 'c', one('n', { near: V })]],
+  'one list is walked and asked again with another radius': [
+    ['var', 'v', 2], ['each', one('l', { nearby: V }), [['var', 'v', 1], ['each', one('l', { nearby: V }), [['var', 'w', plus(W_, 1)]]], ['var', 'v', 0]]], ['set', 'b', W_], ['set', 'c', V]],
+  'one list is walked while its body asks for a longer one': [
+    ['var', 'v', 2], ['each', one('l', { nearby: V }), [['var', 'v', 3], ['each', one('l', { nearby: V }), [['var', 'w', plus(W_, 1)]]], ['var', 'v', 2], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_]],
 };
 /** KNOWN FAULT, not of meeting points: an indicator read after it was set gives the value
  *  from before, on every engine. Only compared with the same rule drawn by hand. */
@@ -483,10 +595,11 @@ const ATTRIBUTE_RULES = {
   'an attribute read, written and read again, without a meeting point': [['set', 'b', { a: 'c' }], ['set', 'c', plus(A_, 1)], ['set', 'b', { a: 'c' }]],
   'an attribute set in both branches': [['meet', ['>', A_, 1], [['set', 'c', 1]], [['set', 'c', 2]]], ['set', 'b', { a: 'c' }]],
   'an attribute set in one branch': [['meet', ['>', A_, 1], [['set', 'a', 9]], []], ['set', 'b', plus(A_, 1)], ['set', 'c', A_]],
+  'a meeting point in one branch, the attribute read behind the next': [['meet', ['>', A_, 1], [['meet', ['>', A_, 2], [['set', 'c', 1]], [['set', 'c', 2]]], ['set', 'a', 9]], [['set', 'c', 3]]], ['set', 'b', { a: 'c' }]],
   'an attribute and a variable': [['meet', ['>', A_, 1], [['set', 'c', 1], ['var', 'v', 3]], [['set', 'c', 2]]], ['set', 'b', plus({ a: 'c' }, V)]],
 };
 const cases = function* () {
-  for (const root of Object.keys(ROOTS)) for (const d3 of [false, true]) for (const sync of [true, false]) {
+  for (const root of Object.keys(ROOTS)) if (!ONLY || root === ONLY) for (const d3 of [false, true]) for (const sync of [true, false]) {
     yield { root, sync, d3 };
     if (ROOTS[root].kind === 'agents') yield { root, sync, d3, cells: !sync };
   }
@@ -506,14 +619,25 @@ const READS_TWICE = ['an attribute read, written and read again, without a meeti
 // B. Random rules
 // ===========================================================================
 function randomRule(seed, o) {
+  for (let salt = 0; ; salt += 100000) {
+    const program = anyRule(seed + salt, o);
+    largest = 0;
+    expected(program, o, countOf(o));
+    if (largest < 2 ** 24) return program;
+  }
+}
+function anyRule(seed, o) {
   let state = (seed * 2654435761) >>> 0 || 1, meetings = 0;
   const int = n => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n; };
   const pickOne = list => list[int(list.length)];
   const attributes = ['a', ...(mergesReads(o) || (o.root === 'inputColor' && !o.sync) ? [] : ['b', 'c'])];
   const E = (depth, inLoop) => pickOne([
     () => int(9), () => ({ a: pickOne(attributes) }), () => ({ v: pickOne(['v', 'w']) }), () => ({ v: pickOne(['v', 'w']) }), () => ({ at: pickOne([int(4), A_]) }),
-    () => (inLoop ? { i: 1 } : { v: 'v' }), () => (depth > 0 ? { sum: [E(depth - 1, inLoop), E(depth - 1, inLoop)] } : { v: 'w' }),
+    () => (inLoop ? { i: 1 } : { v: 'v' }), () => pickOne(shared), () => (depth > 0 ? { sum: [E(depth - 1, inLoop), E(depth - 1, inLoop)] } : { v: 'w' }),
   ])();
+  // One node each, wherever it is used. `a` is never written here: one node that reads an
+  // attribute reads it once (compiler-core.md), which this file has no word for.
+  const shared = [V, W_, { at: 1 }, plus(V, W_), plus(V, A_), plus({ at: A_ }, V)].map((of, k) => one(`shared${k}`, of));
   const COND = inLoop => [pickOne(['==', '>', '<']), E(1, inLoop), int(8)];
   const body = (depth, inLoop, n = 1 + int(3)) => Array.from({ length: n }, () => statement(depth, inLoop));
   const statement = (depth, inLoop) => {
@@ -529,7 +653,12 @@ function randomRule(seed, o) {
       return ['meet', COND(inLoop), branch(), branch(), ...(int(3) ? [] : [body(0, inLoop)])];
     }
     if (kind < 8) return ['if', COND(inLoop), body(depth - 1, inLoop), branch()];
-    return int(2) ? ['loop', 1 + int(3), body(depth - 1, true)] : ['macro', [['var', 'v', E(1, false)], ...body(depth - 1, false)]];
+    const other = int(6);
+    if (other === 0) return ['cases', [E(0, inLoop), E(0, inLoop)], [body(depth - 1, inLoop), branch()], branch()];
+    if (other === 1) return ['casesOf', E(0, inLoop), [E(0, inLoop), int(8)], [body(depth - 1, inLoop), branch()], branch()];
+    if (other === 2) return ['each', one('list', ARR), body(depth - 1, true)];
+    if (other === 3) return ['range', int(3), pickOne([A_, int(4)]), body(depth - 1, true)];
+    return int(2) ? ['loop', pickOne([1 + int(3), A_]), body(depth - 1, true)] : ['macro', [['var', 'v', E(1, false)], ...body(depth - 1, false)]];
   };
   return [...body(3, false, 3 + int(3)), ['set', 'b', plus(V, { at: int(4) })], ['set', 'c', W_]];
 }
@@ -557,7 +686,7 @@ async function sections(M, report, only) {
     const rules = [];
     if (wants('A')) {
       const near = agents && (o.root === 'behaviourStep' || o.root === 'periodicStep') ? NEAR_RULES : {};
-      for (const [rule, program] of Object.entries({ ...RULES, ...near, ...(seesWrites(o) ? ATTRIBUTE_RULES : {}) })) {
+      for (const [rule, program] of Object.entries({ ...RULES, ...EACH_RULES, ...near, ...(seesWrites(o) ? ATTRIBUTE_RULES : {}) })) {
         if (!(mergesReads(o) && READS_TWICE.includes(rule))) rules.push([`A ${rule} [${name}]`, program]);
       }
     }
@@ -587,32 +716,37 @@ async function unchanged(M, report) {
     const m = modelOf(program, o);
     const r = o === cell ? M.compileGraph(m.graphNodes, m.graphEdges, m, trace ? { trace: true } : undefined) : M.compileAgentGraph(m.agentGraphNodes, m.agentGraphEdges, m, 0, trace ? { trace: true } : undefined);
     const code = o === cell ? r.stepCode : r.behaviourCode;
-    return { code, copied: /_path\d+/.test(code), origin: r.trace?.origin, model: m, error: r.error };
+    return { code, copied: /_(path|use)\d+/.test(code), origin: r.trace?.origin, model: m, error: r.error };
   };
   const meet = ['meet', ['>', A_, 1], [['var', 'v', 1]], [['var', 'v', 2]]];
   for (const o of [cell, agent]) {
     const none = (what, program) => report(`D ${what} [${nameOf(o)}]`, copies(program, o).copied ? 'copied' : '');
     none('a variable that is set before the paths split', RULES['set before the branches, never on the way']);
     none('two paths that change nothing', [['meet', ['>', A_, 1], [['set', 'c', 1]], [['set', 'c', 2]]], ['set', 'b', plus(V, 1)]]);
-    none('one node read after the meeting point AND after the If', [[...meet, [['set', 'c', { one: 'v', of: V }]]], ['set', 'b', { one: 'v', of: V }]]);
+    none('one read used twice, nothing set between', [['var', 'v', 1], ['set', 'b', V1], ['if', ['>', V1, 1], [['set', 'c', V1]], []]]);
+    none('one read used before and in a loop that sets something else', [['set', 'b', V1], ['loop', 3, [['var', 'w', V1]]]]);
     report(`D and one that needs it is copied [${nameOf(o)}]`, copies([meet, ['set', 'b', V]], o).copied ? '' : 'not copied');
-    // WebGPU does not run here (see --write); that each path computes for itself is seen in its shader.
+    // That each path computes for itself is also seen in the shader.
     const m = modelOf([['twice', [['var', 'w', 1]], [['var', 'w', 2]]], ['set', 'b', plus(W_, 3)]], o), shader = JSON.stringify(o === cell ? M.compileGraphWebGPU(m.graphNodes, m.graphEdges, m) : M.compileAgentGraphWebGPUForModel(m));
     const sums = shader.match(/_var_?w\b[^;]*\+/g)?.length ?? 0;
     report(`D and on WebGPU each path computes its own [${nameOf(o)}]`, sums === 2 ? '' : `computed ${sums} times`);
-    const t = copies([meet, ['loop', 2, [['var', 'w', plus(W_, V)]]], ['macro', [['set', 'b', W_]]]], o, true);
-    const ids = [...new Set(t.code.match(/"[^"]*_path\d+"/g) ?? [])].map(x => JSON.parse(x));
+    const sum = one('sum', plus(V, 1)), t = copies([meet, ['loop', 2, [['var', 'w', plus(W_, V)]]], ['macro', [['set', 'b', W_]]], ['set', 'c', sum], ['var', 'v', 5], ['set', 'c', sum]], o, true);
+    const ids = [...new Set(t.code.match(/"[^"]*_(path|use)\d+"/g) ?? [])].map(x => JSON.parse(x));
     const known = new Set([...t.model.graphNodes, ...t.model.agentGraphNodes, ...t.model.macroDefs.flatMap(d => d.nodes)].map(n => n.id));
     const behind = id => { let at = t.origin[id]; while (at && t.origin[at.nodeId]) at = t.origin[at.nodeId]; return at?.nodeId; };
     const dark = ids.filter(id => !known.has(behind(id)));
-    report(`D Rule Trace knows the node behind every copy [${nameOf(o)}]`, ids.length < 4 ? `only ${ids.length} copies in the trace` : dark.length ? `unknown: ${dark}` : '');
+    report(`D Rule Trace knows the node behind every copy [${nameOf(o)}]`, ids.length < 4 || !ids.some(id => /_use\d+$/.test(id)) ? `only ${ids.length} copies in the trace` : dark.length ? `unknown: ${dark}` : '');
   }
-  // One read used after an inner meeting point AND past it is read before the paths split, on
-  // every path. JS only. KNOWN FAULT, not of meeting points: WASM reads the variable again
-  // at each use of the node, so there the uses can differ.
-  const shape = (before, use) => [['meet', ['>', A_, 0], [['var', 'v', 1]], [['var', 'v', 2]]], ...before, ['meet', ['>', A_, 1], [['meet', ['>', A_, 2], [['var', 'v', 3]], [['var', 'v', 4]]], ['set', 'b', use]], []], ['set', 'c', use]];
-  const [, once] = (await run(M, shape([], { one: 'v', of: V }), cell))[0];
-  report('D one read used on both sides of a meeting point is the same on every path', differs(once, expected(shape([['var', 'w', V]], W_), cell, countOf(cell))));
+  // One node that reads an ATTRIBUTE and is wired to several places reads once.
+  const C1 = one('c', { a: 'c' });
+  report('D one read of an attribute after a meeting point AND after the If', copies([['meet', ['>', A_, 1], [['set', 'c', 1]], [['set', 'c', 2]], [['var', 'v', C1]]], ['var', 'w', C1]], agent).copied ? 'copied' : '');
+  report('D one read of an attribute that can be reached around the meeting point', copies([['meet', ['>', A_, 1], [['meet', ['>', A_, 2], [['set', 'c', 1]], [['set', 'c', 2]]], ['var', 'v', C1]], []], ['var', 'w', C1]], agent).copied ? 'copied' : '');
+  // The list walked is the list asked, although the agent leaves on the first pass.
+  const L = one('l', { nearby: plus({ i: 1 }, 2) }), walk = body => [['loop', 1, [['each', L, [['var', 'w', plus(W_, 1)], ...body, ['if', ['>', W_, 0], [['set', 'c', { len: L }]], []]]]]], ['set', 'b', W_]], leaves = walk([['move', 15]]);
+  for (const [engine, got] of await run(M, leaves, agent)) if (engine !== 'WebGPU') report(`D a list that is walked is not filled again on ${engine}`, typeof got === 'string' ? got : got.b[0] > 1 && got.b[0] === got.c[0] ? '' : `walked ${got.b[0]}, asked ${got.c[0]}`);
+  // Agents cannot be moved there, so on WebGPU the searches in the shader are counted.
+  const searches = M.compileAgentGraphWebGPUForModel(modelOf(walk([]), agent)).shaderCode.match(/hashBins\[u32\(_naB\d+\)\]/g).length;
+  report('D a list that is walked is not filled again on WebGPU', searches === 1 ? '' : `${searches} searches`);
   // A Sequence made shorter keeps the wire of the output it lost; nothing follows it.
   const stale = modelOf([['twice', [['var', 'v', 1]], []], ['set', 'b', V]], cell), sequence = stale.graphNodes.find(n => n.data.nodeType === 'sequence');
   const wire = stale.graphEdges.find(e => e.source === sequence.id && e.sourceHandle === 'output_flow_then');
@@ -633,15 +767,15 @@ async function unchanged(M, report) {
 // ===========================================================================
 const dirOf = 'src/modeler/vpl/compiler/';
 const breaks = (what, hits, file, from, to) => ({ what, hits, edits: [{ file: dirOf + file, from, to }] });
-const IN = 'unshareFlow.ts';
+const IN = 'unshareFlow.ts', WHEN = 'readWhenUsed.ts';
 const CONTROLS = [
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
     ['compile.ts', 'unshareFlow(agentNodes, agentEdges, model)', '{ nodes: agentNodes, edges: agentEdges, origin: undefined }', 'JS agents'],
     ['wasm/compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges }', 'WASM cells'],
     ['agentWasm/compile.ts', 'unshareFlow(n, e, model)', '{ nodes: n, edges: e }', 'WASM agents'],
-    ['webgpu/compile.ts', 'unshareFlow(injected.nodes, injected.edges, model)', 'injected', 'WebGPU cells', 'D'],
-    ['agentWebgpu/compile.ts', 'unshareFlow(n, e, model)', '{ nodes: n, edges: e }', 'WebGPU agents', 'D']]
+    ['webgpu/compile.ts', 'unshareFlow(injected.nodes, injected.edges, model)', '{ ...injected, origin: undefined }', 'WebGPU cells'],
+    ['agentWebgpu/compile.ts', 'unshareFlow(n, e, model)', '{ nodes: n, edges: e }', 'WebGPU agents']]
     .map(([file, from, to, engine, hits = 'A']) => breaks(`one compiler does not do it: ${engine}`, hits, file, from, to)),
   breaks('an array element is not something a path can change', 'A', IN, "t === 'setVariable' || t === 'setArrayElement'", "t === 'setVariable'"),
   breaks('nor is an attribute', 'A', IN, "case 'behaviourStep': return model.centerBased?.agentUpdateMode !== 'sync';", ''),
@@ -659,18 +793,37 @@ const CONTROLS = [
   breaks('a plain value is declared inside the first branch', 'A', 'compile.ts', 'for (const s of shared) compileValueNode(s.nodeId);', ''),
   breaks('a wire left over from a removed output counts', 'D', IN, 'if (isFlow(e) && !isFollowed(e, byId.get(e.source))) continue;', ''),
   breaks('everything is copied, needed or not', 'D', IN, 'const written = new Set<string>();\n    for (const x of following(split.get(id)!))', 'const written = new Set<string>();\n    for (const x of order)'),
-  breaks('a value read elsewhere too is copied', 'D', IN, '!!users && [...users].every(u => at.after.has(u)) && changes(id, at)', '!!users && changes(id, at)'),
+  breaks('an attribute read elsewhere too is copied', 'D', IN, "(change === 'variable' || [...users!].every(u => at.after.has(u)))", 'true'),
   // Not on WebGPU: there, counting and emitting ask one table, and a rule counted too high
   // only shares its lists (listSlots.ts), which changes no result.
-  breaks('every copy takes a list of its own: WASM', 'D', 'agentWasm/compile.ts', 'ctx.nearbySlots.take(originalId(naNode))', 'ctx.nearbySlots.take(naNode.id)'),
+  breaks('every copy takes a list of its own: WASM', 'D', 'agentWasm/compile.ts', 'ctx.nearbySlots.take(listOwner(naNode))', 'ctx.nearbySlots.take(naNode.id)'),
   breaks('Rule Trace is not told about the copies', 'D', IN, 'origin.set(copy, { nodeId: id });', ''),
+  breaks('nor about those of a variable that is set again', 'D', WHEN, 'origin.set(copy, { nodeId: id });', ''),
+  breaks('one read gives one value to all its uses', 'A', WHEN, 'if (!graph.nodes.some(variableRead)', 'if (true || !graph.nodes.some(variableRead)'),
+  breaks('what is computed from a variable stays shared', 'A', WHEN, 'const all = new Set((valueIn.get(id) ?? []).flatMap(e => variables(e.source)));', 'const all = new Set<string>();'),
+  breaks('branches that set it differently leave the same moment', 'A', WHEN, 'ends.every(m => m === ends[0])', 'true'),
+  breaks('a loop that sets it is not a new moment', 'A', WHEN, "if (!writes(bodyOf(id)).has(variable)) return", 'if (true) return'),
+  breaks('everything is copied, set or not', 'D', WHEN, 'const version = known.get(moment);', 'const version = known.get(moment + user);'),
+  breaks('a walked list and the list its body asks share their room', 'A', WHEN, 'withListOwner(n, `${originalId(n)}~${k}`)', 'n'),
+  ...[['compile.ts', 'if (walksCopy(node)) {', 'if (false) {', 'JS'], ['wasm/compile.ts', 'walksCopy(node) ? ctx', 'false ? ctx', 'WASM cells'],
+    ['agentWasm/compile.ts', 'walksCopy(node) ? em', 'false ? em', 'WASM agents'], ['webgpu/compile.ts', "walksCopy(node) && source?.", 'false && source?.', 'WebGPU cells'],
+    ['agentWebgpu/compile.ts', "walksCopy(node) ? fresh(ctx, 'walk')", 'false ? \'\'', 'WebGPU agents']]
+    .map(([file, from, to, engine]) => breaks(`an array changes while it is walked: ${engine}`, 'A', file, from, to)),
+  ...[['wasm/compile.ts', 'const byName = !firstMatchOnly &&', 'const byName = false &&', 'WASM cells'], ['agentWasm/compile.ts', "if (!firstMatchOnly && ctx.adj.nodeMap.get(condSrc.nodeId)", 'if (false && ctx.adj.nodeMap.get(condSrc.nodeId)', 'WASM agents'],
+    ['webgpu/compile.ts', "? emitLet(ctx, ref.type, ref.expr, 'kept') : ref", '? ref : ref', 'WebGPU cells'], ['agentWebgpu/compile.ts', "? emitLet(ctx, ref.type, ref.expr, 'kept') : ref", '? ref : ref', 'WebGPU agents']]
+    .map(([file, from, to, engine]) => breaks(`a branch changes the inputs of its own node: ${engine}`, 'A', file, from, to)),
+  ...['agentWasm', 'agentWebgpu'].map(engine => breaks(`a list is filled again while it is walked: ${engine}`, 'D', `${engine}/compile.ts`, ' && !ctx.walked.includes(nid)', '')),
+  ...['wasm', 'webgpu'].map(engine => breaks(`the length of an array variable is known in one branch only: ${engine}`, 'A', `${engine}/compile.ts`, "if (node.data.nodeType !== 'getVariable') ctx.arrayRefs", 'ctx.arrayRefs')),
+  breaks('what is computed from an element is never declared', 'A', 'webgpu/compile.ts', "preEmitValueNodes(ctx, node.id, 'body', new Set());", ''),
+  breaks('a loop whose bound is a variable is taken for a value', 'A', 'volatileHoist.ts', "|| getNodeDef(nodeMap.get(c)?.data.nodeType ?? '')?.ports.some(p => p.category === 'flow')", ''),
+  breaks('the default of a Switch runs after a case that matched', 'A', 'agentWebgpu/compile.ts', '`  if (!${matched}) {`', "'  if (true) {'"),
 ];
 
 try {
   let passed = 0;
   const failed = [];
   const shipped = await load();
-  await sections(shipped, (label, problem) => { if (problem) failed.push(`${label}: ${problem}`); else passed++; });
+  if (!CONTROL) await sections(shipped, (label, problem) => { if (problem) failed.push(`${label}: ${problem}`); else passed++; });
   for (const f of failed.slice(0, 40)) console.log(`✗ ${f}`);
   console.log(`${passed} passed, ${failed.length} failed`);
   let missed = 0;
@@ -678,7 +831,7 @@ try {
     mkdirSync(WRITE, { recursive: true });
     for (let i = 0; i * 200 < written.length; i++) writeFileSync(join(WRITE, `meeting-paths-${i}.json`), JSON.stringify(written.slice(i * 200, (i + 1) * 200)));
     console.log(`${written.length} models written`);
-  } else for (const c of CONTROLS) {
+  } else if (!ONLY) for (const c of CONTROLS) if (!CONTROL || CONTROL.test(c.what)) {
     const M = await load(c.edits);
     let hit = '';
     const noticed = {};
@@ -686,7 +839,7 @@ try {
     if (!hit) missed++;
     console.log(`${hit ? '✓' : '✗'} control: ${c.what}${hit ? ` → ${hit.slice(0, 110)}` : ' — NOT CAUGHT'}`);
   }
-  console.log(failed.length + missed === 0 ? `MEETING PATHS ✓${WRITE ? '' : ` — ${CONTROLS.length} controls discriminate`}` : 'FAILED');
+  console.log(failed.length + missed === 0 ? `MEETING PATHS ✓${WRITE || ONLY || CONTROL ? '' : ` — ${CONTROLS.length} controls discriminate`}` : 'FAILED');
   process.exitCode = failed.length + missed === 0 ? 0 : 1;
 } finally {
   rmSync(dir, { recursive: true, force: true });

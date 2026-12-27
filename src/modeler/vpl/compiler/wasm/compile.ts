@@ -57,6 +57,7 @@ import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
 import { computeVolatileHoist } from '../volatileHoist';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
+import { walksCopy } from '../flowCopies';
 import { unshareFlow } from '../unshareFlow';
 import { makeProducesArray } from '../arrayRelay';
 import { ownerIdsOf, subAttrInfo } from '../subAttribute';
@@ -704,6 +705,23 @@ function allocArrayInScratch(
   ctx.emitter.op(OP_I32_ADD);
   ctx.emitter.localSet(ctx.scratchTopLocal);
   return { kind: 'array', offsetLocal, lenLocal, elemValtype, elemBytes };
+}
+
+/** The array as it is now, in room of its own. */
+function copyOfArray(ctx: WasmCompileCtx, from: ArrayRef): ArrayRef {
+  const em = ctx.emitter, to = allocArrayInScratch(ctx, from.lenLocal, from.elemValtype, from.elemBytes), k = em.allocLocal(I32);
+  em.i32Const(0); em.localSet(k);
+  em.block(() => em.loop(() => {
+    em.localGet(k); em.localGet(from.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
+    em.localGet(k); em.i32Const(from.elemBytes); em.op(OP_I32_MUL); em.localGet(to.offsetLocal); em.op(OP_I32_ADD);
+    em.localGet(k); emitArrayLoadElem(em, from);
+    if (from.elemBytes === 1) em.i32Store8(0, 0);
+    else if (from.elemValtype === F64) em.f64Store(0, 3);
+    else em.i32Store(0, 2);
+    em.localGet(k); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(k);
+    em.br(0);
+  }));
+  return to;
 }
 
 /** Allocate a fresh ArrayRef with a compile-time-known length. */
@@ -5471,7 +5489,9 @@ function compileArrayNode(nodeId: string, ctx: WasmCompileCtx, portId?: string):
     // hybrid path) — return whatever the emitter handed back.
     return result;
   }
-  ctx.arrayRefs.set(nodeId, result);
+  // Not an array variable: its length is set where it is first used, which may be a branch
+  // that another use does not pass through. Every use gets its own.
+  if (node.data.nodeType !== 'getVariable') ctx.arrayRefs.set(nodeId, result);
   return result;
 }
 
@@ -6652,29 +6672,36 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
       // switch) — body value sources emit inline here instead.
       const arrSource = ctx.inputToSource.get(`${node.id}:array`);
       if (!arrSource) continue; // empty body, skip
-      const arrRef = resolveInputArray(ctx, node, 'array');
+      let arrRef = resolveInputArray(ctx, node, 'array');
       if (!arrRef) {
         ctx.errors.push(`forEachInArray: input "array" must come from an array-producing node (filterNeighbors / getNeighborIndexesByTags / joinNeighbors / getNeighborsAttrByIndexes / groupCounting.indexes)`);
         return false;
       }
+      const roomBefore = walksCopy(node) ? ctx.emitter.allocLocal(I32) : undefined;
+      if (roomBefore !== undefined) {
+        ctx.emitter.localGet(ctx.scratchTopLocal);
+        ctx.emitter.localSet(roomBefore);
+        arrRef = copyOfArray(ctx, arrRef);
+      }
+      const walked = arrRef;
       const fi = ctx.emitter.allocLocal(I32);
-      const elemLocal = ctx.emitter.allocLocal(arrRef.elemValtype);
+      const elemLocal = ctx.emitter.allocLocal(walked.elemValtype);
       ctx.emitter.i32Const(0);
       ctx.emitter.localSet(fi);
       ctx.emitter.block(() => {
         ctx.emitter.loop(() => {
           // if (fi >= arr.len) br block
           ctx.emitter.localGet(fi);
-          ctx.emitter.localGet(arrRef.lenLocal);
+          ctx.emitter.localGet(walked.lenLocal);
           ctx.emitter.op(OP_I32_GE_S);
           ctx.emitter.brIf(1);
           // element = arr[fi]
           ctx.emitter.localGet(fi);
-          emitArrayLoadElem(ctx.emitter, arrRef);
+          emitArrayLoadElem(ctx.emitter, walked);
           ctx.emitter.localSet(elemLocal);
           // Cache element on the node's `element` port so body action-node
           // input resolution finds it via the standard valueLocals path.
-          setCachedPort(ctx, node.id, 'element', { localIdx: elemLocal, valtype: arrRef.elemValtype });
+          setCachedPort(ctx, node.id, 'element', { localIdx: elemLocal, valtype: walked.elemValtype });
           // Cache the iteration counter on the `index` port — body-side nodes
           // that index parallel arrays by slot read this instead of `element`.
           setCachedPort(ctx, node.id, 'index', { localIdx: fi, valtype: I32 });
@@ -6689,6 +6716,10 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
           ctx.emitter.br(0);
         });
       });
+      if (roomBefore !== undefined) {
+        ctx.emitter.localGet(roomBefore);
+        ctx.emitter.localSet(ctx.scratchTopLocal);
+      }
     } else if (node.data.nodeType === 'switch') {
       // Switch: build per-case condition expressions, then if-else-if chain
       // (firstMatchOnly=true) or independent ifs (firstMatchOnly=false).
@@ -6729,7 +6760,10 @@ function compileFlowChain(sourceNodeId: string, sourcePortId: string, ctx: WasmC
           if (condSrc) {
             const r = compileValueNode(condSrc.nodeId, ctx, condSrc.portId);
             if (!r) return false;
-            caseConds.push(r);
+            // A Local Variable is its own local: a case must not change a later one's condition.
+            const byName = !firstMatchOnly && ctx.nodeMap.get(condSrc.nodeId)?.data.nodeType === 'getVariable';
+            if (byName) pushValueAs(ctx.emitter, r, I32);
+            caseConds.push(byName ? storeResult(ctx.emitter, I32) : r);
           } else {
             const inlineRaw = node.data.config[`_port_case_${ci}_cond`];
             const v = inlineRaw === 'true' ? 1 : 0;

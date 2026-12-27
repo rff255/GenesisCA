@@ -97,6 +97,8 @@ genesis-ca/
 │   │           ├── listSlots.ts      # Which of an agent engine's few lists of agents a node writes to, shared between code blocks when a rule has more
 │   │           ├── stateMachines.ts  # Run State Machine / Is In State → ordinary nodes, before expandMacros (withStateMachines, and stateMachineView for passes that scan a graph uncompiled)
 │   │           ├── unshareFlow.ts    # Where flow wires meet: a copy of the nodes per path, so each path reads what it stored itself (every model, all engines)
+│   │           ├── readWhenUsed.ts   # Its second half: a value that comes from a Local Variable is computed again after the variable was set
+│   │           ├── flowCopies.ts     # What both share: node copies, whose they are, which of them share an agent list
 │   │           ├── wiresOf.ts        # A node's entries in the compilers' edge maps, indexed (never scan a whole map per node)
 │   │           ├── graphScans.ts     # Whole-model questions the simulator asks of a graph (does an agent rule use a field, does a rule read a computed indicator)
 │   │           ├── volatileHoist.ts  # Shared analyzer: LCA emit-scope for getVariable-derived values
@@ -203,8 +205,9 @@ genesis-ca/
 │   ├── gen-graph-metrics-sweep.mjs   # GRA: the measurement half — six graph indicators + the Overseer sweep protocol
 │   ├── gen-growing-graphs.mjs        # GRA: Cousin's binary cubic GRA, ported from znah's demo (topology AND physics)
 │   ├── verify-graph-rewrite.mjs      # THE GRA harness: I1-I7 + oracles O3/O5/O6/O7/O8/O9/O11, 13 tiers, every check negative-controlled
-│   ├── verify-meeting-paths.mjs      # Where flow wires meet, every path reads what it stored itself: hand-written + random rules against an interpreter of the rule, 13 roots, JS + WASM, sync/async, 2D/3D; 27 source-mutation controls; --write <dir> for state-machine-gpu-page.mjs
+│   ├── verify-meeting-paths.mjs      # Where flow wires meet, every path reads what it stored itself: and one variable read is right before and after a write; hand-written + random rules against an interpreter of the rule, 13 roots, JS + WASM + WebGPU, sync/async, 2D/3D; source-mutation controls; --write <dir> for state-machine-gpu-page.mjs
 │   ├── wgsl-names.mjs               # Shared by harnesses: names a WGSL shader uses outside the block that declares them (a real card rejects those; Node cannot tell)
+│   ├── wgsl-on-cpu.mjs              # Shared by harnesses: runs a shader of ours in Node (WGSL turned into JS), so WebGPU output is checked by value; f64, one thread, not a card
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --write <dir> for state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
 │   ├── test-growing-graphs-physics.mjs # Growing Graphs LAYOUT parity: our real force pass vs a Node port of znah's force.js/main.c
 │   ├── bench-spatial-index.mjs       # C11: shipped hash vs a per-radius hash vs an exact octree range query (+ --stats: every shipped model's radius/density)

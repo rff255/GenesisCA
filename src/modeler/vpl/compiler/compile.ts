@@ -32,6 +32,7 @@ import { assignDividePartitionCodes, type DividePartitionSpec } from './dividePa
 import { lowerVectorAttrs } from './vectorAttr';
 import { lowerFacingSource } from './facingSource';
 import { computeAsyncReadWriteHazards } from './asyncWriteHazard';
+import { walksCopy } from './flowCopies';
 import { unshareFlow } from './unshareFlow';
 import { sparseSteppingEnabled } from './sparseStepping';
 import { expandMacros } from './macroExpand';
@@ -1337,7 +1338,11 @@ function compileRoot(
           continue;
         }
         compileValueNode(arraySource.nodeId);
-        const arrayVar = varName(arraySource.nodeId, arraySource.portId);
+        let arrayVar = varName(arraySource.nodeId, arraySource.portId);
+        if (walksCopy(node)) {
+          flowLines.push(`${indent}const _walk${node.id} = ${arrayVar}.slice();`);
+          arrayVar = `_walk${node.id}`;
+        }
         const idxVar = `_fei${node.id}`;
         const elementVar = `_v${node.id}_element`;
         flowLines.push(`${indent}for (let ${idxVar} = 0; ${idxVar} < ${arrayVar}.length; ${idxVar}++) {`);

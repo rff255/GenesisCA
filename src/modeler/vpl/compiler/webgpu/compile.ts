@@ -40,6 +40,7 @@ import {
 import { INVALID_NI, packNI, packNI3, NI_ARRAY_PRODUCERS } from '../niCodec';
 import { analyzeSinkScopes, CELL_TOP, type ScopeId, type SinkAnalysisResult } from '../sinkAnalysis';
 import { canonicalizeAccessorEdges } from '../accessorCSE';
+import { walksCopy } from '../flowCopies';
 import { unshareFlow } from '../unshareFlow';
 import { injectLinkedOutputMappings } from '../linkedOutputMappings';
 import { collapseReroutes } from '../rerouteCollapse';
@@ -169,6 +170,9 @@ interface CompileCtx {
   /** True only during the preEmit pass — makes compileValueNode/compileArrayNode
    *  skip volatile nodes so they aren't emitted at function-top (stale reads). */
   suppressVolatile?: boolean;
+  /** The For Each nodes whose loop is not open (yet, or any more). What is computed from
+   *  their element or index has no name to use there, so preEmit skips it as well. */
+  closedForEach: Set<string>;
   /** True only while force-emitting a volatile (+ its transitive value inputs)
    *  before a flow node — routeEmissionForNode then emits at the CURRENT ctx.lines
    *  position regardless of sink scope, so a non-volatile input reachable only
@@ -345,6 +349,14 @@ function emitLet(ctx: CompileCtx, type: WgslType, expr: string, prefix: string =
   const name = fresh(ctx, prefix);
   ctx.lines.push(`  let ${name}: ${type} = ${expr};`);
   return { expr: name, type };
+}
+
+/** An input that is used again after the node's own branches ran (the bound of a loop, the
+ *  condition of a later case). A Local Variable is read by NAME, so without this a branch
+ *  that sets it would change the input. */
+function keepInput(ctx: CompileCtx, node: GraphNode, portId: string, ref: ValueRef): ValueRef {
+  const source = ctx.nodeMap.get(ctx.inputToSource.get(`${node.id}:${portId}`)?.nodeId ?? '');
+  return source?.data.nodeType === 'getVariable' ? emitLet(ctx, ref.type, ref.expr, 'kept') : ref;
 }
 
 /**
@@ -748,9 +760,15 @@ const MULTI_OUTPUT_ARRAY_DEFAULT_PORT: Record<string, string> = {
   getAllFacingLabels: 'myFaceLabels',
 };
 
+/** Must preEmit leave this value to a later moment? */
+function isTooEarly(ctx: CompileCtx, nodeId: string): boolean {
+  return !!ctx.suppressVolatile && (ctx.volatile.has(nodeId) || ctx.closedForEach.has(nodeId)
+    || [...ctx.closedForEach].some(id => ctx.sinkAnalysis?.elementDependents.get(id)?.has(nodeId)));
+}
+
 function compileArrayNode(ctx: CompileCtx, nodeId: string, portId?: string): ArrayRef | null {
   // Mirror compileValueNode: skip volatile array values during preEmit.
-  if (ctx.suppressVolatile && ctx.volatile.has(nodeId)) return null;
+  if (isTooEarly(ctx, nodeId)) return null;
   const node = ctx.nodeMap.get(nodeId);
   if (!node) { ctx.errors.push(`unknown array node ${nodeId}`); return null; }
   const isMulti = MULTI_OUTPUT_ARRAY_TYPES.has(node.data.nodeType);
@@ -806,7 +824,9 @@ function compileArrayNode(ctx: CompileCtx, nodeId: string, portId?: string): Arr
     if (fresh) return fresh;
     return result;
   }
-  ctx.arrayRefs.set(nodeId, result);
+  // Not an array variable: its length is declared where it is first used, which may be a branch
+  // that another use does not pass through. Every use gets its own.
+  if (node.data.nodeType !== 'getVariable') ctx.arrayRefs.set(nodeId, result);
   return result;
 }
 
@@ -3359,7 +3379,7 @@ function compileValueNode(ctx: CompileCtx, nodeId: string, portId: string = 'val
   // During preEmit, skip volatile values — emitting them at function-top would
   // read the variable's initial value (before in-flow writes). compileFlowChain
   // force-emits them at their LCA flow scope instead (return is ignored here).
-  if (ctx.suppressVolatile && ctx.volatile.has(nodeId)) return null;
+  if (isTooEarly(ctx, nodeId)) return null;
   const cached = getCachedPort(ctx, nodeId, portId);
   if (cached) return cached;
 
@@ -3573,6 +3593,7 @@ function preEmitValueNodes(ctx: CompileCtx, sourceNodeId: string, sourcePortId: 
         break;
       }
       case 'loop':
+      case 'forEachInArray':
         preEmitValueNodes(ctx, target.nodeId, 'body', visited);
         break;
       case 'switch': {
@@ -3591,8 +3612,7 @@ function preEmitValueNodes(ctx: CompileCtx, sourceNodeId: string, sourcePortId: 
       }
     }
     // Pass-through continuation (`next`): pre-emit its chain's value inputs
-    // like sibling targets'. (forEachInArray bodies stay excluded above — a
-    // forEach's next chain runs OUTSIDE the loop, so this is safe for it too.)
+    // like sibling targets'.
     preEmitValueNodes(ctx, target.nodeId, 'next', visited);
   }
 }
@@ -3681,7 +3701,7 @@ function compileFlowChain(ctx: CompileCtx, sourceNodeId: string, sourcePortId: s
         const src = ctx.inputToSource.get(`${node.id}:${portId}`);
         if (src) {
           const r = compileValueNode(ctx, src.nodeId, src.portId);
-          return r ? castTo(r, 'i32') : null;
+          return r ? castTo(keepInput(ctx, node, portId, r), 'i32') : null;
         }
         const port = def.ports.find(p => p.id === portId);
         const inlineVal = port ? getInlineValue(port, node.data.config) : undefined;
@@ -3707,11 +3727,9 @@ function compileFlowChain(ctx: CompileCtx, sourceNodeId: string, sourcePortId: s
     } else if (node.data.nodeType === 'forEachInArray') {
       // Iterate over a typed-array source. The element is exposed via the node's
       // `element` output port (cached as a ValueRef so body action-node input
-      // resolution finds it via the standard valueLocals path). Body value nodes
-      // emit inside the WGSL `for` block (lexically scoped) since
-      // preEmitValueNodes deliberately does NOT recurse into forEachInArray
-      // bodies — element-dependent expressions stay inside the iteration scope
-      // where the element variable is in scope.
+      // resolution finds it via the standard valueLocals path). What is computed
+      // from it could not be pre-emitted with the rest (`closedForEach`): that is
+      // done at the start of the body, where the element has a name.
       const arrSource = ctx.inputToSource.get(`${node.id}:array`);
       if (!arrSource) continue;
       const arrRef = resolveInputArray(ctx, node, 'array');
@@ -3719,16 +3737,25 @@ function compileFlowChain(ctx: CompileCtx, sourceNodeId: string, sourcePortId: s
         ctx.errors.push(`forEachInArray: input "array" must come from an array-producing node`);
         return false;
       }
+      // (A Value Switch already copies the array it picks.)
+      const source = ctx.nodeMap.get(arrSource.nodeId);
+      const walked = walksCopy(node) && source?.data.nodeType === 'getVariable' ? { ...arrRef, name: fresh(ctx, 'walk') } : arrRef;
+      if (walked !== arrRef) ctx.lines.push(`  var ${walked.name} = ${arrRef.name};`);
       const fi = fresh(ctx, 'fei');
       const elemName = fresh(ctx, 'feiE');
       ctx.lines.push(`  for (var ${fi}: i32 = 0; ${fi} < ${arrRef.lenName}; ${fi} = ${fi} + 1) {`);
-      ctx.lines.push(`    let ${elemName}: ${arrRef.elemType} = ${arrLoad(arrRef, fi)};`);
+      ctx.lines.push(`    let ${elemName}: ${arrRef.elemType} = ${arrLoad(walked, fi)};`);
       setCachedPort(ctx, node.id, 'element', { expr: elemName, type: arrRef.elemType });
       // Expose the loop counter — body-side nodes that index parallel arrays
       // by slot read this instead of `element`.
       setCachedPort(ctx, node.id, 'index', { expr: fi, type: 'i32' });
+      ctx.closedForEach.delete(node.id);
+      ctx.suppressVolatile = true;
+      preEmitValueNodes(ctx, node.id, 'body', new Set());
+      ctx.suppressVolatile = false;
       flushBranchValues(ctx, `${node.id}:body`);
       if (!compileFlowChain(ctx, node.id, 'body')) return false;
+      ctx.closedForEach.add(node.id);
       ctx.lines.push(`  }`);
     } else if (node.data.nodeType === 'switch') {
       const mode = (node.data.config.mode as string) || 'conditions';
@@ -3742,13 +3769,14 @@ function compileFlowChain(ctx: CompileCtx, sourceNodeId: string, sourcePortId: s
         if (!compileFlowChain(ctx, node.id, 'next')) return false;
         continue;
       }
+      const keep = (portId: string, r: ValueRef): ValueRef => (firstMatchOnly ? r : keepInput(ctx, node, portId, r));
       let valueRef: ValueRef | null = null;
       if (mode === 'value') {
         const valSrc = ctx.inputToSource.get(`${node.id}:value`);
         if (valSrc) {
           const r = compileValueNode(ctx, valSrc.nodeId, valSrc.portId);
           if (!r) return false;
-          valueRef = r;
+          valueRef = keep('value', r);
         } else {
           const port = def.ports.find(p => p.id === 'value');
           const inlineVal = port ? getInlineValue(port, node.data.config) : undefined;
@@ -3763,7 +3791,7 @@ function compileFlowChain(ctx: CompileCtx, sourceNodeId: string, sourcePortId: s
           if (condSrc) {
             const r = compileValueNode(ctx, condSrc.nodeId, condSrc.portId);
             if (!r) return false;
-            caseConds.push(castTo(r, 'bool'));
+            caseConds.push(castTo(keep(`case_${ci}_cond`, r), 'bool'));
           } else {
             const inlineRaw = node.data.config[`_port_case_${ci}_cond`];
             caseConds.push(inlineRaw === 'true' ? 'true' : 'false');
@@ -3774,7 +3802,7 @@ function compileFlowChain(ctx: CompileCtx, sourceNodeId: string, sourcePortId: s
           if (caseValSrc) {
             const r = compileValueNode(ctx, caseValSrc.nodeId, caseValSrc.portId);
             if (!r) return false;
-            caseValRef = r;
+            caseValRef = keep(`case_${ci}_val`, r);
           } else {
             const raw = node.data.config[`_port_case_${ci}_val`] ?? node.data.config[`case_${ci}_value`] ?? 0;
             const num = parseFloat(String(raw));
@@ -3989,7 +4017,7 @@ interface EntryOpts {
   currentMappingId: string | null;
 }
 
-function compileEntry(opts: EntryOpts, base: Omit<CompileCtx, 'lines' | 'valueLocals' | 'arrayRefs' | 'localCounter' | 'errors' | 'currentMappingId' | 'allowAttrWrites' | 'sinkAnalysis' | 'branchLines' | 'volatile' | 'volatileHoist'>): { code: string; errors: string[] } {
+function compileEntry(opts: EntryOpts, base: Omit<CompileCtx, 'lines' | 'valueLocals' | 'arrayRefs' | 'localCounter' | 'errors' | 'currentMappingId' | 'allowAttrWrites' | 'sinkAnalysis' | 'branchLines' | 'volatile' | 'volatileHoist' | 'closedForEach'>): { code: string; errors: string[] } {
   // Sink analysis: per-value LCA-of-uses scope assignment. Drives
   // routeEmissionForNode (where each value's emit lines land) and the
   // flushBranchValues calls in compileFlowChain. Per-entry — each root has
@@ -4029,6 +4057,7 @@ function compileEntry(opts: EntryOpts, base: Omit<CompileCtx, 'lines' | 'valueLo
     sinkAnalysis,
     branchLines: new Map(),
     volatile,
+    closedForEach: new Set(base.graphNodes.filter(n => n.data.nodeType === 'forEachInArray').map(n => n.id)),
     volatileHoist: hoistPlan.emitBefore,
     sharedPlain: sharedPlainInputs(hoistPlan, sinkAnalysis.emitScope, base.nodeMap, base.inputToSources),
   };
@@ -4198,7 +4227,7 @@ export function compileGraphWebGPU(
   let maxArraySize = 1;
   for (const n of layout.nbrs) if (n.size > maxArraySize) maxArraySize = n.size;
 
-  const baseCtx: Omit<CompileCtx, 'lines' | 'valueLocals' | 'arrayRefs' | 'localCounter' | 'errors' | 'currentMappingId' | 'allowAttrWrites' | 'sinkAnalysis' | 'branchLines' | 'volatile' | 'volatileHoist'> = {
+  const baseCtx: Omit<CompileCtx, 'lines' | 'valueLocals' | 'arrayRefs' | 'localCounter' | 'errors' | 'currentMappingId' | 'allowAttrWrites' | 'sinkAnalysis' | 'branchLines' | 'volatile' | 'volatileHoist' | 'closedForEach'> = {
     model, layout, viewerIds, stopMessages, maxArraySize,
     nodeMap: adj.nodeMap,
     inputToSource: adj.inputToSource,

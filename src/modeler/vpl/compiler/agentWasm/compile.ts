@@ -92,7 +92,8 @@ import {
   randomDistribution, randomRefSource, RANDOM_DEG2RAD, RANDOM_TAU, RANDOM_LEN_EPS,
 } from '../../nodes/GetRandomNode';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
-import { originalId, unshareFlow } from '../unshareFlow';
+import { listOwner, walksCopy } from '../flowCopies';
+import { unshareFlow } from '../unshareFlow';
 import { ListSlots, TooManyLists } from '../listSlots';
 import { computeVolatileHoist } from '../volatileHoist';
 import { getNodeDef } from '../../nodes/registry';
@@ -347,6 +348,8 @@ interface AgentWasmCtx {
   varLocals: Map<string, number>;
   /** Array Local-Variable id → its scratch ArrayRef (one bump-alloc per agent). */
   arrayVarLocals: Map<string, AgentArrayRef>;
+  /** The nodes whose lists the For Each loops around this point are walking. */
+  walked: string[];
   /** Cache: `${nodeId}:${portId}` → its ValueRef. Cleared on scope change. */
   valueCache: Map<string, ValueRef>;
   /** Cache: `${nodeId}:${portId}` → its ArrayRef (array-producer outputs). */
@@ -475,6 +478,21 @@ function allocScratch(ctx: AgentWasmCtx, lenLocal: number, elemBytes: number, is
   em.i32Const(7); em.op(OP_I32_ADD); em.i32Const(-8); em.op(OP_I32_AND);
   em.localSet(ctx.scratchTopLocal);
   return { offsetLocal, lenLocal, elemBytes, isF64 };
+}
+
+/** The array as it is now, in room of its own. */
+function copyOfArray(ctx: AgentWasmCtx, from: AgentArrayRef): AgentArrayRef {
+  const em = ctx.em, to = allocScratch(ctx, from.lenLocal, from.elemBytes, from.isF64), k = em.allocLocal(I32);
+  em.i32Const(0); em.localSet(k);
+  em.block(() => em.loop(() => {
+    em.localGet(k); em.localGet(from.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
+    storeArrayElemAddr(em, to, k);
+    if (from.elemBytes === 8) { pushArrayElemF64(em, from, k); em.f64Store(); }
+    else { pushArrayElemI32(em, from, k); em.i32Store(); }
+    em.localGet(k); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(k);
+    em.br(0);
+  }));
+  return to;
 }
 
 /** Push array element `k` (i32 local `kLocal`) of `arr` onto the stack as f64. */
@@ -3579,7 +3597,15 @@ function emitSwitch(ctx: AgentWasmCtx, node: GraphNode): void {
   for (let ci = 0; ci < caseCount; ci++) {
     if (mode === 'conditions') {
       const condSrc = ctx.adj.inputToSource.get(`${node.id}:case_${ci}_cond`);
-      if (condSrc) caseConds.push(compileValueNode(ctx, condSrc.nodeId, condSrc.portId));
+      if (condSrc) {
+        const cond = compileValueNode(ctx, condSrc.nodeId, condSrc.portId);
+        // A Local Variable is its own local: a case must not change a later one's condition.
+        if (!firstMatchOnly && ctx.adj.nodeMap.get(condSrc.nodeId)?.data.nodeType === 'getVariable') {
+          const kept = em.allocLocal(I32);
+          pushValueAs(em, cond, I32); em.localSet(kept);
+          caseConds.push({ localIdx: kept, valtype: I32 });
+        } else caseConds.push(cond);
+      }
       else caseConds.push({ inline: true, value: cfg[`_port_case_${ci}_cond`] === 'true' ? 1 : 0, valtype: I32 });
     } else {
       const caseValSrc = ctx.adj.inputToSource.get(`${node.id}:case_${ci}_val`);
@@ -4143,7 +4169,7 @@ function forceAddAt(ctx: AgentWasmCtx, regionOffset: number, aLocal: number, pus
 function emitNearbyFill(ctx: AgentWasmCtx, naNode: GraphNode): { baseLocal: number; lenLocal: number } {
   const em = ctx.em;
   const L = ctx.layout;
-  const slot = ctx.nearbySlots.take(originalId(naNode));
+  const slot = ctx.nearbySlots.take(listOwner(naNode));
   const baseConst = L.nearbyScratchOffset + slot * L.maxAgents * 4;   // byte offset
   const baseLocal = em.allocLocal(I32); em.i32Const(baseConst); em.localSet(baseLocal);
   const lenLocal = em.allocLocal(I32); em.i32Const(0); em.localSet(lenLocal);
@@ -4567,6 +4593,16 @@ function emitAllPairs(ctx: AgentWasmCtx, test: (jL: number) => void): void {
   });
 }
 
+/** The nodes that fill the list `id` hands on: itself, or both inputs of a Value Switch,
+ *  which copies nothing. */
+function listsBehind(ctx: AgentWasmCtx, id: string): string[] {
+  if (ctx.adj.nodeMap.get(id)?.data.nodeType !== 'valueSwitch') return [id];
+  return [id, ...['ifValue', 'elseValue'].flatMap(port => {
+    const source = ctx.adj.inputToSource.get(`${id}:${port}`);
+    return source ? listsBehind(ctx, source.nodeId) : [];
+  })];
+}
+
 /** forEachInArray over ANY array producer (id arrays from getNearbyAgents /
  *  getBondedAgents / filter / join / picks, OR value arrays from getAgentsAttribute
  *  / array variables). Resolves the array ONCE (before the loop), then loops
@@ -4576,12 +4612,17 @@ function emitAllPairs(ctx: AgentWasmCtx, test: (jL: number) => void): void {
  *  i32, value arrays → f64). */
 function emitForEach(ctx: AgentWasmCtx, node: GraphNode): void {
   const em = ctx.em;
-  const arr = resolveInputArray(ctx, node, 'array');
-  if (!arr) return; // no array wired → body + done skipped (JS parity)
+  const wired = resolveInputArray(ctx, node, 'array');
+  if (!wired) return; // no array wired → body + done skipped (JS parity)
+  const roomBefore = walksCopy(node) ? em.allocLocal(I32) : undefined;
+  if (roomBefore !== undefined) { em.localGet(ctx.scratchTopLocal); em.localSet(roomBefore); }
+  const arr = roomBefore === undefined ? wired : copyOfArray(ctx, wired);
   const fiL = em.allocLocal(I32); em.i32Const(0); em.localSet(fiL);
   // element type follows the array: f64 value arrays use an f64 local, id arrays i32.
   const elemL = em.allocLocal(arr.isF64 ? F64 : I32);
   ctx.forEachStack.push({ nodeId: node.id, elemLocal: elemL, idxLocal: fiL });
+  const walkedBefore = ctx.walked;
+  ctx.walked = [...walkedBefore, ...listsBehind(ctx, ctx.adj.inputToSource.get(`${node.id}:array`)!.nodeId)];
   // forEach node's element port is currently registered as i32 in compileValueNode;
   // when the array is f64 we mark the element f64 by recording it on the frame.
   forEachElemIsF64.set(node.id, arr.isF64);
@@ -4599,6 +4640,8 @@ function emitForEach(ctx: AgentWasmCtx, node: GraphNode): void {
       em.br(0);
     });
   });
+  if (roomBefore !== undefined) { em.localGet(roomBefore); em.localSet(ctx.scratchTopLocal); }
+  ctx.walked = walkedBefore;
   ctx.forEachStack.pop();
   forEachElemIsF64.delete(node.id);
   clearVolatileCache(ctx);
@@ -4607,15 +4650,12 @@ function emitForEach(ctx: AgentWasmCtx, node: GraphNode): void {
 /** Per-forEach: whether its `element` is an f64 value (value array) or i32 id. */
 const forEachElemIsF64 = new Map<string, boolean>();
 
-/** Drop cached values + arrays for volatile nodes so they re-emit at the next use. */
+/** Drop cached values + arrays for volatile nodes so they re-emit at the next use. Not of a
+ *  list that is being walked: filling it again would change it under the loop. */
 function clearVolatileCache(ctx: AgentWasmCtx): void {
-  for (const k of [...ctx.valueCache.keys()]) {
+  for (const cache of [ctx.valueCache, ctx.arrayCache]) for (const k of [...cache.keys()]) {
     const nid = k.slice(0, k.lastIndexOf(':'));
-    if (ctx.volatileNodes.has(nid)) ctx.valueCache.delete(k);
-  }
-  for (const k of [...ctx.arrayCache.keys()]) {
-    const nid = k.slice(0, k.lastIndexOf(':'));
-    if (ctx.volatileNodes.has(nid)) ctx.arrayCache.delete(k);
+    if (ctx.volatileNodes.has(nid) && !ctx.walked.includes(nid)) cache.delete(k);
   }
 }
 
@@ -5721,7 +5761,7 @@ export function isAgentGraphWasmSupported(model: CAModel | undefined | null): bo
     const t = n.data.nodeType;
     if (t === 'macroInput' || t === 'macroOutput' || t === 'macro') return false;
     if (!AGENT_WASM_SUPPORTED_TYPES.has(t)) return false;
-    if (t === 'getNearbyAgents' || t === 'getAgentsInView') nearbyArrayProducers.add(originalId(n));
+    if (t === 'getNearbyAgents' || t === 'getAgentsInView') nearbyArrayProducers.add(listOwner(n));
   }
   // The scratch-slot budget (getNearbyAgents + getAgentsInView share it). With more of
   // them than slots they share, and only compiling tells whether that is enough.
@@ -5773,12 +5813,12 @@ export function compileAgentGraphWasm(
 
   // Gate (defensive — the caller already checked isAgentGraphWasmSupported).
   const seen = new Set<string>();
-  const nearby = new Set<string>(); // copies count once (originalId)
+  const nearby = new Set<string>(); // copies count once (listOwner)
   for (const id of reachable) {
     const n = adj.nodeMap.get(id); if (!n) continue;
     seen.add(n.data.nodeType);
     if (!AGENT_WASM_SUPPORTED_TYPES.has(n.data.nodeType)) return empty(`agentWasm: unsupported node '${n.data.nodeType}' (falls back to JS).`);
-    if (n.data.nodeType === 'getNearbyAgents' || n.data.nodeType === 'getAgentsInView') nearby.add(originalId(n));
+    if (n.data.nodeType === 'getNearbyAgents' || n.data.nodeType === 'getAgentsInView') nearby.add(listOwner(n));
   }
 
   // Viewer-guard table: the ordered non-sentinel setCellLooks mappingIds the
@@ -5824,6 +5864,7 @@ export function compileAgentGraphWasm(
     rsLocal: -1, idxLocal: -1,
     varLocals: new Map<string, number>(),
     arrayVarLocals: new Map<string, AgentArrayRef>(),
+    walked: [],
     valueCache: new Map<string, ValueRef>(),
     arrayCache: new Map<string, AgentArrayRef>(),
     volatileNodes: new Set<string>(),

@@ -1,5 +1,7 @@
 import type { CAModel, GraphEdge, GraphNode } from '../../../model/types';
 import { attrKeysRead, attrKeysWritten } from './asyncWriteHazard';
+import { copyNode, isFlow, isFollowed } from './flowCopies';
+import { readWhenUsed } from './readWhenUsed';
 import { isRngNode } from './sinkAnalysis';
 import { attrsUnderRoot, ownerIdsOf } from './subAttribute';
 import type { TraceOriginMap } from './traceOrigin';
@@ -20,31 +22,15 @@ import type { TraceOriginMap } from './traceOrigin';
  * value for every pass), and of the values only those are copied. Every other graph
  * compiles to the same bytes.
  *
- * ONE READ STAYS ONE READ. A value that is also used OUTSIDE the part after the meeting
- * point is not copied: one node wired to several places is read once, before the first of
- * them (docs/areas/compiler-core.md), and two wires that meet do not change that.
+ * AN ATTRIBUTE THAT IS READ ONCE STAYS READ ONCE. A value that is also used OUTSIDE the
+ * part after the meeting point is not copied for an attribute: one node that reads it and
+ * is wired to several places reads once, before the first of them
+ * (docs/areas/compiler-core.md), and two wires that meet do not change that. A Local
+ * Variable is read again wherever it is used, so there it is. The same rule between uses
+ * that no meeting point separates is the last step, `readWhenUsed.ts`.
  *
  * Every compiler runs this at the same point: after all lowerings, before accessor CSE.
  */
-
-const isFlow = (e: GraphEdge): boolean => !!e.sourceHandle?.startsWith('output_flow_');
-
-/** A wire can be left over from an output its node no longer has (a Sequence or a Switch
- *  that was made shorter). No compiler follows it. */
-function isFollowed(e: GraphEdge, from: GraphNode | undefined): boolean {
-  const [, output, index] = /^output_flow_(then|case)_(\d+)$/.exec(e.sourceHandle) ?? [];
-  if (!from || index === undefined) return true;
-  if (from.data.nodeType === 'sequence' && output === 'then') return Number(index) < 2 + (Number(from.data.config.extraCount) || 0);
-  if (from.data.nodeType === 'switch' && output === 'case') return Number(index) < (Number(from.data.config.caseCount) || 0);
-  return true;
-}
-
-/** The id of the node a copy was made from; the node's own id for any other node. The
- *  copies of one node never run at the same time, so the agent engines give them ONE of
- *  their few lists of agents and count them once. */
-export function originalId(n: GraphNode): string {
-  return (n.data as { pathCopyOf?: string }).pathCopyOf ?? n.id;
-}
 
 /** Can a write to an attribute be read again under this root? The rule of `compileRoot`
  *  in compile.ts (`hazardEligible`); the other compilers have the same one. */
@@ -73,22 +59,27 @@ export interface FlatGraph { nodes: GraphNode[]; edges: GraphEdge[] }
 
 /** `nodes` must be flat (macros expanded, reroutes collapsed, every lowering done).
  *  `origin` names the user's node behind each copy, for Rule Trace. */
-export function unshareFlow(nodes: GraphNode[], edges: GraphEdge[], model: CAModel): FlatGraph & { origin?: TraceOriginMap } {
+export function unshareFlow(nodes: GraphNode[], edges: GraphEdge[], model: CAModel): FlatGraph & { origin: TraceOriginMap } {
+  const origin: TraceOriginMap = new Map();
+  return { ...readWhenUsed(unshareMeetings({ nodes, edges }, model, origin), origin), origin };
+}
+
+function unshareMeetings(graph: FlatGraph, model: CAModel, origin: TraceOriginMap): FlatGraph {
   const into = new Map<string, number>();
   const left = new Set<string>();
-  for (const e of edges) if (isFlow(e)) { into.set(e.target, (into.get(e.target) ?? 0) + 1); left.add(e.source); }
-  if (![...into.values()].some(n => n > 1)) return { nodes, edges };
-  let graph: FlatGraph = { nodes, edges };
-  const origin: TraceOriginMap = new Map();
+  for (const e of graph.edges) if (isFlow(e)) { into.set(e.target, (into.get(e.target) ?? 0) + 1); left.add(e.source); }
+  if (![...into.values()].some(n => n > 1)) return graph;
   // Each root is compiled on its own, so only wires that meet under ONE root matter.
-  for (const n of nodes) if (left.has(n.id) && !into.has(n.id)) {
+  for (const n of graph.nodes) if (left.has(n.id) && !into.has(n.id)) {
     graph = unshareRoot(graph, n, writesAreSeen(n.data.nodeType, model), ownerIdsOf(attrsUnderRoot(model, n.data.nodeType)), origin);
   }
-  return graph.nodes === nodes ? { nodes, edges } : { ...graph, origin };
+  return graph;
 }
 
 /** `after`: the nodes that can ONLY be reached through this meeting point, itself included. */
-interface MeetingPoint { after: Set<string>; written: Set<string>; changes: Map<string, boolean> }
+interface MeetingPoint { after: Set<string>; written: Set<string>; changes: Map<string, Change> }
+/** Why a value can differ from path to path: a Local Variable, or something else. */
+type Change = 'variable' | 'other' | null;
 /** One arrival at the meeting point `at`: its own copy of `at.after` and of their values. */
 interface Copies { at: MeetingPoint; flow: Map<string, string>; values: Map<string, string>; outer?: Copies }
 
@@ -165,21 +156,25 @@ function unshareRoot(graph: FlatGraph, root: GraphNode, attributes: boolean, own
 
   /** Must every path that meets here have its own copy of this value? */
   const isOwn = (id: string, at: MeetingPoint): boolean => {
-    const users = usedBy.get(id);
-    return !!users && [...users].every(u => at.after.has(u)) && changes(id, at);
+    const users = usedBy.get(id), change = users && changes(id, at);
+    return !!change && (change === 'variable' || [...users!].every(u => at.after.has(u)));
   };
-  const changes = (id: string, at: MeetingPoint): boolean => {
+  const changes = (id: string, at: MeetingPoint): Change => {
     const known = at.changes.get(id);
     if (known !== undefined) return known;
-    at.changes.set(id, false); // a circle of value wires is reported elsewhere
+    at.changes.set(id, null); // a circle of value wires is reported elsewhere
     const n = byId.get(id);
-    const yes = !!n && (keysRead(n, attributes, ownersOf).some(k => at.written.has(k))
-      // Shared, a random number would be drawn before the loop: one for all its passes.
-      || (isRngNode(n) && [...usedBy.get(id) ?? []].some(u => inLoop.has(u) && at.after.has(u)))
+    if (!n) return null;
+    const read = keysRead(n, attributes, ownersOf).filter(k => at.written.has(k));
+    const inputs = (valueIn.get(id) ?? []).map(e => (position.has(e.source)
       // A loop's own index or element, or what another node after the meeting point gives.
-      || (valueIn.get(id) ?? []).some(e => (position.has(e.source) ? at.after.has(e.source) : changes(e.source, at))));
-    at.changes.set(id, yes);
-    return yes;
+      ? at.after.has(e.source) && 'other' : changes(e.source, at)));
+    const change = n.data.nodeType === 'getVariable' && read.length > 0 || inputs.includes('variable') ? 'variable'
+      : read.length > 0 || inputs.some(Boolean)
+      // Shared, a random number would be drawn before the loop: one for all its passes.
+      || (isRngNode(n) && [...usedBy.get(id) ?? []].some(u => inLoop.has(u) && at.after.has(u))) ? 'other' : null;
+    at.changes.set(id, change);
+    return change;
   };
 
   const meeting = new Map<string, MeetingPoint>();
@@ -201,8 +196,7 @@ function unshareRoot(graph: FlatGraph, root: GraphNode, attributes: boolean, own
   const copyOf = (id: string): string => {
     const n = byId.get(id)!;
     const copy = `${id}_path${outNodes.length}`;
-    const data: GraphNode['data'] & { pathCopyOf: string } = { ...n.data, pathCopyOf: originalId(n) };
-    outNodes.push({ ...n, id: copy, data });
+    outNodes.push(copyNode(n, copy));
     origin.set(copy, { nodeId: id });
     return copy;
   };

@@ -145,7 +145,12 @@ export function computeVolatileValueClosure(
     const id = queue.shift()!;
     const cs = consumers.get(id);
     if (!cs) continue;
-    for (const c of cs) if (!out.has(c)) { out.add(c); queue.push(c); }
+    for (const c of cs) {
+      // What a flow node gives (a loop's index, the element walked) is fixed while its body
+      // runs, whatever its inputs were computed from. It is not a value to compute here.
+      if (out.has(c) || getNodeDef(nodeMap.get(c)?.data.nodeType ?? '')?.ports.some(p => p.category === 'flow')) continue;
+      out.add(c); queue.push(c);
+    }
   }
   return out;
 }

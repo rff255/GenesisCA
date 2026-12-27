@@ -105,6 +105,8 @@ export interface SinkAnalysisResult {
   scopeDepth: Map<ScopeId, number>;
   /** For each scope, what kind of branch it is. */
   scopeKind: Map<ScopeId, ScopeKind>;
+  /** loop node → what is computed from its element, index, ... (its body's own values). */
+  elementDependents: Map<string, Set<string>>;
 }
 
 interface Adjacency {
@@ -710,5 +712,5 @@ export function analyzeSinkScopes(input: SinkAnalysisInput): SinkAnalysisResult 
     arr.push(v);
   }
 
-  return { emitScope, valuesByScope, scopeParent, scopeDepth, scopeKind };
+  return { emitScope, valuesByScope, scopeParent, scopeDepth, scopeKind, elementDependents: elementDependentsByForEach };
 }

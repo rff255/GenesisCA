@@ -50,7 +50,7 @@ WASM has room for 4 results of a neighbour query (`AGENT_NEARBY_SCRATCH_SLOTS`: 
 - **A rule with more nodes than places shares them** (`ListSlots.shared`). A list lives until the end of the block that filled it, because `exitCacheScope` forgets it there and it is filled again wherever it is used next. So only lists needed AT THE SAME TIME count. A state machine needs this: each arrow may ask for other agents.
 - **The gate compiles.** Over the plain count, `isAgentGraphWasmSupported` / `isAgentGraphWebGPUSupported` ask the compiler itself, which throws `TooManyLists` with the number. Diagnostics shows that number (`listsNeeded` on the result) and names the state machines that ask for lists.
 - **WASM's array scratch is freed per block too, in a sharing rule only.** It is a bump pointer over 16 arrays of `maxAgents` values with NO bounds check: a crowd in which each of 20 checks counts everybody wrote over the model attributes stored behind it. A rule that does not share still frees nothing during an agent's turn, as before.
-- Copies of one node (`unshareFlow.ts`) are one owner (`originalId`).
+- Copies of one node (`unshareFlow.ts`) are one owner (`listOwner`, flowCopies.ts), except a list that a For Each walks while its own body asks for it again: that one needs a second array.
 - An Output Mapping shares in the same way. Over the limit even so, the colours of all of them are drawn on the CPU (`omSupported` false); the Behaviour Step keeps its engine.
 
 ### Phase F — PR6b-1: the WASM agent-loop ARCHITECTURE SKELETON (branch `agents_floating_cells`)

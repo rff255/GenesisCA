@@ -1,0 +1,45 @@
+// RUNS A COMPUTE SHADER OF THIS PROJECT WITHOUT A GRAPHICS CARD.
+//
+// The WebGPU compilers emit text that Node cannot run, so a harness could only look for
+// words in it. The part of WGSL they use is close enough to JavaScript to be rewritten line
+// by line; then a rule can be compared by VALUE on all three engines. It is a translation
+// for tests, not WGSL: it does not check types, and it says nothing about what a driver
+// accepts. For that, the same models run on a real card (state-machine-gpu-page.mjs).
+//
+// What it does not know it refuses (a name it cannot find is a ReferenceError, which is
+// also how a value declared in the wrong block shows). Whole numbers stay exact; a decimal
+// is rounded to f32 where the shader names a type.
+const word = new DataView(new ArrayBuffer(4));
+const HELPERS = {
+  i32: x => Math.trunc(Number(x)) | 0, u32: x => Math.trunc(Number(x)) >>> 0, f32: x => Math.fround(Number(x)), bool: x => !!x,
+  bits_i32: x => { word.setInt32(0, x); return x | 0; }, bits_u32: x => x >>> 0,
+  bitsToFloat: x => { word.setUint32(0, x >>> 0); return word.getFloat32(0); },
+  floatToBits: x => { word.setFloat32(0, x); return word.getUint32(0); },
+  select: (no, yes, test) => (test ? yes : no), clamp: (x, low, high) => Math.min(Math.max(x, low), high),
+  round: x => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r; }, // to even
+  fract: x => x - Math.floor(x), copy: x => (Array.isArray(x) ? [...x] : x),
+  ...Object.fromEntries(['abs', 'min', 'max', 'floor', 'ceil', 'trunc', 'sqrt', 'sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'atan2', 'sign'].map(f => [f, Math[f]])),
+};
+
+/** `entry` of `shader` as a JavaScript function of its buffers and `gid.x`. `buffers`: every
+ *  binding by name; a `u32` buffer holds the bits, an `f32` one the numbers. */
+export function shaderOnCpu(shader, entry, buffers) {
+  const zero = type => {
+    const list = /^array<(\w+), *(\d+)u?>$/.exec(type);
+    return list ? `new Array(${list[2]}).fill(0)` : type === 'bool' ? 'false' : '0';
+  };
+  const js = shader.replace(/\/\/[^\n]*/g, '')
+    .replace(/struct \w+ \{[^}]*\};?/g, '')
+    .replace(/@group\(\d+\) @binding\(\d+\) var<[^;]*;/g, '')
+    .replace(/@compute @workgroup_size\([^)]*\)/g, '')
+    .replace(/@builtin\(\w+\) /g, '')
+    .replace(/\bfn (\w+)\(([^)]*)\)\s*(?:-> [\w<>, ]+)?\s*\{/g, (_, name, list) => `function ${name}(${list.replace(/:\s*(?:vec\d<\w+>|\w+)/g, '')}) {`)
+    .replace(/\b(\d+)u\b/g, '$1').replace(/\b(0x[\da-fA-F]+)u\b/g, '$1')
+    .replace(/bitcast<f32>\(/g, 'bitsToFloat(').replace(/bitcast<u32>\((?=f32\()/g, 'floatToBits(').replace(/bitcast<(\w+)>\(/g, 'bits_$1(')
+    .replace(/\batomicStore\(&(\w+\[[^;]*?\]), /g, '($1 = ').replace(/\batomicLoad\(&/g, '(').replace(/\batomicAdd\(&(\w+\[[^;]*?\]), /g, '($1 += ')
+    .replace(/\b(?:let|var(?:<function>)?) (\w+)(?:: ([\w<>, ]+?))? = ([^;]*);/g, (_, name, type, value) => `let ${name} = ${type === 'f32' ? `f32(${value})` : `copy(${value})`};`)
+    .replace(/\bvar(?:<function>)? (\w+): ([^;=]+);/g, (_, name, type) => `let ${name} = ${zero(type.trim())};`);
+  const names = [...Object.keys(HELPERS), ...Object.keys(buffers)];
+  const run = new Function(...names, `${js}\nreturn ${entry};`)(...Object.values(HELPERS), ...Object.values(buffers));
+  return x => run({ x, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
+}

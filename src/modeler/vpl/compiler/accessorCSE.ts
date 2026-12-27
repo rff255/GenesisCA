@@ -78,7 +78,7 @@
 import type { GraphNode, GraphEdge, CAModel } from '../../../model/types';
 import { parseHandleId } from '../types';
 import { getNodeDef } from '../nodes/registry';
-import { originalId } from './unshareFlow';
+import { originalId } from './flowCopies';
 import { wiresOf } from './wiresOf';
 
 /** Node types that are NEVER eligible for CSE, regardless of config or inputs. */

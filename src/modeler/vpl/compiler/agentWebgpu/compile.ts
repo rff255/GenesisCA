@@ -67,7 +67,8 @@ import { lowerFacingSource } from '../facingSource';
 import { canonicalizeAccessorEdges } from '../accessorCSE';
 import { ownerIdsOf, subAttrInfo, undefinedNumber } from '../subAttribute';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
-import { originalId, unshareFlow } from '../unshareFlow';
+import { listOwner, walksCopy } from '../flowCopies';
+import { unshareFlow } from '../unshareFlow';
 import { ListSlots, TooManyLists } from '../listSlots';
 import { computeVolatileHoist } from '../volatileHoist';
 import { getNodeDef } from '../../nodes/registry';
@@ -343,6 +344,8 @@ interface AgentWgpuCtx {
   /** Array Local-Variable id → its WGSL var name + fixed length (`var<function>
    *  array<f32, N>`, reset per agent). */
   arrayVarNames: Map<string, { name: string; len: number }>;
+  /** The nodes whose lists the For Each loops around this point are walking. */
+  walked: string[];
   /** Cache: `${nodeId}:${portId}` → its ValueRef. Cleared on scope change. */
   valueCache: Map<string, ValueRef>;
   /** Cache: `${nodeId}:${portId}` → its AgentArrayRef. Cleared on scope change
@@ -543,6 +546,14 @@ function resolveValueInput(ctx: AgentWgpuCtx, node: GraphNode, portId: string, f
   const src = ctx.adj.inputToSource.get(`${node.id}:${portId}`);
   if (src) return compileValueNode(ctx, src.nodeId, src.portId);
   return { expr: wgslFloatLit(getInlineNum(node, portId, fallback)), type: 'f32' };
+}
+
+/** An input that is used again after the node's own branches ran (the bound of a loop, the
+ *  condition of a later case). A Local Variable is read by NAME, so without this a branch
+ *  that sets it would change the input. */
+function keepInput(ctx: AgentWgpuCtx, node: GraphNode, portId: string, ref: ValueRef): ValueRef {
+  const source = ctx.adj.nodeMap.get(ctx.adj.inputToSource.get(`${node.id}:${portId}`)?.nodeId ?? '');
+  return source?.data.nodeType === 'getVariable' ? emitLet(ctx, ref.type, ref.expr, 'kept') : ref;
 }
 
 /** Resolve + cast to f32 (most agent math is f32). */
@@ -2125,10 +2136,10 @@ function isAgentArrayProducer(nodeType: string): boolean {
  *  capacity gate AND of the slot assignment, so the two cannot drift. */
 function arraySlotsOf(n: GraphNode, edges: GraphEdge[]): Array<[key: string, owner: string]> {
   if (!isAgentArrayProducer(n.data.nodeType)) return [];
-  if (n.data.nodeType !== 'senseHemifield') return [[n.id, originalId(n)]];
+  if (n.data.nodeType !== 'senseHemifield') return [[n.id, listOwner(n)]];
   const used = hemifieldArraysUsed(n.id, edges);
   return [...(used.left ? [HEMIFIELD_LEFT_ARRAY] : []), ...(used.right ? [HEMIFIELD_RIGHT_ARRAY] : [])]
-    .map(port => [`${n.id}:${port}`, `${originalId(n)}:${port}`]);
+    .map(port => [`${n.id}:${port}`, `${listOwner(n)}:${port}`]);
 }
 
 function listOwners(nodes: GraphNode[], edges: GraphEdge[]): Set<string> {
@@ -3554,17 +3565,18 @@ function emitSwitch(ctx: AgentWgpuCtx, node: GraphNode): void {
   if (caseCount === 0) { compileFlowChain(ctx, node.id, 'default'); return; }
   // The compared value (value mode).
   let valueRef: ValueRef | null = null;
-  if (mode === 'value') valueRef = resolveValueInput(ctx, node, 'value', 0);
+  const keep = (portId: string, ref: ValueRef): ValueRef => (firstMatchOnly ? ref : keepInput(ctx, node, portId, ref));
+  if (mode === 'value') valueRef = keep('value', resolveValueInput(ctx, node, 'value', 0));
   const caseConds: string[] = [];
   for (let ci = 0; ci < caseCount; ci++) {
     if (mode === 'conditions') {
       const condSrc = ctx.adj.inputToSource.get(`${node.id}:case_${ci}_cond`);
-      if (condSrc) caseConds.push(castTo(compileValueNode(ctx, condSrc.nodeId, condSrc.portId), 'bool'));
+      if (condSrc) caseConds.push(castTo(keep(`case_${ci}_cond`, compileValueNode(ctx, condSrc.nodeId, condSrc.portId)), 'bool'));
       else caseConds.push(cfg?.[`_port_case_${ci}_cond`] === 'true' ? 'true' : 'false');
     } else {
       const caseValSrc = ctx.adj.inputToSource.get(`${node.id}:case_${ci}_val`);
       let caseVal: ValueRef;
-      if (caseValSrc) caseVal = compileValueNode(ctx, caseValSrc.nodeId, caseValSrc.portId);
+      if (caseValSrc) caseVal = keep(`case_${ci}_val`, compileValueNode(ctx, caseValSrc.nodeId, caseValSrc.portId));
       else {
         const raw = cfg?.[`_port_case_${ci}_val`] ?? cfg?.[`case_${ci}_value`] ?? 0;
         const num = parseFloat(String(raw));
@@ -3595,15 +3607,25 @@ function emitSwitch(ctx: AgentWgpuCtx, node: GraphNode): void {
     open(0);
     clearVolatileCache(ctx);
   } else {
+    const matched = hasDefault ? fresh(ctx, 'swAny') : '';
+    if (hasDefault) ctx.lines.push(`  var ${matched}: bool = false;`);
     for (let ci = 0; ci < caseCount; ci++) {
       ctx.lines.push(`  if (${caseConds[ci]}) {`);
+      if (hasDefault) ctx.lines.push(`    ${matched} = true;`);
       const sc = enterCacheScope(ctx);
       clearVolatileCache(ctx);
       compileFlowChain(ctx, node.id, `case_${ci}`);
       exitCacheScope(ctx, sc);
       ctx.lines.push(`  }`);
     }
-    if (hasDefault) { const sd = enterCacheScope(ctx); clearVolatileCache(ctx); compileFlowChain(ctx, node.id, 'default'); exitCacheScope(ctx, sd); }
+    if (hasDefault) {
+      ctx.lines.push(`  if (!${matched}) {`);
+      const sd = enterCacheScope(ctx);
+      clearVolatileCache(ctx);
+      compileFlowChain(ctx, node.id, 'default');
+      exitCacheScope(ctx, sd);
+      ctx.lines.push(`  }`);
+    }
     clearVolatileCache(ctx);
   }
 }
@@ -3618,13 +3640,13 @@ function emitLoop(ctx: AgentWgpuCtx, node: GraphNode): void {
   const isRange = node.data.config?.['mode'] === 'range';
   if (isRange) {
     const from = castTo(resolveValueInput(ctx, node, 'from', 0), 'i32');
-    const to = castTo(resolveValueInput(ctx, node, 'to', 0), 'i32');
+    const to = castTo(keepInput(ctx, node, 'to', resolveValueInput(ctx, node, 'to', 0)), 'i32');
     const li = fresh(ctx, 'lpI');
     ctx.lines.push(`  for (var ${li}: i32 = ${from}; ${li} <= ${to}; ${li} = ${li} + 1) {`);
     runLoopBody(ctx, node, li);
     return;
   }
-  const cnt = castTo(resolveValueInput(ctx, node, 'count', 1), 'i32');
+  const cnt = castTo(keepInput(ctx, node, 'count', resolveValueInput(ctx, node, 'count', 1)), 'i32');
   const li = fresh(ctx, 'lpI');
   ctx.lines.push(`  for (var ${li}: i32 = 0; ${li} < ${cnt}; ${li} = ${li} + 1) {`);
   runLoopBody(ctx, node, li);
@@ -3644,32 +3666,36 @@ function runLoopBody(ctx: AgentWgpuCtx, node: GraphNode, li: string): void {
 }
 
 function emitForEach(ctx: AgentWgpuCtx, node: GraphNode): void {
-  const arr = resolveInputArray(ctx, node, 'array');
-  if (!arr) return; // no array wired → body + done skipped (JS parity)
+  const source = ctx.adj.nodeMap.get(ctx.adj.inputToSource.get(`${node.id}:array`)?.nodeId ?? '');
+  const variable = source?.data.nodeType === 'getVariable' ? resolveArrayVar(ctx, source) : null;
+  const arr: AgentArrayRef | null = variable
+    ? { arrName: walksCopy(node) ? fresh(ctx, 'walk') : variable.name, lenName: String(variable.len), elemType: 'f32' }
+    : resolveInputArray(ctx, node, 'array');
+  if (!source || !arr) return; // no array wired → body + done skipped (JS parity)
+  if (walksCopy(node)) ctx.lines.push(`  var ${arr.arrName} = ${variable!.name};`);
   const wt = arr.elemType === 'f32' ? 'f32' : arr.elemType === 'i32' ? 'i32' : 'bool';
   const fi = fresh(ctx, 'fei'), elem = fresh(ctx, 'feElem');
   ctx.lines.push(`  for (var ${fi}: i32 = 0; ${fi} < ${arr.lenName}; ${fi} = ${fi} + 1) {`);
   ctx.lines.push(`    let ${elem}: ${wt} = ${arrLoad(arr, fi)};`);
   ctx.forEachStack.push({ nodeId: node.id, elemName: elem, idxName: fi, elemType: arr.elemType });
+  ctx.walked.push(source.id);
   const s = enterCacheScope(ctx);
   clearVolatileCache(ctx);
   compileFlowChain(ctx, node.id, 'body');
   exitCacheScope(ctx, s);
+  ctx.walked.pop();
   ctx.forEachStack.pop();
   ctx.lines.push(`  }`);
   clearVolatileCache(ctx);
 }
 
 /** Drop cached values + array-refs for volatile nodes so they re-emit at the next
- *  use (re-fill the scratch slot per forEach iteration). */
+ *  use (re-fill the scratch slot per forEach iteration). Not of a list that is being
+ *  walked: filling it again would change it under the loop. */
 function clearVolatileCache(ctx: AgentWgpuCtx): void {
-  for (const k of [...ctx.valueCache.keys()]) {
+  for (const cache of [ctx.valueCache, ctx.arrayCache]) for (const k of [...cache.keys()]) {
     const nid = k.slice(0, k.lastIndexOf(':'));
-    if (ctx.volatileNodes.has(nid)) ctx.valueCache.delete(k);
-  }
-  for (const k of [...ctx.arrayCache.keys()]) {
-    const nid = k.slice(0, k.lastIndexOf(':'));
-    if (ctx.volatileNodes.has(nid)) ctx.arrayCache.delete(k);
+    if (ctx.volatileNodes.has(nid) && !ctx.walked.includes(nid)) cache.delete(k);
   }
 }
 
@@ -4413,6 +4439,7 @@ function emitAgentRootModule(
     agentAttrType, agentAttrDefault, bondAttrDefault, agentAttrs: agentAttrsOf(model),
     varNames: new Map<string, string>(),
     arrayVarNames: new Map<string, { name: string; len: number }>(),
+    walked: [],
     valueCache: new Map<string, ValueRef>(),
     arrayCache: new Map<string, AgentArrayRef>(),
     volatileNodes: new Set<string>(),

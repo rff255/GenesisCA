@@ -1022,7 +1022,8 @@ export function HelpView() {
             <li><strong>Get Variable</strong> &mdash; reads the current value (scalar &mdash;
               including a whole vector) or the underlying array (array variables &mdash; iterate
               it like any array source: Aggregate, Group Reduce, Get Array Element, For Each In
-              Array).</li>
+              Array). Every use reads the variable at the moment it runs, so one Get Variable
+              can give 7 before a Set Variable and 5 after it.</li>
             <li><strong>Set Variable</strong> &mdash; assigns to a scalar variable (a vector
               variable takes a whole vector on one wire).</li>
             <li><strong>Set Array Element</strong> &mdash; writes <code>variable[index] =
