@@ -2915,7 +2915,6 @@ function emitGroupOperator(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef,
 /** Group Counting — count elements satisfying the comparison op. */
 function emitGroupCounting(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef, op: string): number {
   const em = ctx.em;
-  const cfg = node.data.config as Record<string, unknown>;
   const cnt = em.allocLocal(I32); em.i32Const(0); em.localSet(cnt);
   const i = em.allocLocal(I32); em.i32Const(0); em.localSet(i);
   // The operand ports are `compare` / `compareHigh` — the ids GroupCountingNode
@@ -2927,11 +2926,10 @@ function emitGroupCounting(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef,
   const hi = em.allocLocal(F64);
   const isBetween = op === 'between' || op === 'notBetween';
   if (isBetween) { pushValueInputF64(ctx, node, 'compareHigh', 0); em.localSet(hi); }
-  void cfg;
   em.block(() => { em.loop(() => {
     em.localGet(i); em.localGet(a.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
     const v = em.allocLocal(F64); pushArrayElemF64(em, a, i); em.localSet(v);
-    emitCountPredicate(em, v, lo, hi, op);
+    emitCountPredicate(em, v, lo, hi, op, node.data.config);
     em.ifThen(() => { em.localGet(cnt); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(cnt); });
     em.localGet(i); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(i); em.br(0);
   }); });
@@ -2940,19 +2938,18 @@ function emitGroupCounting(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef,
 }
 
 /** Push i32 1/0 for the count predicate (v vs lo[/hi]). */
-function emitCountPredicate(em: WasmEmitter, v: number, lo: number, hi: number, op: string): void {
+function emitCountPredicate(em: WasmEmitter, v: number, lo: number, hi: number, op: string, { lowOp, highOp }: GraphNode['data']['config']): void {
   switch (op) {
     case 'notEquals': em.localGet(v); em.localGet(lo); em.op(OP_F64_NE); break;
     case 'greater': em.localGet(v); em.localGet(lo); em.op(OP_F64_GT); break;
     case 'lesser': em.localGet(v); em.localGet(lo); em.op(OP_F64_LT); break;
     case 'greaterEqual': em.localGet(v); em.localGet(lo); em.op(OP_F64_GE); break;
     case 'lesserEqual': em.localGet(v); em.localGet(lo); em.op(OP_F64_LE); break;
-    case 'between': // lo <= v <= hi
-      em.localGet(v); em.localGet(lo); em.op(OP_F64_GE);
-      em.localGet(v); em.localGet(hi); em.op(OP_F64_LE); em.op(OP_I32_AND); break;
-    case 'notBetween': // v < lo || v > hi
-      em.localGet(v); em.localGet(lo); em.op(OP_F64_LT);
-      em.localGet(v); em.localGet(hi); em.op(OP_F64_GT); em.op(OP_I32_OR); break;
+    case 'between': case 'notBetween':
+      em.localGet(v); em.localGet(lo); em.op(lowOp === '>' ? OP_F64_GT : OP_F64_GE);
+      em.localGet(v); em.localGet(hi); em.op(highOp === '<' ? OP_F64_LT : OP_F64_LE); em.op(OP_I32_AND);
+      if (op === 'notBetween') em.op(OP_I32_EQZ);
+      break;
     default: em.localGet(v); em.localGet(lo); em.op(OP_F64_EQ); break; // equals
   }
 }

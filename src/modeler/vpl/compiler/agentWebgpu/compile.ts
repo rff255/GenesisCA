@@ -2012,7 +2012,7 @@ function emitGroupCounting(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
       const k = fresh(ctx, 'gcK'), ev = fresh(ctx, 'gcV');
       ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${arr.lenName}; ${k} = ${k} + 1) {`);
       ctx.lines.push(`    let ${ev}: f32 = f32(${arrLoad(arr, k)});`);
-      ctx.lines.push(`    if (${groupCompareExpr(op, ev, v1, v2)}) { ${cnt} = ${cnt} + 1; }`);
+      ctx.lines.push(`    if (${groupCompareExpr(op, ev, v1, v2, node.data.config)}) { ${cnt} = ${cnt} + 1; }`);
       ctx.lines.push(`  }`);
     }
   }
@@ -2051,15 +2051,16 @@ function emitGroupStatement(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
 }
 
 /** A comparison expr for groupCounting (==/!=/>/</.../between). */
-function groupCompareExpr(op: string, e: string, v1: string, v2: string): string {
+function groupCompareExpr(op: string, e: string, v1: string, v2: string, { lowOp, highOp }: GraphNode['data']['config']): string {
+  const inside = `(${e} ${lowOp === '>' ? '>' : '>='} ${v1} && ${e} ${highOp === '<' ? '<' : '<='} ${v2})`;
   switch (op) {
     case 'notEquals': return `${e} != ${v1}`;
     case 'greater': return `${e} > ${v1}`;
     case 'lesser': return `${e} < ${v1}`;
     case 'greaterEqual': return `${e} >= ${v1}`;
     case 'lesserEqual': return `${e} <= ${v1}`;
-    case 'between': return `(${e} >= ${v1} && ${e} <= ${v2})`;
-    case 'notBetween': return `(${e} < ${v1} || ${e} > ${v2})`;
+    case 'between': return inside;
+    case 'notBetween': return `!${inside}`;
     default: return `${e} == ${v1}`; // equals
   }
 }

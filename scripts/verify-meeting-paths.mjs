@@ -237,6 +237,9 @@ const FOLDS = {
   sum: l => l.reduce((x, y) => x + y, 0), product: l => l.reduce((x, y) => x * y, 1), min: l => Math.min(...l), max: l => Math.max(...l), and: l => +l.every(Boolean), or: l => +l.some(Boolean),
   median: l => l.sort((x, y) => x - y)[(l.length - 1) / 2], equals: (l, x) => l.filter(y => y === x).length, greater: (l, x) => l.filter(y => y > x).length, hasA: (l, x) => +l.includes(x), allGreater: (l, x) => +l.every(y => y > x),
 };
+/** From `is` to 5, each end with or without the number itself: [operation, lowOp, highOp]. */
+const RANGES = ['between', 'notBetween'].flatMap(op => ['>=', '>'].flatMap(low => ['<=', '<'].map(high => [op, low, high])));
+for (const [op, low, high] of RANGES) FOLDS[`${op} ${low} ${high}`] = (l, x) => l.filter(y => (op === 'between') === ((y > x || (low === '>=' && y === x)) && (y < 5 || (high === '<=' && y === 5)))).length;
 
 /** The same program without meeting points or macros: what follows them drawn once per path. */
 function byHand(list) {
@@ -302,7 +305,7 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
             : e.get ? ['arrayElement', 'array', e.get, 'value', { position: e.place }, {}]
               : e.anyAgent ? ['pickRandomAgent', 'agents', e.anyAgent, 'value', {}, {}] : e.someAgents ? ['pickNRandomAgents', 'agents', e.someAgents, 'value', {}, { _port_n: '1' }]
               : e.any ? ['getRandom', 'options', e.any, 'value', {}, { randomType: 'options' }]
-                : [e.fold, 'values', e.of, e.fold === 'groupCounting' ? 'count' : 'result', e.fold === 'groupCounting' ? { compare: e.is } : e.fold === 'groupStatement' ? { x: e.is } : {}, { operation: e.op === 'product' && e.fold === 'groupOperator' ? 'mul' : e.op }];
+                : [e.fold, 'values', e.of, e.fold === 'groupCounting' ? 'count' : 'result', e.fold === 'groupCounting' ? { compare: e.is, ...(e.op.includes(' ') && { compareHigh: 5 }) } : e.fold === 'groupStatement' ? { x: e.is } : {}, { operation: e.op === 'product' && e.fold === 'groupOperator' ? 'mul' : e.op.split(' ')[0], lowOp: e.op.split(' ')[1], highOp: e.op.split(' ')[2] }];
       const id = g.node(type, config);
       for (const l of list.these ?? [list]) g.wire('value', output(g, l), [id, port]);
       for (const [into, x] of Object.entries(more)) g.wire('value', output(g, x), [id, into]);
@@ -888,7 +891,7 @@ const folded = (fold, op, is) => l => [['set', 'b', { fold, op, of: l, is }]];
 const TAKERS = {
   'For Each': l => [['each', l, [['var', 'w', plus(W_, plus({ x: 1 }, { i: 1 }))]]], ['set', 'b', W_]], 'Array Length': l => [['set', 'b', { len: l }]],
   'Get Array Element': l => [['set', 'b', { get: l, place: 1 }], ['set', 'c', { get: l, place: 30 }]],
-  ...Object.fromEntries([['aggregate', ['sum', 'product', 'min', 'max', 'and', 'or']], ['groupOperator', ['sum', 'product', 'min', 'max', 'and', 'or']], ['groupCounting', ['equals', 'greater']], ['groupStatement', ['hasA', 'allGreater']]]
+  ...Object.fromEntries([['aggregate', ['sum', 'product', 'min', 'max', 'and', 'or']], ['groupOperator', ['sum', 'product', 'min', 'max', 'and', 'or']], ['groupCounting', ['equals', 'greater', ...RANGES.map(r => r.join(' '))]], ['groupStatement', ['hasA', 'allGreater']]]
     .flatMap(([node, ops]) => ops.map(op => [`${node} ${op}`, folded(node, op, 2)]))),
   'Get Random from options': l => [['set', 'b', { any: l }]],
   'For Each that changes the arrays': l => [['each', l, [['arr', 3, 1], ['two', 11, 1], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_]],
@@ -1143,6 +1146,8 @@ const CONTROLS = [
   ...['if (ifA.isF64 && !elA.isF64) elA = copyOfArray(ctx, elA, true);', 'if (elA.isF64 && !ifA.isF64) ifA = copyOfArray(ctx, ifA, true);'].map((line, k) => breaks(`whole numbers next to values are not made values: ${['If', 'Else'][1 - k]}`, 'I', 'agentWasm/compile.ts', line, '')),
   breaks('a For Each over a Value Switch does not know which lists it walks', 'D', 'arrayRelay.ts', 'return source ? listsBehind(source.nodeId, deps) : [];', 'return [];'),
   breaks('a For Each over a Value Switch does not keep the array', 'I', 'agentWebgpu/compile.ts', 'yes: copyOfArray(ctx, arr.yes), no: copyOfArray(ctx, arr.no)', ''),
+  ...[['agentWasm', "lowOp === '>' ? OP_F64_GT : OP_F64_GE);", 'OP_F64_GE);'], ['agentWasm', "highOp === '<' ? OP_F64_LT : OP_F64_LE);", 'OP_F64_LE);'], ['agentWebgpu', "${lowOp === '>' ? '>' : '>='}", '>='], ['agentWebgpu', "${highOp === '<' ? '<' : '<='}", '<=']]
+    .map(([engine, from, to], k) => breaks(`Count Matching counts the ${k % 2 ? 'high' : 'low'} end although it should not: ${engine}`, 'I', `${engine}/compile.ts`, from, to)),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
