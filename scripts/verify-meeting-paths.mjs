@@ -1320,7 +1320,7 @@ const CONTROLS = [
   breaks('a random pick leaves its position: WebGPU agents', 'J', 'agentWebgpu/compile.ts', '${resName} = f32(${arrLoad(arr, idxName)});', '${resName} = f32(${arrLoad(arr, `0`)});'),
   breaks('a pick from an empty list has a position: WASM cells', 'J', 'wasm/compile.ts', 'em.localGet(arr.lenLocal); em.op(OP_I32_EQZ); em.op(OP_I32_SUB);', ''),
   breaks('the same where no neighbour has the attribute: WASM cells', 'J', 'wasm/compile.ts', 'em.localGet(filledLocal); em.op(OP_I32_EQZ); em.op(OP_I32_SUB);', ''),
-  breaks('0.5 is No in a Conditional: WASM cells', 'K', 'wasm/compile.ts', 'if (cut) truthy(em, F64);', 'if (cut) em.f64ToI32();'),
+  breaks('0.5 is No in a Conditional: WASM cells', 'K', 'wasm/compile.ts', 'if (ref.valtype === F64) truthy(em, F64);', 'if (ref.valtype === F64) em.f64ToI32();'),
   breaks('the same in a Switch: WASM agents', 'K', 'agentWasm/compile.ts', 'if (v.valtype === F64) { em.op(OP_F64_ABS); em.f64Const(0); em.op(OP_F64_GT); }', 'if (v.valtype === F64) em.op(OP_I32_TRUNC_SAT_F64_S);'),
   breaks('a Switch compares whole numbers: WebGPU', 'K', 'webgpu/compile.ts', "const type = value.type === 'f32' || caseValue.type === 'f32' ? 'f32' : 'i32';", "const type = 'i32';"),
   breaks('1 - 0.5 is 1: WASM cells', 'K', 'wasm/compile.ts', 'const decimal = isInline(x) ? !Number.isInteger(x.value) : x.valtype === F64;', 'const decimal = false;'),

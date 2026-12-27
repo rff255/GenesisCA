@@ -173,9 +173,9 @@ function truthy(em: WasmEmitter, onStack: ValType): void {
 
 /** `ref` where a Yes or No is asked for: not 0 is Yes. */
 function pushYes(em: WasmEmitter, ref: ValueRef): void {
-  const cut = isInline(ref) ? !Number.isInteger(ref.value) : ref.valtype === F64;
-  pushValueAs(em, ref, cut ? F64 : I32);
-  if (cut) truthy(em, F64);
+  if (isInline(ref)) { em.i32Const(ref.value ? 1 : 0); return; }
+  pushValueAs(em, ref, ref.valtype);
+  if (ref.valtype === F64) truthy(em, F64);
 }
 
 /** The whole number on the stack plus or minus `x`. The SUM is cut to a whole number, not `x`: 1 - 0.5 is 0. */
