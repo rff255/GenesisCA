@@ -306,7 +306,8 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const d = (e as CustomEvent<OpenModelerPanelDetail>).detail;
-      if (!d?.panel) return;
+      if (!d) return;
+      if (d.panel === null) { setActivePanel(null); setActiveRightPanel(null); return; }
       if (d.propertiesTab) modelerUiState.propertiesTab = d.propertiesTab;
       setActivePanel(d.panel);
       setLastLeftPanel(d.panel);
@@ -375,6 +376,8 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
       } else if (e.key === 'Escape' && activeRightPanel) {
         // Don't steal Esc from fields (e.g. clearing the search input first)
         if (isField) return;
+        // One Escape does one thing: the state diagram, which hears it next, stands down.
+        e.preventDefault();
         setActiveRightPanel(null);
       }
     };

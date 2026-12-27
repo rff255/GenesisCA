@@ -2,6 +2,8 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import { useModel } from '../../model/ModelContext';
 import { getNodeDefsByCategory } from '../vpl/nodes/registry';
 import { isNodeAvailable, isMacroAvailableOnGraph, countNodesHiddenBySetup } from '../vpl/nodes/nodeValidation';
+import { useOpenGraphId, whyNotHere } from '../vpl/ownedGraph';
+import { bestMatch, usableFrom } from '../vpl/quickAddPick';
 import { openModelerPanel } from './propertiesWidgets';
 import panelStyles from './PanelContent.module.css';
 import { subscribeActiveGraphKind, getActiveGraphKind, displayNodeLabel, displayNodeDescription } from '../vpl/graphState';
@@ -53,6 +55,8 @@ function startDrag(e: React.DragEvent, payload: PaletteDragPayload): void {
   e.dataTransfer.effectAllowed = 'copy';
 }
 
+const noDrag = (e: React.DragEvent): void => e.preventDefault();
+
 function readSplitRatio(): number {
   const raw = localStorage.getItem(SPLIT_LS_KEY);
   if (!raw) return 0.62;
@@ -85,6 +89,7 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
   // Bond-Graph Agents: re-render (re-filter the node list) when the active
   // sub-tab (Cells/Agents) changes — isNodeAvailable gates by it.
   const activeGraphKind = useSyncExternalStore(subscribeActiveGraphKind, getActiveGraphKind);
+  useOpenGraphId(); // what can be added depends on the graph on the canvas (`whyNotHere`)
   const [search, setSearch] = useState('');
   // Keyboard-driven selection through the flat list of visible items. There is
   // always a selection (index 0 after every filter change) so Space → type →
@@ -231,43 +236,26 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
   // ─── Quick-add keyboard selection ─────────────────────────────────────────
   // Flat list of every visible item in render order (node sections → default
   // macros → project macros). `selIdx` walks it with ↑/↓; Enter commits.
-  type FlatItem = { key: string; label: string; payload: PaletteDragPayload };
+  type FlatItem = { key: string; label: string; payload: PaletteDragPayload; why?: string };
+  const noMacro = whyNotHere('macro', model);
   const flatItems: FlatItem[] = [];
   for (const { defs } of nodeSections) {
-    for (const d of defs) flatItems.push({ key: `node:${d.type}`, label: displayNodeLabel(d), payload: { kind: 'node', nodeType: d.type } });
+    for (const d of defs) flatItems.push({ key: `node:${d.type}`, label: displayNodeLabel(d), payload: { kind: 'node', nodeType: d.type }, why: whyNotHere(d.type, model) });
   }
   for (const m of defaultMacroMatches) {
-    flatItems.push({ key: `dmacro:${m.key}`, label: m.name, payload: { kind: 'macro-default', macroKey: m.key, file: m.file } });
+    flatItems.push({ key: `dmacro:${m.key}`, label: m.name, payload: { kind: 'macro-default', macroKey: m.key, file: m.file }, why: noMacro });
   }
   for (const m of projectMacros) {
-    flatItems.push({ key: `pmacro:${m.id}`, label: m.name, payload: { kind: 'macro-project', macroDefId: m.id } });
+    flatItems.push({ key: `pmacro:${m.id}`, label: m.name, payload: { kind: 'macro-project', macroDefId: m.id }, why: noMacro });
   }
-  const effIdx = flatItems.length > 0 ? Math.min(selIdx, flatItems.length - 1) : -1;
+  const effIdx = usableFrom(flatItems, Math.min(selIdx, flatItems.length - 1));
   const selectedKey = effIdx >= 0 ? flatItems[effIdx]!.key : null;
   const flatIndexByKey = new Map(flatItems.map((it, i) => [it.key, i] as const));
 
-  // On every filter change, default the selection to the best LABEL match —
-  // first label-prefix match, else first label-substring match, else item 0.
-  // (The list itself also includes description matches, which would otherwise
-  // win by category order: "set" → Init Event via "...on simulator Reset".)
+  // On every filter change, re-anchor the selection to the best match.
   const itemsRef = useRef(flatItems);
   itemsRef.current = flatItems;
-  useEffect(() => {
-    const items = itemsRef.current;
-    const qq = search.trim().toLowerCase();
-    let idx = 0;
-    if (qq) {
-      let substr = -1;
-      let prefix = -1;
-      for (let i = 0; i < items.length; i++) {
-        const label = items[i]!.label.toLowerCase();
-        if (label.startsWith(qq)) { prefix = i; break; }
-        if (substr < 0 && label.includes(qq)) substr = i;
-      }
-      idx = prefix >= 0 ? prefix : substr >= 0 ? substr : 0;
-    }
-    setSelIdx(idx);
-  }, [search]);
+  useEffect(() => { setSelIdx(bestMatch(itemsRef.current, search)); }, [search]);
 
   // Keep the keyboard selection in view while arrowing through a long list.
   useEffect(() => {
@@ -279,11 +267,8 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
   const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (flatItems.length === 0) return;
-      const cur = effIdx < 0 ? 0 : effIdx;
-      setSelIdx(e.key === 'ArrowDown'
-        ? (cur + 1) % flatItems.length
-        : (cur - 1 + flatItems.length) % flatItems.length);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      if (effIdx >= 0) setSelIdx(usableFrom(flatItems, effIdx + step, step));
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const item = effIdx >= 0 ? flatItems[effIdx] : undefined;
@@ -299,7 +284,7 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
    *  keyboard selection so the highlight never contradicts the pointer. */
   const selectOnMouseMove = (key: string) => () => {
     const i = flatIndexByKey.get(key);
-    if (i !== undefined && i !== effIdx) setSelIdx(i);
+    if (i !== undefined && i !== effIdx && !flatItems[i]!.why) setSelIdx(i);
   };
 
   const topFlex = splitRatio;
@@ -311,10 +296,11 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
     const key = `node:${def.type}`;
     const isSel = selectedKey === key;
     const onDragStart = (e: React.DragEvent) => startDrag(e, { kind: 'node', nodeType: def.type });
+    const why = whyNotHere(def.type, model);
     if (viewMode === 'visual') {
       return (
-        <div key={def.type} data-pal-key={key} className={isSel ? styles.previewSelected : undefined} onMouseMove={selectOnMouseMove(key)}>
-          <NodePreview def={def} onDragStart={onDragStart} />
+        <div key={def.type} data-pal-key={key} className={`${isSel ? styles.previewSelected : ''} ${why ? styles.unusable : ''}`} title={why} onMouseMove={selectOnMouseMove(key)}>
+          <NodePreview def={def} onDragStart={why ? noDrag : onDragStart} />
         </div>
       );
     }
@@ -322,13 +308,14 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
       <div
         key={def.type}
         data-pal-key={key}
-        className={`${styles.item} ${isSel ? styles.itemSelected : ''}`}
+        className={`${styles.item} ${isSel ? styles.itemSelected : ''} ${why ? styles.unusable : ''}`}
         role="button"
+        aria-disabled={!!why}
         tabIndex={0}
-        draggable
+        draggable={!why}
         onDragStart={onDragStart}
         onMouseMove={selectOnMouseMove(key)}
-        title={displayNodeDescription(def) || displayNodeLabel(def)}
+        title={why ?? (displayNodeDescription(def) || displayNodeLabel(def))}
       >
         <span className={styles.itemDot} style={{ background: def.color }} />
         <div className={styles.itemBody}>
@@ -348,8 +335,8 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
       startDrag(e, { kind: 'macro-default', macroKey: m.key, file: m.file });
     if (viewMode === 'visual') {
       return (
-        <div key={m.key} data-pal-key={key} className={isSel ? styles.previewSelected : undefined} onMouseMove={selectOnMouseMove(key)}>
-          <MacroPreview name={m.name} description={m.description} onDragStart={onDragStart} />
+        <div key={m.key} data-pal-key={key} className={`${isSel ? styles.previewSelected : ''} ${noMacro ? styles.unusable : ''}`} title={noMacro} onMouseMove={selectOnMouseMove(key)}>
+          <MacroPreview name={m.name} description={m.description} onDragStart={noMacro ? noDrag : onDragStart} />
         </div>
       );
     }
@@ -357,13 +344,14 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
       <div
         key={m.key}
         data-pal-key={key}
-        className={`${styles.item} ${isSel ? styles.itemSelected : ''}`}
+        className={`${styles.item} ${isSel ? styles.itemSelected : ''} ${noMacro ? styles.unusable : ''}`}
         role="button"
+        aria-disabled={!!noMacro}
         tabIndex={0}
-        draggable
+        draggable={!noMacro}
         onDragStart={onDragStart}
         onMouseMove={selectOnMouseMove(key)}
-        title={m.description || m.name}
+        title={noMacro ?? (m.description || m.name)}
       >
         <span className={styles.itemDot} style={{ background: '#00897b' }} />
         <div className={styles.itemBody}>
@@ -382,8 +370,8 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
       startDrag(e, { kind: 'macro-project', macroDefId: m.id });
     if (viewMode === 'visual') {
       return (
-        <div key={m.id} data-pal-key={key} className={isSel ? styles.previewSelected : undefined} onMouseMove={selectOnMouseMove(key)}>
-          <MacroPreview name={m.name} macroDef={macroDef} onDragStart={onDragStart} />
+        <div key={m.id} data-pal-key={key} className={`${isSel ? styles.previewSelected : ''} ${noMacro ? styles.unusable : ''}`} title={noMacro} onMouseMove={selectOnMouseMove(key)}>
+          <MacroPreview name={m.name} macroDef={macroDef} onDragStart={noMacro ? noDrag : onDragStart} />
         </div>
       );
     }
@@ -391,13 +379,14 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
       <div
         key={m.id}
         data-pal-key={key}
-        className={`${styles.item} ${isSel ? styles.itemSelected : ''}`}
+        className={`${styles.item} ${isSel ? styles.itemSelected : ''} ${noMacro ? styles.unusable : ''}`}
         role="button"
+        aria-disabled={!!noMacro}
         tabIndex={0}
-        draggable
+        draggable={!noMacro}
         onDragStart={onDragStart}
         onMouseMove={selectOnMouseMove(key)}
-        title={m.name}
+        title={noMacro ?? m.name}
       >
         <span className={styles.itemDot} style={{ background: '#00897b' }} />
         <div className={styles.itemBody}>

@@ -175,6 +175,21 @@ export function setOpenMacroScope(scope: readonly string[]): void {
 }
 
 // ---------------------------------------------------------------------------
+// STATE DIAGRAMS on the scope stack. A scope id is `root`, a macro id, or this form of
+// the id of a tag: the diagram of that tag, drawn over the (then empty) node canvas.
+// ---------------------------------------------------------------------------
+
+const DIAGRAM_PREFIX = 'diagram:';
+export const diagramScopeId = (attributeId: string): string => DIAGRAM_PREFIX + attributeId;
+/** The tag whose diagram this scope is; undefined for any other scope. */
+export const diagramOfScope = (scopeId: string | undefined): string | undefined =>
+  (scopeId?.startsWith(DIAGRAM_PREFIX) ? scopeId.slice(DIAGRAM_PREFIX.length) : undefined);
+
+/** Set by the mounted graph editor: go to a scope of a graph, from anywhere in the app. */
+export let openScope: ((graph: ActiveGraphKind, scope: string[]) => void) | null = null;
+export function setOpenScope(fn: typeof openScope): void { openScope = fn; }
+
+// ---------------------------------------------------------------------------
 // Canvas view settings (port labels / grid / snap) — persisted.
 // GraphEditor unmounts on every Modeler → Simulator tab switch, so its local
 // useState seeds from these module globals; the globals themselves write

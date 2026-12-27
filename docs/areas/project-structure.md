@@ -68,12 +68,23 @@ genesis-ca/
 │   │   │   ├── neighborhood2d.ts          # pure generateCoords2d — the dl===0 slice of generateCoords3d (no duplicated shape math)
 │   │   │   ├── MappingsPanelContent.tsx
 │   │   │   └── PalettePanelContent.tsx  # Palette tab: nodes + default + project macros
+│   │   ├── stateMachine/             # The state diagram editor (docs/areas/state-machines.md)
+│   │   │   ├── StateDiagramEditor.tsx  # The whole screen: banner, canvas, panel or drawer
+│   │   │   ├── StateDiagramCanvas.tsx  # Boxes, arrows and all pointer gestures
+│   │   │   ├── arrowShapes.ts          # Where arrows, diamonds and labels are drawn (pure)
+│   │   │   ├── DiagramPanel.tsx, FormulaEditor.tsx, NameField.tsx, StateSelect.tsx, DiagramMenu.tsx
+│   │   │   ├── AttributeStates.tsx     # In the Attributes panel: Add / Open diagram, "Belongs to"
+│   │   │   ├── askedDeletions.tsx, DeletionDialog.tsx  # Every deletion that takes something along
+│   │   │   └── diagramSelection.ts, diagramTools.ts, attributeScope.ts, openAttribute.ts
 │   │   └── vpl/                      # Visual Programming Language editor
 │   │       ├── CaNode.tsx            # Custom React Flow node component
 │   │       ├── RerouteNodeComponent.tsx # Tiny pass-through reroute dot (editor-only; collapsed at compile time)
 │   │       ├── types.ts              # Port/node type definitions
 │   │       ├── GraphEditor.tsx
 │   │       ├── graphState.ts          # Shared mutable state (avoids circular imports between GraphEditor/CaNode)
+│   │       ├── graphHistory.ts         # One undo history for the rules, macros, state diagrams and their graphs
+│   │       ├── ownedGraph.ts           # The graph of a check or an action on the canvas: which nodes work there, which attributes its state has
+│   │       ├── quickAddPick.ts         # Which entry Enter takes in the two lists that add a node
 │   │       ├── adoptModelConfigs.ts    # Three-way merge that brings reducer rewrites of node settings and wires onto the canvas's own copy (and its undo stacks)
 │   │       ├── alignmentSnap.ts        # Pure Ctrl-drag alignment-guide geometry (computeAlignmentSnap + sameGuides)
 │   │       ├── autoLayout.ts           # "Organize": the DOM-free auto-layout (computeAutoLayout + STYLE_PADDING + clusterByX + rectContainsCentre, the ONE group-containment predicate GraphEditor's group drag also uses)
@@ -97,6 +108,7 @@ genesis-ca/
 │   │           ├── danglingRefs.ts   # Pre-compile gate: a NON-EMPTY config id naming a model element the model lacks (a cross-model paste / macro import) returns a NAMED compile error instead of emitting `_undef` (cell + agent graphs)
 │   │           ├── listSlots.ts      # Which of an agent engine's few lists of agents a node writes to, shared between code blocks when a rule has more
 │   │           ├── stateMachines.ts  # Run State Machine / Is In State → ordinary nodes, before expandMacros (withStateMachines, and stateMachineView for passes that scan a graph uncompiled)
+│   │           ├── machineProblems.ts # The list of problems beside a state diagram: the lowering's errors, and what is surely not meant
 │   │           ├── unshareFlow.ts    # Where flow wires meet: a copy of the nodes per path, so each path reads what it stored itself (every model, all engines)
 │   │           ├── readWhenUsed.ts   # Its second half: a value that comes from a Local Variable is computed again after the variable was set
 │   │           ├── flowCopies.ts     # What both share: node copies, whose they are, which of them share an agent list
@@ -177,6 +189,13 @@ genesis-ca/
 │   │   ├── tagOptions.ts             # Tag option edits: planTagOptionsEdit (rename vs add/delete/reorder, the ONE classifier) + the name-keyed rename helpers
 │   │   ├── tagOptionCascade.ts       # …carried to everything that refers to an option: the ONE inventory of stored tag positions (node settings, wires, elements, presets)
 │   │   ├── stateMachine.ts           # A tag's state diagram: groups, options of a group, the owned graphs, and how it follows an edit of the tag's options
+│   │   ├── diagramEdits.ts           # Every edit of a diagram as model → model; what an attribute belongs to
+│   │   ├── diagramGeometry.ts        # Where states and groups are: absolute boxes, groups that grow, a free spot
+│   │   ├── diagramText.ts            # How inputs, conditions and values of a diagram are written for the user
+│   │   ├── deletion.ts               # What goes along with a deletion, for the dialog: does it on the side and compares
+│   │   ├── attributeCascade.ts       # What follows when an attribute is deleted or changes type (cells, agents, model)
+│   │   ├── modelPatch.ts             # Rewriting node settings and wires in every graph a model holds
+│   │   ├── revertEdit.ts             # Takes ONE edit back out of a model that has changed since (undo / redo)
 │   │   ├── thumbnail.ts              # Thumbnail media rules: accept list, size cap, isVideoThumbnail (WebM)
 │   │   ├── spriteSheet.ts            # Sprite-sheet cell GEOMETRY (derived OR explicit) + the frame SELECTION (the ONE definition; decoder + dialog both derive from it)
 │   │   ├── spriteCrop.ts             # Sprite CROP rect rules (resolve / clamp-for-editing / the whole-image FOLD) — the ONE definition; decoder + dialog + previews derive from it
@@ -213,6 +232,7 @@ genesis-ca/
 │   ├── wgsl-names.mjs               # Shared by harnesses: names a WGSL shader uses outside the block that declares them (a real card rejects those; Node cannot tell)
 │   ├── wgsl-on-cpu.mjs              # Shared by harnesses: runs a shader of ours in Node (WGSL turned into JS), so WebGPU output is checked by value; f64, one thread, not a card
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --write <dir> for state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
+│   ├── verify-diagram-edits.mjs      # Every edit of a state diagram, undo and redo, the deletion dialog, the problems, the drawn arrows; source-mutation controls
 │   ├── test-growing-graphs-physics.mjs # Growing Graphs LAYOUT parity: our real force pass vs a Node port of znah's force.js/main.c
 │   ├── bench-spatial-index.mjs       # C11: shipped hash vs a per-radius hash vs an exact octree range query (+ --stats: every shipped model's radius/density)
 │   ├── test-archetypes.mjs           # C7 (P6): the New-model seeds — Empty IS EMPTY_MODEL, per-card coherence, migration+resolution

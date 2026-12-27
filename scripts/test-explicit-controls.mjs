@@ -1625,7 +1625,7 @@ console.log('\n--- Tier I: class C — ONE source for the element lists (P4) ---
   check('I19 CaNode renders every element picker from `elementOptionsFor`',
     cn.includes('elementOptionsFor(nodeData.nodeType, configKey, model)'));
   const optionCalls = (cn.match(/\{elementOptions\('/g) ?? []).length;
-  check(`I20 …at all 39 picker sites (found ${optionCalls})`, optionCalls === 39);
+  check(`I20 …at all 40 picker sites (found ${optionCalls})`, optionCalls === 40);
   for (const [re, what] of [
     [/<option value="">Attribute\.\.\.<\/option>/, 'Attribute...'],
     [/<option value="">Neighborhood\.\.\.<\/option>/, 'Neighborhood...'],

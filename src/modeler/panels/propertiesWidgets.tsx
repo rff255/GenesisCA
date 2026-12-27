@@ -30,8 +30,9 @@ export const PROPERTIES_TAB_TITLE: Record<PropertiesTab, string> = {
 /** Open a named left panel (and, for Properties, a sub-tab) from anywhere —
  *  ModelerView listens. Additive: nothing else has to know about panel state. */
 export const OPEN_MODELER_PANEL_EVENT = 'genesis-open-modeler-panel';
-export interface OpenModelerPanelDetail { panel: PanelId; propertiesTab?: PropertiesTab }
-export function openModelerPanel(panel: PanelId, propertiesTab?: PropertiesTab): void {
+/** `panel: null`: close the side panels, left and right. */
+export interface OpenModelerPanelDetail { panel: PanelId | null; propertiesTab?: PropertiesTab }
+export function openModelerPanel(panel: PanelId | null, propertiesTab?: PropertiesTab): void {
   window.dispatchEvent(new CustomEvent<OpenModelerPanelDetail>(OPEN_MODELER_PANEL_EVENT, {
     detail: { panel, propertiesTab },
   }));

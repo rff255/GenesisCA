@@ -346,6 +346,12 @@
 
 /* Keyboard quick-add selection (Space → type → ↑↓ → Enter). Always present on
    exactly one visible item; mirrors :hover plus an accent outline. */
+/* It cannot be added to the graph on the canvas; the tooltip says why. */
+.unusable {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .itemSelected,
 .itemSelected:hover {
   background: var(--color-hover-bg);

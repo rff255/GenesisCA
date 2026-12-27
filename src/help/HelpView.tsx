@@ -159,6 +159,7 @@ const sections = [
   { id: 'modeler', label: 'The Modeler' },
   { id: 'nodes', label: 'Node Types Reference' },
   { id: 'macros', label: 'The Macro System' },
+  { id: 'statemachines', label: 'State Machines' },
   { id: '3dgridca', label: '3D Grid CA' },
   { id: 'agents', label: 'Bond-Graph Agents' },
   { id: 'overseer', label: 'The Overseer (Experiments)' },
@@ -415,13 +416,13 @@ export function HelpView() {
             <li><strong>Color</strong> (model attributes only) &mdash; An RGBA color value. Accessed via Get Model Attribute with separate R, G, B and A output ports. Stored as <code>#rrggbb</code> (fully opaque) or <code>#rrggbbaa</code>; alpha is always available, defaulting to opaque. Adjustable live in the simulator.</li>
             <li><strong>Boundary Value</strong> (cell attributes only, constant boundary) &mdash; the value held by out-of-grid cells. Shown next to Default Value only when the model&apos;s boundary treatment is <em>constant</em>. Leave blank to inherit the default.</li>
             <li>
-              <strong>Sub-attribute</strong> (cell attributes only) &mdash; a cell
-              attribute marked as &quot;only well-defined&quot; on cells whose
-              parent attribute (a Tag or Binary cell attribute) is in a chosen
-              set of values. For example, a <em>charge</em> attribute might be
-              defined only on cells whose <em>state</em> is Wire / Pulsar /
-              Switch. Reads on non-matching cells return the configured{' '}
-              <strong>Undefined Value</strong>; in iteration contexts (Get
+              <strong>Belongs to</strong> (cell and agent attributes) &mdash; an
+              attribute can belong to only some values of another one (a Tag or a
+              Binary attribute, chosen as &quot;Some states of&hellip;&quot;). For
+              example, a <em>charge</em> attribute might exist only on cells whose{' '}
+              <em>state</em> is Wire / Pulsar / Switch. Reading it where it does not
+              exist gives the value set under{' '}
+              <strong>Read from a cell that does not have it</strong>; in iteration contexts (Get
               Neighbors Attribute, Filter Neighbors, Aggregate, linked
               indicators) non-matching cells are <em>excluded entirely</em>{' '}
               &mdash; so &quot;count head-charges around me&quot; becomes one
@@ -1626,9 +1627,9 @@ export function HelpView() {
             other linked copies had into it (the on-screen message says how many). An
             <strong>Explicit Parameter</strong> pointing at a node that leaves a macro is
             removed with it, so the macro&apos;s interface stays honest. Boundary nodes and
-            event roots (Generation Step, Behaviour Step&hellip;) never move. Because undo is
-            per-graph, <strong>Ctrl+Z will not reverse a move across a boundary</strong> &mdash;
-            it only undoes the half you are looking at.
+            event roots (Generation Step, Behaviour Step&hellip;) never move. <strong>Ctrl+Z does not
+            fully reverse a move across a boundary</strong>: it only undoes the half you are
+            looking at.
           </p>
 
           <h3 className={styles.h3}>Undoing a Macro</h3>
@@ -1653,7 +1654,7 @@ export function HelpView() {
               its reference will then dangle on import (an amber badge on the node, exactly as
               before this existed) and you re-point it by hand.</li>
             <li><strong>Definitions a definition needs come too.</strong> If an attribute is a
-              sub-attribute, its parent rides along; a linked mapping brings the attribute it
+              attribute that belongs to another one, that one rides along; a linked mapping brings the attribute it
               colors by; a lookup table brings its axis attributes and face palettes; a face
               pattern brings its palette. These appear <em>indented</em> under whatever pulled
               them in, and unchecking that requirer drops them too.</li>
@@ -1686,7 +1687,7 @@ export function HelpView() {
           <ul className={styles.list}>
             <li><strong>Import as new</strong> &mdash; create it here, with a fresh id (and a
               &quot;(imported)&quot; suffix if the name is already taken). Definitions that
-              reference each other are kept consistent: a sub-attribute imported alongside its
+              reference each other are kept consistent: an attribute imported alongside its
               parent points at the <em>new</em> parent.</li>
             <li><strong>Remap to existing</strong> &mdash; point the macro at an element this model
               already has. Only <em>type-compatible</em> elements of the same kind are offered
@@ -1720,6 +1721,61 @@ export function HelpView() {
             disabled, agent elements with Bond-Graph Agents off, face palettes with Variegated
             Cells off &mdash; are <strong>imported anyway and marked inert</strong>, with the
             setting to enable named on the row. Importing never turns a capability on for you.
+          </p>
+        </section>
+
+        {/* ============================================================ */}
+        <section id="help-statemachines" className={styles.section}>
+          <h2 className={styles.h2}>State Machines</h2>
+          <p className={styles.p}>
+            Many rules are easiest to say as &quot;what kind of cell am I now, and when do I become
+            another kind?&quot;. For that, a <strong>Tag</strong> attribute of the cells or of the
+            agents can have a <strong>state diagram</strong>: every option is a state, and arrows say
+            when one becomes another. It runs the same on every engine, in 2D and in 3D.
+          </p>
+
+          <h3 className={styles.h3}>Drawing a diagram</h3>
+          <ol className={styles.list}>
+            <li>Add a Tag attribute and press <strong>Add diagram</strong> in its editor. The mark &#9673; in the attribute list shows which tags have one; a double-click there opens it.</li>
+            <li><strong>Double-click the background</strong> for a new state. The one with the dot is where new cells or agents start.</li>
+            <li><strong>Drag from the edge of a state</strong> to another one to draw an arrow. Drop it on the background to make the state there as well, or on the state it came from for an arrow to itself.</li>
+            <li>Put states that share something in a <strong>group</strong> (+ Group, then drag states into it). An arrow from the group applies to every state in it.</li>
+            <li>Press <strong>Add Run State Machine</strong> above the diagram. Without that node nothing runs it.</li>
+          </ol>
+          <p className={styles.p}>
+            Right-click anything for its menu, <strong>Delete</strong> removes what is selected, and
+            Escape or the path at the top leads back to the rules. What is selected is described in
+            the panel on the right, where problems are listed too: click one to go to its place.
+          </p>
+
+          <h3 className={styles.h3}>When an arrow fires</h3>
+          <ul className={styles.list}>
+            <li><strong>Formula</strong> &mdash; name the inputs it needs (an attribute, a random number, a count of neighbours or nearby agents&hellip;) and write the condition, such as <code>energy &lt; 1 or luck &lt; 0.1</code>.</li>
+            <li><strong>Always</strong> &mdash; at the next step.</li>
+            <li><strong>Graph</strong> &mdash; the condition as nodes. <strong>Open as graph</strong> turns a formula into nodes with the same answer. With <strong>+ Exit</strong> one arrow can lead to several states: on the <em>Decide</em> node the first true one wins, from top to bottom.</li>
+          </ul>
+          <p className={styles.p}>
+            A new arrow has no condition yet, and the rule does not run until it has one. A check only
+            looks: nodes that change something are grey in it. Several arrows that leave one state are
+            tested in the order of their numbers, after those of the groups around it.
+          </p>
+
+          <h3 className={styles.h3}>What happens in a state</h3>
+          <ul className={styles.list}>
+            <li><strong>Enter</strong> and <strong>Leave</strong> run once, when an arrow leads into or out of the state. Setting the tag in another way, with Set Attribute or the brush, does not run them.</li>
+            <li><strong>While here</strong> runs in every step in which no arrow fires.</li>
+            <li><strong>When divided</strong> (agents) says what each daughter does right after a division. It needs a Run State Machine under the Division Event.</li>
+            <li>An arrow can have an <strong>Action</strong> of its own. The order is: leave, action, enter.</li>
+          </ul>
+          <p className={styles.p}>
+            A state can also have <strong>attributes of its own</strong> (+ Attribute, or &quot;Belongs
+            to&quot; in the editor of an attribute). They start at their default when an arrow leads
+            into the state, and cells or agents in other states do not have them.{' '}
+            <strong>Is In State</strong> asks about a state or a whole group anywhere in the rules.
+          </p>
+          <p className={styles.p}>
+            Deleting a state shows first what goes with it. It does not change boards or saved states:
+            a cell or agent whose stored state no longer exists does nothing in this diagram.
           </p>
         </section>
 
@@ -4867,11 +4923,11 @@ export function HelpView() {
             per-model name in localStorage, separate from saved projects.
           </p>
           <p className={styles.p}>
-            <strong>Sub-attribute behaviour:</strong> when you mark a sub-attribute
+            <strong>Attributes that belong to some states:</strong> when you mark such an attribute
             (e.g. <em>charge</em> under <em>cellType</em>) as Set, the worker checks each
             painted cell&apos;s effective parent value &mdash; the brush&apos;s parent
             value if the parent is also being Set, otherwise the cell&apos;s current
-            value &mdash; and only writes the sub-attribute where the parent is in the
+            value &mdash; and only writes it where the parent is in the
             schema-declared <code>parentValues</code>. This mirrors the schema&apos;s
             iteration semantics: &ldquo;paint <em>charge=2</em> on every Wire cell under
             this stroke&rdquo; works naturally without first wiring a filter graph.

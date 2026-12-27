@@ -1,7 +1,12 @@
 import { useState, useMemo, useCallback, useRef, useImperativeHandle, forwardRef } from 'react';
 import { useReactFlow, useStore } from '@xyflow/react';
 import { getNodeDef } from './nodes/registry';
-import { displayNodeLabel } from './graphState';
+import { diagramOfScope, displayNodeLabel } from './graphState';
+import { useOpenGraphId } from './ownedGraph';
+import { attributeOf } from '../../model/diagramEdits';
+import { arrowName, elementName, outline } from '../../model/stateMachine';
+import { useModel } from '../../model/ModelContext';
+import { select } from '../stateMachine/diagramSelection';
 import styles from './NodeExplorer.module.css';
 
 export interface NodeExplorerHandle {
@@ -86,13 +91,21 @@ export const NodeExplorer = forwardRef<NodeExplorerHandle>(function NodeExplorer
     fitView({ nodes: [{ id: nodeId }], duration: 300, padding: 0.5 });
   }, [fitView]);
 
+  // On a state diagram there are no nodes: list what is drawn there.
+  const { model } = useModel();
+  const attr = attributeOf(model, diagramOfScope(useOpenGraphId()) ?? '');
+  const elements = attr?.diagram && [
+    ...outline(attr.diagram).map(l => ({ id: l.id, name: elementName(attr, l.id), what: l.group ? 'Group' : 'State', depth: l.depth })),
+    ...attr.diagram.arrows.map(a => ({ id: a.id, name: arrowName(attr, a).slice(1, -1), what: 'Arrow', depth: 0 })),
+  ].filter(e => e.name.toLowerCase().includes(search.toLowerCase()));
+
   return (
     <div className={styles.explorer}>
       <input
         ref={searchRef}
         className={styles.search}
         type="text"
-        placeholder="Search nodes..."
+        placeholder={elements ? 'Search the diagram...' : 'Search nodes...'}
         value={search}
         onChange={e => setSearch(e.target.value)}
         onKeyDown={e => {
@@ -110,6 +123,12 @@ export const NodeExplorer = forwardRef<NodeExplorerHandle>(function NodeExplorer
         }}
       />
       <div className={styles.list}>
+        {elements?.map(e => (
+          <button key={e.id} className={styles.item} style={{ paddingLeft: 8 + 14 * e.depth }} onClick={() => select(attr!.id, [e.id], { reveal: true })}>
+            <span className={styles.itemLabel}>{e.name}</span>
+            <span className={styles.itemType}>{e.what}</span>
+          </button>
+        ))}
         {macros.length > 0 && (
           <>
             <div className={styles.sectionLabel}>Macros</div>
@@ -134,8 +153,8 @@ export const NodeExplorer = forwardRef<NodeExplorerHandle>(function NodeExplorer
             ))}
           </>
         )}
-        {filtered.length === 0 && (
-          <div className={styles.empty}>No nodes found</div>
+        {(elements ?? filtered).length === 0 && (
+          <div className={styles.empty}>{elements ? 'Nothing found' : 'No nodes found'}</div>
         )}
       </div>
     </div>

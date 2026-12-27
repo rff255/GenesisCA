@@ -1,0 +1,604 @@
+/* Takes the place of the rules canvas while a state diagram is open. It lies ABOVE that
+   canvas, which stays mounted: unmounting it would lose its view and its history seams. */
+.editor {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  background: var(--color-bg-canvas);
+}
+
+.main {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The path to here, and what can be added. */
+.bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  /* Clear of the two tabs that open the side panels. */
+  padding: var(--space-3) 26px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-panel);
+}
+
+.banner {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+  padding: var(--space-3) 26px;
+  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-warning) 14%, var(--color-bg-panel));
+  color: var(--color-text-primary);
+  font-size: var(--font-xs);
+}
+
+.button {
+  padding: var(--space-2) var(--space-5);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--color-overlay-hover-medium);
+  color: var(--color-text-primary);
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ----- Canvas ----- */
+
+.canvas {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-sm);
+  pointer-events: none;
+}
+
+.state {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-5);
+  background: var(--color-bg-panel);
+  border: 1px solid var(--color-text-tertiary);
+  border-radius: 10px;
+  color: var(--color-text-primary);
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+.group {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--color-text-muted);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-text-tertiary) 7%, transparent);
+}
+
+.groupBar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-text-tertiary) 16%, var(--color-bg-panel));
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  pointer-events: auto;
+  cursor: grab;
+}
+
+/* Would take what is being dragged, or be where the arrow leads. */
+.hot {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.boxName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.startDot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+
+.groupStart {
+  flex: 0 0 auto;
+  color: var(--color-accent);
+}
+
+.badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-warning);
+  color: #1d1d1d;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  text-shadow: none;
+  pointer-events: auto;
+}
+
+.badgeWrong {
+  background: var(--color-danger);
+  color: #fff;
+}
+
+/* The edges reach a little outside the box, so that they do not take from its inside. */
+.edge {
+  position: absolute;
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+.top { left: 0; right: 0; top: -9px; height: 12px; }
+.bottom { left: 0; right: 0; bottom: -9px; height: 12px; }
+.left { top: 0; bottom: 0; left: -9px; width: 12px; }
+.right { top: 0; bottom: 0; right: -9px; width: 12px; }
+
+.handle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  border: 2px solid var(--color-bg-canvas);
+  background: var(--color-accent);
+  opacity: 0;
+}
+
+.state:hover .handle,
+.edge:hover .handle,
+.groupBar:hover ~ .edge .handle,
+.edge:hover ~ .edge .handle {
+  opacity: 1;
+}
+
+.corner {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 16px;
+  height: 16px;
+  pointer-events: auto;
+  cursor: nwse-resize;
+}
+
+.corner::after {
+  content: '';
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--color-text-muted);
+  border-bottom: 2px solid var(--color-text-muted);
+}
+
+.nameField {
+  position: relative;
+  display: inline-flex;
+  width: 100%;
+}
+
+.nameField input {
+  width: 100%;
+}
+
+.renameInput {
+  width: 120px;
+  padding: 2px 4px;
+  background: var(--color-bg-canvas);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  font: inherit;
+  outline: none;
+}
+
+input.fieldWrong {
+  border-color: var(--color-danger);
+}
+
+.nameProblem {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 3px);
+  z-index: 300;
+  padding: 2px 6px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  font-size: var(--font-3xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* ----- Arrows ----- */
+
+/* Above the groups, below the states. */
+.arrows {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  z-index: 100;
+  pointer-events: none;
+}
+
+.arrow {
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.arrowHit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+
+.arrowLine {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.arrowHead,
+.diamond {
+  fill: currentColor;
+}
+
+.diamond {
+  pointer-events: all;
+}
+
+.arrow:hover {
+  color: var(--color-text-primary);
+}
+
+.arrowUnfinished .arrowLine {
+  stroke-dasharray: 5 4;
+}
+
+.arrowSelected,
+.arrowSelected:hover {
+  color: var(--color-danger);
+}
+
+.arrowSelected .arrowLine {
+  stroke-width: 2.4;
+}
+
+.labelBox {
+  fill: var(--color-bg-canvas);
+  fill-opacity: 0.85;
+  pointer-events: all;
+}
+
+.label {
+  fill: var(--color-text-secondary);
+  font-size: 11px;
+  text-anchor: middle;
+}
+
+.arrowUnfinished .label,
+.arrowBad .label {
+  fill: var(--color-danger-hover);
+}
+
+.order {
+  fill: var(--color-bg-elevated);
+  stroke: currentColor;
+}
+
+.orderText {
+  fill: var(--color-text-primary);
+  font-size: 10px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+/* Above the states, which are above the arrows. */
+.grips {
+  z-index: 201;
+}
+
+.grip {
+  fill: var(--color-accent);
+  stroke: var(--color-bg-canvas);
+  stroke-width: 1.5;
+  pointer-events: all;
+  cursor: grab;
+}
+
+.arrowBadge {
+  position: absolute;
+  z-index: 101;
+}
+
+.arrowBadge .badge {
+  top: 0;
+  right: auto;
+  left: 0;
+}
+
+.pulled {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+/* ----- Side panel ----- */
+
+.panel {
+  flex: 0 0 300px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-bg-panel);
+}
+
+/* No room for both: the panel comes over the diagram. */
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: min(300px, 88%);
+  box-shadow: var(--shadow-lg);
+}
+
+.panelTitle {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: var(--space-3) 26px var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-heading);
+  font-size: var(--font-sm);
+  font-weight: 600;
+}
+
+.panelTitle > span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.panelBody {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.heading {
+  color: var(--color-heading);
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.note {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-2xs);
+  line-height: 1.4;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  font-size: var(--font-xs);
+  color: var(--color-text-secondary);
+}
+
+.row > label,
+.rowName {
+  flex: 0 0 92px;
+  color: var(--color-text-tertiary);
+}
+
+.row > .grow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* A line that leads somewhere or selects something. */
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-overlay-row);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.line:hover {
+  background: var(--color-hover-bg);
+  color: var(--color-text-primary);
+}
+
+.line > .grow {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wraps {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  color: var(--color-text-tertiary);
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-bg-canvas);
+  border: 1px solid var(--color-widget-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-size: var(--font-xs);
+  outline: none;
+}
+
+.input:focus {
+  border-color: var(--color-accent);
+}
+
+.formula {
+  min-height: 54px;
+  resize: vertical;
+  font-family: var(--font-family-mono);
+}
+
+.good {
+  color: var(--color-success);
+  font-size: var(--font-2xs);
+}
+
+.wrong {
+  color: var(--color-danger-hover);
+  font-size: var(--font-2xs);
+}
+
+.choices {
+  display: flex;
+}
+
+.choices > button {
+  flex: 1;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg-canvas);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-xs);
+  cursor: pointer;
+}
+
+.choices > button + button {
+  border-left: none;
+}
+
+.choices > button[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-overlay-row);
+}
+
+.dialogList {
+  margin: var(--space-2) 0 var(--space-5) 18px;
+}
+
+.dialogChoice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-1) 0;
+}
+
+.opener {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  z-index: 20;
+  padding: var(--space-6) var(--space-2);
+}
+
+.toolbar {
+  position: absolute;
+  top: var(--space-4);
+  left: var(--space-4);
+  z-index: 5;
+  display: flex;
+  gap: var(--space-2);
+}

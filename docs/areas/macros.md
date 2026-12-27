@@ -2,7 +2,7 @@
 
 > Area doc for **GenesisCA**. Macro defs, boundary nodes, expansion, reference export/import, explicit controls, moving a selection across a boundary, linked vs independent copies.
 >
-> **Also read** — a change here usually reaches [`compiler-core.md`](compiler-core.md) · [`modeler-ui.md`](modeler-ui.md) · [`io-and-formats.md`](io-and-formats.md) · [`rule-trace.md`](rule-trace.md).
+> **Also read** — a change here usually reaches [`compiler-core.md`](compiler-core.md) · [`modeler-ui.md`](modeler-ui.md) · [`io-and-formats.md`](io-and-formats.md) · [`rule-trace.md`](rule-trace.md) · [`state-machines.md`](state-machines.md).
 > Keep following those onward until a pass turns up nothing new; the reading is not done at the first
 > doc that answers your question. See *Read to CLOSURE, not to the first hit* in `../../CLAUDE.md`.
 >
@@ -233,8 +233,8 @@ entered. That is correct (a def has one body), it is documented in the Help chap
 guard for it; at root an instance is a single closed node, so nothing visible moves there. See
 [`modeler-ui.md`](modeler-ui.md) § *Auto-layout (Organize)*.
 
-#### ⚠ UNDO IS SCOPE-LOCAL (documented, not fixed)
-`graphHistory` holds ONE stack for the graph on screen and `clearHistory()` runs on every scope change, so **Ctrl+Z cannot reverse a cross-scope move** — it restores the canvas half only. Same shape as the documented "Make Independent Copy" undo asymmetry; fixing it needs a model-level undo, which this feature does not introduce.
+#### ⚠ UNDO OF A CROSS-SCOPE MOVE IS HALF OF IT (documented, not fixed)
+The undo history spans all scopes ([`state-machines.md`](state-machines.md) § *Editing*), but a move records a snapshot of the canvas only, so **Ctrl+Z cannot reverse a cross-scope move** — it restores the canvas half only. Same shape as the documented "Make Independent Copy" undo asymmetry; a fix would make the move with `editModel`, which records the model before and after.
 
 #### Verification
 [scripts/test-macro-move-scope.mjs](scripts/test-macro-move-scope.mjs) — **152 checks** in six tiers over the SHIPPED modules (esbuild-bundled): move-in (port created / port removed and internalised, both directions / a flow port KEPT by a surviving feeder / the de-dup rule both ways / the REUSE rule / internal edges travelling / the position conversion); move-out (all four crossing cases, the kept-port fan-out, several outer consumers rewired, the OUTPUT-port reuse, the never-re-issued id); Explicit Controls (all three target kinds, order preserved, the emptied-array shape, a no-op returning the SAME object); the guards; the linked-instance cascade **through the REAL `modelReducer`** across all four stores; and **tier F, the component rule** (flow convergence on both directions of both moves, the target-side reuse, the incomplete-component fallback proving no wire is invented, and `groupCrossingEdges` itself on bare keys). **Negative-controlled by SOURCE MUTATION — 6 mutations, 6 caught** (`--mutate`): drop the input-port de-dup, collapse the component rule to SOURCE grouping, drop the losslessness guard, never remove a port whose feeder moved in, keep a port whose only internal consumer left, and make the prune ignore the TARGET side.

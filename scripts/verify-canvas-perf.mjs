@@ -108,9 +108,11 @@ section('A — <ReactFlow> props keep a stable identity');
   const offenders = [];
   for (const p of props) {
     if (p.startsWith('{...')) {
-      // The viewport seed spread is the ONE allowed non-identifier: it decides
-      // `defaultViewport` vs `fitView` for the INITIAL render only.
-      ok(p.includes('defaultViewport') && p.includes('fitView'),
+      // The viewport seed is the ONE allowed spread: decided once, so it must be a state
+      // value that is never set again. Not `fitView`: that fits the first measured node.
+      const name = p.match(/^\{\.\.\.(\w+)\}$/)?.[1];
+      const seed = name && editor.match(new RegExp(`const \\[${name}\\] = useState\\(\\(\\) => \\{[\\s\\S]*?\\n  \\}\\);`))?.[0];
+      ok(!!seed && seed.includes('defaultViewport') && !seed.includes('fitView: true'),
         'A2: the only spread on <ReactFlow> is the initial-viewport seed');
       continue;
     }
@@ -134,7 +136,8 @@ section('A — <ReactFlow> props keep a stable identity');
     ['RF_PAN_ON_DRAG', 'panOnDrag'], ['RF_DELETE_KEY_CODES', 'deleteKeyCode'], ['RF_PRO_OPTIONS', 'proOptions'],
   ]) {
     ok(new RegExp(`^const ${c}\\b`, 'm').test(head), `A7: ${c} is a module-scope constant`);
-    ok(tag.includes(`${prop}={${c}}`), `A7: <ReactFlow ${prop}> is bound to ${c}`);
+    // The Delete keys are off while a state diagram covers the canvas; null is as stable.
+    ok(tag.includes(`${prop}={${c}}`) || (prop === 'deleteKeyCode' && tag.includes(`${prop}={openDiagramId ? null : ${c}}`)), `A7: <ReactFlow ${prop}> is bound to ${c}`);
   }
   // The four callbacks are useCallback-bound and are what the tag passes.
   const body = editor.slice(componentAt);

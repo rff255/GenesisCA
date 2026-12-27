@@ -992,6 +992,11 @@ regElement(['getCellAttribute', 'setAttribute', 'setCellAtPosition'], 'attribute
   { label: 'Attribute', options: m => idOpts('Select...', ownAttrListFor(m)) });
 regElement(['updateAttribute'], 'attributeId',
   { label: 'Attribute', options: m => idOpts('Select...', ownAttrListFor(m)), coupled: true });
+const withDiagram = (model: CAModel): Attribute[] => ownAttrListFor(model).filter(a => a.diagram);
+regElement(['runStateMachine'], 'attributeId',
+  { label: 'State diagram', options: m => idOpts('Choose a diagram...', withDiagram(m)) });
+regElement(['isInState'], 'attributeId',
+  { label: 'State diagram', options: m => idOpts('Choose a diagram...', withDiagram(m)), coupled: true });
 regElement(['getAgentsAttribute', 'filterAgents', 'getAgentAttribute'], 'attributeId',
   { label: 'Agent attribute', options: m => idOpts('Agent attribute...', m.agentAttributes ?? []) });
 regElement(['getBondAttribute', 'setBondAttribute'], 'attributeId',

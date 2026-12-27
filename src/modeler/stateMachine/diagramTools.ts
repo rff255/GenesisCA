@@ -1,0 +1,42 @@
+import { createContext, useContext } from 'react';
+import type { Attribute, CAModel, DiagramArrow, MacroOwner, StateDiagram } from '../../model/types';
+import { formulaAsGraph, type MachineProblem } from '../vpl/compiler/stateMachines';
+import { getNodeDef } from '../vpl/nodes/registry';
+import { displayNodeLabel } from '../vpl/graphState';
+
+/** What the canvas, its boxes and the side panel of one open diagram share. */
+export interface DiagramTools {
+  model: CAModel;
+  attr: Attribute;
+  d: StateDiagram;
+  /** The tag belongs to the agents, not to the cells. */
+  agents: boolean;
+  problems: readonly MachineProblem[];
+  /** One step of undo. `key`: typing in the same field is one step too. */
+  edit: (fn: (m: CAModel) => CAModel, key?: string) => void;
+  /** The element whose name is being typed on the canvas. */
+  renaming: string | undefined;
+  setRenaming: (id: string | undefined) => void;
+  /** Open a graph of the diagram; it is made if it is not there yet. */
+  open: (role: MacroOwner['role'], elementId: string) => void;
+  /** Delete, after asking when something else goes with it. */
+  remove: (ids: readonly string[]) => void;
+}
+
+export const DiagramToolsContext = createContext<DiagramTools | null>(null);
+export function useDiagramTools(): DiagramTools {
+  const tools = useContext(DiagramToolsContext);
+  if (!tools) throw new Error('A part of the state diagram is drawn outside it.');
+  return tools;
+}
+
+export const nodeLabel = (nodeType: string): string => {
+  const def = getNodeDef(nodeType);
+  return def ? displayNodeLabel(def) : nodeType;
+};
+/** Why the check of an arrow cannot become nodes; undefined when it can, or is a graph. */
+export function whyNoGraph(model: CAModel, attrId: string, arrow: DiagramArrow): string | undefined {
+  const { error } = formulaAsGraph(model, attrId, arrow.id, 'x');
+  return error && `The formula has to be readable first: ${error}`;
+}
+export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

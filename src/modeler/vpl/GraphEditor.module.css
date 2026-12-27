@@ -53,7 +53,12 @@
   transition: background var(--duration-fast);
 }
 
-.contextItem:hover {
+.contextItem:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.contextItem:hover:not(:disabled) {
   background: var(--color-hover-bg);
 }
 
@@ -139,10 +144,6 @@
 /* Breadcrumb */
 
 .breadcrumb {
-  position: absolute;
-  top: var(--space-4);
-  left: var(--space-4);
-  z-index: 10;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -153,8 +154,25 @@
   font-size: var(--font-xs);
 }
 
+.breadcrumbFloating,
+.attributeScope {
+  position: absolute;
+  top: var(--space-4);
+  z-index: 10;
+}
+
+.breadcrumbFloating {
+  left: var(--space-4);
+}
+
+/* Which attributes the nodes list, inside a check or an action. */
+.attributeScope {
+  right: var(--space-4);
+  color: var(--color-text-muted);
+}
+
 .breadcrumbSep {
-  color: var(--color-border-muted);
+  color: var(--color-text-muted);
   margin: 0 var(--space-2);
 }
 

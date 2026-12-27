@@ -832,3 +832,11 @@
   box-shadow: none;
   opacity: 0.85;
 }
+
+/* A line of text in the body of a node. */
+.nodeNote {
+  max-width: 190px;
+  font-size: var(--font-2xs);
+  line-height: 1.35;
+  color: var(--color-text-muted);
+}

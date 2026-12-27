@@ -283,6 +283,13 @@
   border-color: var(--color-accent);
 }
 
+/* "Type: Red cell", over the attributes that belong to it. */
+.ownerHeading {
+  margin-top: var(--space-2);
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+}
+
 /* Rows that can be dragged ONTO THE GRAPH CANVAS (the
  * `application/genesisca-model-element` payload). Applied only where the row
  * actually carries `draggable` + `onDragStart`, so the rail means exactly one

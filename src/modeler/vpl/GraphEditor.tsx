@@ -32,7 +32,7 @@ import type { ImportPlan, ImportRow } from '../../model/macroImportPlan';
 import { MacroExportDialog } from '../../components/MacroExportDialog';
 import { MacroImportDialog } from '../../components/MacroImportDialog';
 import { getLiveShown, getLiveFocus, setLiveGraphDragging, dispatchCanvasFullscreen } from '../../live/liveState';
-import { overlayOwnsKeyboard } from '../../live/liveKeyboard';
+import { isTypingTarget, overlayOwnsKeyboard } from '../../live/liveKeyboard';
 import { getNodeDef, getAllNodeDefs } from './nodes/registry';
 import {
   buildHoverIndex, computeHoverMarks, zoneForRatio, hoverGlowColor, hoverSoftColor,
@@ -231,11 +231,17 @@ function graphKindLabel(kind: ActiveGraphKind): string {
 }
 
 import { hoveredPort, subscribeHoveredPort, setHoveredPort } from './graphState';
-import { setIsConnecting, setConnectingFrom, isConnectingGlobal, setShowPortLabels, showPortLabelsGlobal, showGridGlobal, setShowGrid as setShowGridGlobal, snapEnabledGlobal, setSnapEnabled as setSnapEnabledGlobal, setConnectedHandlesFromEdges, setConnectionHazards, getSavedGraphViewport, setSavedGraphViewport, savedCurrentScope, setSavedCurrentScope, subscribeCurrentModelElementDrag, setCompatibleHandlesForDrag, clearCompatibleHandlesForDrag, setCurrentModelElementDrag, compatibleHandlesForDrag, currentModelElementDrag, setQuickAddApi, setActiveGraphKind, hasPendingMacroImport, takePendingMacroImport, displayNodeLabel, displayNodeDescription, setControlPick, getControlPick, setOpenMacroScope, getOpenMacroScope, setScopeMoveApi, setScopeDrag, getScopeDrag, organizeStyleGlobal, setOrganizeStyle, type OrganizeStyle, type ScopeDragPointer, type ActiveGraphKind } from './graphState';
+import { setIsConnecting, setConnectingFrom, isConnectingGlobal, setShowPortLabels, showPortLabelsGlobal, showGridGlobal, setShowGrid as setShowGridGlobal, snapEnabledGlobal, setSnapEnabled as setSnapEnabledGlobal, setConnectedHandlesFromEdges, setConnectionHazards, getSavedGraphViewport, setSavedGraphViewport, savedCurrentScope, setSavedCurrentScope, subscribeCurrentModelElementDrag, setCompatibleHandlesForDrag, clearCompatibleHandlesForDrag, setCurrentModelElementDrag, compatibleHandlesForDrag, currentModelElementDrag, setQuickAddApi, setActiveGraphKind, hasPendingMacroImport, takePendingMacroImport, displayNodeLabel, displayNodeDescription, setControlPick, getControlPick, setOpenMacroScope, getOpenMacroScope, setScopeMoveApi, setScopeDrag, getScopeDrag, organizeStyleGlobal, setOrganizeStyle, diagramOfScope, diagramScopeId, setOpenScope, type OrganizeStyle, type ScopeDragPointer, type ActiveGraphKind } from './graphState';
 import { modelerUiState } from '../modelerUiState';
 import type { QuickAddPayload } from './graphState';
 import { detectEdgeHazard, isNodeAvailable } from './nodes/nodeValidation';
-import { pushSnapshot, undo, redo, pushToRedo, pushToUndo, clearHistory, mapHistory } from './graphHistory';
+import { ownedGraph, whoHas, whyNotHere } from './ownedGraph';
+import { bestMatch, usableFrom } from './quickAddPick';
+import { ownedGraphName } from '../../model/stateMachine';
+import { StateDiagramEditor } from '../stateMachine/StateDiagramEditor';
+import { setShowAllAttributes, useShowAllAttributes } from '../stateMachine/attributeScope';
+import { innermost, pushSnapshot, setCurrentPlace, travel } from './graphHistory';
+import { attributeOf, dropUntouched } from '../../model/diagramEdits';
 import { adoptModelConfigs, adoptModelEdges } from './adoptModelConfigs';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { NameInputDialog } from '../../components/NameInputDialog';
@@ -485,8 +491,9 @@ function buildMorphContext(
  *  render (which categorises and shows the list to the user). */
 /** One selectable row in the connection-drop menu's searchable list. */
 type DropMenuItem =
-  | { key: string; label: string; kind: 'reroute' }
-  | { key: string; label: string; kind: 'node'; def: NodeTypeDef };
+  | { key: string; label: string; kind: 'reroute'; why?: undefined }
+  /** `why`: it cannot be added to the graph on screen; listed grey, with the reason. */
+  | { key: string; label: string; kind: 'node'; def: NodeTypeDef; why?: string };
 
 interface ResolvedDropCandidate {
   entry: typeof RELATED_NODES[ModelElementDragPayload['kind']][number];
@@ -494,6 +501,8 @@ interface ResolvedDropCandidate {
   /** Resolved port on the to-be-created node that will receive the auto-connect.
    *  Present only when `snap` was provided to resolveDropCandidates. */
   matchPort?: PortDef;
+  /** As in `DropMenuItem`. */
+  why?: string;
 }
 
 /** One-per-graph event roots. The compilers take the FIRST node of each of
@@ -520,6 +529,7 @@ function resolveDropCandidates(
     // the Agents canvas must NOT offer Get Neighbors Attribute (a lattice node
     // that badge-fails and breaks the agent compile).
     if (model && !isNodeAvailable(def, model)) continue;
+    const why = model && whyNotHere(def.type, model);
     if (snap) {
       const newCfg: Record<string, unknown> = {
         ...def.defaultConfig,
@@ -532,9 +542,9 @@ function resolveDropCandidates(
       const compatible = candidates.find(p =>
         portsCompatible(snap.category, snap.kind, snap.dataType, snap.isArray, snap.arrayCapable, p, snap.compositeCapable));
       if (!compatible) continue;
-      resolved.push({ entry, def, matchPort: compatible });
+      resolved.push({ entry, def, why, matchPort: compatible });
     } else {
-      resolved.push({ entry, def });
+      resolved.push({ entry, def, why });
     }
   }
   return resolved;
@@ -928,8 +938,18 @@ interface ContextMenuState {
 // Main component
 // ---------------------------------------------------------------------------
 
+const NO_NODES: GraphNode[] = [], NO_EDGES: GraphEdge[] = [];
+/** What the canvas shows in a scope: nothing behind a diagram, undefined for a lost macro. */
+function shownGraphOf(model: CAModel, scopeId: string, graph: ActiveGraphKind): { nodes: GraphNode[]; edges: GraphEdge[] } | undefined {
+  if (diagramOfScope(scopeId)) return { nodes: NO_NODES, edges: NO_EDGES };
+  if (scopeId !== 'root') return model.macroDefs?.find(m => m.id === scopeId);
+  if (graph === 'agents') return { nodes: model.agentGraphNodes ?? NO_NODES, edges: model.agentGraphEdges ?? NO_EDGES };
+  if (graph === 'overseer') return { nodes: model.overseerGraphNodes ?? NO_NODES, edges: model.overseerGraphEdges ?? NO_EDGES };
+  return { nodes: model.graphNodes, edges: model.graphEdges };
+}
+
 export function GraphEditorInner() {
-  const { model, modelVersion, setGraph, setAgentGraph, setOverseerGraph, addMacro, importMacro, importMacroBundle, updateMacro, removeMacro, pruneMacroInstanceEdges } = useModel();
+  const { model, modelVersion, setGraph, setAgentGraph, setOverseerGraph, addMacro, importMacro, importMacroBundle, updateMacro, removeMacro, pruneMacroInstanceEdges, getModel, editModel, restoreModel } = useModel();
   // Bond-Graph Agents: which rule graph is shown (Cells vs Agents). Seeded from
   // the persisted snapshot (GraphEditor unmounts on a Simulator round-trip), and
   // clamped to 'cells' if the Agents topology is off. The graph-swap effect +
@@ -955,7 +975,7 @@ export function GraphEditorInner() {
     setActiveGraphKind(activeGraph);
     modelerUiState.activeGraph = activeGraph;
   }, [activeGraph]);
-  // scheduleSync / flushSync read the active graph via a ref so a root-scope
+  // scheduleSync / writeShownGraph read the active graph via a ref so a root-scope
   // edit routes to SET_GRAPH (cells) vs SET_AGENT_GRAPH (agents) at fire time.
   const activeGraphRef = useRef(activeGraph);
   useEffect(() => { activeGraphRef.current = activeGraph; }, [activeGraph]);
@@ -2105,6 +2125,7 @@ export function GraphEditorInner() {
   // visible, and a remount re-pushes fresh entries for the restored scope.
   const historyDepthRef = useRef(0);
   const suppressPopRef = useRef(0);
+  const changeScopeRef = useRef<(next: (scope: string[]) => string[]) => void>(() => {});
   useEffect(() => {
     const desired = currentScope.length - 1;
     const have = historyDepthRef.current;
@@ -2125,7 +2146,7 @@ export function GraphEditorInner() {
         // depth counter BEFORE the scope change so the reconcile effect sees
         // desired === have and doesn't issue a redundant history.go().
         historyDepthRef.current = Math.max(0, historyDepthRef.current - 1);
-        setCurrentScope(prev => (prev.length > 1 ? prev.slice(0, -1) : prev));
+        changeScopeRef.current(prev => (prev.length > 1 ? prev.slice(0, -1) : prev));
       }
     };
     window.addEventListener('popstate', onPop);
@@ -2146,27 +2167,27 @@ export function GraphEditorInner() {
   // Gated on Live: the Modeler tab's feel is unchanged (nothing downstream of a
   // write-back is running there).
   const graphPointerDownRef = useRef(false);
+  /** Write the canvas to the graph it shows, now. Before the canvas shows another one,
+   *  or the edits still waiting for the debounce would be lost, or land in that one. */
+  const writeShownGraph = useCallback(() => {
+    if (syncTimer.current) { clearTimeout(syncTimer.current); syncTimer.current = null; }
+    const scopeId = innermost(currentScopeRef.current);
+    if (diagramOfScope(scopeId)) return; // the canvas behind a diagram is empty
+    const gn = toGraphNodes(nodesRef.current);
+    const ge = toGraphEdges(edgesRef.current);
+    noteWriteBack(gn, ge);
+    // The root is the ACTIVE graph; a macro is the same one from every graph.
+    if (scopeId) updateMacro(scopeId, { nodes: gn, edges: ge });
+    else if (activeGraphRef.current === 'agents') setAgentGraph(gn, ge);
+    else if (activeGraphRef.current === 'overseer') setOverseerGraph(gn, ge);
+    else setGraph(gn, ge);
+  }, [setGraph, setAgentGraph, setOverseerGraph, updateMacro, noteWriteBack]);
   const scheduleSync = useCallback(() => {
     if (syncTimer.current) clearTimeout(syncTimer.current);
     const delay = getLiveShown() && graphPointerDownRef.current
       ? SYNC_DEBOUNCE_HELD_MS : SYNC_DEBOUNCE_MS;
-    syncTimer.current = setTimeout(() => {
-      const scopeId = currentScopeRef.current[currentScopeRef.current.length - 1];
-      const gn = toGraphNodes(nodesRef.current);
-      const ge = toGraphEdges(edgesRef.current);
-      noteWriteBack(gn, ge);
-      if (!scopeId || scopeId === 'root') {
-        // Root scope writes back to the ACTIVE graph (Cells / Agents / Overseer);
-        // macro scopes write to the shared macroDef regardless of which graph is
-        // active.
-        if (activeGraphRef.current === 'agents') setAgentGraph(gn, ge);
-        else if (activeGraphRef.current === 'overseer') setOverseerGraph(gn, ge);
-        else setGraph(gn, ge);
-      } else {
-        updateMacro(scopeId, { nodes: gn, edges: ge });
-      }
-    }, delay);
-  }, [setGraph, setAgentGraph, setOverseerGraph, updateMacro, noteWriteBack]);
+    syncTimer.current = setTimeout(writeShownGraph, delay);
+  }, [writeShownGraph]);
 
   // The pointer-held signal the stretch above reads, plus the COLLAPSE on
   // release: a pending write-back armed at 400 ms is re-armed at the normal
@@ -2201,31 +2222,24 @@ export function GraphEditorInner() {
   // clear the skip-blit flag here or the viewport could be left never blitting.
   useEffect(() => () => setLiveGraphDragging(false), []);
 
-  // Bond-Graph Agents: flush any pending debounced write-back SYNCHRONOUSLY,
-  // routed to the CURRENT active graph. Called before swapping the Cells/Agents
-  // sub-tab so the edits in flight land in the graph they were made in (without
-  // this, the 100 ms-later scheduleSync would read the editor AFTER the swap
-  // already loaded the OTHER graph's nodes, corrupting both).
-  const flushSync = useCallback(() => {
-    if (syncTimer.current) { clearTimeout(syncTimer.current); syncTimer.current = null; }
-    const scopeId = currentScopeRef.current[currentScopeRef.current.length - 1];
-    if (!scopeId || scopeId === 'root') {
-      const gn = toGraphNodes(nodesRef.current);
-      const ge = toGraphEdges(edgesRef.current);
-      noteWriteBack(gn, ge);
-      if (activeGraphRef.current === 'agents') setAgentGraph(gn, ge);
-      else if (activeGraphRef.current === 'overseer') setOverseerGraph(gn, ge);
-      else setGraph(gn, ge);
-    }
-    // Macro scope: the shared macroDef is already debounce-written; no need to
-    // flush on a graph swap (the swap stays within the macro until popped).
-  }, [setGraph, setAgentGraph, setOverseerGraph, noteWriteBack]);
-
   const setActiveGraph = useCallback((g: ActiveGraphKind) => {
     if (g === activeGraphRef.current) return;
-    flushSync();             // persist the current graph's edits BEFORE swapping
+    writeShownGraph();
     setActiveGraphState(g);
-  }, [flushSync]);
+  }, [writeShownGraph]);
+
+  /** Every change of scope goes through here. */
+  const changeScope = useCallback((next: (scope: string[]) => string[]) => {
+    writeShownGraph();
+    setCurrentScope(next);
+  }, [writeShownGraph]);
+  changeScopeRef.current = changeScope;
+  /** A diagram is always one step below the rules, wherever it is opened from. */
+  const openDiagram = useCallback((attrId: string) => changeScope(() => ['root', diagramScopeId(attrId)]), [changeScope]);
+  useEffect(() => {
+    setOpenScope((graph, scope) => { setActiveGraph(graph); changeScope(() => scope); });
+    return () => setOpenScope(null);
+  }, [setActiveGraph, changeScope]);
 
   // =========================================================================
   // RULE TRACE (P8) — THE CANVAS FOLLOWS THE CURSOR
@@ -2329,7 +2343,7 @@ export function GraphEditorInner() {
         // written against the final array (the reconciler already pushes one
         // entry per missing level), and N intermediate renders would each swap
         // the node set and fire a viewport restore for a scope nobody sees.
-        setCurrentScope(['root', ...want]);
+        changeScope(() => ['root', ...want]);
         settle = TRACE_FOCUS_SETTLE_MS;
       }
       traceFocusPendingRef.current = {
@@ -2340,7 +2354,7 @@ export function GraphEditorInner() {
       }
     };
     return subscribeTraceFocus(onFocusRequest);
-  }, [setActiveGraph]);
+  }, [setActiveGraph, changeScope]);
 
   useEffect(() => () => {
     if (traceFocusRafRef.current !== null) cancelAnimationFrame(traceFocusRafRef.current);
@@ -2363,7 +2377,10 @@ export function GraphEditorInner() {
   const lastSnapshotTime = useRef(0);
 
   const pushCurrentSnapshot = useCallback(() => {
-    pushSnapshot(toGraphNodes(nodesRef.current), toGraphEdges(edgesRef.current));
+    const scope = currentScopeRef.current, id = innermost(scope);
+    if (diagramOfScope(id)) return;
+    pushSnapshot({ graph: activeGraphRef.current, scope }, toGraphNodes(nodesRef.current), toGraphEdges(edgesRef.current),
+      id ? modelRef.current.macroDefs?.find(m => m.id === id) : undefined);
     lastSnapshotTime.current = Date.now();
   }, []);
 
@@ -2374,23 +2391,18 @@ export function GraphEditorInner() {
     }
   }, [pushCurrentSnapshot]);
 
-  const handleUndo = useCallback(() => {
-    const snapshot = undo();
-    if (!snapshot) return;
-    pushToRedo(toGraphNodes(nodesRef.current), toGraphEdges(edgesRef.current));
-    setNodes(toRFNodes(snapshot.nodes));
-    setEdges(toRFEdges(snapshot.edges));
-    scheduleSync();
-  }, [setNodes, setEdges, scheduleSync]);
-
-  const handleRedo = useCallback(() => {
-    const snapshot = redo();
-    if (!snapshot) return;
-    pushToUndo(toGraphNodes(nodesRef.current), toGraphEdges(edgesRef.current));
-    setNodes(toRFNodes(snapshot.nodes));
-    setEdges(toRFEdges(snapshot.edges));
-    scheduleSync();
-  }, [setNodes, setEdges, scheduleSync]);
+  // One history for every graph and diagram: a step made elsewhere takes the user there.
+  // The scope effect below then loads the canvas from the model.
+  const step = useCallback((way: 'undo' | 'redo') => {
+    writeShownGraph();
+    const to = travel(way, getModel());
+    if (!to) return;
+    restoreModel(to.model);
+    setActiveGraphState(to.place.graph);
+    setCurrentScope([...to.place.scope]); // a new array: the same place is loaded again too
+  }, [writeShownGraph, getModel, restoreModel]);
+  const handleUndo = useCallback(() => step('undo'), [step]);
+  const handleRedo = useCallback(() => step('redo'), [step]);
 
   // RMB on edges AND groupNode bodies should pan the canvas (same as RMB on
   // the empty pane), not be swallowed by React Flow's node/edge handlers.
@@ -2751,10 +2763,35 @@ export function GraphEditorInner() {
     };
   }, [setNodes, rfStore]);
 
-  // Switch displayed graph when scope OR the active graph (Cells/Agents) changes.
-  // Routing `activeGraph` through THIS effect (not a separate one) gives the
-  // clearHistory()-on-swap guard for free — Ctrl+Z after an Agents→Cells switch
-  // can't apply an agent-graph snapshot onto the cells graph (Decision R2).
+  // A scope that is gone (its macro or diagram was deleted, or another model was opened)
+  // is left for the nearest one that is still there.
+  const liveScope = useMemo(() => {
+    const at = currentScope.findIndex((id, i) => i > 0 && !(diagramOfScope(id)
+      ? attributeOf(model, diagramOfScope(id)!)?.diagram : model.macroDefs?.some(m => m.id === id)));
+    return at < 0 ? currentScope : currentScope.slice(0, at);
+  }, [currentScope, model]);
+  useEffect(() => { if (liveScope !== currentScope) setCurrentScope(liveScope); }, [liveScope, currentScope]);
+  const scopeVersionRef = useRef(modelVersion);
+  useEffect(() => {
+    if (scopeVersionRef.current === modelVersion) return;
+    scopeVersionRef.current = modelVersion;
+    setCurrentScope(prev => (prev.length > 1 ? ['root'] : prev));
+  }, [modelVersion]);
+
+  /** The view the canvas mounts with: the user's last pan/zoom of the scope (each has its own).
+   *  Decided ONCE. Never `fitView` here: React Flow then fits at the first node it measures,
+   *  and shows that node alone. The effect below fits when every node is measured, and places
+   *  the scopes opened later. */
+  const [openingView] = useState(() => {
+    const saved = getSavedGraphViewport(currentScope[currentScope.length - 1] ?? 'root');
+    return saved ? { defaultViewport: saved } : {};
+  });
+
+  /** What the canvas showed last: its scope, for the graphs opened and left empty, and a
+   *  key that says whether the view has to move. */
+  const shownRef = useRef<{ scope: string[]; key: string }>({ scope: [], key: '' });
+  // Switch displayed graph when scope OR the active graph (Cells/Agents) changes, and load
+  // it again after an undo or a redo.
   useEffect(() => {
     // EXPLICIT CONTROLS (R10) — a pick armed against a def that is no longer on
     // screen is a DEAD MODE, and a stranded one would bind into the WRONG def.
@@ -2773,26 +2810,18 @@ export function GraphEditorInner() {
     // def that is open for editing renders its controls DISABLED instead of
     // letting an instance-side write be clobbered by the next debounce tick.
     setOpenMacroScope(currentScope);
+    setCurrentPlace({ graph: activeGraph, scope: currentScope });
     const scopeId = currentScope[currentScope.length - 1] ?? 'root';
-    if (!scopeId || scopeId === 'root') {
-      // Root scope shows the ACTIVE graph (Cells / Agents / Overseer).
-      const [nds, eds] = activeGraph === 'agents'
-        ? [model.agentGraphNodes ?? [], model.agentGraphEdges ?? []]
-        : activeGraph === 'overseer'
-          ? [model.overseerGraphNodes ?? [], model.overseerGraphEdges ?? []]
-          : [model.graphNodes, model.graphEdges];
-      syncedNodesRef.current = nds;
-      syncedEdgesRef.current = eds;
-      setNodes(toRFNodes(nds));
-      setEdges(toRFEdges(eds));
-    } else {
-      const macroDef = (model.macroDefs || []).find(m => m.id === scopeId);
-      if (macroDef) {
-        syncedNodesRef.current = macroDef.nodes;
-        syncedEdgesRef.current = macroDef.edges;
-        setNodes(toRFNodes(macroDef.nodes));
-        setEdges(toRFEdges(macroDef.edges));
-      }
+    const shown = shownGraphOf(model, scopeId, activeGraph);
+    if (shown) {
+      if (syncTimer.current) { clearTimeout(syncTimer.current); syncTimer.current = null; }
+      const rfNodes = toRFNodes(shown.nodes), rfEdges = toRFEdges(shown.edges);
+      syncedNodesRef.current = shown.nodes;
+      syncedEdgesRef.current = shown.edges;
+      nodesRef.current = rfNodes; // a write-back may come before the next render
+      edgesRef.current = rfEdges;
+      setNodes(rfNodes);
+      setEdges(rfEdges);
     }
     // Persist the scope so a Modeler ↔ Simulator round-trip lands the user
     // back in the same scope they were editing. If we have a saved viewport
@@ -2800,12 +2829,28 @@ export function GraphEditorInner() {
     // Using setViewport (not setting `defaultViewport`) because the component
     // is already mounted — `defaultViewport` is initial-render only.
     setSavedCurrentScope(currentScope);
-    clearHistory();
-    setTimeout(() => {
-      const saved = getSavedGraphViewport(scopeId);
-      if (saved) rfInstance.current?.setViewport(saved);
-      else rfInstance.current?.fitView();
-    }, 50);
+    const before = shownRef.current, key = [modelVersion, activeGraph, ...currentScope].join('/');
+    shownRef.current = { scope: currentScope, key };
+    const left = before.scope.filter(id => !currentScope.includes(id));
+    if (left.length > 0) editModel(m => left.reduce(dropUntouched, m), { quiet: true });
+    // Not over a state diagram: a fit of the empty canvas would wait for the first node of
+    // the next graph, and show that one alone.
+    if (key === before.key || diagramOfScope(scopeId)) return;
+    const saved = getSavedGraphViewport(scopeId);
+    const empty = !shownGraphOf(model, scopeId, activeGraph)?.nodes.length;
+    const place = (tries: number): void => {
+      const rf = rfInstance.current;
+      if (shownRef.current.key !== key) return;
+      if (rf && saved) { rf.setViewport(saved); return; }
+      // Nothing to fit, or moved while it waited, by the user or by a jump to a node.
+      if (!saved && (empty || getSavedGraphViewport(scopeId))) return;
+      // The canvas may not have started, and a fit asked for too early shows only the
+      // first node that is measured.
+      const ready = rf && rf.getNodes().length > 0 && rf.getNodes().every(n => n.hidden || n.measured?.width);
+      if (!ready && tries > 0) { setTimeout(place, 50, tries - 1); return; }
+      void rf?.fitView(ownedGraph(model, scopeId) ? { maxZoom: 1 } : undefined); // often two or three nodes
+    };
+    setTimeout(place, 50, 100);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentScope, modelVersion, activeGraph]);
 
@@ -2815,12 +2860,8 @@ export function GraphEditorInner() {
   // effect above, so a scope / graph / model swap has already re-based and is a
   // no-op here, as is this editor's own write-back.
   const shownScopeId = currentScope[currentScope.length - 1] ?? 'root';
-  const shownMacro = shownScopeId !== 'root' ? model.macroDefs?.find(m => m.id === shownScopeId) : undefined;
-  const [shownModelNodes, shownModelEdges] = shownScopeId !== 'root'
-    ? [shownMacro?.nodes, shownMacro?.edges]
-    : activeGraph === 'agents' ? [model.agentGraphNodes, model.agentGraphEdges]
-      : activeGraph === 'overseer' ? [model.overseerGraphNodes, model.overseerGraphEdges]
-        : [model.graphNodes, model.graphEdges];
+  const shownGraph = shownGraphOf(model, shownScopeId, activeGraph);
+  const shownModelNodes = shownGraph?.nodes, shownModelEdges = shownGraph?.edges;
   useEffect(() => {
     const baseNodes = syncedNodesRef.current, baseEdges = syncedEdgesRef.current;
     // What the MODEL changed; an array this editor wrote is not that.
@@ -2835,7 +2876,6 @@ export function GraphEditorInner() {
     edgesRef.current = adoptModelEdges(edgesRef.current, baseEdges, nextEdges);
     setNodes(nds => adoptModelConfigs(nds, baseNodes, nextNodes));
     setEdges(eds => adoptModelEdges(eds, baseEdges, nextEdges));
-    mapHistory(nds => adoptModelConfigs(nds, baseNodes, nextNodes), eds => adoptModelEdges(eds, baseEdges, nextEdges));
   }, [shownModelNodes, shownModelEdges, setNodes, setEdges]);
 
   // EXPLICIT CONTROLS — Esc cancels pick mode, and the editor is torn down with
@@ -3660,7 +3700,7 @@ export function GraphEditorInner() {
       label?: string,
     ): string | null => {
       const def = getNodeDef(nodeType);
-      if (!def) return null;
+      if (!def || whyNotHere(nodeType, modelRef.current)) return null;
       // Singleton event roots — only one per graph (the compiler takes the first;
       // a duplicate Behaviour Step would be silently dead).
       if (SINGLETON_NODE_TYPES.has(nodeType)) {
@@ -3729,6 +3769,9 @@ export function GraphEditorInner() {
     [addNodeAtPosition, importMacro, model.macroDefs],
   );
 
+  /** A diagram covers the canvas: nothing may be added to, or pasted into, what is behind it. */
+  const onDiagram = useCallback(() => !!diagramOfScope(innermost(currentScopeRef.current)), []);
+
   // Register the Spacebar quick-add API (consumed by ModelerView + Palette).
   useEffect(() => {
     setQuickAddApi({
@@ -3740,13 +3783,13 @@ export function GraphEditorInner() {
           : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
         return rfInstance.current?.screenToFlowPosition(centre) ?? { x: 0, y: 0 };
       },
-      addFromPalette: (payload, pos) => spawnPalettePayload(payload, pos),
+      addFromPalette: (payload, pos) => { if (!onDiagram()) spawnPalettePayload(payload, pos); },
       // Spacebar: open the unified quick-add menu (options + focused search +
       // node list) at the cursor — same menu as a blank-canvas right-click.
       openQuickAddMenu: () => {
         const rf = rfInstance.current;
         const bounds = editorWrapperRef.current?.getBoundingClientRect();
-        if (!rf || !bounds) return;
+        if (!rf || !bounds || onDiagram()) return;
         const client = lastClientMousePos.current ?? {
           x: bounds.left + bounds.width / 2,
           y: bounds.top + bounds.height / 2,
@@ -3762,7 +3805,7 @@ export function GraphEditorInner() {
       },
     });
     return () => setQuickAddApi(null);
-  }, [spawnPalettePayload]);
+  }, [spawnPalettePayload, onDiagram]);
 
   /** Create a new node AND an edge connecting it to the connection-drop origin.
    *  Used by the connection-drop context menu (drag a link onto empty canvas →
@@ -3775,7 +3818,7 @@ export function GraphEditorInner() {
       configOverrides?: Record<string, string | number | boolean>,
     ): string | null => {
       const def = getNodeDef(nodeType);
-      if (!def) return null;
+      if (!def || whyNotHere(nodeType, modelRef.current)) return null;
       if (SINGLETON_NODE_TYPES.has(nodeType)) {
         const dup = nodesRef.current.some(
           n => (n.data as Record<string, unknown>)?.nodeType === nodeType,
@@ -4354,7 +4397,7 @@ export function GraphEditorInner() {
     const built = buildMorphContext(node, edgesRef.current);
     const newDef = getNodeDef(spec.to);
     if (!built || !newDef) return;
-    if (!isNodeAvailable(newDef, modelRef.current)) return;
+    if (!isNodeAvailable(newDef, modelRef.current) || whyNotHere(spec.to, modelRef.current)) return;
     if (SINGLETON_NODE_TYPES.has(spec.to)
       && nodesRef.current.some(n => n.id !== nodeId && (n.data as Record<string, unknown>)?.nodeType === spec.to)) return;
     const res = spec.build(built.ctx);
@@ -4446,7 +4489,7 @@ export function GraphEditorInner() {
     const out: { spec: MorphSpec; label: string }[] = [];
     for (const spec of specs) {
       const def = getNodeDef(spec.to);
-      if (!def || !isNodeAvailable(def, model)) continue;
+      if (!def || !isNodeAvailable(def, model) || whyNotHere(spec.to, model)) continue;
       if (SINGLETON_NODE_TYPES.has(spec.to)
         && nodes.some(n => n.id !== nodeId && (n.data as Record<string, unknown>)?.nodeType === spec.to)) continue;
       if (!spec.build(built.ctx)) continue;
@@ -4598,10 +4641,11 @@ export function GraphEditorInner() {
 
   const onPaletteDragOver = useCallback((e: React.DragEvent) => {
     const types = e.dataTransfer.types;
+    if (onDiagram()) return;
     if (!types.includes('application/genesisca-palette') && !types.includes(MODEL_ELEMENT_DRAG_MIME)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
-  }, []);
+  }, [onDiagram]);
 
   const onPaletteDrop = useCallback((e: React.DragEvent) => {
     // Model element drag (Attributes/Neighborhoods/Mappings/Indicators panels)
@@ -4657,7 +4701,7 @@ export function GraphEditorInner() {
       // skip the menu entirely and create the node directly — the menu would
       // just be a single-button click anyway.
       const resolved = resolveDropCandidates(payload, snapToPort, model);
-      if (snapToPort && resolved.length === 1) {
+      if (snapToPort && resolved.length === 1 && !resolved[0]!.why) {
         const { entry, def, matchPort } = resolved[0]!;
         const cfg: Record<string, string | number | boolean> = {
           [entry.configKey]: payloadElementId(payload),
@@ -5462,12 +5506,15 @@ export function GraphEditorInner() {
       // Skip if user is typing in an input
       const ae = document.activeElement as HTMLElement | null;
       const tag = ae?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (ae?.isContentEditable ?? false)) return;
-
       const mod = e.ctrlKey || e.metaKey;
+      // A dropdown or a checkbox keeps the focus after a choice, and has no undo of its own.
+      const noText = tag === 'SELECT' || (tag === 'INPUT' && ['checkbox', 'radio'].includes((ae as HTMLInputElement).type));
+      if (!noText && isTypingTarget(ae)) return;
       if (mod && e.key === 'z' && !e.shiftKey) { handleUndo(); e.preventDefault(); return; }
       if (mod && e.key === 'z' && e.shiftKey) { handleRedo(); e.preventDefault(); return; }
       if (mod && e.key === 'y') { handleRedo(); e.preventDefault(); return; }
+      if (noText) return;
+      if (onDiagram()) return; // the diagram has its own keys
       const clipboardKey = mod && (e.key === 'c' || e.key === 'v' || e.key === 'x');
       if (clipboardKey && getLiveShown() && getLiveFocus() !== 'graph') return;
       if (mod && e.key === 'c') { handleCopy(); e.preventDefault(); }
@@ -5491,7 +5538,7 @@ export function GraphEditorInner() {
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [handleCopy, handlePaste, handleCut, requestDuplicateSelection, handleUndo, handleRedo, organizeIds]);
+  }, [handleCopy, handlePaste, handleCut, requestDuplicateSelection, handleUndo, handleRedo, organizeIds, onDiagram]);
 
   const renameNode = useCallback(async () => {
     if (!contextMenu || contextMenu.target.type !== 'node') return;
@@ -5689,7 +5736,9 @@ export function GraphEditorInner() {
   const createMacroFromSelection = useCallback(async () => {
     if (!contextMenu || contextMenu.target.type !== 'selection') return;
     const { x, y } = contextMenu;
-    const selectedIds = new Set(contextMenu.target.nodeIds);
+    // The start and end of the graph on screen stay in it.
+    const boundary = new Set(nodes.filter(n => ['macroInput', 'macroOutput'].includes(String(n.data.nodeType))).map(n => n.id));
+    const selectedIds = new Set(contextMenu.target.nodeIds.filter(id => !boundary.has(id)));
     const selectedNodes = nodes.filter(n => selectedIds.has(n.id) && n.type !== 'commentNode' && n.type !== 'groupNode');
     if (selectedNodes.length < 2) {
       alert('Select at least 2 nodes to create a macro.');
@@ -6058,7 +6107,7 @@ export function GraphEditorInner() {
       grouped.set(d.category, list);
     }
     for (const [, defs] of grouped) {
-      for (const d of defs) items.push({ key: d.type, label: displayNodeLabel(d), kind: 'node', def: d });
+      for (const d of defs) items.push({ key: d.type, label: displayNodeLabel(d), kind: 'node', def: d, why: whyNotHere(d.type, model) });
     }
     return items;
   }, [contextMenu, model, dropMenuSearch]);
@@ -6084,25 +6133,8 @@ export function GraphEditorInner() {
     return undefined;
   }, [contextMenu]);
 
-  // On every filter change, re-anchor the selection to the best LABEL match —
-  // first label-prefix, else first label-substring, else item 0. Mirrors the
-  // Palette quick-add (description matches would otherwise win by list order).
-  useEffect(() => {
-    const q = dropMenuSearch.trim().toLowerCase();
-    const items = dropItemsRef.current;
-    let idx = 0;
-    if (q) {
-      let substr = -1;
-      let prefix = -1;
-      for (let i = 0; i < items.length; i++) {
-        const label = items[i]!.label.toLowerCase();
-        if (label.startsWith(q)) { prefix = i; break; }
-        if (substr < 0 && label.includes(q)) substr = i;
-      }
-      idx = prefix >= 0 ? prefix : substr >= 0 ? substr : 0;
-    }
-    setDropMenuSelIdx(idx);
-  }, [dropMenuSearch]);
+  // On every filter change, re-anchor the selection to the best match, as the Palette does.
+  useEffect(() => { setDropMenuSelIdx(bestMatch(dropItemsRef.current, dropMenuSearch)); }, [dropMenuSearch]);
 
   // Keep the keyboard selection visible while arrowing through a long menu.
   useEffect(() => {
@@ -6114,7 +6146,7 @@ export function GraphEditorInner() {
   }, [dropMenuSelIdx, contextMenu]);
 
   const commitDropMenuItem = useCallback((item: DropMenuItem) => {
-    if (!contextMenu) return;
+    if (!contextMenu || (item.kind === 'node' && item.why)) return;
     const pos = { x: contextMenu.flowX, y: contextMenu.flowY };
     if (contextMenu.target.type === 'connection-drop') {
       const origin = contextMenu.target.origin;
@@ -6345,7 +6377,9 @@ export function GraphEditorInner() {
     const nodeData = node.data as Record<string, unknown>;
     if (nodeData.nodeType === 'macro') {
       const macroDefId = (nodeData.config as Record<string, unknown>)?.macroDefId as string;
-      if (macroDefId) setCurrentScope(prev => [...prev, macroDefId]);
+      if (macroDefId) changeScope(prev => [...prev, macroDefId]);
+    } else if (nodeData.nodeType === 'runStateMachine' && attributeOf(modelRef.current, String((nodeData.config as Record<string, unknown>).attributeId ?? ''))?.diagram) {
+      openDiagram(String((nodeData.config as Record<string, unknown>).attributeId));
     } else if (node.type === 'rerouteNode') {
       // Reroutes had no double-click behaviour, and "double-click a wire element
       // to take it out" is already the editor's idiom (an edge double-click
@@ -6355,7 +6389,7 @@ export function GraphEditorInner() {
       updateNodeData(node.id, { ...node.data, isCollapsed: !nodeData.isCollapsed });
       scheduleSync();
     }
-  }, [updateNodeData, scheduleSync, dissolveReroute]);
+  }, [updateNodeData, scheduleSync, dissolveReroute, changeScope, openDiagram]);
 
   // CANVAS PERF — the remaining `<ReactFlow>` callback props, each a stable
   // `useCallback` (see the RF_* constants block at module scope for why an
@@ -6381,8 +6415,42 @@ export function GraphEditorInner() {
   }, [setEdges, scheduleSync]);
 
   const navigateToScope = useCallback((index: number) => {
-    setCurrentScope(prev => prev.slice(0, index + 1));
-  }, []);
+    changeScope(prev => prev.slice(0, index + 1));
+  }, [changeScope]);
+
+  // --- state diagrams ---
+  const openDiagramId = diagramOfScope(innermost(liveScope));
+  const owned = ownedGraph(model, innermost(liveScope));
+  const showAllAttributes = useShowAllAttributes();
+  const openGraph = useCallback((defId: string) => changeScope(prev => [...prev, defId]), [changeScope]);
+  const leaveScope = useCallback(() => changeScope(prev => (prev.length > 1 ? prev.slice(0, -1) : prev)), [changeScope]);
+  /** Go to a node of the rules, selected and in view: once the canvas has loaded them. */
+  const showNode = useCallback((nodeId: string) => {
+    changeScope(() => ['root']);
+    setTimeout(() => {
+      setNodes(nds => nds.map(n => (!!n.selected === (n.id === nodeId) ? n : { ...n, selected: n.id === nodeId })));
+      void rfInstance.current?.fitView({ nodes: [{ id: nodeId }], maxZoom: 1, duration: 200 });
+    }, 120);
+  }, [changeScope, setNodes]);
+
+  /** "Agents rules › ◉ Type › Red cell: while here": each part goes there. */
+  const path = liveScope.map((scopeId, i) => {
+    const attr = attributeOf(model, diagramOfScope(scopeId) ?? ''), graph = ownedGraph(model, scopeId);
+    const label = scopeId !== 'root' ? (attr ? `\u25C9 ${attr.name}` : graph ? ownedGraphName(graph.attr, graph.owner)
+      : model.macroDefs?.find(m => m.id === scopeId)?.name || scopeId)
+      : liveScope.some(diagramOfScope) ? (activeGraph === 'agents' ? 'Agents rules' : 'Cells rules') : 'Root';
+    return (
+      <span key={i}>
+        {i > 0 && <span className={styles.breadcrumbSep}>&rsaquo;</span>}
+        <button
+          className={`${styles.breadcrumbItem} ${i === liveScope.length - 1 ? styles.breadcrumbActive : ''}`}
+          onClick={() => navigateToScope(i)}
+        >
+          {label}
+        </button>
+      </span>
+    );
+  });
 
   // Undo Macro — restore subgraph inline
   const undoMacro = useCallback(() => {
@@ -6569,10 +6637,9 @@ export function GraphEditorInner() {
   // preserved; the rewiring itself lives in the pure `macroMoveScope` module,
   // which the DEV hook drives through this SAME function.
   //
-  // ⚠ UNDO IS SCOPE-LOCAL. `graphHistory` holds one stack for the graph on
-  // screen and `clearHistory()` runs on every scope change, so Ctrl+Z cannot
-  // reverse a cross-scope move: it restores the canvas half only. Same shape as
-  // the documented "Make Independent Copy" undo asymmetry.
+  // ⚠ UNDO COVERS THE CANVAS HALF ONLY: a snapshot holds one graph, so Ctrl+Z puts
+  // back the graph on screen, not the other side of the move. Same shape as the
+  // documented "Make Independent Copy" undo asymmetry.
   // =========================================================================
 
   const [scopeNotice, setScopeNotice] = useState<{ text: string; warn: boolean } | null>(null);
@@ -6676,6 +6743,7 @@ export function GraphEditorInner() {
 
     // ---------------- MOVE OUT ------------------------------------------
     if (targetType === 'macroInput' || targetType === 'macroOutput') {
+      if (ownedGraph(model, insideDefId ?? undefined)) { showScopeNotice('Around this graph is a diagram, which holds no nodes.'); return false; }
       if (!insideDefId) { showScopeNotice('A boundary node only accepts a drop while you are editing its macro.'); return false; }
       const modelDef = (model.macroDefs || []).find(m => m.id === insideDefId);
       if (!modelDef) { showScopeNotice('This macro definition is missing.'); return false; }
@@ -6746,7 +6814,7 @@ export function GraphEditorInner() {
     }
     const moving = new Set(movingIds);
     const scopeId = currentScopeRef.current[currentScopeRef.current.length - 1];
-    const insideMacro = !!scopeId && scopeId !== 'root';
+    const insideMacro = !!scopeId && scopeId !== 'root' && !ownedGraph(modelRef.current, scopeId);
     const targetIds = new Set<string>();
     for (const n of graphNodes) {
       if (moving.has(n.id)) continue;
@@ -6874,7 +6942,7 @@ export function GraphEditorInner() {
   const renderQuickAddSearch = (placeholder: string, emptyText: string) => {
     const mt = contextMenu?.target;
     const origin = mt && (mt.type === 'connection-drop' || mt.type === 'link-splice') ? mt.origin : null;
-    const effIdx = dropMenuItems.length > 0 ? Math.min(dropMenuSelIdx, dropMenuItems.length - 1) : -1;
+    const effIdx = usableFrom(dropMenuItems, Math.min(dropMenuSelIdx, dropMenuItems.length - 1));
     // Flat keyboard-selectable rows with category headers interleaved (the flat
     // index drives ↑/↓).
     const rows: React.ReactNode[] = [];
@@ -6889,8 +6957,9 @@ export function GraphEditorInner() {
           key={item.key}
           data-drop-key={item.key}
           className={`${styles.contextItem} ${i === effIdx ? styles.contextItemSelected : ''}`}
+          disabled={item.kind === 'node' && !!item.why}
           title={item.kind === 'node'
-            ? item.def.description
+            ? item.why ?? item.def.description
             : 'Insert a reroute relay that carries this output to a new spot (drag from it to fan out)'}
           onMouseMove={() => { if (i !== effIdx) setDropMenuSelIdx(i); }}
           onClick={e => { e.stopPropagation(); commitDropMenuItem(item); }}
@@ -6916,10 +6985,8 @@ export function GraphEditorInner() {
           onKeyDown={e => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
-              const len = dropMenuItems.length;
-              if (len === 0) return;
-              const cur = Math.min(dropMenuSelIdx, len - 1);
-              setDropMenuSelIdx(e.key === 'ArrowDown' ? (cur + 1) % len : (cur - 1 + len) % len);
+              const step = e.key === 'ArrowDown' ? 1 : -1;
+              if (effIdx >= 0) setDropMenuSelIdx(usableFrom(dropMenuItems, effIdx + step, step));
             } else if (e.key === 'Enter') {
               e.preventDefault();
               const item = effIdx >= 0 ? dropMenuItems[effIdx] : undefined;
@@ -7016,24 +7083,14 @@ export function GraphEditorInner() {
           )}
         </div>
       )}
-      {currentScope.length > 1 && (
-        <div className={styles.breadcrumb}>
-          {currentScope.map((scopeId, i) => {
-            const label = scopeId === 'root'
-              ? 'Root'
-              : (model.macroDefs || []).find(m => m.id === scopeId)?.name || scopeId;
-            return (
-              <span key={i}>
-                {i > 0 && <span className={styles.breadcrumbSep}>&rsaquo;</span>}
-                <button
-                  className={`${styles.breadcrumbItem} ${i === currentScope.length - 1 ? styles.breadcrumbActive : ''}`}
-                  onClick={() => navigateToScope(i)}
-                >
-                  {label}
-                </button>
-              </span>
-            );
-          })}
+      {currentScope.length > 1 && !openDiagramId && (
+        <div className={`${styles.breadcrumb} ${styles.breadcrumbFloating}`}>{path}</div>
+      )}
+      {owned && (
+        <div className={`${styles.breadcrumb} ${styles.attributeScope}`}>
+          <span>{showAllAttributes ? 'Showing all attributes' : `Showing what ${whoHas(owned)}`}</span>
+          <button className={styles.breadcrumbItem} onClick={() => setShowAllAttributes(!showAllAttributes)}
+            title="The lists of attributes in the nodes below">{showAllAttributes ? 'Only what it has' : 'Show all'}</button>
         </div>
       )}
       <ReactFlow
@@ -7071,17 +7128,10 @@ export function GraphEditorInner() {
         onSelectionEnd={onSelectionEndCombined}
         onEdgeDoubleClick={onEdgeDoubleClick}
         nodeTypes={nodeTypes}
-        // Restore the user's last pan/zoom across ModelerView unmounts (tab
-        // switches). Look up by the scope the editor is mounting into — root
-        // vs each macro have independent saved viewports. Only auto-fit when
-        // there's no saved viewport for the current scope (first session
-        // render OR after a model load that wiped saved viewports).
-        {...((() => {
-          const scopeId = currentScope[currentScope.length - 1] ?? 'root';
-          const saved = getSavedGraphViewport(scopeId);
-          return saved ? { defaultViewport: saved } : { fitView: true };
-        })())}
-        deleteKeyCode={RF_DELETE_KEY_CODES}
+        {...openingView}
+        // Behind a diagram nothing here may answer: React Flow would take the Delete key.
+        deleteKeyCode={openDiagramId ? null : RF_DELETE_KEY_CODES}
+        inert={!!openDiagramId}
         snapToGrid={snapEnabled}
         snapGrid={RF_SNAP_GRID}
         panOnDrag={RF_PAN_ON_DRAG}
@@ -7157,6 +7207,12 @@ export function GraphEditorInner() {
           }}
         />
       </ReactFlow>
+      {openDiagramId && (
+        <StateDiagramEditor
+          attrId={openDiagramId} path={path} onUp={leaveScope} onShowNode={showNode}
+          onOpen={openGraph}
+        />
+      )}
 
       {/* RULE TRACE (P4) — the hover tooltip. Rendered here but PORTALLED to
           document.body: a `position: fixed` surface born inside React Flow's
@@ -7324,11 +7380,12 @@ export function GraphEditorInner() {
                 {Array.from(grouped.entries()).map(([cat, items]) => (
                   <div key={cat}>
                     <div className={styles.contextCategory}>{cat}</div>
-                    {items.map(({ entry, def, matchPort }) => (
+                    {items.map(({ entry, def, matchPort, why }) => (
                       <button
                         key={def.type}
                         className={styles.contextItem}
-                        title={def.description}
+                        disabled={!!why}
+                        title={why ?? def.description}
                         onClick={e => {
                           e.stopPropagation();
                           const cfg: Record<string, string | number | boolean> = {
@@ -7572,7 +7629,7 @@ export function GraphEditorInner() {
                   <button className={styles.contextItem} onClick={e => { e.stopPropagation();
                     const nd = nodes.find(n => n.id === (contextMenu.target as { nodeId: string }).nodeId)?.data as Record<string, unknown>;
                     const mId = (nd?.config as Record<string, unknown>)?.macroDefId as string;
-                    if (mId) setCurrentScope(prev => [...prev, mId]);
+                    if (mId) changeScope(prev => [...prev, mId]);
                     setContextMenu(null);
                   }}>Enter Macro</button>
                   <button className={styles.contextItem} onClick={e => { e.stopPropagation(); exportMacro(); }}>Export Macro&hellip;</button>

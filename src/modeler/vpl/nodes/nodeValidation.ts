@@ -1233,15 +1233,10 @@ export function countNodesHiddenBySetup(model: CAModel): { total: number; capabi
   return { total, capability };
 }
 
-/** The two state machine nodes are not offered while there is no diagram editor:
- *  nobody could set them up. Remove this set together with that editor's arrival. */
-const STATE_MACHINE_TYPES: ReadonlySet<string> = new Set(['runStateMachine', 'isInState']);
-
 /** True when a node type can be added to / kept in the current model. Used to
  *  hide unavailable nodes from the palette and Add-Node menu. Mirrors
  *  `detectCapabilityRequirements(...).length === 0`. */
 export function isNodeAvailable(def: NodeTypeDef, model: CAModel): boolean {
-  if (STATE_MACHINE_TYPES.has(def.type)) return false;
   // Bond-Graph Agents: hide lattice-only nodes on the Agents sub-tab (checked
   // FIRST, before the no-requirements early return, since these nodes carry no
   // `requirements` object). The active-graph kind is a module global (default

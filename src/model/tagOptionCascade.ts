@@ -359,6 +359,23 @@ export function applyTagOptionsEdit(
   return applyTagRenames(followTagOptionsInDiagrams(m, attrId, was, edit), attrId, edit.renames);
 }
 
+/**
+ * The model with every use of these options made different from what it was, and nothing
+ * else: compare the two to find what names them. It is the edit above with new positions
+ * no list has, so there is no second list of the places that hold one.
+ */
+export function markUsesOfOptions(model: CAModel, attrId: string, positions: readonly number[]): CAModel {
+  const attr = [...model.attributes, ...(model.agentAttributes ?? [])].find(a => a.id === attrId);
+  const options = attr?.tagOptions ?? [];
+  const gone = (i: number): boolean => positions.includes(i);
+  return applyTagOptionsEdit(model, model, attrId, options, {
+    options, indexStable: false,
+    toNew: options.map((_, i) => (gone(i) ? 100000 + i : i)),
+    fromOld: options.map((_, i) => (gone(i) ? -1 : i)),
+    renames: new Map(options.flatMap((o, i) => (gone(i) ? [[o, `\0${o}`] as const] : []))),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Option lists that belong to something else than an attribute
 // ---------------------------------------------------------------------------

@@ -166,6 +166,7 @@ Browsable index with sizes: [`docs/areas/README.md`](docs/areas/README.md).
 | `src/modeler/vpl/compiler/**` — the shared passes (sinking, CSE, hazards, lowerings) and JS emit | `docs/areas/compiler-core.md` |
 | `src/modeler/vpl/compiler/expandComposites.ts`, `vectorAttr.ts`, `colorHex.ts`, anything about a value's TYPE | `docs/areas/value-types.md` |
 | `src/modeler/vpl/compiler/variegation.ts`, `subAttribute.ts`, `linkedOutputMappings.ts` | `docs/areas/cell-features.md` |
+| `src/modeler/stateMachine/**`, `src/modeler/vpl/compiler/stateMachines.ts`, `src/model/stateMachine.ts`, `diagramEdits.ts` | `docs/areas/state-machines.md` |
 | `src/modeler/vpl/compiler/wasm/**` | `docs/areas/compiler-wasm.md` |
 | `src/modeler/vpl/compiler/webgpu/**`, `webgpuRuntime.ts` | `docs/areas/compiler-webgpu.md` |
 | `src/modeler/vpl/compiler/agentWasm/**`, `agentWebgpu/**` | `docs/areas/agent-compilers.md` |
@@ -199,6 +200,7 @@ Browsable index with sizes: [`docs/areas/README.md`](docs/areas/README.md).
 | **Variegation**, sub-attributes, lookup tables, the auto colour pass | `docs/areas/cell-features.md` |
 | Changing the **model schema** (`types.ts`) or a file format | `docs/areas/architecture.md` |
 | A model **runs on an unexpected engine**, or a gate rejects it | `docs/areas/engines-and-targets.md` |
+| **State machines** — a tag's diagram, arrows, attributes of some states | `docs/areas/state-machines.md` |
 | **Macros** — defs, expansion, references, explicit controls | `docs/areas/macros.md` |
 | **Indicators**, charts, end conditions, stop events | `docs/areas/indicators.md` |
 | **Bond topology** — bond attributes, the request queue, rewiring | `docs/areas/graph-rewriting.md` |
@@ -253,7 +255,7 @@ is an area whose doc may now need a line. See *Documentation consistency* above.
 
 ## Verification gates
 
-This project's regression net is its 72 Node harnesses in `scripts/` — they run the SHIPPED modules, assert
+This project's regression net is its 75 Node harnesses in `scripts/` — they run the SHIPPED modules, assert
 **values** (not "it compiled"), and are **negative-controlled** (a deliberate source mutation must make them
 fail). Full index + house style: `docs/areas/testing-harnesses.md`.
 

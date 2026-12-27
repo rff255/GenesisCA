@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useModel } from '../../model/ModelContext';
 import { useDetailSelection, type PanelContentProps } from '../ModelerDetailContext';
 import type { Attribute, AttributeType, CAModel, LookupAxis, LookupKeySource } from '../../model/types';
@@ -17,6 +17,10 @@ import { typeDisplayName, typeBadgeLabel } from '../../model/typeLabels';
 import { resolveMaxBonds } from '../../model/centerBased';
 import { vectorDimsForModel, vectorComponentLabels } from '../vpl/compiler/vectorAttr';
 import { NumberField, InlineNumberInput } from '../vpl/widgets/InlineWidgets';
+import { ownerLabel, siblingsOf } from '../../model/diagramEdits';
+import { openDiagram } from '../vpl/ownedGraph';
+import { BelongsTo, DiagramSection } from '../stateMachine/AttributeStates';
+import { useAskedDeletions } from '../stateMachine/askedDeletions';
 import styles from './PanelContent.module.css';
 import { ColorField } from '../vpl/widgets/ColorField';
 
@@ -291,7 +295,12 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
   const bondsOn = agentMode && resolveMaxBonds(model.centerBased) > 0;
   // The PRIMARY list (top section): agent attrs on the Agents tab, cell attrs
   // otherwise. The Model Attributes section (below) is shared in both.
-  const cellAttrs = agentMode ? agentAttrList : model.attributes.filter(a => !a.isModelAttribute);
+  // Those that belong to states follow the shared ones, each under its owner.
+  const primary = agentMode ? agentAttrList : model.attributes.filter(a => !a.isModelAttribute);
+  const headings = new Map(primary.map(a => [a.id, ownerLabel(primary, a) ?? '']));
+  const order = ['', ...new Set(headings.values())];
+  const cellAttrs = [...primary].sort((a, b) => order.indexOf(headings.get(a.id)!) - order.indexOf(headings.get(b.id)!));
+  const grouped = cellAttrs.some(a => headings.get(a.id));
   const modelAttrs = model.attributes.filter(a => a.isModelAttribute);
 
   // Independent reorder within each group — preserve the other group's order in the combined array.
@@ -374,14 +383,15 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
     (selectedIsBond ? updateBondAttribute : selectedIsAgent ? updateAgentAttribute : updateAttributeRaw)(id, changes);
   const removeAttribute = (id: string) =>
     (selectedIsBond ? removeBondAttribute : selectedIsAgent ? removeAgentAttribute : removeAttributeRaw)(id);
+  const asked = useAskedDeletions();
   const addPrimary = () => (agentMode ? addAgentAttribute() : addAttribute(false));
 
   const handleDelete = () => {
     if (selBondId) { removeBondAttribute(selBondId); setSel(null); return; }
-    if (selAttrId) {
-      removeAttribute(selAttrId);
-      setSel(null);
-    }
+    if (!selAttrId || !selected) return;
+    // With states or owned attributes other things go along: ask, and make it one undo.
+    if (selected.diagram || siblingsOf(model, selAttrId).some(a => a.parentAttributeId === selAttrId)) asked.deleteAttribute(selected, () => setSel(null));
+    else { removeAttribute(selAttrId); setSel(null); }
   };
 
   // Duplicate the selected attribute (routes to the agent set when the selected
@@ -395,6 +405,7 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
 
   return (
     <>
+      {asked.dialog}
       {mode !== 'detail' && (<>
       <div className={styles.section}>
         <div className={styles.sectionTitle}>{cellAttrLabel}</div>
@@ -404,27 +415,34 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
             const srcIdx = cellReorder.dragState ? cellAttrs.findIndex(a => a.id === cellReorder.dragState!.id) : -1;
             const showBefore = cellReorder.dragState?.overIdx === i && srcIdx !== i && srcIdx !== i - 1;
             const showAfter = cellReorder.dragState?.overIdx === cellAttrs.length && i === cellAttrs.length - 1 && srcIdx !== i;
+            const heading = headings.get(attr.id)!;
             return (
-              <div
-                key={attr.id}
-                id={`attr-${attr.id}`}
-                data-reorder-row
-                className={`${styles.listItem} ${styles.listItemDraggable} ${sel === `attr:${attr.id}` ? styles.listItemSelected : ''} ${isDragging ? styles.draggingRow : ''} ${showBefore ? styles.dropIndicatorBefore : ''} ${showAfter ? styles.dropIndicatorAfter : ''}`}
-                onClick={() => selectAttr(attr.id)}
-                draggable
-                onDragStart={handleRowDragStart(buildAttrDragPayload(attr))}
-                onDragEnd={handleRowDragEnd}
-                title={`Drag to canvas to add a node that uses '${attr.name}'`}
-              >
-                <span className={styles.listItemName}>{attr.name}</span>
-                <span className={styles.listItemBadge}>{typeBadgeLabel(attr.type, attr.vectorDims)}</span>
-                <button
-                  className={styles.dragHandle}
-                  title="Drag to reorder"
-                  onPointerDown={cellReorder.startDrag(attr.id)}
-                  onClick={e => e.stopPropagation()}
-                >⋮⋮</button>
-              </div>
+              <Fragment key={attr.id}>
+                {grouped && (i === 0 || headings.get(cellAttrs[i - 1]!.id) !== heading) && (
+                  <div className={styles.ownerHeading}>{heading || (agentMode ? 'Every agent' : 'Every cell')}</div>
+                )}
+                <div
+                  id={`attr-${attr.id}`}
+                  data-reorder-row
+                  className={`${styles.listItem} ${styles.listItemDraggable} ${sel === `attr:${attr.id}` ? styles.listItemSelected : ''} ${isDragging ? styles.draggingRow : ''} ${showBefore ? styles.dropIndicatorBefore : ''} ${showAfter ? styles.dropIndicatorAfter : ''}`}
+                  onClick={() => selectAttr(attr.id)}
+                  onDoubleClick={() => { if (attr.diagram) openDiagram(model, attr.id); }}
+                  draggable
+                  onDragStart={handleRowDragStart(buildAttrDragPayload(attr))}
+                  onDragEnd={handleRowDragEnd}
+                  title={`${attr.diagram ? 'Double-click to open its diagram. ' : ''}Drag to canvas to add a node that uses '${attr.name}'`}
+                >
+                  <span className={styles.listItemName}>{attr.name}</span>
+                  {attr.diagram && <span title="has a diagram" style={{ color: 'var(--color-accent)' }}>◉</span>}
+                  <span className={styles.listItemBadge}>{typeBadgeLabel(attr.type, attr.vectorDims)}{attr.diagram ? `, ${attr.diagram.states.length} state${attr.diagram.states.length === 1 ? '' : 's'}` : ''}</span>
+                  <button
+                    className={styles.dragHandle}
+                    title="Drag to reorder"
+                    onPointerDown={cellReorder.startDrag(attr.id)}
+                    onClick={e => e.stopPropagation()}
+                  >⋮⋮</button>
+                </div>
+              </Fragment>
             );
           })}
         </div>
@@ -593,11 +611,12 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
                     bool: 'false', integer: '0', float: '0', list: '', tag: '', color: '#808080',
                     neighborIndex: '0',
                   };
-                  updateAttribute(selected.id, {
+                  asked.changeType(selected, newType, () => updateAttribute(selected.id, {
                     type: newType,
                     vectorDims: isVec ? vDims : undefined,
                     defaultValue: isVec ? (vDims === 3 ? '0,0,0' : '0,0') : (resetDefaults[newType] ?? ''),
-                  });
+                    undefinedValue: undefined, // it was a value of the old type
+                  }));
                 }}
               >
                 <option value="bool">Binary</option>
@@ -964,13 +983,14 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
               return (
                 <div className={styles.field}>
                   <label className={styles.fieldLabel}>
-                    Tag Options
+                    Options
                     {isVariegationSource && (
                       <span style={{ color: '#6080a0', fontWeight: 'normal', marginLeft: 6, fontSize: '0.66rem' }}>
                         (Variegation Source — assign a face pattern per option)
                       </span>
                     )}
                   </label>
+                  {selected.diagram && <p className={styles.sectionHelp} style={{ margin: 0 }}>Each option is a state of the diagram.</p>}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {(selected.tagOptions || []).map((tag, i) => (
                       <div key={`${selected.id}:${i}`} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
@@ -1005,7 +1025,9 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
                         <button
                           className={styles.deleteButton}
                           style={{ padding: '2px 6px', fontSize: '0.7rem' }}
+                          title={selected.diagram ? 'Delete this state' : 'Remove this option'}
                           onClick={() => {
+                            if (selected.diagram) { asked.deleteFrom(selected, [selected.diagram.states[i]!.id]); return; }
                             const opts = (selected.tagOptions || []).filter((_, j) => j !== i);
                             updateAttribute(selected.id, { tagOptions: opts });
                           }}
@@ -1033,202 +1055,13 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
                 </div>
               );
             })()}
+            {selected.type === 'tag' && !selected.isModelAttribute && !selectedIsBond && (
+              <DiagramSection attr={selected} onRemove={() => asked.dropDiagram(selected)} />
+            )}
 
-            {/* Sub-Attribute — cell attributes only. A sub-attribute is "only well-defined"
-                on cells whose parent attribute (tag or bool) holds one of the configured
-                parent values. Reads on non-matching cells return the undefinedValue. */}
-            {/* Sub-attributes are a cell-only concept (agents have no parent-cell
-                relationship), so hide the editor for agent attributes. Also hidden for
-                a `vector` attr: its scalar-float component expansion doesn't carry the
-                parent-match fields (parentAttributeId/parentValues/undefinedValue), so a
-                sub-attribute constraint on a vector would be a silent no-op. */}
-            {!selected.isModelAttribute && !selectedIsAgent && !selectedIsBond && selected.type !== 'vector' && (() => {
-              const validParents = model.attributes.filter(a =>
-                !a.isModelAttribute &&
-                a.id !== selected.id &&
-                (a.type === 'tag' || a.type === 'bool') &&
-                !a.parentAttributeId,
-              );
-              const parent = validParents.find(p => p.id === selected.parentAttributeId)
-                ?? model.attributes.find(p => p.id === selected.parentAttributeId);
-              const isSub = !!selected.parentAttributeId;
-              return (
-                <div className={styles.field}>
-                  <label
-                    className={styles.fieldLabel}
-                    style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-                    title="When checked, this attribute is only well-defined on cells whose parent attribute is in the chosen parent-values set. Reads on non-matching cells return the undefined value."
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isSub}
-                      disabled={!isSub && validParents.length === 0}
-                      onChange={e => {
-                        if (e.target.checked) {
-                          const first = validParents[0];
-                          if (!first) return;
-                          updateAttribute(selected.id, {
-                            parentAttributeId: first.id,
-                            parentValues: [],
-                            undefinedValue: selected.defaultValue,
-                          });
-                        } else {
-                          updateAttribute(selected.id, {
-                            parentAttributeId: undefined,
-                            parentValues: undefined,
-                            undefinedValue: undefined,
-                          });
-                        }
-                      }}
-                    />
-                    Sub-attribute (only valid under a parent attribute condition)
-                  </label>
-                  {!isSub && validParents.length === 0 && (
-                    <p style={{ fontSize: '0.7rem', color: '#7a8a9a', fontStyle: 'italic', marginTop: 4 }}>
-                      Requires at least one tag or binary cell attribute (not itself a sub-attribute) to use as parent.
-                    </p>
-                  )}
-                  {isSub && (
-                    <div style={{ marginTop: 8, paddingLeft: 12, borderLeft: '2px solid #00897b', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div>
-                        <label className={styles.fieldLabel}>Parent Attribute</label>
-                        <select
-                          className={styles.selectInput}
-                          value={selected.parentAttributeId ?? ''}
-                          onChange={e => updateAttribute(selected.id, {
-                            parentAttributeId: e.target.value,
-                            parentValues: [],
-                          })}
-                        >
-                          {validParents.map(p => (
-                            <option key={p.id} value={p.id}>{p.name} ({p.type})</option>
-                          ))}
-                          {parent && !validParents.some(p => p.id === parent.id) && (
-                            <option value={parent.id}>{parent.name} (invalid)</option>
-                          )}
-                        </select>
-                      </div>
-                      {parent && (parent.type === 'tag' || parent.type === 'bool') && (
-                        <div>
-                          <label className={styles.fieldLabel} title="Sub-attribute is only well-defined when the parent's value is in this set.">
-                            Parent Values ({parent.name})
-                          </label>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            {parent.type === 'tag' ? (
-                              (parent.tagOptions ?? []).length === 0 ? (
-                                <p style={{ fontSize: '0.7rem', color: '#7a8a9a', fontStyle: 'italic' }}>
-                                  Parent has no tag options yet.
-                                </p>
-                              ) : (parent.tagOptions ?? []).map((tag, i) => {
-                                const idx = String(i);
-                                const checked = (selected.parentValues ?? []).includes(idx);
-                                return (
-                                  <label key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem' }}>
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={e => {
-                                        const cur = new Set(selected.parentValues ?? []);
-                                        if (e.target.checked) cur.add(idx); else cur.delete(idx);
-                                        updateAttribute(selected.id, { parentValues: Array.from(cur) });
-                                      }}
-                                    />
-                                    <span>{tag}</span>
-                                  </label>
-                                );
-                              })
-                            ) : (
-                              ['false', 'true'].map(v => {
-                                const checked = (selected.parentValues ?? []).includes(v);
-                                return (
-                                  <label key={v} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem' }}>
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={e => {
-                                        const cur = new Set(selected.parentValues ?? []);
-                                        if (e.target.checked) cur.add(v); else cur.delete(v);
-                                        updateAttribute(selected.id, { parentValues: Array.from(cur) });
-                                      }}
-                                    />
-                                    <span>{v}</span>
-                                  </label>
-                                );
-                              })
-                            )}
-                          </div>
-                          {(selected.parentValues ?? []).length === 0 && (
-                            <p style={{ fontSize: '0.7rem', color: '#cc8800', fontStyle: 'italic', marginTop: 4 }}>
-                              No parent values selected — reads will always return the undefined value.
-                            </p>
-                          )}
-                        </div>
-                      )}
-                      <div>
-                        <label
-                          className={styles.fieldLabel}
-                          title="Value returned by a read of this sub-attribute when the parent's value is NOT in the selected set."
-                        >
-                          Undefined Value
-                        </label>
-                        {selected.type === 'bool' ? (
-                          <select
-                            className={styles.selectInput}
-                            value={selected.undefinedValue ?? selected.defaultValue}
-                            onChange={e => updateAttribute(selected.id, { undefinedValue: e.target.value })}
-                          >
-                            <option value="false">false</option>
-                            <option value="true">true</option>
-                          </select>
-                        ) : selected.type === 'integer' ? (
-                          <NumberField
-                            className={styles.numberInput}
-                            integer
-                            value={selected.undefinedValue ?? selected.defaultValue}
-                            onNumber={n => updateAttribute(selected.id, {
-                              undefinedValue: String(n),
-                            })}
-                          />
-                        ) : selected.type === 'float' ? (
-                          <InlineNumberInput
-                            className={styles.numberInput}
-                            value={selected.undefinedValue ?? selected.defaultValue}
-                            onChange={next => updateAttribute(selected.id, { undefinedValue: next })}
-                          />
-                        ) : selected.type === 'tag' ? (
-                          <select
-                            className={styles.selectInput}
-                            value={selected.undefinedValue ?? selected.defaultValue ?? '0'}
-                            onChange={e => updateAttribute(selected.id, { undefinedValue: e.target.value })}
-                          >
-                            {(selected.tagOptions ?? []).map((tag, i) => (
-                              <option key={i} value={String(i)}>{tag}</option>
-                            ))}
-                            {(!selected.tagOptions || selected.tagOptions.length === 0) && (
-                              <option value="0">(no tags defined)</option>
-                            )}
-                          </select>
-                        ) : selected.type === 'neighborIndex' ? (
-                          <NeighborIndexDefaultEditor
-                            attribute={selected}
-                            onChange={cfg => updateAttribute(selected.id, cfg)}
-                            neighborhoods={model.neighborhoods}
-                            mode="undefined"
-                            is3d={is3dModel}
-                          />
-                        ) : (
-                          <input
-                            className={styles.textInput}
-                            value={selected.undefinedValue ?? selected.defaultValue}
-                            onChange={e => updateAttribute(selected.id, { undefinedValue: e.target.value })}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+            {!selected.isModelAttribute && !selectedIsBond && (
+              <BelongsTo key={selected.id} attr={selected} is3d={is3dModel} onChange={changes => updateAttribute(selected.id, changes)} />
+            )}
 
             <div className={styles.field}>
               <label className={styles.fieldLabel}>Description</label>

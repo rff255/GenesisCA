@@ -2,7 +2,7 @@
 
 > Area doc for **GenesisCA**. The schema-level features that belong to the CA grid specifically: Variegated Cells (orientation, face labels, lookup tables), sub-attributes, the Kier-style chemistry primitives, and Linked Output Mappings (the auto colour pass). Read before touching `variegation.ts`, `subAttribute.ts` or `linkedOutputMappings.ts`.
 >
-> **Also read** — a change here usually reaches [`compiler-core.md`](compiler-core.md) · [`value-types.md`](value-types.md) · [`indicators.md`](indicators.md) · [`simulation-engine.md`](simulation-engine.md).
+> **Also read** — a change here usually reaches [`state-machines.md`](state-machines.md) · [`compiler-core.md`](compiler-core.md) · [`value-types.md`](value-types.md) · [`indicators.md`](indicators.md) · [`simulation-engine.md`](simulation-engine.md).
 > Keep following those onward until a pass turns up nothing new; the reading is not done at the first
 > doc that answers your question. See *Read to CLOSURE, not to the first hit* in `../../CLAUDE.md`.
 >
@@ -167,11 +167,13 @@ Migration: `src/model/moveSelfToNeighborMigration.ts` (mirrors `colorScaleMigrat
 
 ## Sub-Attributes (schema-level feature)
 
+In the interface this is **"Belongs to"**, with "Read from a cell that does not have it" for `undefinedValue`. The editor is `BelongsTo` in [AttributeStates.tsx](src/modeler/stateMachine/AttributeStates.tsx); an attribute belongs to values of one tag or binary attribute.
+
 A **sub-attribute** is a cell attribute that's "only well-defined" on cells whose parent (Tag or Boolean) cell attribute holds one of a chosen set of values. Wireworld's `charge` only makes sense on Wire / Pulsar / Switch cells; sub-attributes encode this in the schema so the compiler injects parent-check guards automatically, and the graph never has to wire up manual filter-by-type chains.
 
 ### Schema
 
-**Agent attributes can be sub-attributes too**, with the same fields and the same reading rules. Only the clean-up differs, see *Agents* below. The attribute panel offers it for cells only until the state diagram editor exists.
+**Agent attributes can be sub-attributes too**, with the same fields and the same reading rules. Only the clean-up differs, see *Agents* below.
 
 Optional fields on `Attribute` (`src/model/types.ts`):
 - `parentAttributeId?: string` — presence marks the attribute as a sub-attribute; references the parent cell attribute.
@@ -236,7 +238,7 @@ JS-target nodes that emit attribute reads call `ctx.readAttrExpr(attrId, idxExpr
 ### Cascade behaviour
 
 In `ModelContext` (`UPDATE_ATTRIBUTE` / `REMOVE_ATTRIBUTE` reducers):
-- Deleting an attribute that's used as a sub-attribute's parent auto-detaches the dependents (clears `parentAttributeId` / `parentValues` / `undefinedValue` on each).
+- Deleting an attribute that's used as a sub-attribute's parent auto-detaches the dependents (clears `parentAttributeId` / `parentValues` / `parentGroups` / `undefinedValue` on each), or deletes them too when the user chooses so in the dialog. One function for cells, agents and the model: [attributeCascade.ts](src/model/attributeCascade.ts).
 - Editing a parent's `tagOptions` remaps sub-attributes' `parentValues` (mirrors the existing tag-index remap for node configs). A rename changes nothing here (indices are stable); entries of a removed option are dropped from the set and the survivors move to their new index. The edit is classified by `planTagOptionsEdit` — see [`modeler-ui.md`](modeler-ui.md).
 - Changing a parent attribute's type AWAY from Tag/Bool auto-detaches dependents.
 

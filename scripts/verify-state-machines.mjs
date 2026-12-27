@@ -16,6 +16,9 @@
 //   E — every pass that scans a graph before compiling it sees inside a machine.
 //   G — the simulation worker itself: clearing before an asynchronous step, indicators.
 //   F — the list of nodes a check may contain, against the node registry.
+//   I — every formula of A, and of some of B, opened as a graph: the same answers.
+//   J — the diagrams of A, and of some of B, made with the edits of the editor
+//       (diagramEdits.ts) from an empty tag, in another order: the same machines.
 //   Z — NEGATIVE CONTROLS, always run: the same suite over a source mutated in memory
 //       must FAIL, in the section named.
 //
@@ -50,7 +53,8 @@ export { migrateForHarness } from './src/dev/compileHarness.ts';
 export { getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
 export { isNodeAvailable, detectMissingConfig, detectAgentInitContextIssue } from './src/modeler/vpl/nodes/nodeValidation.ts';
 export { setActiveGraphKind, setOpenMacroScope } from './src/modeler/vpl/graphState.ts';
-export { withStateMachines, stateMachineView, ALLOWED_IN_CHECK } from './src/modeler/vpl/compiler/stateMachines.ts';
+export { withStateMachines, stateMachineView, ALLOWED_IN_CHECK, formulaAsGraph } from './src/modeler/vpl/compiler/stateMachines.ts';
+export * from './src/model/diagramEdits.ts';
 export { agentUsesDivisionRequests } from './src/modeler/vpl/compiler/divisionUse.ts';
 export { resolveAgentFieldGates } from './src/model/agentFieldGating.ts';
 export { gridWebgpuBlockers, resolveEngines } from './src/model/engineResolution.ts';
@@ -346,7 +350,8 @@ function modelOf(rule, opts) {
     };
     const text = x => {
       if (Array.isArray(x)) {
-        const single = typeof x[1] === 'string' || x[1].model;
+        // An input can only ask for a state that is there; the text can compare with any number.
+        const single = typeof x[1] === 'string' ? !machine(x[1]) || !!machine(x[1]).states[x[2]] : x[1].model;
         if (single && inputs.length % 2 === 0) return name({ ...input(x[1]), test: { op: x[0], value: String(x[2]) } });
         return `${name(input(x[1]))} ${x[0]} ${x[2]}`;
       }
@@ -1005,8 +1010,12 @@ function randomSpec(seed, kind) {
   ['p', 'q', 'r'].forEach((id, k) => attrs.push({ id, type: next(2) ? 'integer' : 'float', start: spread(1 + k, 5), def: next(5), of: owner[k](), else: maybe(30, () => 10 + next(5)) }));
   const NAMES = ['u', 'v', 'w', 'p', 'q', 'r'];
   let dividing = false; // nobody can look for nearby agents then
-  const reading = () => (next(4) === 0
-    ? { [kind.agents ? one(dividing ? ['bonded', 'bonded'] : ['near', 'bonded']) : 'nbr']: one(['u', 'm0', 'm1', 'p', 'q']), op: one(['==', '!=', '>', '<']), v: next(3), filter: next(3) === 0 } : one(NAMES));
+  const reading = () => {
+    if (next(4) !== 0) return one(NAMES);
+    const among = kind.agents ? one(dividing ? ['bonded', 'bonded'] : ['near', 'bonded']) : 'nbr', what = one(['u', 'm0', 'm1', 'p', 'q']);
+    // A count of a state that is not there is refused (section D has that case).
+    return { [among]: what, op: one(['==', '!=', '>', '<']), v: next(machines.find(m => m.id === what)?.states.length ?? 3), filter: next(3) === 0 };
+  };
   const test = depth => {
     const k = next(depth > 0 ? 6 : 4);
     if (k < 3) return [one(['==', '!=', '>', '<', '>=', '<=']), reading(), next(5)];
@@ -1045,7 +1054,10 @@ function randomSpec(seed, kind) {
       else if (k < 6) m.arrows.push({ from, to: element(m), if: test(1), do: maybe(60, act) });
       else {
         const exits = Array.from({ length: 1 + next(3) }, () => ({ to: element(m), do: maybe(60, act) }));
-        m.arrows.push(k < 8 ? { from, exits, graph: { if: test(0), then: tree(2, exits.length), else: tree(1, exits.length) } } : { from, exits, answers: exits.map(() => test(0)) });
+        const graph = { if: test(0), then: tree(2, exits.length), else: tree(1, exits.length) };
+        // One that leads to no exit at all is refused.
+        if (!JSON.stringify(graph).includes('"exit"')) graph.else = { exit: 0 };
+        m.arrows.push(k < 8 ? { from, exits, graph } : { from, exits, answers: exits.map(() => test(0)) });
       }
     }
   }
@@ -1100,6 +1112,59 @@ function scanRows(M) {
   ];
 }
 
+/** Section I. */
+function formulasAsGraphs(M, model) {
+  let m = model, count = 0;
+  for (const attr of [...m.attributes, ...m.agentAttributes]) for (const arrow of attr.diagram?.arrows ?? []) {
+    if (arrow.check.kind === 'graph') continue;
+    const body = M.formulaAsGraph(m, attr.id, arrow.id, `open${count++}_`);
+    if (body.error) throw new Error(`${arrow.id}: ${body.error}`);
+    m = M.openAsGraph(m, attr.id, arrow.id, body);
+  }
+  if ([...m.attributes, ...m.agentAttributes].some(a => a.diagram?.arrows.some(x => x.check.kind !== 'graph'))) throw new Error('a check is left');
+  return m;
+}
+
+/** Section J: `model` again, its diagrams taken off and made with edits only. */
+function builtByEdits(M, model) {
+  const tags = [...model.attributes, ...model.agentAttributes].filter(a => a.diagram);
+  const bare = a => (a.diagram ? { ...a, tagOptions: [], defaultValue: '0', diagram: undefined } : a);
+  let m = { ...model, attributes: model.attributes.map(bare), agentAttributes: model.agentAttributes.map(bare), macroDefs: model.macroDefs.filter(d => !d.owner) };
+  /** What the canvas writes: the nodes and wires of a graph. */
+  const draw = (id, saved) => { m = { ...m, macroDefs: m.macroDefs.map(d => (d.id === id ? { ...d, nodes: saved.nodes, edges: saved.edges } : d)) }; };
+  const savedFor = (attributeId, role, elementId) => model.macroDefs.find(d => d.owner?.attributeId === attributeId && d.owner.role === role && d.owner.elementId === elementId);
+  for (const { id: tag, diagram: d, tagOptions, defaultValue } of tags) {
+    m = M.addDiagram(m, tag);
+    for (const g of d.groups) m = M.renameElement(M.addGroup(m, tag, { x: 500, y: 0 }, undefined, g.id), tag, g.id, g.name);
+    d.states.forEach((s, i) => { m = M.renameElement(M.addState(m, tag, { x: 40 * i, y: 90 * i }, i % 2 ? s.groupId : undefined, s.id), tag, s.id, tagOptions[i]); });
+    m = M.moveElements(m, tag, {}, Object.fromEntries([...d.states.map(s => [s.id, s.groupId]), ...d.groups.map(g => [g.id, g.parentId])]));
+    for (const g of d.groups) if (g.initialStateId) m = M.startOfGroup(m, tag, g.id, g.initialStateId);
+    m = M.startIn(m, tag, d.states[Number(defaultValue)].id);
+    // A state too many, with arrows, that is deleted at the end.
+    m = M.addArrow(M.addState(m, tag, { x: 0, y: 0 }, undefined, `${tag}_extra`), tag, `${tag}_extra`, d.states[0].id);
+    for (const a of [...d.arrows].reverse()) {
+      m = M.addArrow(m, tag, `${tag}_extra`, `${tag}_extra`, a.id, a.exits[0].id);
+      m = M.moveArrowEnd(M.moveArrowEnd(m, tag, a.id, a.from), tag, a.exits[0].id, a.exits[0].to);
+      if (a.check.kind !== 'graph') m = M.setCheck(m, tag, a.id, a.check);
+      else {
+        const saved = savedFor(tag, 'check', a.id);
+        m = M.openAsGraph(m, tag, a.id, { nodes: [], edges: [] }, saved.id);
+        for (const x of a.exits.slice(1)) m = M.addExit(m, tag, a.id, x.to, x.id);
+        // The editor makes exits that are answers. A file may also have exits that are flow.
+        if (saved.exposedOutputs[0].category === 'value') draw(saved.id, saved);
+        else m = { ...m, macroDefs: m.macroDefs.map(z => (z.id === saved.id ? saved : z)) };
+      }
+    }
+    for (const a of d.arrows) m = M.reorderArrow(m, tag, a.id, undefined);
+    for (const saved of model.macroDefs.filter(z => z.owner?.attributeId === tag && z.owner.role !== 'check')) {
+      m = M.addGraph(m, saved.owner, saved.id);
+      draw(saved.id, saved);
+    }
+    m = M.deleteElements(m, tag, [`${tag}_extra`]);
+  }
+  return m;
+}
+
 async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] } = {}) {
   const failed = [];
   let passed = 0;
@@ -1108,9 +1173,9 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
     failed.push(label);
     log(`FAIL  ${label}${detail ? ` — ${detail}` : ''}`);
   };
-  const runOne = async (label, spec, opts, generations) => {
+  const runOne = async (label, spec, opts, generations, change = (_M, m) => m) => {
     let r;
-    try { r = await (opts.agents ? runAgents : runCells)(M, M.migrateForHarness(modelOf(spec.rule, { ...opts, ...spec })), spec, opts, generations); } catch (e) { r = `threw: ${e.stack?.split('\n').slice(0, 3).join(' ')}`; }
+    try { r = await (opts.agents ? runAgents : runCells)(M, change(M, M.migrateForHarness(modelOf(spec.rule, { ...opts, ...spec }))), spec, opts, generations); } catch (e) { r = `threw: ${e.stack?.split('\n').slice(0, 3).join(' ')}`; }
     check(label, typeof r !== 'string', String(r));
     seenTwice(M, label.replace(/^./, 'H'), M.migrateForHarness(modelOf(spec.rule, { ...opts, ...spec })), opts, check);
     if (typeof r !== 'string' && WRITE) written.push({ label, opts, model: modelOf(spec.rule, { ...opts, ...spec }), spec: plain({ cpuOnly: r.cpuOnly, attrs: spec.attrs, machines: spec.machines, rule: spec.rule, born: spec.born }), attrs: r.attrs, start: r.start, trail: r.trail });
@@ -1137,6 +1202,14 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
 
   if (sections.includes('B')) {
     for (let i = random[0]; i < random[1]; i++) for (const o of combos) await runOne(`B random machine ${i} | ${nameOf(o)}`, { ...randomSpec(7919 * (i + 1), o), random: true }, o, 16);
+  }
+
+  for (const [section, what, change] of [['I', 'as graphs', formulasAsGraphs], ['J', 'made with edits', builtByEdits]]) {
+    if (!sections.includes(section)) continue;
+    for (const o of combos.filter(c => !c.d3)) {
+      for (const [name, make] of Object.entries({ ...cases, ...(o.agents ? AGENTS_ONLY : CELLS_ONLY), ...(o.sync ? {} : ONE_BY_ONE) })) await runOne(`${section} ${what}: ${name} | ${nameOf(o)}`, make(o), o, 40, change);
+      for (let i = 0; i < Math.min(24, random[1]); i++) await runOne(`${section} ${what}: random machine ${i} | ${nameOf(o)}`, { ...randomSpec(7919 * (i + 1), o), random: true }, o, 12, change);
+    }
   }
 
   if (sections.includes('C')) {
@@ -1208,6 +1281,8 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
     badFormula('a count of agents, for cells', { expression: 'v > 1', inputs: [{ name: 'v', kind: 'agentCount', among: 'bonded' }] }, 'agents');
     badFormula('a count with >=', { expression: 'v > 1', inputs: [{ name: 'v', kind: 'neighborCount', neighborhoodId: 'hood', attributeId: 'energy', test: { op: '>=', value: '1' } }] }, '>');
     badFormula('a value that is no number', { expression: 'v', inputs: [{ name: 'v', kind: 'attribute', attributeId: 'energy', test: { op: '>', value: 'abc' } }] }, 'not a number');
+    badFormula('a state that is not there', { expression: 'v', inputs: [{ name: 'v', kind: 'attribute', attributeId: 'm', test: { op: '==', value: '9' } }] }, 'no such value');
+    badFormula('a count of a state that is not there', { expression: 'v > 1', inputs: [{ name: 'v', kind: 'neighborCount', neighborhoodId: 'hood', attributeId: 'm', test: { op: '==', value: '9' } }] }, 'no such value');
     refused('the tag of the other layer', agent, (m, _a) => { const list = m.agentAttributes; m.attributes.push(list.find(a => a.id === 'q')); m.agentAttributes = list.filter(a => a.id !== 'q'); root(m, agent).push(runner('r2', 'q')); }, '"q!"', 'belongs to the cells');
     refused('a Model Attribute', cell, (m, a) => { a.isModelAttribute = true; }, 'Model Attribute');
     refused('an attribute that is gone', cell, m => { m.attributes = m.attributes.filter(a => a.id !== 'm'); }, 'not in this model');
@@ -1261,7 +1336,7 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
       check('D a node with nothing chosen does nothing', errorsOf(model, cell).every(e => !e), JSON.stringify(errorsOf(model, cell)));
       const issue = n => M.detectMissingConfig(n.data.nodeType, n.data.config, model, new Set());
       check('D … and carries a warning', ['r2', 'i2', 'r3'].every(id => issue(model.graphNodes.find(n => n.id === id))), JSON.stringify(['r2', 'i2', 'r3'].map(id => issue(model.graphNodes.find(n => n.id === id)))));
-      check('D the nodes are not offered while no editor can fill them in', ['runStateMachine', 'isInState'].every(t => !M.isNodeAvailable(M.getAllNodeDefs().find(d => d.type === t), model, 'cells')));
+      check('D the nodes are offered', ['runStateMachine', 'isInState'].every(t => M.isNodeAvailable(M.getAllNodeDefs().find(d => d.type === t), model, 'cells')));
       const plain = { ...model, graphNodes: model.graphNodes.filter(n => n.data.nodeType === 'step'), graphEdges: [], macroDefs: [] };
       const same = M.withStateMachines(plain.graphNodes, plain.graphEdges, plain, 'cells');
       check('D a model without machines comes back untouched', same.nodes === plain.graphNodes && same.edges === plain.graphEdges && same.model === plain && M.stateMachineView(plain) === plain);
@@ -1701,13 +1776,13 @@ const CONTROLS = [
   breaks('indicators count cells without the attribute, WASM', 'G the worker, indicators', ['const has = cellHasAttr(cellAttrs.find(a => a.id === def.attrId));', 'const has = cellHasAttr(undefined);', WORKER]),
   breaks('indicators look at one parent, WASM', 'G the worker, indicators', ['parents.every(p =>', 'parents.some(p =>', WORKER]),
   breaks('indicators count cells without the attribute, JS', 'G the worker, indicators', ["`(${parentMatchExprJS(subInf.owners, '_i', 'w')})`", "'true'", 'src/modeler/vpl/compiler/compile.ts']),
-  breaks('an indicator in a formula has no position', 'A counts of others', ['indicatorId: x.indicatorId, _indicatorIdx:', 'indicatorId: x.indicatorId, _nothing:']),
+  breaks('an indicator in a formula has no position', 'A counts of others', ['...(readable ? {} : { _indicatorIdx })', '...(readable ? {} : { _nothing: _indicatorIdx })']),
   breaks('a random number is drawn once for good', 'C', ["_port_max: number(x.max, 'the maximum')", '_port_max: x.min']),
   breaks('a machine may run itself', 'D a machine that runs itself', ['if (path.includes(attr)) {', 'if (false) {']),
   breaks('a machine may run under any event', 'D run under', ['if (OTHER_ROOTS[type]) fail(', 'if (false) fail(']),
   breaks('a check may write', 'D a check with', ['if (EDITOR_ONLY.has(n.type) || ALLOWED_IN_CHECK.has(n.data.nodeType)) return;', 'if (n) return;']),
   breaks('a check may write inside a macro', 'D a check that writes inside a macro', ['walkNodes(this.model, def.nodes, n => {\n      if (EDITOR_ONLY', 'def.nodes.forEach(n => {\n      if (EDITOR_ONLY']),
-  breaks('a lost check always fires', 'D a check that is missing', ["        ?? fail(`\"${attr.name}\", arrow ${arrowName(attr, arrow)}: its check is missing.`);", '        ;\n      if (!saved) return take(arrow, 0);']),
+  breaks('a lost check always fires', 'D a check that is missing', ["        ?? failAt(attr, arrow.id, 'its check is missing.');", '        ;\n      if (!saved) return take(arrow, 0);']),
   breaks('a machine reached along two paths reads its variables too early', 'A wires that meet', ['if (![...into.values()].some(n => n > 1))', 'if (true)', 'src/modeler/vpl/compiler/unshareFlow.ts']),
   breaks('a copied path still reads the shared value', 'A wires that meet', ['source: value(e.source, c), target: copy', 'source: e.source, target: copy', 'src/modeler/vpl/compiler/unshareFlow.ts']),
   breaks('a number that is no state runs the last state', 'A a number that is no state', ['this.flow(id, `case_${i}`, f)', "this.flow(id, i === real.length - 1 ? 'default' : `case_${i}`, f)"]),
@@ -1715,6 +1790,9 @@ const CONTROLS = [
   breaks('a number below zero is in a group', 'A a number that is no state', ["options.map(o => `${name} == ${o}`).join(' OR ')", "`${name} <= ${Math.max(...options)}`"]),
   breaks('a check may set an indicator', 'F setIndicator', ["'getIndicator', 'lookupInteraction',", "'getIndicator', 'setIndicator', 'lookupInteraction',"]),
   breaks('a node that only reads is forgotten', 'F getNearbyAgents', ["'getNearbyAgents', 'getAgentsInView',", "'getAgentsInView',"]),
+  breaks('a formula opened as a graph compares with another value', 'I', ["? { constType: 'tag', tagAttributeId: a.id, constValue: fixed(t) }", "? { constType: 'tag', tagAttributeId: a.id, constValue: '0' }"]),
+  breaks('a formula opened as a graph asks for another state', 'I', ['b.node(IS_IN, { attributeId: tag.id, stateId: x.stateId })', 'b.node(IS_IN, { attributeId: tag.id, stateId: tag.diagram!.states[0]!.id })']),
+  breaks('the order of the arrows is not the one the user made', 'J', ['rest.findIndex(a => a.id === beforeId) : rest.length', 'rest.findIndex(a => a.id === beforeId) : 0', 'src/model/diagramEdits.ts']),
   // One per scan that follows macros from the nodes that use them. (Those that look into
   // every macro of the model see an owned graph without the view.)
   breaks('scan blind: agentFieldGating', 'E resolveAgentFieldGates', [VIEW, '', 'src/model/agentFieldGating.ts']),
@@ -1764,7 +1842,7 @@ if (partArg) {
 rmSync(dir, { recursive: true, force: true });
 if (WRITE) mkdirSync(WRITE, { recursive: true });
 const slice = (kind, n, parts) => Array.from({ length: parts }, (_, i) => `${kind}:${Math.floor((i * n) / parts)}:${Math.floor(((i + 1) * n) / parts)}`);
-const parts = ['A', ...slice('B', RANDOM, 4), 'CDEF', 'G', ...(WRITE ? [] : slice('Z', CONTROLS.length, 6))];
+const parts = ['A', 'I', 'J', ...slice('B', RANDOM, 4), 'CDEF', 'G', ...(WRITE ? [] : slice('Z', CONTROLS.length, 6))];
 let failures = 0;
 const queue = [...parts];
 const lane = async () => {

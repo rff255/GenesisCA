@@ -29,6 +29,7 @@ radius, follow, repeat until a pass turns up nothing new — is *Read to CLOSURE
 | [compiler-core.md](compiler-core.md) | 101 KB | The two-pass JS compiler and the analyses every target consumes: value sinking, accessor CSE, the async read-after-write hazard, the multi-attribute-slot and periodic-event lowerings, rule cadence, parameterized input mappings. |
 | [value-types.md](value-types.md) | 57 KB | What a value can BE and how it is stored: `vector` / `color` composites (wire AND stored attribute), alpha through the whole colour-producer chain, Local Variables. |
 | [cell-features.md](cell-features.md) | 46 KB | The schema features that belong to the CA grid: Variegated Cells (orientation, face labels, lookup tables), sub-attributes, the chemistry primitives, Linked Output Mappings. |
+| [state-machines.md](state-machines.md) | 13 KB | State diagrams over a tag attribute: what one run does, the lowering to ordinary nodes, the pure edits and the one undo history, the diagram editor. |
 | [compiler-wasm.md](compiler-wasm.md) | 8 KB | The hand-rolled WASM encoder/emitter for the cell grid. |
 | [compiler-webgpu.md](compiler-webgpu.md) | 28 KB | The WGSL emitter and GPU runtime for the cell grid. |
 | [engines-and-targets.md](engines-and-targets.md) | 74 KB | The Auto/WASM/WebGPU selector, `resolveEngines`, the compatibility readout, the generation pipeline, fast-path diagnostics, the Exact\|Statistical contract, geometry taint. |
@@ -50,7 +51,7 @@ radius, follow, repeat until a pass turns up nothing new — is *Read to CLOSURE
 | [gis.md](gis.md) | 64 KB | Esri ASCII grids, GeoTIFF, GeoJSON, the georeference record, the backdrop map, the GIS gate, the satellite-data samples. |
 | [model-library.md](model-library.md) | 27 KB | The sample models, their generator scripts, and the conventions for adding one. |
 | [rule-trace.md](rule-trace.md) | 63 KB | **Rule Trace**: the trace build of the JS reference compile, the origin table, the write-recording sandbox, the worker protocol and its three cadences, breakpoints, the lit path in the editor, the Trace panel. |
-| [testing-harnesses.md](testing-harnesses.md) | 9 KB | Index of the 68 `scripts/*.mjs` harnesses, grouped, plus the house style that makes them trustworthy. |
+| [testing-harnesses.md](testing-harnesses.md) | 9 KB | Index of the 75 `scripts/*.mjs` harnesses, grouped, plus the house style that makes them trustworthy. |
 
 ## Adding an area
 

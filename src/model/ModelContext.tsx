@@ -4,7 +4,8 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useReducer,
+  useRef,
+  useState,
 } from 'react';
 import type { ReactNode } from 'react';
 import type {
@@ -36,10 +37,11 @@ import { defaultCenterBasedConfig } from './centerBased';
 import { planTagOptionsEdit, type TagOptionsEdit } from './tagOptions';
 import { applyIndicatorOptionsEdit, applyTableValueListEdit, applyTagOptionsEdit, followParamOptions } from './tagOptionCascade';
 import { defaultAgentCapabilities, migrateAgentCapabilities } from './agentCapabilities';
-import { MULTI_ATTR_TYPES } from '../modeler/vpl/compiler/multiAttrExpand';
+import { followTypeChange, removeAttribute } from './attributeCascade';
+import { clearDeletedId, patchAllEdges, patchAllNodes } from './modelPatch';
 import { isInputMappingRoot, removedRootPortIds } from './inputMappingParams';
 import { DEFAULT_GRAPH_METRIC } from '../simulator/engine/graphMetrics';
-import { resolveAxes, remapTableDataAxis, remapTableDataForAxesChange } from '../modeler/vpl/compiler/variegation';
+import { resolveAxes, remapTableDataForAxesChange } from '../modeler/vpl/compiler/variegation';
 import { cloneMacroWithFreshIds } from './macroImport';
 import { migrateColorInterpolationNodes } from './colorScaleMigration';
 import { migrateTagConstantNodes } from './tagConstantMigration';
@@ -56,6 +58,8 @@ import { migrateVariableScopeSplit } from './variableScopeMigration';
 import { migrateEngineField } from './engineFieldMigration';
 import { migrateReproducibilityField } from './reproducibilityMigration';
 import { clearAllSavedGraphViewports, setSavedCurrentScope } from '../modeler/vpl/graphState';
+import { clearHistory, getCurrentPlace, pushModelEdit, replayInHistory } from '../modeler/vpl/graphHistory';
+import { attributeOf } from './diagramEdits';
 
 // ---------------------------------------------------------------------------
 // ID generation
@@ -72,93 +76,6 @@ function generateId(prefix: string): string {
 // ---------------------------------------------------------------------------
 // Node config cleanup helpers Ã¢â‚¬â€ keep graph nodes in sync with model changes
 // ---------------------------------------------------------------------------
-
-/** Patch configs of graph nodes matching a predicate */
-function patchNodes(
-  nodes: GraphNode[],
-  pred: (cfg: Record<string, string | number | boolean>, nodeType: string) => boolean,
-  patch: (cfg: Record<string, string | number | boolean>, nodeType: string) => Record<string, string | number | boolean>,
-): GraphNode[] {
-  let changed = false;
-  const result = nodes.map(n => {
-    if (n.data.config && pred(n.data.config, n.data.nodeType)) {
-      changed = true;
-      return { ...n, data: { ...n.data, config: patch({ ...n.data.config }, n.data.nodeType) } };
-    }
-    return n;
-  });
-  return changed ? result : nodes;
-}
-
-/** Apply patchNodes to the Cells graph, the Agents graph, the Overseer graph,
- *  AND all macroDef subgraphs. Scanning `agentGraphNodes` + `overseerGraphNodes`
- *  too is what keeps a deleted attribute / neighbourhood / mapping / indicator /
- *  preset from stranding a `_undef` config in the other graphs (the same
- *  cascade bug class the cells graph has). Call sites spread the result
- *  (`...patched`) so adding a graph here can never silently miss a site. */
-function patchAllNodes(
-  model: CAModel,
-  pred: (cfg: Record<string, string | number | boolean>, nodeType: string) => boolean,
-  patch: (cfg: Record<string, string | number | boolean>, nodeType: string) => Record<string, string | number | boolean>,
-): { graphNodes: GraphNode[]; agentGraphNodes: GraphNode[]; overseerGraphNodes: GraphNode[]; macroDefs: MacroDef[] } {
-  const graphNodes = patchNodes(model.graphNodes, pred, patch);
-  const agentGraphNodes = patchNodes(model.agentGraphNodes ?? [], pred, patch);
-  const overseerGraphNodes = patchNodes(model.overseerGraphNodes ?? [], pred, patch);
-  let macrosChanged = false;
-  const macroDefs = (model.macroDefs || []).map(m => {
-    const patched = patchNodes(m.nodes, pred, patch);
-    if (patched !== m.nodes) { macrosChanged = true; return { ...m, nodes: patched }; }
-    return m;
-  });
-  return { graphNodes, agentGraphNodes, overseerGraphNodes, macroDefs: macrosChanged ? macroDefs : (model.macroDefs || []) };
-}
-
-/** Drop EDGES matching a predicate, within one graph. The edge sibling of
- *  `patchNodes` — array identity is preserved when nothing matched, so an edit
- *  that prunes nothing cannot re-render every graph. The predicate receives the
- *  edge's SOURCE node (edges carry only ids, and every caller so far needs the
- *  source's nodeType + config to decide). */
-function pruneEdges(
-  nodes: GraphNode[],
-  edges: GraphEdge[],
-  drop: (edge: GraphEdge, source: GraphNode | undefined, target: GraphNode | undefined) => boolean,
-): GraphEdge[] {
-  const byId = new Map(nodes.map(n => [n.id, n]));
-  let changed = false;
-  const result = edges.filter(e => {
-    if (drop(e, byId.get(e.source), byId.get(e.target))) { changed = true; return false; }
-    return true;
-  });
-  return changed ? result : edges;
-}
-
-/** Apply `pruneEdges` to the Cells graph, the Agents graph, the Overseer graph,
- *  AND every macroDef subgraph — the four stores `patchAllNodes` fans across.
- *
- *  ⚠ NOTHING ELSE in this reducer removes edges on a model edit: `patchAllNodes`
- *  rewrites node CONFIGS only, so a port that VANISHES (a deleted / retyped
- *  input-mapping parameter) needs this. **Drop, never repoint** — an edge
- *  re-aimed at a neighbouring channel silently resolves to the WRONG value
- *  (the `STALE_SLOT_HANDLE` rule).
- *
- *  ⚠ Its result carries `macroDefs` too, so a call site that spreads BOTH this
- *  and `patchAllNodes` would have the SECOND spread win. Combine them
- *  deliberately (or call only one) — no current site needs both. */
-function patchAllEdges(
-  model: CAModel,
-  drop: (edge: GraphEdge, source: GraphNode | undefined, target: GraphNode | undefined) => boolean,
-): { graphEdges: GraphEdge[]; agentGraphEdges: GraphEdge[]; overseerGraphEdges: GraphEdge[]; macroDefs: MacroDef[] } {
-  const graphEdges = pruneEdges(model.graphNodes, model.graphEdges, drop);
-  const agentGraphEdges = pruneEdges(model.agentGraphNodes ?? [], model.agentGraphEdges ?? [], drop);
-  const overseerGraphEdges = pruneEdges(model.overseerGraphNodes ?? [], model.overseerGraphEdges ?? [], drop);
-  let macrosChanged = false;
-  const macroDefs = (model.macroDefs || []).map(m => {
-    const pruned = pruneEdges(m.nodes, m.edges, drop);
-    if (pruned !== m.edges) { macrosChanged = true; return { ...m, edges: pruned }; }
-    return m;
-  });
-  return { graphEdges, agentGraphEdges, overseerGraphEdges, macroDefs: macrosChanged ? macroDefs : (model.macroDefs || []) };
-}
 
 /**
  * Parameterized Input Mappings — THE EDGE CASCADE.
@@ -203,33 +120,6 @@ function pruneRemovedChannelEdges(
     && isInputMappingRoot(source.data.nodeType)
     && ((source.data.config?.mappingId as string) || '') === mappingId
     && handles.has(edge.sourceHandle));
-}
-
-/** Clear a config field to '' if it matches a deleted ID */
-function clearDeletedId(model: CAModel, field: string, deletedId: string) {
-  return patchAllNodes(
-    model,
-    cfg => cfg[field] === deletedId,
-    cfg => { cfg[field] = ''; return cfg; },
-  );
-}
-
-/** Multi-attribute slots: clear any extra `attr_${i}` slot key that names a
- *  deleted attribute on the multi-attr accessor nodes (Get/Set Attribute, Get
- *  Model Attribute, the by-id agent pair). Scoped by node type so
- *  moveSelfToNeighbor's `attr_${i}` payload slots are untouched. */
-function clearDeletedSlotIds(model: CAModel, deletedId: string) {
-  return patchAllNodes(
-    model,
-    (cfg, nodeType) => MULTI_ATTR_TYPES.has(nodeType)
-      && Object.keys(cfg).some(k => /^attr_\d+$/.test(k) && cfg[k] === deletedId),
-    cfg => {
-      for (const k of Object.keys(cfg)) {
-        if (/^attr_\d+$/.test(k) && cfg[k] === deletedId) cfg[k] = '';
-      }
-      return cfg;
-    },
-  );
 }
 
 /** Convert legacy `data.parentId` group memberships into absolute positions and
@@ -336,6 +226,11 @@ type ModelAction =
   | { type: 'DUPLICATE_SPRITE'; sourceId: string }
   | { type: 'REMOVE_SPRITE'; id: string }
   | { type: 'UPDATE_SPRITE'; id: string; changes: Partial<SpriteAsset> }
+  /** Any edit written as a pure function: those of diagramEdits.ts. One step of undo.
+   *  `quiet`: opening or leaving an empty graph, which is not a change the user made. */
+  | { type: 'EDIT_MODEL'; edit: (model: CAModel) => CAModel; quiet?: boolean; key?: string }
+  /** An undo or a redo: see graphHistory.ts. */
+  | { type: 'RESTORE_MODEL'; model: CAModel }
   | { type: 'SET_GRAPH'; nodes: GraphNode[]; edges: GraphEdge[] }
   | { type: 'SET_AGENT_GRAPH'; nodes: GraphNode[]; edges: GraphEdge[] }
   | { type: 'SET_OVERSEER_GRAPH'; nodes: GraphNode[]; edges: GraphEdge[] }
@@ -399,54 +294,6 @@ function planTagOptionsChange(
   return { edit, changes: { ...changes, tagOptions: edit.options } };
 }
 
-/** Lookup-Table cascade for a REMOVED tag attribute (cell or agent): detaches
- *  dangling 2-axis row/col sources + `valueTagAttributeId`, and collapses any
- *  N-D axis keyed by the removed attribute to `single` (dim 1, keeping the
- *  slice at old index 0) with the dense tableData structurally remapped.
- *  `preModel` = the PRE-removal model (the removed attribute must still
- *  resolve there for the old dims). Shared by REMOVE_ATTRIBUTE and
- *  REMOVE_AGENT_ATTRIBUTE. */
-function detachLookupTableFromRemovedTag(a: Attribute, removedId: string, preModel: CAModel): Attribute {
-  if (a.type !== 'lookupTable') return a;
-  let next = a;
-  const rowDangling = next.rowKeySource?.kind === 'tagAttribute' && next.rowKeySource.attributeId === removedId;
-  const colDangling = next.colKeySource?.kind === 'tagAttribute' && next.colKeySource.attributeId === removedId;
-  if (rowDangling || colDangling) {
-    next = {
-      ...next,
-      rowKeySource: rowDangling ? undefined : next.rowKeySource,
-      colKeySource: colDangling ? undefined : next.colKeySource,
-    };
-  }
-  // Tag-valued table sourcing its value labels from the removed tag
-  // attribute: detach → fall back to manual valueTagOptions.
-  if (next.valueTagAttributeId === removedId) {
-    next = { ...next, valueTagAttributeId: undefined };
-  }
-  // MULTI-AXIS: any axis keyed by the removed tag attribute collapses to
-  // `single` and the dense tableData is remapped to match.
-  if (next.axes && next.axes.length > 0) {
-    const dangling = next.axes
-      .map((ax, i) => (ax.source?.kind === 'tagAttribute' && ax.source.attributeId === removedId ? i : -1))
-      .filter(i => i >= 0);
-    if (dangling.length > 0) {
-      const rOld = resolveAxes(next, preModel);
-      let data = next.tableData ? [...next.tableData] : undefined;
-      const dims = rOld.dims.slice();
-      for (const axIdx of dangling) {
-        if (data) data = remapTableDataAxis(data, dims, axIdx, [0]);
-        dims[axIdx] = 1;
-      }
-      next = {
-        ...next,
-        axes: next.axes.map((ax, i) => (dangling.includes(i) ? { ...ax, source: { kind: 'single' as const } } : ax)),
-        tableData: data,
-      };
-    }
-  }
-  return next;
-}
-
 // ---------------------------------------------------------------------------
 // Reducer
 // ---------------------------------------------------------------------------
@@ -476,6 +323,14 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
         },
       };
     }
+
+    case 'EDIT_MODEL': {
+      const model = action.edit(state.model);
+      return model === state.model ? state : { ...state, isDirty: state.isDirty || !action.quiet, model };
+    }
+
+    case 'RESTORE_MODEL':
+      return action.model === state.model ? state : { ...state, isDirty: true, model: action.model };
 
     case 'ADD_ATTRIBUTE': {
       const newAttr: Attribute = {
@@ -512,83 +367,10 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       };
     }
 
-    case 'REMOVE_ATTRIBUTE': {
-      // Cascade: any sub-attribute pointing at this one as parent gets detached
-      // (parentAttributeId cleared along with parentValues/undefinedValue).
-      // Otherwise the dangling parent reference would silently survive in saved
-      // files and cause "invalid parent" errors at compile time.
-      const filteredAttrs = state.model.attributes
-        .filter(a => a.id !== action.id)
-        .map(a => {
-          let next = a;
-          if (next.parentAttributeId === action.id) {
-            next = { ...next, parentAttributeId: undefined, parentValues: undefined, undefinedValue: undefined };
-          }
-          // Lookup Table: detach axes / value-tag sources keyed by the removed
-          // tag attribute (shared with REMOVE_AGENT_ATTRIBUTE).
-          next = detachLookupTableFromRemovedTag(next, action.id, state.model);
-          return next;
-        });
-      // Variegation cascade: if the removed attribute was the variegation
-      // source, clear sourceAttributeId. We do NOT disable variegatedCells Ã¢â‚¬â€
-      // the user might just be re-pointing the source; preserving facePatterns
-      // and faceLabels avoids re-entry burden.
-      let variegatedCells = state.model.variegatedCells;
-      if (variegatedCells && variegatedCells.sourceAttributeId === action.id) {
-        variegatedCells = { ...variegatedCells, sourceAttributeId: '' };
-      }
-      // Skip-Isolated-Empty cascade: if the removed attribute defined "empty",
-      // clear the reference (the UI validates it + the worker ignores an invalid
-      // config until re-pointed — mirrors the variegation source handling).
-      let sieProperties = state.model.properties;
-      if (sieProperties.skipIsolatedEmpty && sieProperties.skipIsolatedEmpty.emptyAttributeId === action.id) {
-        sieProperties = { ...sieProperties, skipIsolatedEmpty: { ...sieProperties.skipIsolatedEmpty, emptyAttributeId: '' } };
-      }
-      // Variables cascade: tag variables referencing the removed attr lose
-      // their tag space Ã¢â‚¬â€ convert to integer (initialValue is already a
-      // stringified number, no parsing needed) and drop attributeId.
-      const variables = (state.model.variables || []).map(v =>
-        v.attributeId === action.id
-          ? { ...v, attributeId: undefined, dataType: 'integer' as const }
-          : v,
-      );
-      // Same cascade for AGENT variables Ã¢â‚¬â€ a tag-typed agent variable bound to
-      // the removed attribute would otherwise keep a dangling attributeId.
-      const agentVariables = (state.model.agentVariables || []).map(v =>
-        v.attributeId === action.id
-          ? { ...v, attributeId: undefined, dataType: 'integer' as const }
-          : v,
-      );
-      // Linked Output Mappings cascade: a mapping linked to the removed attribute
-      // is fully unlinked (so it falls back to a Standalone empty pass, not a
-      // dangling read). The transform also guards this, but clearing keeps the
-      // saved model honest.
-      const mappingsAfterRemove = state.model.mappings.map(m =>
-        m.linkedAttributeId === action.id
-          ? { ...m, linked: false, linkedAttributeId: undefined, linkedColors: undefined, linkedMin: undefined, linkedMax: undefined }
-          : m,
-      );
-      const modelAfterFilter = { ...state.model, properties: sieProperties, attributes: filteredAttrs, variegatedCells, variables, agentVariables, mappings: mappingsAfterRemove };
-      // Clear stale attributeId and tagAttributeId references in node configs
-      const a1 = clearDeletedId(modelAfterFilter, 'attributeId', action.id);
-      const a2 = patchAllNodes(
-        { ...modelAfterFilter, ...a1 },
-        cfg => cfg.tagAttributeId === action.id,
-        cfg => { cfg.tagAttributeId = ''; return cfg; },
-      );
-      // Multi-attribute slots: clear any extra `attr_${i}` slot key naming the
-      // deleted attribute on the five accessor nodes (the validation badge then
-      // guides re-picking). Scoped by node type so moveSelfToNeighbor's payload
-      // slots keep their existing (unchanged) delete behaviour.
-      const a3 = clearDeletedSlotIds(
-        { ...modelAfterFilter, ...a2 },
-        action.id,
-      );
-      return {
-        ...state,
-        isDirty: true,
-        model: { ...modelAfterFilter, ...a3 },
-      };
+    case 'REMOVE_ATTRIBUTE':
+    case 'REMOVE_AGENT_ATTRIBUTE': {
+      const model = removeAttribute(state.model, action.id);
+      return model === state.model ? state : { ...state, isDirty: true, model };
     }
 
     case 'UPDATE_ATTRIBUTE': {
@@ -672,61 +454,10 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
         };
       }
 
-      // Parent-type change cascade. If the attribute was previously Tag or Bool
-      // and is being changed to anything else (including TagÃ¢â€ â€™Bool or BoolÃ¢â€ â€™Tag),
-      // any sub-attribute that referenced it as parent has stale parentValues
-      // (tag indices vs bool 0/1 are encoded differently and don't carry over).
-      // Two cases:
-      //   - new type is still Tag or Bool Ã¢â€ â€™ keep the parent link, RESET
-      //     parentValues to [] so the user picks again under the new type.
-      //   - new type is something else (int/float/color/neighborIndex) Ã¢â€ â€™ detach
-      //     entirely (clear parentAttributeId, parentValues, undefinedValue).
-      if (oldAttr && action.changes.type
-          && oldAttr.type !== action.changes.type
-          && (oldAttr.type === 'tag' || oldAttr.type === 'bool')) {
-        const newType = action.changes.type;
-        const stillValidParent = newType === 'tag' || newType === 'bool';
-        const detached = updatedModel.attributes.map(a => a.parentAttributeId === action.id
-          ? stillValidParent
-              ? { ...a, parentValues: [] }
-              : { ...a, parentAttributeId: undefined, parentValues: undefined, undefinedValue: undefined }
-          : a);
-        // Variables cascade: when this attribute was a tag and is no longer
-        // one, variables that referenced it switch to integer + drop the link.
-        const variables = (updatedModel.variables || []).map(v =>
-          v.attributeId === action.id && v.dataType === 'tag' && newType !== 'tag'
-            ? { ...v, attributeId: undefined, dataType: 'integer' as const }
-            : v,
-        );
-        // Same detach for AGENT variables.
-        const agentVariables = (updatedModel.agentVariables || []).map(v =>
-          v.attributeId === action.id && v.dataType === 'tag' && newType !== 'tag'
-            ? { ...v, attributeId: undefined, dataType: 'integer' as const }
-            : v,
-        );
-        // Linked Output Mappings: tag/bool Ã¢â€ â€™ other type invalidates the palette;
-        // reset colors/domain but keep the link (transform regenerates defaults).
-        const mappings = updatedModel.mappings.map(m =>
-          m.linkedAttributeId === action.id
-            ? { ...m, linkedColors: undefined, linkedMin: undefined, linkedMax: undefined }
-            : m,
-        );
-        return { ...state, isDirty: true, model: { ...updatedModel, attributes: detached, variables, agentVariables, mappings } };
-      }
-
-      // Linked Output Mappings: any other attribute type change (e.g. floatÃ¢â€ â€integer)
-      // invalidates a linked palette / domain Ã¢â‚¬â€ reset so the transform regenerates
-      // type-appropriate defaults (the link itself is preserved).
-      if (oldAttr && action.changes.type && oldAttr.type !== action.changes.type) {
-        const mappings = updatedModel.mappings.map(m =>
-          m.linkedAttributeId === action.id
-            ? { ...m, linkedColors: undefined, linkedMin: undefined, linkedMax: undefined }
-            : m,
-        );
-        return { ...state, isDirty: true, model: { ...updatedModel, mappings } };
-      }
-
-      return { ...state, isDirty: true, model: updatedModel };
+      return {
+        ...state, isDirty: true,
+        model: oldAttr && changes.type ? followTypeChange(updatedModel, oldAttr, changes.type) : updatedModel,
+      };
     }
 
     // ---- Generic Agent Platform: agent attribute set (separate id-space) ----
@@ -756,47 +487,6 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       };
     }
 
-    case 'REMOVE_AGENT_ATTRIBUTE': {
-      const filtered = (state.model.agentAttributes || []).filter(a => a.id !== action.id);
-      // Unlink any agent output mapping that pointed at the deleted attribute (the
-      // synthesis skips a stale link, but clearing it keeps the panel honest) Ã¢â‚¬â€
-      // and drop its stale palette/range so a later re-link starts clean.
-      const agentMappings = (state.model.agentMappings ?? []).map(m =>
-        m.linkedAttributeId === action.id
-          ? { ...m, linkedAttributeId: undefined, linked: false, linkedColors: undefined, linkedMin: undefined, linkedMax: undefined }
-          : m,
-      );
-      // Detach agent tag variables bound to the deleted attribute (mirrors the
-      // cell REMOVE_ATTRIBUTE demote-to-integer rule).
-      const agentVariables = (state.model.agentVariables ?? []).map(v =>
-        v.attributeId === action.id ? { ...v, dataType: 'integer' as const, attributeId: undefined } : v,
-      );
-      // Lookup Tables keyed by / valued from the removed AGENT tag attribute:
-      // detach dangling sources (shared cascade with REMOVE_ATTRIBUTE).
-      const attributesAfter = state.model.attributes.map(a =>
-        detachLookupTableFromRemovedTag(a, action.id, state.model));
-      const modelAfter = { ...state.model, attributes: attributesAfter, agentAttributes: filtered, agentMappings, agentVariables };
-      // Clear stale attributeId / tagAttributeId references (scans both graphs +
-      // macros) so a removed agent attribute doesn't strand `_undef` in the
-      // agent graph.
-      const a1 = clearDeletedId(modelAfter, 'attributeId', action.id);
-      const a2 = patchAllNodes(
-        { ...modelAfter, ...a1 },
-        cfg => cfg.tagAttributeId === action.id,
-        cfg => { cfg.tagAttributeId = ''; return cfg; },
-      );
-      // Multi-attribute slots: clear extra `attr_${i}` slot keys naming the
-      // deleted agent attribute (mirrors the cell REMOVE_ATTRIBUTE cascade).
-      const a3 = clearDeletedSlotIds(
-        { ...modelAfter, ...a2 },
-        action.id,
-      );
-      return {
-        ...state, isDirty: true,
-        model: { ...modelAfter, ...a3 },
-      };
-    }
-
     case 'UPDATE_AGENT_ATTRIBUTE': {
       const oldAttr = (state.model.agentAttributes || []).find(a => a.id === action.id);
       const { edit: tagEdit, changes } = planTagOptionsChange(oldAttr, action.changes);
@@ -805,23 +495,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
         agentAttributes: (state.model.agentAttributes || []).map(a =>
           a.id === action.id ? { ...a, ...changes } : a),
       };
-      // Type change: reset any LINKED agent mapping's palette/range (a stale tag
-      // palette can't describe the new type Ã¢â‚¬â€ mirrors the cell UPDATE_ATTRIBUTE
-      // cascade), and detach agent tag variables when the type leaves 'tag'.
-      if (oldAttr && action.changes.type && action.changes.type !== oldAttr.type) {
-        updatedModel = {
-          ...updatedModel,
-          agentMappings: (updatedModel.agentMappings ?? []).map(m =>
-            m.linkedAttributeId === action.id
-              ? { ...m, linkedColors: undefined, linkedMin: undefined, linkedMax: undefined }
-              : m,
-          ),
-          agentVariables: action.changes.type !== 'tag'
-            ? (updatedModel.agentVariables ?? []).map(v =>
-                v.attributeId === action.id ? { ...v, dataType: 'integer' as const, attributeId: undefined } : v)
-            : updatedModel.agentVariables,
-        };
-      }
+      if (oldAttr && changes.type) updatedModel = followTypeChange(updatedModel, oldAttr, changes.type);
       if (oldAttr?.tagOptions && tagEdit) {
         updatedModel = applyTagOptionsEdit(state.model, updatedModel, action.id, oldAttr.tagOptions, tagEdit);
       }
@@ -1300,7 +974,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       // The macro-scope write-back takes the same no-op guard as the three
       // graph writes above (the editor syncs a macro's canvas through here).
       const cur = (state.model.macroDefs || []).find(m => m.id === action.id);
-      if (cur && deepEqualPlain({ ...cur, ...action.changes }, cur)) return state;
+      if (!cur || deepEqualPlain({ ...cur, ...action.changes }, cur)) return state;
       return {
         ...state,
         isDirty: true,
@@ -1934,6 +1608,13 @@ export interface ModelContextValue {
   model: CAModel;
   isDirty: boolean;
   modelVersion: number;
+  /** The model now, also between a dispatch and the render that follows it. */
+  getModel: () => CAModel;
+  /** Apply a pure edit (diagramEdits.ts) as one step of undo. `key`: the field typed in,
+   *  so that quick changes of the same one are one step. `quiet`: not a step at all. */
+  editModel: (edit: (model: CAModel) => CAModel, opts?: { quiet?: boolean; key?: string }) => void;
+  /** Put the result of an undo or redo in place. */
+  restoreModel: (model: CAModel) => void;
   /** File the model was loaded from / last saved to (top-bar display only). */
   loadedFileName: string | null;
   /** Save-dialog options the user last confirmed for THIS loaded model (null
@@ -2049,8 +1730,63 @@ function createInitialState(): ModelState {
   return { model: DEFAULT_MODEL, isDirty: false, modelVersion: 0, loadedFileName: null, lastSaveOptions: null };
 }
 
+/** What an action means for the undo history. */
+export function keepHistory(action: ModelAction, before: CAModel, after: CAModel): void {
+  switch (action.type) {
+    case 'NEW_MODEL':
+    case 'LOAD_MODEL':
+      clearHistory();
+      return;
+    case 'EDIT_MODEL':
+      if (!action.quiet) pushModelEdit(getCurrentPlace(), before, after, action.key);
+      return;
+    case 'UPDATE_ATTRIBUTE':
+    case 'UPDATE_AGENT_ATTRIBUTE':
+    case 'REMOVE_ATTRIBUTE':
+    case 'REMOVE_AGENT_ATTRIBUTE': {
+      // A step of undo when it can change a state diagram or what belongs to its states.
+      const touches = [before, after].some(m => { const a = attributeOf(m, action.id); return !!a?.diagram || !!a?.parentAttributeId; });
+      const field = 'changes' in action ? Object.keys(action.changes).join() : '';
+      if (touches) pushModelEdit(getCurrentPlace(), before, after, `${action.type} ${action.id} ${field}`);
+      else if (!field || /type|options|axes|source/i.test(field)) replayInHistory(before, m => modelReducer(asState(m), action).model);
+      return;
+    }
+    // The others that rewrite settings or wires of graphs.
+    case 'REMOVE_BOND_ATTRIBUTE':
+    case 'UPDATE_BOND_ATTRIBUTE':
+    case 'REMOVE_NEIGHBORHOOD':
+    case 'REMOVE_MAPPING':
+    case 'UPDATE_MAPPING':
+    case 'REMOVE_AGENT_MAPPING':
+    case 'UPDATE_AGENT_MAPPING':
+    case 'REMOVE_SPRITE':
+    case 'REMOVE_INDICATOR':
+    case 'UPDATE_INDICATOR':
+    case 'REMOVE_VARIABLE':
+    case 'PRUNE_MACRO_INSTANCE_EDGES':
+      replayInHistory(before, m => modelReducer(asState(m), action).model);
+  }
+}
+const asState = (model: CAModel): ModelState => ({ ...createInitialState(), model });
+
 export function ModelProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(modelReducer, undefined, createInitialState);
+  // Not `useReducer`: an undo step needs the model before and after an action at once.
+  const [state, setState] = useState(createInitialState);
+  const stateRef = useRef(state);
+  const dispatch = useCallback((action: ModelAction) => {
+    const before = stateRef.current;
+    const after = modelReducer(before, action);
+    if (after === before) return;
+    keepHistory(action, before.model, after.model);
+    stateRef.current = after;
+    setState(after);
+  }, []);
+  const getModel = useCallback(() => stateRef.current.model, []);
+  const editModel = useCallback(
+    (edit: (model: CAModel) => CAModel, opts?: { quiet?: boolean; key?: string }) => dispatch({ type: 'EDIT_MODEL', edit, ...opts }),
+    [dispatch],
+  );
+  const restoreModel = useCallback((model: CAModel) => dispatch({ type: 'RESTORE_MODEL', model }), [dispatch]);
 
   // One-shot cleanup of legacy localStorage keys from older builds. The app no
   // longer auto-persists the model Ã¢â‚¬â€ users save `.gcaproj` manually and are
@@ -2363,6 +2099,9 @@ export function ModelProvider({ children }: { children: ReactNode }) {
       model: state.model,
       isDirty: state.isDirty,
       modelVersion: state.modelVersion,
+      getModel,
+      editModel,
+      restoreModel,
       loadedFileName: state.loadedFileName,
       lastSaveOptions: state.lastSaveOptions,
       updateProperties,
@@ -2445,6 +2184,9 @@ export function ModelProvider({ children }: { children: ReactNode }) {
       state.modelVersion,
       state.loadedFileName,
       state.lastSaveOptions,
+      getModel,
+      editModel,
+      restoreModel,
       updateProperties,
       addAttribute,
       duplicateAttribute,

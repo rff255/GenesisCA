@@ -41,6 +41,11 @@ interface PickRectMaps {
  *  clear without allocating a fresh object every commit. */
 const EMPTY_PICK_RECTS: PickRectMaps = { keys: {}, facets: {}, chains: {} };
 const NOOP = () => {};
+/** A double-click on these opens the graph or the diagram behind them. */
+const opensOnDoubleClick = (nodeType: string): boolean => nodeType === 'macro' || nodeType === 'runStateMachine';
+const stopOnControls = (e: React.MouseEvent) => {
+  if (e.target !== e.currentTarget && !(e.target as Element).closest('[data-opens]')) e.stopPropagation();
+};
 
 /** Sub-pixel churn (a font landing, a zoom rounding) must not restart the
  *  measure → setState → measure cycle, so boxes compare at 0.5px. */
@@ -65,6 +70,11 @@ import { MULTI_ATTR_TYPES, multiAttrExtraCount, buildExtraSlotPorts } from './co
 // scopes, dually consumed here and by a control bound to the same key.
 import { inlineWidgetFor, ownAttrListFor, tagAttrScopeFor, eligibleControlKeys, partitionPickTargets, controlTargetOf, describeControlTarget, applyInterfaceEdit, groupSections, interfaceRows, resolveControlDescriptor, applyControlValue, applyControlFacet, elementOptionsFor, resolveTarget, collapsedGroupIds, toggleCollapsedGroup, CTL_COLLAPSED_KEY, CONTROL_BLOCK_REASON, CONTROL_BLOCK_NEEDS_ATTENTION } from './explicitControls';
 import type { ControlKeyDescriptor, InterfaceEdit, ControlDescriptor, FacetValue } from './explicitControls';
+import { isAboutSelf } from './compiler/machineProblems';
+import { exitName, isThereNow, isUnderDivision, openDiagram, ownedGraph, startName } from './ownedGraph';
+import { useShowAllAttributes } from '../stateMachine/attributeScope';
+import { StateSelect } from '../stateMachine/StateSelect';
+import { elementName } from '../../model/stateMachine';
 import { useListReorder } from '../panels/useListReorder';
 import { buildCensusPorts, censusAttributes } from './compiler/censusExpand';
 import { buildBondAttrPorts } from './bondAttrPorts';
@@ -536,10 +546,20 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
    * render an empty select, which is what the harness's per-(nodeType, key)
    * coverage table exists to make impossible.
    */
-  const elementOptions = (configKey: string) =>
-    (elementOptionsFor(nodeData.nodeType, configKey, model) ?? []).map(o => (
+  const elementOptions = (configKey: string) => {
+    const all = elementOptionsFor(nodeData.nodeType, configKey, model) ?? [];
+    return (configKey === 'attributeId' ? narrowed(all, nodeData.config.attributeId) : all).map(o => (
       <option key={o.value} value={o.value} disabled={o.disabled} title={o.title}>{o.label}</option>
     ));
+  };
+  /** Inside a check or an action of a state diagram: only the attributes its state has.
+   *  The others come back with "Show all", or when chosen, and are marked. */
+  const showAllAttributes = useShowAllAttributes();
+  const narrowed = <T extends { value: string; label: string }>(options: readonly T[], chosen: unknown): T[] => (!isAboutSelf(nodeData.nodeType, connectedInputHandles.has('input_value_agentId')) ? [...options] : options.flatMap(o => {
+    const a = ownAttrList.find(x => x.id === o.value);
+    if (!a || isThereNow(model, a)) return [o];
+    return showAllAttributes || o.value === chosen ? [{ ...o, label: `${o.label} (not in this state)` }] : [];
+  }));
   const { updateNodeData } = useReactFlow();
   const updateNodeInternals = useUpdateNodeInternals();
   // Subscribe to port-label toggle so memoized CaNodes re-render when it changes
@@ -582,6 +602,9 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
 
   const isMacroInput = nodeData.nodeType === 'macroInput';
   const isMacroOutput = nodeData.nodeType === 'macroOutput';
+  /** Of a check or an action of a state diagram: this is its start or end, which nobody edits. */
+  const owned = ownedGraph(model, macroDefIdForBoundary);
+  const title = !def ? '' : owned ? (isMacroInput ? startName(owned.owner) : 'Decide') : displayNodeLabel(def);
 
   const addPort = useCallback(() => {
     if (!macroDefForBoundary || !macroDefIdForBoundary) return;
@@ -708,6 +731,10 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
 
   if (!def) return <div className={styles.node}>Unknown node type</div>;
 
+  /** The tag whose diagram a Run State Machine or Is In State names. */
+  const diagramTag = nodeData.nodeType === 'runStateMachine' || nodeData.nodeType === 'isInState'
+    ? ownAttrList.find(a => a.id === nodeData.config.attributeId && a.diagram) : undefined;
+
   // Dynamic port generation for macro nodes
   let inputPorts = def.ports.filter(p => p.kind === 'input');
   let outputPorts = def.ports.filter(p => p.kind === 'output');
@@ -756,7 +783,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
     if (macroDef) {
       inputPorts = macroDef.exposedOutputs.map(p => ({
         id: p.portId,
-        label: p.label,
+        label: owned ? exitName(owned, p.portId) : p.label,
         kind: 'input' as const,
         category: p.category || 'value' as const,
         dataType: (p.dataType || 'any') as 'any',
@@ -1910,8 +1937,12 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
     } else if (nodeData.nodeType === 'joinNeighbors') {
       const op = (nodeData.config.operation as string) || 'intersection';
       collapsedLabel = op === 'union' ? 'Join (OR)' : 'Join (AND)';
+    } else if (nodeData.nodeType === 'runStateMachine' && diagramTag) {
+      collapsedLabel = `Run ${diagramTag.name}`;
+    } else if (nodeData.nodeType === 'isInState' && diagramTag && nodeData.config.stateId) {
+      collapsedLabel = `Is ${elementName(diagramTag, String(nodeData.config.stateId))}`;
     } else {
-      collapsedLabel = displayNodeLabel(def);
+      collapsedLabel = title;
     }
 
     // Color swatch for collapsed color constant
@@ -2088,7 +2119,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
             {linkCount}
           </span>
         )}
-        {displayNodeLabel(def)}
+        {title}
         {renderScopeGrip(false)}
         {linkCount >= 2 && showLinkMenu && (
           <div className={`${styles.linkMenu} nodrag`} onMouseDown={stopDrag} onDoubleClick={stopAll}>
@@ -2105,7 +2136,8 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       {configIssues.length > 0 && (
         <div className={styles.warningBadge} title={configIssues.join('\n')}>!</div>
       )}
-      <div className={`${styles.body} nodrag`} onDoubleClick={stopAll}>
+      {/* A node that opens something opens from its empty body and its hint too, not from its controls. */}
+      <div className={`${styles.body} nodrag`} onDoubleClick={opensOnDoubleClick(nodeData.nodeType) ? stopOnControls : stopAll}>
         {/* EXPLICIT CONTROLS — pick mode's SECONDARY offer: the eligible
             parameters whose widget is NOT on screen right now, so no hotspot
             could be measured over one. That is a WIRED port (which renders no
@@ -4527,7 +4559,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
         )}
 
         {nodeData.nodeType === 'macro' && (
-          <span style={{ fontSize: '0.6rem', color: '#8060c0', fontStyle: 'italic' }}>
+          <span data-opens style={{ fontSize: '0.6rem', color: '#8060c0', fontStyle: 'italic' }}>
             Double-click to edit
           </span>
         )}
@@ -4546,6 +4578,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
             : nodeData.nodeType === 'getAgentAttribute'
               ? (model.agentAttributes ?? [])
               : ownAttrList;
+          const slotOptions = slotList.map(a => ({ value: a.id, label: a.name }));
           const addSlot = () => {
             updateNodeData(id, { ...nodeData, config: { ...nodeData.config, extraCount: extraCount + 1 } });
           };
@@ -4570,8 +4603,8 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
                     title={`Attribute slot ${i}`}
                   >
                     <option value="">Attribute {i}...</option>
-                    {slotList.map(a => (
-                      <option key={a.id} value={a.id}>{a.name}</option>
+                    {narrowed(slotOptions, nodeData.config[`attr_${i}`]).map(o => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
                   </select>
                 );
@@ -4595,7 +4628,33 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
           );
         })()}
 
-        {(isMacroInput || isMacroOutput) && macroDefForBoundary && (() => {
+        {(nodeData.nodeType === 'runStateMachine' || nodeData.nodeType === 'isInState') && (
+          <>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <select data-ctl-key="attributeId" className={styles.select} style={{ flex: 1, minWidth: 0 }}
+                value={(nodeData.config.attributeId as string) || ''}
+                onChange={e => updateNodeData(id, { ...nodeData, config: { ...nodeData.config, attributeId: e.target.value, ...(nodeData.nodeType === 'isInState' ? { stateId: '' } : {}) } })}
+              >
+                {elementOptions('attributeId')}
+              </select>
+              {diagramTag && (
+                <button type="button" className={styles.select} style={{ width: 'auto', cursor: 'pointer' }}
+                  title={`Open the diagram of ${diagramTag.name}`} onClick={() => openDiagram(model, diagramTag.id)}>◉</button>
+              )}
+            </div>
+            {nodeData.nodeType === 'isInState' && diagramTag && (
+              <StateSelect tag={diagramTag} className={styles.select} value={(nodeData.config.stateId as string) || ''} onChange={v => updateConfig('stateId', v)} />
+            )}
+            {!ownAttrList.some(a => a.diagram) && <div className={styles.nodeNote}>No tag has a state diagram yet. Add one to a tag in the Attributes panel.</div>}
+            {nodeData.nodeType === 'runStateMachine' && diagramTag && isUnderDivision(model, id) && <div className={styles.nodeNote}>runs “when divided”</div>}
+          </>
+        )}
+
+        {isMacroOutput && owned && (
+          <div className={styles.nodeNote}>{owned.def.exposedOutputs.length > 1 ? 'The first true one wins, from top to bottom' : 'The arrow fires when it is true'}</div>
+        )}
+
+        {(isMacroInput || isMacroOutput) && macroDefForBoundary && !owned && (() => {
           const ports = isMacroInput
             ? macroDefForBoundary.exposedInputs
             : macroDefForBoundary.exposedOutputs;

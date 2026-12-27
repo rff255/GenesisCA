@@ -38,7 +38,7 @@ const ENTRY = `
 export { modelReducer } from './src/model/ModelContext.tsx';
 export { planTagOptionsEdit } from './src/model/tagOptions.ts';
 export { adoptModelConfigs, adoptModelEdges } from './src/modeler/vpl/adoptModelConfigs.ts';
-export { pushSnapshot, undo, mapHistory, clearHistory } from './src/modeler/vpl/graphHistory.ts';
+export { pushSnapshot, travel, replayInHistory, clearHistory } from './src/modeler/vpl/graphHistory.ts';
 export { resolveKeyLabels, normalizeLookupTable } from './src/modeler/vpl/compiler/variegation.ts';
 `;
 
@@ -756,9 +756,10 @@ function run(M, log) {
     check('E11 no wire is brought back', eq(wires(adopt(canvas.filter(e => e.id !== 'e3'), base, next)), wires(next.filter(e => e.id !== 'e3'))));
     check('E12 nothing to adopt => the same array', adopt(canvas, base, base) === canvas && adopt(canvas, base, JSON.parse(JSON.stringify(base))) === canvas);
     M.clearHistory();
-    M.pushSnapshot(m.agentGraphNodes, base);
-    M.mapHistory(n => n, e => adopt(e, base, next));
-    check('E13 an undo restores the moved wires, not the old ones', eq(wires(M.undo().edges), wires(next)));
+    M.pushSnapshot({ graph: 'agents', scope: ['root'] }, m.agentGraphNodes, base);
+    const drop = model => reduce(model, 'agent', OPTS.filter((_, i) => i !== 1));
+    M.replayInHistory(m, drop);
+    check('E13 an undo restores the moved wires, not the old ones', eq(wires(M.travel('undo', { ...drop(m), agentGraphEdges: [] }).model.agentGraphEdges), wires(next)));
     M.clearHistory();
   }
 
@@ -862,7 +863,7 @@ const CONTROLS = [
   forgets('end condition on the indicator', 'value: move(c.value)', ''),
   forgets('Update Indicator wrap count', "n.data.nodeType === 'updateIndicator'", 'false'),
   forgets('table with its own value list', 'updatedModel = applyTableValueListEdit(oldAttr, updatedModel);', '', CTX),
-  forgets('a state diagram and its graphs', 'edit.fromOld.map((oi, ni) => d.states[oi] ??', 'edit.fromOld.map((oi, ni) => d.states[ni] ??', DIAGRAM),
+  forgets('a state diagram and its graphs', 'edit.fromOld.forEach(oi => states.push(d.states[oi]', 'edit.fromOld.forEach((_oi, ni) => states.push(d.states[ni]', DIAGRAM),
   forgets('a state diagram and its graphs', "if (gone.has(def.owner.elementId)) return [];", '', DIAGRAM),
   forgets('a state diagram and its graphs', 'const exits = a.exits.filter(x => kept.has(x.to));', 'const exits = a.exits;', DIAGRAM),
   forgets('a state named by id', "n.data.nodeType === 'isInState'", 'false', DIAGRAM),

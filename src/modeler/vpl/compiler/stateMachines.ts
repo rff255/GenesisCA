@@ -57,13 +57,13 @@ const IS_IN = 'isInState';
 /** The ids of the nodes that clear, at the start of an agent's step, what it does not have. */
 const OWN_START = 'sm_own';
 
-const KEYS = {
+export const KEYS = {
   cells: { nodes: 'graphNodes', edges: 'graphEdges', variables: 'variables' },
   agents: { nodes: 'agentGraphNodes', edges: 'agentGraphEdges', variables: 'agentVariables' },
 } as const;
 
 /** The events that run a rule for ONE entity, every step. */
-const RUN_ROOTS: Record<MachineGraphKind, readonly string[]> = {
+export const RUN_ROOTS: Record<MachineGraphKind, readonly string[]> = {
   cells: ['step'], agents: ['behaviourStep', 'periodicStep'],
 };
 /** The others, by the name the user sees. */
@@ -108,8 +108,21 @@ export const ALLOWED_IN_CHECK: ReadonlySet<string> = new Set<string>([
 /** Drawn in the editor, never compiled. */
 const EDITOR_ONLY: ReadonlySet<string> = new Set(['commentNode', 'groupNode', 'rerouteNode']);
 
-class MachineError extends Error {}
-const fail = (text: string): never => { throw new MachineError(`State machine ${text}`); };
+class MachineError extends Error {
+  constructor(text: string, readonly at?: string, readonly short = text) { super(`State machine ${text}`); }
+}
+const fail = (text: string): never => { throw new MachineError(text); };
+/** Something is wrong at one arrow, exit, state or group: the message names it. */
+const failAt = (attr: Attribute, elementId: string, text: string): never => {
+  const d = attr.diagram!, arrow = d.arrows.find(a => a.id === elementId || a.exits.some(x => x.id === elementId));
+  const what = arrow ? `arrow ${arrowName(attr, arrow)}`
+    : `${d.groups.some(g => g.id === elementId) ? 'group' : 'state'} "${elementName(attr, elementId)}"`;
+  throw new MachineError(`"${attr.name}", ${what}: ${text}`, elementId, text);
+};
+
+/** What the editor shows beside a diagram. `at`: the id of the state, group, arrow or
+ *  exit it is about; without one it is about the diagram. */
+export interface MachineProblem { at?: string; text: string; warning?: boolean }
 /** `setAttribute` → `Set Attribute`. The node registry is out of reach here: node files
  *  import compiler passes that import this one. */
 const spelled = (type: string): string => type.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
@@ -119,7 +132,7 @@ const anyMachineNode = (nodes: readonly GraphNode[] | undefined): boolean => !!n
 const macroIdOf = (n: GraphNode): string => (n.data?.nodeType === 'macro' ? String(n.data.config?.macroDefId ?? '') : '');
 
 /** Visit `nodes` and the nodes of every macro they use, each macro once. */
-function walkNodes(model: CAModel, nodes: readonly GraphNode[], visit: (n: GraphNode) => void, seen = new Set<string>()): void {
+export function walkNodes(model: CAModel, nodes: readonly GraphNode[], visit: (n: GraphNode) => void, seen = new Set<string>()): void {
   for (const n of nodes) {
     visit(n);
     const id = macroIdOf(n);
@@ -233,7 +246,8 @@ class Lowering {
   private readonly attributes: Attribute[];
   private readonly otherAttributes: Attribute[];
 
-  constructor(private readonly model: CAModel, private readonly kind: MachineGraphKind) {
+  /** `found`: go on after a problem and collect them all, for the editor. */
+  constructor(private readonly model: CAModel, private readonly kind: MachineGraphKind, private readonly found?: Array<MachineProblem & { attr?: Attribute }>) {
     this.defs = new Map((model.macroDefs ?? []).map(d => [d.id, d]));
     const agents = model.agentAttributes ?? [];
     this.attributes = kind === 'agents' ? agents : model.attributes.filter(a => !a.isModelAttribute);
@@ -256,6 +270,45 @@ class Lowering {
       [k.variables]: [...(this.model[k.variables] ?? []), ...this.variables],
       macroDefs: [...this.defs.values()],
     };
+  }
+
+  private guard<T>(attr: Attribute, at: string | undefined, fn: () => T, otherwise: T): T {
+    if (!this.found) return fn();
+    try { return fn(); } catch (e) {
+      if (!(e instanceof MachineError)) throw e;
+      this.found.push({ attr, at: e.at ?? at, text: e.short });
+      return otherwise;
+    }
+  }
+
+  /** All that would stop the rule of this diagram. */
+  collect(attr: Attribute): MachineProblem[] {
+    const k = KEYS[this.kind], nodes = this.model[k.nodes] ?? [];
+    this.guard(attr, undefined, () => this.rejectSelfRuns([this.runner(attr)]), undefined);
+    if (this.found!.length > 0) return this.found!; // building it would not end
+    this.guard(attr, undefined, () => this.runsUnderDivision(nodes, this.model[k.edges] ?? []), new Set());
+    for (const divided of [false, true]) this.guard(attr, undefined, () => { this.machine(attr, divided); }, undefined);
+    return this.found!.filter(x => x.attr === attr);
+  }
+  private runner(attr: Attribute): GraphNode {
+    return { id: 'run', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: RUN, config: { attributeId: attr.id } } };
+  }
+
+  /** The formula of an arrow as nodes a user can go on with. */
+  formulaNodes(attr: Attribute, arrow: DiagramArrow, prefix: string): { nodes: GraphNode[]; edges: GraphEdge[]; answer: Port } | undefined {
+    const b = new Builder(prefix);
+    if (arrow.check.kind !== 'formula') return undefined;
+    const answer = this.formulaCheck(b, attr, arrow, arrow.check, true);
+    // In columns from left to right, each node left of the ones that read it.
+    const column = new Map([[answer.node, 0]]);
+    for (const id of column.keys()) for (const e of b.edges) if (e.target === id) { column.delete(e.source); column.set(e.source, column.get(id)! + 1); }
+    const last = Math.max(...column.values()), rows = new Map<number, number>();
+    const nodes = b.nodes.map(n => {
+      const c = column.get(n.id)!, row = rows.get(c) ?? 0;
+      rows.set(c, row + 1);
+      return { ...n, position: { x: 260 * (last - c), y: 140 + 150 * row } };
+    });
+    return { nodes, edges: b.edges, answer };
   }
 
   /** The tag a machine node names. Undefined = it names none yet: the node does nothing. */
@@ -338,8 +391,7 @@ class Lowering {
   private rejectWritesInCheck(attr: Attribute, arrow: DiagramArrow, def: MacroDef): void {
     walkNodes(this.model, def.nodes, n => {
       if (EDITOR_ONLY.has(n.type) || ALLOWED_IN_CHECK.has(n.data.nodeType)) return;
-      fail(`"${attr.name}", arrow ${arrowName(attr, arrow)}: its check contains ${spelled(n.data.nodeType)}. `
-        + 'A check can only read, decide, and set local variables.');
+      failAt(attr, arrow.id, `its check contains ${spelled(n.data.nodeType)}. A check can only read, decide, and set local variables.`);
     });
   }
 
@@ -347,8 +399,7 @@ class Lowering {
     walkNodes(this.model, def.nodes, n => {
       const type = n.data?.nodeType;
       if (!NEEDS_THE_STEP.division.has(type)) return;
-      fail(`"${attr.name}", ${attr.diagram!.groups.some(g => g.id === elementId) ? 'group' : 'state'} "${elementName(attr, elementId)}": `
-        + `its "when divided" action contains ${spelled(type)}, which does not work right after a division. `
+      failAt(attr, elementId, `its "when divided" action contains ${spelled(type)}, which does not work right after a division. `
         + 'Use it in another action.');
     });
   }
@@ -544,64 +595,70 @@ class Lowering {
 
   // --- formulas --------------------------------------------------------------
 
-  private formulaCheck(b: Builder, attr: Attribute, arrow: DiagramArrow, check: Extract<DiagramArrow['check'], { kind: 'formula' }>): Port {
-    const where = `"${attr.name}", arrow ${arrowName(attr, arrow)}`;
+  /** `readable`: as a user would build it, not for the engines only. */
+  private formulaCheck(b: Builder, attr: Attribute, arrow: DiagramArrow, check: Extract<DiagramArrow['check'], { kind: 'formula' }>, readable = false): Port {
+    const no = (text: string): never => failAt(attr, arrow.id, text);
     const { inputs, expression } = check;
-    if (inputs.length > MAX_VISIBLE) fail(`${where}: a formula can have ${MAX_VISIBLE} inputs at most.`);
+    if (inputs.length > MAX_VISIBLE) no(`a formula can have ${MAX_VISIBLE} inputs at most.`);
+    const parsed = formulaProblem(check);
+    if (parsed) no(parsed);
     const config: Config = { expression, visibleCount: Math.max(1, inputs.length) };
     inputs.forEach((x, i) => { config[`_varName_${VISIBLE_PORT_IDS[i]!}`] = x.name; });
-    const names = buildLogicVarMap(config, inputs.length);
-    const parsed = names.errors[0] ?? (parseLogicExpression(expression, names.map) as { error?: string }).error;
-    if (parsed) fail(`${where}: ${parsed}.`);
     const node = b.node('logicalExpression', config);
-    inputs.forEach((x, i) => b.value(this.input(b, x, `${where}, input "${x.name}"`), node, VISIBLE_PORT_IDS[i]!));
+    inputs.forEach((x, i) => b.value(this.input(b, x, text => no(`input "${x.name}": ${text}`), readable), node, VISIBLE_PORT_IDS[i]!));
     return { node, port: 'result' };
   }
 
-  private input(b: Builder, x: DiagramInput, where: string): Port {
+  private input(b: Builder, x: DiagramInput, no: (text: string) => never, readable: boolean): Port {
     const number = (v: string | undefined, what: string): string =>
-      (v !== undefined && v.trim() !== '' && Number.isFinite(Number(v)) ? v : fail(`${where}: ${what} is not a number.`));
+      (v !== undefined && v.trim() !== '' && Number.isFinite(Number(v)) ? v : no(`${what} is not a number.`));
     const scalar = (list: Attribute[], id: string | undefined): Attribute => {
-      const a = list.find(y => y.id === id) ?? fail(`${where}: its attribute is missing.`);
+      const a = list.find(y => y.id === id) ?? no('its attribute is missing.');
       return a.type === 'vector' || a.type === 'color' || a.type === 'lookupTable'
-        ? fail(`${where}: "${a.name}" is not a single value.`) : a;
+        ? no(`"${a.name}" is not a single value.`) : a;
     };
     const fixed = (t: DiagramTest): string =>
       number(t.value === 'true' ? '1' : t.value === 'false' ? '0' : t.value, 'the value to compare with');
-    const tested = (p: Port, t: DiagramTest | undefined): Port => {
+    const option = (a: Attribute, t: DiagramTest): void => {
+      if (a.type === 'tag' && a.tagOptions?.[Number(fixed(t))] === undefined) no(`"${a.name}" has no such value any more.`);
+    };
+    const tested = (p: Port, a: Attribute, t: DiagramTest | undefined): Port => {
       if (!t) return p;
-      const id = b.node('statement', { operation: t.op, compareType: 'numerical', _port_y: fixed(t) });
+      option(a, t);
+      const asTag = readable && a.type === 'tag';
+      const id = b.node('statement', { operation: t.op, compareType: asTag ? 'tag' : 'numerical', ...(asTag ? { tagAttributeId: a.id } : {}), _port_y: fixed(t) });
       b.value(p, id, 'x');
       return { node: id, port: 'result' };
     };
-    const counted = (values: Port, t: DiagramTest): Port => {
+    const counted = (values: Port, a: Attribute, t: DiagramTest): Port => {
+      option(a, t);
       const operation = { '==': 'equals', '!=': 'notEquals', '>': 'greater', '<': 'lesser' }[t.op as string]
-        ?? fail(`${where}: a count can use ==, !=, > or <.`);
-      const k = b.node('getConstant', { constType: 'float', constValue: fixed(t) });
+        ?? no('a count can use ==, !=, > or <.');
+      const k = b.node('getConstant', readable && a.type === 'tag'
+        ? { constType: 'tag', tagAttributeId: a.id, constValue: fixed(t) } : { constType: 'float', constValue: fixed(t) });
       const id = b.node('groupCounting', { operation });
       b.value(values, id, 'values');
       b.value({ node: k, port: 'value' }, id, 'compare');
       return { node: id, port: 'count' };
     };
     const only = (kind: MachineGraphKind): void => {
-      if (this.kind !== kind) fail(`${where}: it counts ${kind === 'cells' ? 'neighbouring cells' : 'agents'}, which ${this.kind} cannot do.`);
+      if (this.kind !== kind) no(`it counts ${kind === 'cells' ? 'neighbouring cells' : 'agents'}, which ${this.kind} cannot do.`);
     };
     switch (x.kind) {
-      case 'attribute':
-        return tested(this.own(b, scalar(this.attributes, x.attributeId).id), x.test);
+      case 'attribute': {
+        const a = scalar(this.attributes, x.attributeId);
+        return tested(this.own(b, a.id), a, x.test);
+      }
       case 'modelAttribute': {
         const a = scalar(this.model.attributes.filter(y => y.isModelAttribute), x.attributeId);
-        return tested({ node: b.node('getModelAttribute', { attributeId: a.id, isColorAttr: false }), port: 'value' }, x.test);
+        return tested({ node: b.node('getModelAttribute', { attributeId: a.id, isColorAttr: false }), port: 'value' }, a, x.test);
       }
-      case 'indicator':
+      case 'indicator': {
         // The WebGPU compile reads the position the JS compile stamped on the user's own
         // node; this one is new each time, so it carries its position from the start.
-        return {
-          node: b.node('getIndicator', {
-            indicatorId: x.indicatorId, _indicatorIdx: indicatorAt(this.model, x.indicatorId) ?? fail(`${where}: its indicator is missing.`),
-          }),
-          port: 'value',
-        };
+        const _indicatorIdx = indicatorAt(this.model, x.indicatorId) ?? no('its indicator is missing.');
+        return { node: b.node('getIndicator', { indicatorId: x.indicatorId, ...(readable ? {} : { _indicatorIdx }) }), port: 'value' };
+      }
       case 'random':
         return {
           node: b.node('getRandom', { randomType: 'float', _port_min: number(x.min, 'the minimum'), _port_max: number(x.max, 'the maximum') }),
@@ -609,9 +666,10 @@ class Lowering {
         };
       case 'neighborCount': {
         only('cells');
-        if (!this.model.neighborhoods.some(h => h.id === x.neighborhoodId)) fail(`${where}: its neighborhood is missing.`);
-        const id = b.node('getNeighborsAttribute', { neighborhoodId: x.neighborhoodId, attributeId: scalar(this.attributes, x.attributeId).id });
-        return counted({ node: id, port: 'values' }, x.test);
+        if (!this.model.neighborhoods.some(h => h.id === x.neighborhoodId)) no('its neighborhood is missing.');
+        const a = scalar(this.attributes, x.attributeId);
+        const id = b.node('getNeighborsAttribute', { neighborhoodId: x.neighborhoodId, attributeId: a.id });
+        return counted({ node: id, port: 'values' }, a, x.test);
       }
       case 'agentCount': {
         only('agents');
@@ -627,13 +685,16 @@ class Lowering {
           b.value(list, len, 'array');
           return { node: len, port: 'length' };
         }
-        const id = b.node('getAgentsAttribute', { attributeId: scalar(this.attributes, x.attributeId).id });
+        const a = scalar(this.attributes, x.attributeId);
+        const id = b.node('getAgentsAttribute', { attributeId: a.id });
         b.value(list, id, 'agents');
-        return counted({ node: id, port: 'values' }, x.test);
+        return counted({ node: id, port: 'values' }, a, x.test);
       }
       case 'state': {
         const a = this.attributes.find(y => y.id === x.attributeId);
-        return this.membership(b, a?.diagram ? a : fail(`${where}: its diagram is missing.`), x.stateId);
+        const tag = a?.diagram ? a : no('its diagram is missing.');
+        if (!optionsIn(tag.diagram!, x.stateId)) no(`choose a state of "${tag.name}".`);
+        return readable ? { node: b.node(IS_IN, { attributeId: tag.id, stateId: x.stateId }), port: 'result' } : this.membership(b, tag, x.stateId);
       }
     }
   }
@@ -657,6 +718,9 @@ class Lowering {
 
   /** The owned graph for `role`, if it does anything. */
   private action(b: Builder, attr: Attribute, role: MacroOwner['role'], elementId: string): Flow {
+    return this.guard(attr, elementId, () => this.actionOf(b, attr, role, elementId), null);
+  }
+  private actionOf(b: Builder, attr: Attribute, role: MacroOwner['role'], elementId: string): Flow {
     const def = ownedDef(this.model, attr.id, role, elementId);
     const inputs = new Set(def?.nodes.filter(n => n.data.nodeType === 'macroInput').map(n => n.id));
     if (!def?.edges.some(e => inputs.has(e.source) && e.sourceHandle.startsWith('output_flow_'))) return null;
@@ -723,9 +787,8 @@ class Lowering {
       const x = arrow.exits[i]!;
       const to = arrivalOption(d, x.to);
       if (to === undefined) {
-        return fail(d.groups.some(g => g.id === x.to)
-          ? `"${attr.name}", arrow ${arrowName(attr, arrow)}: the group "${elementName(attr, x.to)}" has no states.`
-          : `"${attr.name}", arrow ${arrowName(attr, arrow)}: it leads to a state that is not in the diagram.`);
+        return failAt(attr, arrow.id, d.groups.some(g => g.id === x.to)
+          ? `the group "${elementName(attr, x.to)}" has no states.` : 'it leads to a state that is not in the diagram.');
       }
       const known = exits.findIndex(y => y.id === x.id);
       const n = known >= 0 ? known : exits.push({ id: x.id, to }) - 1;
@@ -735,13 +798,17 @@ class Lowering {
       if (arrow.exits.length === 0) return null;
       const { check } = arrow;
       if (check.kind !== 'graph' && arrow.exits.length > 1) {
-        fail(`"${attr.name}", arrow ${arrowName(attr, arrow)}: only a check made as a graph can choose between several exits.`);
+        failAt(attr, arrow.id, 'only a check made as a graph can choose between several exits.');
       }
       if (check.kind === 'always') return take(arrow, 0);
       if (check.kind === 'formula') return b.when(() => this.formulaCheck(b, attr, arrow, check), take(arrow, 0));
       const saved = ownedDef(this.model, attr.id, 'check', arrow.id)
-        ?? fail(`"${attr.name}", arrow ${arrowName(attr, arrow)}: its check is missing.`);
+        ?? failAt(attr, arrow.id, 'its check is missing.');
       this.rejectWritesInCheck(attr, arrow, saved);
+      const ends = new Set(saved.nodes.filter(n => n.data.nodeType === 'macroOutput').map(n => n.id));
+      if (!saved.edges.some(e => ends.has(e.target))) {
+        failAt(attr, arrow.id, arrow.exits.length > 1 ? 'nothing leads to its exits, so it never fires.' : 'nothing leads to its exit, so it never fires.');
+      }
       this.macro(saved.id);
       const at = b.macro(this.defs.get(saved.id)!);
       const answers: Flow[] = [];
@@ -756,11 +823,11 @@ class Lowering {
     };
     /** The arrows out of one element. `first`: nothing was tested before them. */
     const arrowsFrom = (id: string, first: boolean): Flow => b.all(d.arrows.filter(a => a.from === id && a.exits.length > 0)
-      .map((a, i) => { const f = test(a); return first && i === 0 ? f : b.when(undecided, f); }));
+      .map((a, i) => { const f = this.guard(attr, a.id, () => test(a), null); return first && i === 0 ? f : b.when(undecided, f); }));
     const groupsWithArrows = groups.filter(g => d.arrows.some(a => a.from === g.id));
     for (const a of d.arrows) {
       if (!states.some(s => s.id === a.from) && !groups.some(g => g.id === a.from)) {
-        fail(`"${attr.name}", arrow ${arrowName(attr, a)}: it starts at a state that is not in the diagram.`);
+        this.guard(attr, a.id, () => failAt(attr, a.id, 'it starts at a state that is not in the diagram.'), undefined);
       }
     }
     const decide = b.all([
@@ -807,6 +874,48 @@ class Lowering {
 // ---------------------------------------------------------------------------
 // The two ways in
 // ---------------------------------------------------------------------------
+
+/** Why the text cannot be read as a formula of these inputs; undefined when it can. */
+export function formulaProblem({ inputs, expression }: Pick<Extract<DiagramArrow['check'], { kind: 'formula' }>, 'inputs' | 'expression'>): string | undefined {
+  if (!expression.trim()) return 'it has no condition yet.';
+  const config: Config = Object.fromEntries(inputs.slice(0, MAX_VISIBLE).map((x, i) => [`_varName_${VISIBLE_PORT_IDS[i]!}`, x.name]));
+  const names = buildLogicVarMap(config, Math.min(inputs.length, MAX_VISIBLE));
+  const error = names.errors[0] ?? (parseLogicExpression(expression, names.map) as { error?: string }).error;
+  const unknown = /^Unknown variable "(.*?)"/.exec(error ?? '')?.[1];
+  return unknown ? `there is no input called "${unknown}".` : error && `${error.replace(/"([^"]*)" on port \w+/, '"$1"')}.`;
+}
+
+const loweringFor = (model: CAModel, attrId: string, found?: MachineProblem[]): { lowering: Lowering; attr: Attribute } | undefined => {
+  const agents = model.agentAttributes?.find(a => a.id === attrId), attr = agents ?? model.attributes.find(a => a.id === attrId);
+  return attr?.diagram ? { attr, lowering: new Lowering(model, agents ? 'agents' : 'cells', found) } : undefined;
+};
+
+/** Everything that would stop the rule of one diagram, each with the element it is about:
+ *  the lowering itself, asked to go on after a problem. */
+export function machineErrors(model: CAModel, attrId: string): MachineProblem[] {
+  const m = loweringFor(model, attrId, []);
+  if (!m) return [];
+  const loop = ownershipLoop(model.agentAttributes?.includes(m.attr) ? model.agentAttributes : model.attributes);
+  return loop ? [{ text: loop }] : m.lowering.collect(m.attr);
+}
+
+/** The formula of an arrow, or `always`, as nodes that give the same answer. `error`: it
+ *  cannot be read. */
+export function formulaAsGraph(model: CAModel, attrId: string, arrowId: string, prefix: string): { nodes: GraphNode[]; edges: GraphEdge[]; answer?: Port; error?: string } {
+  const m = loweringFor(model, attrId), arrow = m?.attr.diagram!.arrows.find(a => a.id === arrowId);
+  const nothing = { nodes: [], edges: [] };
+  if (arrow?.check.kind === 'always') {
+    const node = { id: `${prefix}_always`, type: 'caNode', position: { x: 260, y: 0 }, data: { nodeType: 'getConstant', config: { constType: 'bool', constValue: 'true' } } };
+    return { nodes: [node], edges: [], answer: { node: node.id, port: 'value' } };
+  }
+  if (!m || arrow?.check.kind !== 'formula' || (!arrow.check.expression.trim() && arrow.check.inputs.length === 0)) return nothing;
+  try {
+    return m.lowering.formulaNodes(m.attr, arrow, prefix) ?? nothing;
+  } catch (e) {
+    if (e instanceof MachineError) return { ...nothing, error: e.short };
+    throw e;
+  }
+}
 
 /** "A" only where "B" has a value, and "B" only where "A" has one: nothing has either. */
 function ownershipLoop(attributes: readonly Attribute[]): string | undefined {
