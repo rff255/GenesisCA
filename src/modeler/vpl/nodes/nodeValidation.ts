@@ -16,6 +16,7 @@ import { isGraphFrequencyMetric, type GraphMetric } from '../../../simulator/eng
 import { indicatorScalarBlocker } from '../../../model/indicatorValue';
 import { isMultiAxisTable, resolveAxes, MAX_LOOKUP_TABLE_ENTRIES } from '../compiler/variegation';
 import { is3dModelLike } from '../compiler/niCodec';
+import { needsTheStepIssues } from './needsTheStep';
 import { inputBrushKindForNode, rootOutputPortIdsForNode } from '../../../model/inputMappingParams';
 import { optionsIn } from '../../../model/stateMachine';
 
@@ -1191,11 +1192,12 @@ function agentInitSelfOnlyNodeIds(model: CAModel): Map<string, string> {
  *  wired into a root whose ABI has no current agent — the Agent Init Event, or a
  *  SPAWNER-kind Agent Input Mapping. Returns an issue string ONLY for a node in
  *  `AGENT_SELF_ONLY_TYPES` that is reachable (flow or value cone) from such a
- *  root on the Agents graph, and the string names WHICH root. Empty otherwise. */
+ *  root on the Agents graph, and the string names WHICH root. And for a node that only the
+ *  agents' step can serve, under a Division Event or an Input Mapping. Empty otherwise. */
 export function detectAgentInitContextIssue(nodeId: string, model: CAModel): string[] {
   if (getActiveGraphKind() !== 'agents' || !model.topologyMode?.agents) return [];
   const reason = agentInitSelfOnlyNodeIds(model).get(nodeId);
-  return reason ? [reason] : [];
+  return [...(reason ? [reason] : []), ...needsTheStepIssues(nodeId, model)];
 }
 
 /** How many node types the model's SETUP hides on the ACTIVE graph — the

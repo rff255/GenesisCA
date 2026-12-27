@@ -85,6 +85,7 @@ genesis-ca/
 │   │       ├── NodeExplorer.tsx        # Right-side searchable node list panel
 │   │       ├── nodes/                # 153 node types (one file each) + registry.ts
 │   │       │   ├── nodeValidation.ts  # detectMissingConfig() — drives warning badges
+│   │       │   ├── needsTheStep.ts    # which nodes a Division Event / an Input Mapping refuses: the compiler's message and the editor's badge
 │   │       │   ├── GridPeriodicEventNode.ts   # Cells: the GLOBAL periodic root (runs ONCE per firing generation, not per cell)
 │   │       │   ├── AgentPeriodicEventNode.ts  # Agents: the GLOBAL periodic root (once per firing, NO self — spawn/sweep/stop)
 │   │       │   └── colorScalePresets.ts # Named palettes (Viridis/Magma/Rainbow/…) for Color Scale + Linked mappings

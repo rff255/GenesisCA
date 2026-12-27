@@ -48,7 +48,7 @@ export { createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents
 export { compileOverseerGraph } from './src/modeler/vpl/compiler/overseer/compile.ts';
 export { migrateForHarness } from './src/dev/compileHarness.ts';
 export { getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
-export { isNodeAvailable, detectMissingConfig } from './src/modeler/vpl/nodes/nodeValidation.ts';
+export { isNodeAvailable, detectMissingConfig, detectAgentInitContextIssue } from './src/modeler/vpl/nodes/nodeValidation.ts';
 export { setActiveGraphKind } from './src/modeler/vpl/graphState.ts';
 export { withStateMachines, stateMachineView, ALLOWED_IN_CHECK } from './src/modeler/vpl/compiler/stateMachines.ts';
 export { agentUsesDivisionRequests } from './src/modeler/vpl/compiler/divisionUse.ts';
@@ -1408,14 +1408,20 @@ function whenDivided(M, check) {
   const configOf = def => ({ ...def.defaultConfig, attributeId: ['sampleField', 'fieldGradient', 'readCellsUnder', 'affectCellsUnder', 'secreteToField'].includes(def.type) ? 'soil' : def.type.includes('Bond') ? 'pull' : def.type === 'getModelAttribute' ? 'limit' : 'days', bondAttributeId: 'pull', indicatorId: 'flag', variableId: def.type === 'setArrayElement' ? 'many' : 'one' });
   const inEvent = (def, config, type = 'divisionEvent') => { const m = make(); const event = m.agentGraphNodes.find(n => n.data.nodeType === 'divisionEvent').id; m.agentGraphNodes = m.agentGraphNodes.filter(n => n.data.nodeType !== 'runStateMachine'); const kept = new Set(m.agentGraphNodes.map(n => n.id)); m.agentGraphEdges = m.agentGraphEdges.filter(e => kept.has(e.source) && kept.has(e.target)); if (type !== 'divisionEvent') { m.agentMappings = [{ id: 'paint', name: 'paint', description: '', isAttributeToColor: false }]; m.agentGraphNodes.find(n => n.id === event).data = { nodeType: type, config: { mappingId: 'paint' } }; } place({ nodes: m.agentGraphNodes, edges: m.agentGraphEdges }, event, def, config); return m; };
   const actionOf = (m, element) => m.macroDefs.find(d => d.owner?.role === 'divided' && d.owner.elementId === element);
-  const inAction = (def, config, element, deep) => {
-    const m = make(), action = actionOf(m, element), input = action.nodes.find(n => n.data.nodeType === 'macroInput').id;
-    if (!deep) { place(action, input, def, config); return m; }
+  /** The node in a macro in a macro, which `start` runs. */
+  const twoDeep = (m, graph, start, def, config) => {
     const inner = { id: 'inner', name: 'inner', nodes: [node('in', 'macroInput')], edges: [], exposedInputs: [{ portId: 'do', label: 'DO', dataType: 'any', category: 'flow', internalNodeId: 'in', internalPortId: 'do' }], exposedOutputs: [] };
     place(inner, 'in', def, config);
     m.macroDefs.push(inner, { ...structuredClone(inner), id: 'outer', nodes: [node('in', 'macroInput'), node('m', 'macro', { macroDefId: 'inner' })], edges: [wire('go', 'in', 'flow_do', 'm', 'flow_do')] });
-    action.nodes.push(node('deep', 'macro', { macroDefId: 'outer' })); action.edges.push(wire('goDeep', input, 'flow_do', 'deep', 'flow_do'));
+    graph.nodes.push(node('deep', 'macro', { macroDefId: 'outer' })); graph.edges.push(wire('goDeep', start, 'flow_do', 'deep', 'flow_do'));
     return m;
+  };
+  /** What the editor's badge says on a node of the canvas. */
+  const badge = (m, id) => { M.setActiveGraphKind('agents'); const said = M.detectAgentInitContextIssue(id, m).join(' '); M.setActiveGraphKind('cells'); return said; };
+  const inAction = (def, config, element, deep) => {
+    const m = make(), action = actionOf(m, element), input = action.nodes.find(n => n.data.nodeType === 'macroInput').id;
+    if (!deep) { place(action, input, def, config); return m; }
+    return twoDeep(m, action, input, def, config);
   };
   M.setActiveGraphKind('agents');
   const defs = M.getAllNodeDefs().filter(d => d.category !== 'event' && !['macro', 'macroInput', 'macroOutput', 'commentNode', 'groupNode', 'rerouteNode'].includes(d.type) && d.ports.some(p => p.kind === 'input' && p.category === 'flow' || p.kind === 'output' && p.category === 'value') && M.isNodeAvailable(d, make()));
@@ -1429,14 +1435,25 @@ function whenDivided(M, check) {
     const plain = runs(inEvent(def, config)), broken = plain === `Division Event: "${def.label}" does not work right after a division. Use it in the Behaviour Step.`;
     if (plain && !broken) { check(`D under a Division Event: ${name}`, false, plain); continue; }
     if (broken) refusedOnes++;
+    const marked = badge(inEvent(def, config), 'probe');
+    check(`D the editor marks ${name} under a Division Event as the compiler refuses it`, marked === plain.replace('Division Event: ', ''), marked || 'no mark');
     const painted = runs(inEvent(def, config, 'agentInputMapping'), 'input');
     check(`D under an Input Mapping: ${name}`, painted === (INPUT_REFUSES.has(def.type) ? `agent input mapping "paint": "${def.label}" does not work in an Input Mapping. Use it in the Behaviour Step.` : ''), painted || 'accepted');
+    const inInput = badge(inEvent(def, config, 'agentInputMapping'), 'probe');
+    check(`D the editor marks ${name} under an Input Mapping as the compiler refuses it`, inInput === painted.replace('agent input mapping "paint": ', ''), inInput || 'no mark');
     for (const [element, where, deep] of [['m_s_A', 'state "A"', false], ['m_g_G', 'group "G"', true]]) {
       const model = inAction(def, config, element, deep), said = runs(model);
       const right = broken ? said.startsWith('State machine "m!"') && said.includes(where) && said.includes(def.label === 'x' ? '' : def.type.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase())) && M.compileAgentGraphWasmForModel(model).error === said && M.compileAgentGraphWebGPUForModel(model).error === said : said === '';
       check(`D "when divided" with ${name}${deep ? ', two macros deep' : ''}`, right, `${said || 'accepted'}${broken ? `, but: ${plain}` : ''}`);
     }
   }
+  const kill = defs.find(d => d.type === 'killAgent'), canvas = make(), graph = { nodes: canvas.agentGraphNodes, edges: canvas.agentGraphEdges };
+  twoDeep(canvas, graph, graph.nodes.find(n => n.data.nodeType === 'divisionEvent').id, kill, configOf(kill));
+  const onMacro = badge(canvas, 'deep');
+  check('D the editor marks a macro that has such a node in it, two macros deep', onMacro === `"${kill.label}" does not work right after a division. Use it in the Behaviour Step.`, onMacro || 'no mark');
+  const free = make();
+  place({ nodes: free.agentGraphNodes, edges: free.agentGraphEdges }, free.agentGraphNodes.find(n => n.data.nodeType === 'behaviourStep').id, kill, configOf(kill));
+  check('D the editor does not mark it in the Behaviour Step', badge(free, 'probe') === '', badge(free, 'probe'));
   check('D "when divided": some nodes run there and some do not', refusedOnes === 7 && rows.length - refusedOnes >= 70, `${refusedOnes} of ${rows.length}`);
 }
 
@@ -1604,7 +1621,7 @@ const WHILE_STATE = "      b.pick(v.from, states.map(s => [s.option, this.action
 const CLEAR_NEW = '        ...cleared(v.to, v.from), // what only the new state has\n', CLEAR_OLD = '        ...cleared(v.from, v.to), // what only the old state had\n';
 const DIVIDED_GROUPS = "      ...groups.map(g => b.when(() => b.formula(oneOf('a', g.options), [b.read(from)]), this.action(b, attr, 'divided', g.id))),\n";
 const DIVIDED_STATE = "      b.pick(from, states.map(s => [s.option, this.action(b, attr, 'divided', s.id)])),\n";
-const SUB = 'src/modeler/vpl/compiler/subAttribute.ts', AW = 'src/modeler/vpl/compiler/agentWasm/compile.ts', ABI = 'src/modeler/vpl/compiler/agentAbi.ts', SLOTS = 'src/modeler/vpl/compiler/listSlots.ts', WORKER = 'src/simulator/engine/sim.worker.ts';
+const SUB = 'src/modeler/vpl/compiler/subAttribute.ts', AW = 'src/modeler/vpl/compiler/agentWasm/compile.ts', ABI = 'src/modeler/vpl/compiler/agentAbi.ts', MARKS = 'src/modeler/vpl/nodes/needsTheStep.ts', SLOTS = 'src/modeler/vpl/compiler/listSlots.ts', WORKER = 'src/simulator/engine/sim.worker.ts';
 const OWN = 'A attributes that belong', DIVIDED = 'A "when divided"', LISTS = 'A more lists of agents';
 const swap = (a, b) => [a + b, b + a];
 const VIEW = '  model = stateMachineView(model);\n';
@@ -1660,6 +1677,8 @@ const CONTROLS = [
   breaks('one node may run under two events', 'D one node under two events', ['if (divided.has(placed) && stepped.has(placed)) {', 'if (divided.has(placed) && false) {']),
   breaks('one node too few is refused', 'D under a Division Event', ["'addAgentToWorld', 'killAgent']", "'addAgentToWorld']", ABI]),
   breaks('one node too many is refused', 'D "when divided": some nodes', ["'addAgentToWorld', 'killAgent']", "'addAgentToWorld', 'killAgent', 'secreteToField']", ABI]),
+  breaks('the editor does not look into macros', 'D the editor marks a macro', ['origin?.get(id)?.macroPath?.[0] ?? id', 'id', MARKS]),
+  breaks('the editor does not mark what an Input Mapping refuses', 'D the editor marks applyForce under an Input Mapping', ["=== 'editor' ? 'input' : null", "=== 'spawner' ? 'input' : null", MARKS]),
   breaks('one node too few is refused while painting', 'D under an Input Mapping', ["'rewireBond', 'transferBond']", "'rewireBond']", ABI]),
   breaks('a node inside a macro is not looked at', 'D "when divided" with', ['    walkNodes(this.model, def.nodes, n => {\n      const type', '    walkNodes({ ...this.model, macroDefs: [] }, def.nodes, n => {\n      const type']),
   breaks('what is lowered is lowered again', 'H attributes that belong', ['if (graph.nodes.some(n => n.id === `${OWN_START}0`)) return graph;', '']),

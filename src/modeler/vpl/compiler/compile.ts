@@ -2,10 +2,11 @@
 import { agentAttrsOf, bondAttrsOf, cellFieldAttrsOf } from '../../../model/attributeScope';
 import { resolveAgentFieldGates } from '../../../model/agentFieldGating';
 import { encodeAttrValue } from '../../../model/attrValueEncoding';
-import { buildAgentAbiParams, findsNearby, NEEDS_THE_STEP, type AgentAbiShape } from './agentAbi';
+import { buildAgentAbiParams, findsNearby, type AgentAbiShape } from './agentAbi';
 import { getAllNodeDefs, getNodeDef } from '../nodes/registry';
 import { CURRENT_VIEWER_SENTINEL } from '../nodes/SetCellLooksNode';
 import { hemifieldArraysUsed } from '../nodes/SenseHemifieldNode';
+import { stepNodesUnder } from '../nodes/needsTheStep';
 import { parseHandleId, type CompileContext } from '../types';
 import { classifyLoopInvariant } from './loopInvariant';
 import { safeId } from './identifierSafe';
@@ -24,7 +25,7 @@ import { expandNeighbourCensus, buildCensusPorts } from './censusExpand';
 import { expandDensityRadius } from './densityExpand';
 import { expandPeriodicSteps, periodicParams } from './periodicExpand';
 import { cellUsesGeneration, agentUsesGeneration } from './generationUse';
-import { agentUsesDivisionSibling, agentUsesDivisionRequests, nodesRunBy } from './divisionUse';
+import { agentUsesDivisionSibling, agentUsesDivisionRequests } from './divisionUse';
 import { expandComposites } from './expandComposites';
 import { BOND_REQUEST_NODE_TYPES, bondReqSlotsForModel } from './bondRequestQueue';
 import { assignDividePartitionCodes, type DividePartitionSpec } from './dividePartition';
@@ -3417,10 +3418,7 @@ export function compileAgentGraph(
   // broken one is left out and named, and must not take the rest with it.
   const omErrors: string[] = [];
   /** What stops a single-agent function: a node that only the agents' step can serve. */
-  const outsideStep = (root: GraphNode, kind: 'division' | 'input'): string => {
-    const node = nodesRunBy([root], drawn.nodes, drawn.edges).find(n => NEEDS_THE_STEP[kind].has(n.data.nodeType));
-    return node ? `"${getNodeDef(node.data.nodeType)?.label}" does not work ${kind === 'division' ? 'right after a division' : 'in an Input Mapping'}. Use it in the Behaviour Step.` : '';
-  };
+  const outsideStep = (root: GraphNode, kind: 'division' | 'input'): string => stepNodesUnder(root, kind, drawn.nodes, drawn.edges)[0]?.why ?? '';
 
   // --- Division Event (single-agent function, runs per daughter) ---
   let divisionCode = '';

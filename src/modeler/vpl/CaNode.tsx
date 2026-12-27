@@ -1377,6 +1377,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       id,
       model.agentGraphNodes,
       model.agentGraphEdges,
+      model.agentMappings, // an Input Mapping's kind decides what works under it
       connectionHazards,
       connectedInputHandles,
       // EXPLICIT CONTROLS — the roll-up's own input.
