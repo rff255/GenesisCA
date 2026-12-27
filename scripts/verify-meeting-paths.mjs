@@ -38,24 +38,38 @@
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
+// WHICH CASES RUN: every rule that someone wrote down, for cells and for agents; and of the
+// 61,000 made by combining and by chance those that bring a line of JS or WGSL or a row of
+// WASM instructions that no other brings, or that a control needs (meeting-paths-cases.json).
+//
 // Run from the repo root:  node scripts/verify-meeting-paths.mjs
-//   --root <name>   only the rules under that root, and no controls: for work in progress
+//   --full          every case, once at the end of a large change of the compilers
+//   --pick          runs every case and chooses anew which a usual run needs: after cases were
+//                   added or changed (it says so), or when the compilers emit something new
+//   --root <name>   every rule under that root, and no controls: for work in progress
 //   --control <text> only the controls whose name matches
-//   --write <dir>   also write the models of A and B that run on a graphics card, with the
-//                   values expected after one generation (state-machine-gpu-page.mjs)
+//   --write <dir>   every case, and writes the models that run on a graphics card, with the values
+//                   expected after one generation; then pick-gpu-models.mjs, state-machine-gpu-page.mjs
 import { build } from 'esbuild';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { spawn } from 'child_process';
+import { createHash } from 'crypto';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { unresolvedNames, wrongTypes } from './wgsl-names.mjs';
 import { shaderOnCpu } from './wgsl-on-cpu.mjs';
+import { cover, gatherer, textFeatures, wasmFeatures } from './code-features.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'gca-meet-'));
 const WRITE = process.argv.includes('--write') ? process.argv[process.argv.indexOf('--write') + 1] : null;
 const ONLY = process.argv.includes('--root') ? process.argv[process.argv.indexOf('--root') + 1] : null;
 const CONTROL = process.argv.includes('--control') ? new RegExp(process.argv[process.argv.indexOf('--control') + 1]) : null;
+const FULL = process.argv.includes('--full');
+const PICKED_FILE = join(ROOT, 'scripts/meeting-paths-cases.json'), PICKED_CASES = existsSync(PICKED_FILE) ? JSON.parse(readFileSync(PICKED_FILE, 'utf8')) : {};
+/** The code of the case that runs, for `--pick`. */
+let emitted = null;
 const ENTRY = `
 export { compileGraph, compileAgentGraph } from './src/modeler/vpl/compiler/compile.ts';
 export { compileGraphWasm } from './src/modeler/vpl/compiler/wasm/compile.ts';
@@ -559,6 +573,7 @@ const N_CELLS = d3 => (d3 ? 24 : 12), N_AGENTS = 10;
 
 /** What a shader gives when it runs, or why it cannot: a name a card would not find, or an error. */
 const attempt = (shader, f) => {
+  emitted?.push(['WebGPU', shader]);
   const lost = unresolvedNames(shader);
   if (lost.length) return `the shader does not know ${lost}`;
   const [mixed] = wrongTypes(shader);
@@ -573,6 +588,7 @@ async function runCells(M, model, opts) {
   const js = M.compileGraph(model.graphNodes, model.graphEdges, model);
   const code = { step: js.stepCode, initEvent: js.initCode, inputColor: js.inputColorCodes[0]?.code, outputMapping: js.outputMappingCodes[0]?.code, gridInit: js.gridInitCode, gridPeriodic: js.gridPeriodicCodes[0]?.code }[opts.root];
   if (js.error || !code) return [['JS', js.error ?? 'no code']];
+  emitted?.push(['JS', code]);
   const names = namesIn(model), fresh = () => Object.fromEntries(names.map(n => [n, Int32Array.from({ length: N }, (_, i) => START[n](i))]));
   const read = fresh(), write = opts.sync ? fresh() : read, indicators = [0, 0, 0];
   const params = /\(\s*function\s*\(([^)]*)\)/.exec(code)[1].split(',').map(s => s.trim()).filter(Boolean);
@@ -595,6 +611,7 @@ async function runCells(M, model, opts) {
     const wasm = M.compileGraphWasm(model.graphNodes, model.graphEdges, model, layout, M.buildViewerIds(model));
     if (wasm.error) out.push(['WASM', wasm.error ?? 'no code']);
     else {
+      emitted?.push(['WASM', wasm.bytes]);
       const mem = new WebAssembly.Memory({ initial: wasm.minMemoryPages });
       const behind = new Uint8Array(mem.buffer, layout.scratchOffset + layout.scratchBytes, layout.totalBytes - layout.scratchOffset - layout.scratchBytes).fill(171);
       const { pow, exp, log, sin, cos, tan, tanh } = Math;
@@ -632,6 +649,7 @@ async function runAgents(M, model, opts) {
   const code = { divisionEvent: js.divisionCode, agentInputMapping: js.inputMappingCodes[0]?.code, agentInit: js.initCode, agentPeriodic: js.periodicCodes[0]?.code, agentOutputMapping: js.outputMappingCodes[0]?.code }[opts.root] ?? js.behaviourCode;
   if (js.error || !code) return [['JS', js.error ?? 'no code']];
   const wasm = spec.wasm ? M.compileAgentGraphWasmForModel(model) : null;
+  emitted?.push(['JS', code], ...(wasm?.bytes ? [['WASM', wasm.bytes]] : []));
   const names = namesIn(model), specs = names.map(id => ({ id, type: 'integer', defaultValue: 0 }));
   const extras = { ...M.buildAgentLayoutExtras(model), ...(wasm && { scratchBytes: wasm.layout.scratchBytes }), fieldTotal: W * H * D, syncAttrs: opts.sync };
   const common = { syncAttrs: opts.sync, bondAttrSpecs: [], bondReqSlots: extras.bondReqSlots ?? 1, fieldGates: extras.fieldGates };
@@ -1041,83 +1059,51 @@ const WITH = { 'a decimal': [1.5, 2.5], 'a computed decimal': [half(A_), plus(ha
 const SEEDS = 60;
 const written = [];
 /** For a real card: what a WebGPU engine can run, with the values it must give. */
-function keep(label, program, o) {
-  if (!WRITE || !(o.root === 'step' ? o.sync : ['behaviourStep', 'periodicStep'].includes(o.root))) return;
+function keep({ label, program, o }) {
+  if (!(o.root === 'step' ? o.sync : ['behaviourStep', 'periodicStep'].includes(o.root))) return;
   const n = countOf(o), want = expected(program, o, n), model = modelOf(program, o), names = namesIn(model);
   written.push({ label, opts: { agents: ROOTS[o.root].kind === 'agents', sync: o.sync, d3: o.d3 }, model, attrs: names.map(id => [id, 'integer']), start: names.map(id => Array.from({ length: n }, (_, i) => START[id](i))), want: names.map(id => (want[id] ? Array.from(want[id]) : Array.from({ length: n }, (_, i) => START[id](i)))) });
 }
-async function sections(M, report, only) {
-  const wants = x => !only || only.includes(x);
-  for (const o of cases()) {
-    const name = nameOf(o), agents = ROOTS[o.root].kind === 'agents';
-    const rules = [];
-    if (wants('A')) {
-      const near = agents && ROOTS[o.root].entity ? { ...NEAR_RULES, ...ROOM_RULES } : !agents && (ROOTS[o.root].entity || ROOTS[o.root].reads) ? { ...CELL_LIST_RULES, ...CELL_ROOM_RULES } : {};
-      const reads = seesWrites(o) ? { ...ATTRIBUTE_RULES, ...(agents && AGENT_ATTRIBUTE_RULES) } : {};
-      for (const [rule, program] of Object.entries({ ...RULES, ...EACH_RULES, ...near, ...reads })) rules.push([`A ${rule} [${name}]`, program]);
-    }
-    if (wants('B')) for (let seed = 1; seed <= SEEDS; seed++) rules.push([`B rule ${seed} [${name}]`, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), o)]);
-    for (const [label, program] of rules) {
-      report(label, await check(M, program, o));
-      keep(label, program, o);
-    }
-    if (wants('C')) for (const [rule, program] of Object.entries(CHANCE)) {
-      const drawn = await run(M, byHand(program), o), met = await run(M, program, o);
-      report(`C ${rule} [${name}]`, met.map(([engine, got], i) => { const d = typeof drawn[i][1] === 'string' ? drawn[i][1] : differs(got, drawn[i][1]); return d && `${engine}: ${d} (by hand)`; }).filter(Boolean).join(' | '));
-      if (rule.includes('in a loop') && program[1][0] === 'loop') for (const [engine, got] of met) {
-        if (typeof got !== 'string' && rule !== 'a number drawn in a loop, nothing set on the way') report(`C ${rule}: a new number each time [${name}] ${engine}`, (ROOTS[o.root].entity ? [...got.b].every((x, i) => x === got.c[i]) : got.ind[1] === got.ind[2]) ? 'every pass gave the same number' : '');
-      }
-    }
-  }
-  if (wants('G')) for (const o of cases()) {
-    const name = nameOf(o), rules = Object.entries(INDICATOR_RULES);
-    for (let seed = 1; seed <= SEEDS; seed++) rules.push([`random rule ${seed}`, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), { ...o, indicators: true })]);
-    for (const [rule, program] of rules) report(`G ${rule} [${name}]`, await check(M, program, o));
-    keep(`G ${ALL_ALIKE} [${name}]`, INDICATOR_RULES[ALL_ALIKE], o);
+const random = (seed, o) => randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), o);
+/** The rules of a section under one root: { rule: its name, program (or a function that makes
+ *  it), o?, made?: by combining lists or by chance, card?: also for a real card, meaning?: what
+ *  it means, if not what it says }. */
+const RULES_OF = {
+  *A(o) {
+    const { entity, reads, kind } = ROOTS[o.root], agents = kind === 'agents';
+    const near = agents && entity ? { ...NEAR_RULES, ...ROOM_RULES } : !agents && (entity || reads) ? { ...CELL_LIST_RULES, ...CELL_ROOM_RULES } : {};
+    const own = seesWrites(o) ? { ...ATTRIBUTE_RULES, ...(agents && AGENT_ATTRIBUTE_RULES) } : {};
+    for (const [rule, program] of Object.entries({ ...RULES, ...EACH_RULES, ...near, ...own })) yield { rule, program, card: true };
+  },
+  *B(o) { for (let seed = 1; seed <= SEEDS; seed++) yield { rule: `rule ${seed}`, program: () => random(seed, o), made: true, card: true }; },
+  *G(o) {
+    for (const [rule, program] of Object.entries(INDICATOR_RULES)) yield { rule, program, card: rule === ALL_ALIKE };
+    for (let seed = 1; seed <= SEEDS; seed++) yield { rule: `random rule ${seed}`, program: () => random(seed, { ...o, indicators: true }), made: true };
     // The same rule that first puts it into a variable says what reading once gives.
-    for (const [rule, program] of Object.entries(READ_ONCE)) report(`G one Get Indicator used ${rule} [${name}]`, await check(M, program(ONCE), o, [['var', 'w', K], ...program(W_)]));
-  }
-  if (wants('H')) for (const o of cases()) {
-    const name = nameOf(o), rules = Object.entries(DRAWN_ONCE).map(([rule, program]) => [`one random node, ${rule}`, program]);
-    for (let seed = 1; seed <= SEEDS; seed++) rules.push([`random rule ${seed}`, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), { ...o, chance: true })]);
-    for (const [rule, program] of rules) report(`H ${rule} [${name}]`, await check(M, program, o));
+    for (const [rule, program] of Object.entries(READ_ONCE)) yield { rule: `one Get Indicator used ${rule}`, program: program(ONCE), meaning: [['var', 'w', K], ...program(W_)] };
+  },
+  *H(o) {
+    for (const [rule, program] of Object.entries(DRAWN_ONCE)) yield { rule: `one random node, ${rule}`, program, card: rule === FOR_ANY_NUMBER };
+    for (let seed = 1; seed <= SEEDS; seed++) yield { rule: `random rule ${seed}`, program: () => random(seed, { ...o, chance: true }), made: true };
     // Several nodes: which draws first is not written down anywhere, but agents have it alike.
-    if (ROOTS[o.root].abi === 'loop' && ROOTS[o.root].entity) for (let seed = 1; seed <= SEEDS; seed++) {
-      const got = await run(M, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), { ...o, chance: 2 }), o), js = got[0][1], wasm = got.find(([engine]) => engine === 'WASM')?.[1];
-      report(`H random rule ${seed} with several random nodes [${name}]`, typeof js === 'string' ? js : wasm && differs(wasm, js));
-    }
-    keep(`H one random node, ${FOR_ANY_NUMBER} [${name}]`, DRAWN_ONCE[FOR_ANY_NUMBER], o);
-  }
-  if (wants('I')) for (const o of cases()) {
+    if (ROOTS[o.root].abi === 'loop' && ROOTS[o.root].entity) for (let seed = 1; seed <= SEEDS; seed++) yield { rule: `random rule ${seed} with several random nodes`, program: () => random(seed, { ...o, chance: 2 }), made: true, alike: true };
+  },
+  *I(o) {
     const spec = ROOTS[o.root], agents = spec.kind === 'agents', alone = !spec.entity;
     const lists = { ...LISTS, ...(agents && !alone && AGENT_LISTS) }, takers = { ...TAKERS, ...(agents && !alone && { ...AGENT_TAKERS, ...(seesWrites(o) && { [MANY_WRITTEN]: l => [['all', l, 6]] }) }) };
     for (const [list, l] of Object.entries(lists)) for (const [taker, rule] of Object.entries(takers)) {
       if (/Element|Random/.test(taker) && JSON.stringify(l).includes('nearby')) continue; // they come in no order
-      const label = `I ${taker}: ${list} [${nameOf(o)}]`, program = [...FILL, ...rule(l)];
-      const wrong = await check(M, program, o);
-      report(label, taker === MANY_WRITTEN ? wrong.replace(/( \| )?WebGPU: not supported$/, '') : wrong); // no order between agents there
-      if (!taker.includes('Random') && taker !== MANY_WRITTEN) keep(label, program, o);
+      yield { rule: `${taker}: ${list}`, program: [...FILL, ...rule(l)], made: true, card: !taker.includes('Random') && taker !== MANY_WRITTEN, noGpu: taker === MANY_WRITTEN }; // no order between agents there
     }
-    for (const [rule, program] of Object.entries(AFTER_MEDIAN(agents && !alone))) {
-      report(`I ${rule} [${nameOf(o)}]`, await check(M, program, o));
-      keep(`I ${rule} [${nameOf(o)}]`, program, o);
-    }
-    for (const [what, x] of Object.entries(COUNTED)) {
-      report(`I ${what} in both branches and after them [${nameOf(o)}]`, await check(M, IN_BOTH(x), o));
-      keep(`I ${what} in both branches and after them [${nameOf(o)}]`, IN_BOTH(x), o);
-    }
+    for (const [rule, program] of Object.entries(AFTER_MEDIAN(agents && !alone))) yield { rule, program, card: true };
+    for (const [what, x] of Object.entries(COUNTED)) yield { rule: `${what} in both branches and after them`, program: IN_BOTH(x), card: true };
     if (agents && !alone) for (const [what, l] of Object.entries(LONGER_THAN_AGENTS)) {
-      const label = `I an array that names more agents than there are, ${what} [${nameOf(o)}]`, program = [['set', 'b', { len: one('l', l) }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: one('l', l) }]];
-      report(label, await check(M, program, { ...o, full: true }));
-      keep(label, program, { ...o, full: true });
+      yield { rule: `an array that names more agents than there are, ${what}`, program: [['set', 'b', { len: one('l', l) }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: one('l', l) }]], o: { ...o, full: true }, card: true };
     }
-    const behind = alone ? [] : Object.entries(BEHIND(agents));
-    for (const [what, program] of [...Object.entries({ ...SEVERAL, ...(!agents && LONG) }).map(([rule, e]) => [rule, [['set', 'b', e]]]), ...behind]) {
-      report(`I ${what} [${nameOf(o)}]`, await check(M, program, o));
-      keep(`I ${what} [${nameOf(o)}]`, program, o);
-    }
-  }
-  if (wants('J')) for (const o of cases()) {
+    for (const [rule, e] of Object.entries({ ...SEVERAL, ...(!agents && LONG) })) yield { rule, program: [['set', 'b', e]], card: true };
+    if (!alone) for (const [rule, program] of Object.entries(BEHIND(agents))) yield { rule, program, card: true };
+  },
+  *J(o) {
     const spec = ROOTS[o.root], agents = spec.kind === 'agents', there = spec.entity || spec.reads;
     const rules = PICKED(there && (agents ? { filter: NEAR2, holds: 99 } : { around: 99 }));
     // Sixteen times the result is whole for these lists.
@@ -1130,16 +1116,48 @@ async function sections(M, report, only) {
       const where = one('where', { matching: l, is, to, by: op });
       programs.push([`${op}: ${list}, with ${other}`, [['set', 'b', { fold: ASSERTS.includes(op) ? 'groupStatement' : 'groupCounting', op, of: l, is, to }], ['set', 'c', l.attr ? { len: where } : plus({ fold: 'aggregate', op: 'sum', of: where }, { len: where })]]]); // agents nearby come in no order
     }
-    for (const [rule, program] of programs) {
-      const label = `J ${rule} [${nameOf(o)}]`;
-      report(label, await check(M, [...FILL, ...program], o));
-      keep(label, [...FILL, ...program], o);
-    }
+    for (const [rule, program] of programs) yield { rule, program: [...FILL, ...program], made: true, card: true };
+  },
+  *K(o) { for (const [rule, program] of Object.entries(decimalRules(o))) yield { rule, program: [...FILL, ...program], card: true }; },
+};
+/** WASM against JS, for rules whose answer is not written down. */
+async function alike(M, program, o) {
+  const got = await run(M, program, o), js = got[0][1], wasm = got.find(([engine]) => engine === 'WASM')?.[1];
+  return typeof js === 'string' ? js : wasm && differs(wasm, js);
+}
+/** Every case of a section, not yet drawn. */
+const casesIn = section => [...cases()].flatMap(o => [...RULES_OF[section](o)].map(c => ({ o, ...c, label: `${section} ${c.rule} [${nameOf(o)}]` })));
+
+const hashOf = all => createHash('sha1').update(all.map(c => c.label).join('\n')).digest('hex').slice(0, 12);
+const programOf = c => (typeof c.program === 'function' ? c.program() : c.program);
+async function judge(M, c) {
+  const wrong = c.alike ? await alike(M, programOf(c), c.o) : await check(M, programOf(c), c.o, c.meaning);
+  return c.noGpu ? wrong.replace(/( \| )?WebGPU: not supported$/, '') : wrong;
+}
+/** What someone wrote down, under the two roots that most rules have, is always run. */
+const always = c => !c.made && ['step', 'behaviourStep'].includes(c.o.root) && !c.o.d3 && c.o.cells === undefined;
+/** The cases of a section that are run: all of them, if they are not those that `--pick` saw. */
+function chosen(section, picked = PICKED_CASES) {
+  const all = casesIn(section), known = picked[section];
+  if (FULL || WRITE || ONLY) return all;
+  if (known?.all !== hashOf(all)) { console.log(`section ${section} has other cases than when they were picked, so all are run: node scripts/verify-meeting-paths.mjs --pick`); return all; }
+  const cases = new Set(known.cases);
+  return all.filter(c => cases.has(c.label) || always(c));
+}
+
+/** `taken`: which cases of a section are run. */
+async function sections(M, report, only, taken = chosen) {
+  const wants = x => !only || only.includes(x);
+  for (const section in RULES_OF) if (wants(section)) for (const c of taken(section)) {
+    report(c.label, await judge(M, c));
+    if (WRITE && c.card) keep({ ...c, program: programOf(c) });
   }
-  if (wants('K')) for (const o of cases()) for (const [rule, program] of Object.entries(decimalRules(o))) {
-    const label = `K ${rule} [${nameOf(o)}]`;
-    report(label, await check(M, [...FILL, ...program], o));
-    keep(label, [...FILL, ...program], o);
+  if (wants('C')) for (const o of cases()) for (const [rule, program] of Object.entries(CHANCE)) {
+    const name = nameOf(o), drawn = await run(M, byHand(program), o), met = await run(M, program, o);
+    report(`C ${rule} [${name}]`, met.map(([engine, got], i) => { const d = typeof drawn[i][1] === 'string' ? drawn[i][1] : differs(got, drawn[i][1]); return d && `${engine}: ${d} (by hand)`; }).filter(Boolean).join(' | '));
+    if (rule.includes('in a loop') && program[1][0] === 'loop') for (const [engine, got] of met) {
+      if (typeof got !== 'string' && rule !== 'a number drawn in a loop, nothing set on the way') report(`C ${rule}: a new number each time [${name}] ${engine}`, (ROOTS[o.root].entity ? [...got.b].every((x, i) => x === got.c[i]) : got.ind[1] === got.ind[2]) ? 'every pass gave the same number' : '');
+    }
   }
   if (wants('H')) await picks(M, report);
   if (wants('D')) await unchanged(M, report);
@@ -1406,28 +1424,84 @@ const CONTROLS = [
   breaks('the default of a Switch runs after a case that matched', 'A', 'agentWebgpu/compile.ts', '`  if (!${matched}) {`', "'  if (true) {'"),
 ];
 
-try {
+/** The first check that fails over the broken source, or ''. */
+async function noticed(c, taken) {
+  const M = await load(c.edits), stop = {};
+  let hit = '';
+  try { await sections(M, (label, problem) => { if (problem) { hit = `${label}: ${problem}`; throw stop; } }, c.hits, taken); } catch (e) { if (e !== stop) throw e; }
+  return hit;
+}
+
+/** Runs everything, and writes down which cases a usual run needs. */
+async function pick() {
+  const M = await load(), have = new Set(), gathered = gatherer(), failed = [], count = {}, picked = {};
+  for (const section in RULES_OF) {
+    const all = casesIn(section);
+    picked[section] = { all: hashOf(all), cases: [] };
+    count[section] = all.length;
+    for (const c of all) {
+      emitted = [];
+      const wrong = await judge(M, c), kind = ROOTS[c.o.root].kind, features = new Set([nameOf(c.o)]);
+      if (wrong) failed.push(`${c.label}: ${wrong}`);
+      for (const [engine, code] of emitted) (engine === 'WASM' ? wasmFeatures : textFeatures)(`${engine} ${kind}`, code, ...(engine === 'WASM' ? [features] : [[...NAMES, 'd', 'v', 'w', 'arr', 'two', 'k', 'map', ...Object.keys(HOODS)], features]));
+      if (always(c)) for (const f of features) have.add(f); else gathered.add({ features, section, label: c.label });
+    }
+  }
+  emitted = null;
+  if (failed.length) throw new Error(`${failed.length} cases fail, the first: ${failed[0]}`);
+  for (const { section, label } of cover(gathered.items, have)) picked[section].cases.push(label);
+  for (const c of CONTROLS) if (!await noticed(c, x => chosen(x, picked))) {
+    const hit = await noticed(c, casesIn), section = hit[0], label = casesIn(section).find(x => hit.startsWith(`${x.label}: `))?.label;
+    if (!label) throw new Error(`${c.what}: nothing notices it`);
+    console.log(`for the control "${c.what}": ${label}`);
+    picked[section].cases.push(label);
+  }
+  writeFileSync(PICKED_FILE, `${JSON.stringify(picked, null, 1)}\n`);
+  for (const section in picked) console.log(`${section}: ${chosen(section, picked).length} of ${count[section]}, ${picked[section].cases.length} of them picked`);
+}
+
+async function part(kind, from, to) {
+  if (kind === 'Z') {
+    let missed = 0;
+    for (const c of CONTROLS.slice(from, to)) if (!CONTROL || CONTROL.test(c.what)) {
+      const hit = await noticed(c);
+      if (!hit) missed++;
+      console.log(`${hit ? '✓' : '✗'} control: ${c.what}${hit ? ` → ${hit.slice(0, 110)}` : ' — NOT CAUGHT'}`);
+    }
+    return missed;
+  }
   let passed = 0;
   const failed = [];
-  const shipped = await load();
-  if (!CONTROL) await sections(shipped, (label, problem) => { if (problem) failed.push(`${label}: ${problem}`); else passed++; });
+  await sections(await load(), (label, problem) => { if (problem) failed.push(`${label}: ${problem}`); else passed++; });
   for (const f of failed.slice(0, 40)) console.log(`✗ ${f}`);
   console.log(`${passed} passed, ${failed.length} failed`);
-  let missed = 0;
   if (WRITE) {
     mkdirSync(WRITE, { recursive: true });
     for (let i = 0; i * 200 < written.length; i++) writeFileSync(join(WRITE, `meeting-paths-${i}.json`), JSON.stringify(written.slice(i * 200, (i + 1) * 200)));
     console.log(`${written.length} models written`);
-  } else if (!ONLY) for (const c of CONTROLS) if (!CONTROL || CONTROL.test(c.what)) {
-    const M = await load(c.edits);
-    let hit = '';
-    const noticed = {};
-    try { await sections(M, (label, problem) => { if (problem) { hit = `${label}: ${problem}`; throw noticed; } }, c.hits); } catch (e) { if (e !== noticed) throw e; }
-    if (!hit) missed++;
-    console.log(`${hit ? '✓' : '✗'} control: ${c.what}${hit ? ` → ${hit.slice(0, 110)}` : ' — NOT CAUGHT'}`);
   }
-  console.log(failed.length + missed === 0 ? `MEETING PATHS ✓${WRITE || ONLY || CONTROL ? '' : ` — ${CONTROLS.length} controls discriminate`}` : 'FAILED');
-  process.exitCode = failed.length + missed === 0 ? 0 : 1;
+  return failed.length;
+}
+
+let bad = 0;
+const mine = process.argv.find(a => a.startsWith('--part='))?.slice(7).split(':');
+try {
+  if (process.argv.includes('--pick')) await pick();
+  else if (mine) bad = await part(mine[0], +mine[1], +mine[2]);
+  else if (WRITE || ONLY || CONTROL) bad = await part(CONTROL ? 'Z' : 'S', 0);
+  else {
+    // The rules in one process, the controls in another.
+    const half = Math.round(CONTROLS.length * 0.6), queue = [`Z:0:${half}`, 'S', `Z:${half}:${CONTROLS.length}`];
+    const lane = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), `--part=${next}`, ...(FULL ? ['--full'] : [])], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] });
+        if (await new Promise(done => child.on('close', done)) !== 0) bad++;
+      }
+    };
+    await Promise.all([lane(), lane()]);
+  }
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
+if (!mine) console.log(bad === 0 ? `MEETING PATHS ✓${WRITE || ONLY || CONTROL ? '' : ` — ${CONTROLS.length} controls discriminate`}` : 'FAILED');
+process.exitCode = bad === 0 ? 0 : 1;

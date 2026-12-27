@@ -22,13 +22,17 @@
 //   Z — NEGATIVE CONTROLS, always run: the same suite over a source mutated in memory
 //       must FAIL, in the section named.
 //
+// Of B usually only the machines run that bring code no other brings, on any engine
+// (state-machines-random.json, chosen by pick-gpu-models.mjs --machines); no control needs B.
+//
 // Run from the repo root:  node scripts/verify-state-machines.mjs
-//   --write <dir>   also write the models of A and B, for a run on a real graphics card
+//   --full          all of B, once at the end of a large change
+//   --write <dir>   all of B, and also write the models of A and B, for a run on a real graphics card
 //                   (state-machine-gpu-page.mjs)
 import { build } from 'esbuild';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { spawn } from 'child_process';
-import { availableParallelism, tmpdir } from 'os';
+import { tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { RADIUS, born, has, interpret, storedOf } from './state-machine-interpreter.mjs';
@@ -38,6 +42,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'gca-sm-'));
 /** `--only=<text>`: just the controls whose name contains it. */
 const ONLY = process.argv.find(a => a.startsWith('--only='))?.slice(7) ?? '';
+const FULL = process.argv.includes('--full') || process.argv.includes('--write');
+const PICKED = new Set(JSON.parse(readFileSync(join(ROOT, 'scripts/state-machines-random.json'), 'utf8')));
 const WRITE = process.argv.includes('--write') ? process.argv[process.argv.indexOf('--write') + 1] : null;
 const ENTRY = `
 export { compileGraph, compileAgentGraph } from './src/modeler/vpl/compiler/compile.ts';
@@ -1176,13 +1182,14 @@ function builtByEdits(M, model) {
   return m;
 }
 
-async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] } = {}) {
+/** `until`: a control is done when a check with this name fails and any other has passed. */
+async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM], until } = {}) {
   const failed = [];
   let passed = 0;
   const check = (label, ok, detail = '') => {
-    if (ok) { passed++; return; }
-    failed.push(label);
-    log(`FAIL  ${label}${detail ? ` — ${detail}` : ''}`);
+    if (ok) passed++;
+    else { failed.push(label); log(`FAIL  ${label}${detail ? ` — ${detail}` : ''}`); }
+    if (until && passed > 0 && failed.some(l => l.startsWith(until))) throw { failed, passed };
   };
   const runOne = async (label, spec, opts, generations, change = (_M, m) => m) => {
     let r;
@@ -1194,7 +1201,8 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
   };
 
   if (sections.includes('A')) {
-    for (const [name, make] of Object.entries({ ...cases, ...CELLS_ONLY, ...AGENTS_ONLY, ...ONE_BY_ONE })) {
+    const named = ([name]) => until?.slice(2).startsWith(name) || `A ${name}`.startsWith(until);
+    for (const [name, make] of Object.entries({ ...cases, ...CELLS_ONLY, ...AGENTS_ONLY, ...ONE_BY_ONE }).sort((x, y) => named(y) - named(x))) {
       for (const o of combos) {
         if (o.agents ? CELLS_ONLY[name] : AGENTS_ONLY[name]) continue;
         if (o.sync && ONE_BY_ONE[name]) continue;
@@ -1212,7 +1220,7 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
   }
 
   if (sections.includes('B')) {
-    for (let i = random[0]; i < random[1]; i++) for (const o of combos) await runOne(`B random machine ${i} | ${nameOf(o)}`, { ...randomSpec(7919 * (i + 1), o), random: true }, o, 16);
+    for (let i = random[0]; i < random[1]; i++) for (const o of combos) if (FULL || PICKED.has(`${i} | ${nameOf(o)}`)) await runOne(`B random machine ${i} | ${nameOf(o)}`, { ...randomSpec(7919 * (i + 1), o), random: true }, o, 16);
   }
 
   for (const [section, what, change] of [['I', 'as graphs', formulasAsGraphs], ['J', 'made with edits', builtByEdits]]) {
@@ -1825,7 +1833,7 @@ async function controls(from, to) {
     const c = CONTROLS[i];
     if (!c.what.includes(ONLY)) continue;
     let r;
-    try { r = await suite(await (c.hits[0] === 'G' ? load(c.edits, WORKER_ENTRY, WORKER_BANNER) : load(c.edits)), [c.hits[0] === 'H' ? 'A' : c.hits[0]], () => {}, QUICK); } catch (e) { bad++; console.log(`FAIL  control: ${c.what} — ${e.message.split('\n')[0]}`); continue; }
+    try { r = await suite(await (c.hits[0] === 'G' ? load(c.edits, WORKER_ENTRY, WORKER_BANNER) : load(c.edits)), [c.hits[0] === 'H' ? 'A' : c.hits[0]], () => {}, { ...QUICK, until: c.hits }).catch(e => { if (e.failed) return e; throw e; }); } catch (e) { bad++; console.log(`FAIL  control: ${c.what} — ${e.message.split('\n')[0]}`); continue; }
     const hit = r.failed.filter(l => l.startsWith(c.hits));
     // Broken so badly that nothing runs would prove nothing.
     if (hit.length === 0 || r.passed === 0) { bad++; console.log(`FAIL  control: ${c.what} ⇒ the suite still PASSED (${r.failed.length} other failures, ${r.passed} passed)`); }
@@ -1861,7 +1869,7 @@ const lane = async () => {
   for (let part = queue.shift(); part; part = queue.shift()) {
     const out = [];
     const code = await new Promise(done => {
-      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), `--part=${part}`, ...(WRITE ? ['--write', WRITE] : [])], { cwd: ROOT });
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), `--part=${part}`, ...(WRITE ? ['--write', WRITE] : FULL ? ['--full'] : [])], { cwd: ROOT });
       child.stdout.on('data', d => out.push(d));
       child.stderr.on('data', d => out.push(d));
       child.on('close', done);
@@ -1870,6 +1878,6 @@ const lane = async () => {
     process.stdout.write(Buffer.concat(out));
   }
 };
-await Promise.all(Array.from({ length: Math.min(6, Math.max(2, availableParallelism() - 1)) }, lane));
+await Promise.all(Array.from({ length: 2 }, lane));
 console.log(failures === 0 ? `STATE MACHINES ✓ — cells and agents, JS and WASM, sync and async, 2D and 3D${WRITE ? '' : `, ${CONTROLS.length} controls discriminate`}` : `${failures} PART(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
