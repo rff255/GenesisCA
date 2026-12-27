@@ -278,6 +278,8 @@ export const OP_F64_CONVERT_I32_U = byte(0xb8);
 // an aggregate.max over an empty array → -Inf, an expression with sin/sqrt) and JS
 // `x | 0` / `Math.floor` would have returned a finite value instead of trapping.
 export const OP_I32_TRUNC_SAT_F64_S = concat(byte(0xfc), leb128u(2));
+// f64→i32 as JS stores a number in an Int32Array: NaN→0, and a sum too large wraps around.
+export const OP_I32_WRAP_F64 = concat(byte(0xfc), leb128u(6), byte(0xa7)); // i64.trunc_sat_f64_s, i32.wrap_i64
 
 // Select (i32-cond, picks val1 if cond non-zero, val2 otherwise)
 export const OP_SELECT = byte(0x1b);

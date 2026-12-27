@@ -425,6 +425,15 @@ export function castTo(v: ValueRef, want: WgslType): string {
   return v.expr;
 }
 
+/** The whole number `cur` plus or minus the decimal `x`, the SUM cut to a whole number as on JS: 1 - 0.5 is 0.
+ *  Counted in whole numbers: an f32 sum would lose the last digits of a large `cur`. */
+function growWhole(ctx: CompileCtx, op: string, cur: string, x: string): string {
+  const by = emitLet(ctx, 'f32', op === 'increment' ? x : `-(${x})`, 'by').expr;
+  const sum = emitLet(ctx, 'i32', `${cur} + i32(${by})`, 'sum').expr;
+  // Going towards 0 without reaching it, the fraction left out takes one more step.
+  return `(${sum} + select(0, select(1, -1, ${cur} > 0), fract(${by}) != 0.0 && (${by} > 0.0) == (${cur} < 0) && (${sum} < 0) == (${cur} < 0) && ${sum} != 0))`;
+}
+
 /** A number written into a Switch. */
 export const switchNumber = (n: number, valueType: string): ValueRef => (valueType === 'float' || !Number.isInteger(n) ? { expr: wgslFloatLit(n), type: 'f32' } : { expr: `${n}`, type: 'i32' });
 
@@ -3314,8 +3323,10 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     const cExpr = isF ? castTo(curRef, 'f32') : castTo(curRef, 'i32');
     const vExpr = isF ? castTo(v, 'f32') : castTo(v, 'i32');
     switch (op) {
-      case 'increment': newExpr = `(${cExpr} + ${vExpr})`; break;
-      case 'decrement': newExpr = `(${cExpr} - ${vExpr})`; break;
+      case 'increment':
+      case 'decrement':
+        newExpr = !isF && v.type === 'f32' && !Number.isInteger(Number(v.expr)) ? growWhole(ctx, op, cExpr, v.expr) : `(${cExpr} ${op === 'increment' ? '+' : '-'} ${vExpr})`;
+        break;
       case 'max': newExpr = `max(${cExpr}, ${vExpr})`; break;
       case 'min': newExpr = `min(${cExpr}, ${vExpr})`; break;
       default:

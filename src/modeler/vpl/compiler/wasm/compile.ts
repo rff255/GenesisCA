@@ -32,7 +32,7 @@ import {
   OP_F64_MAX, OP_F64_MIN, OP_F64_MUL, OP_F64_NE, OP_F64_SQRT, OP_F64_SUB,
   OP_I32_ADD, OP_I32_AND, OP_I32_DIV_S, OP_I32_EQ, OP_I32_EQZ, OP_I32_GE_S,
   OP_I32_GT_S, OP_I32_LT_S, OP_I32_MUL, OP_I32_OR, OP_I32_REM_S, OP_I32_SHL,
-  OP_I32_SHR_S, OP_I32_SHR_U, OP_I32_SUB, OP_I32_XOR, OP_F64_NEG, OP_SELECT,
+  OP_I32_SHR_S, OP_I32_SHR_U, OP_I32_SUB, OP_I32_WRAP_F64, OP_I32_XOR, OP_F64_NEG, OP_SELECT,
   buildModule, byte, exportEntry, EXPORT_FUNC, funcType, importEntry,
   importFuncDesc, importMemoryDesc, leb128u,
 } from './encoder';
@@ -174,6 +174,16 @@ function pushYes(em: WasmEmitter, ref: ValueRef): void {
   const cut = isInline(ref) ? !Number.isInteger(ref.value) : ref.valtype === F64;
   pushValueAs(em, ref, cut ? F64 : I32);
   if (cut) truthy(em, F64);
+}
+
+/** The whole number on the stack plus or minus `x`. The SUM is cut to a whole number, not `x`: 1 - 0.5 is 0. */
+function growWhole(em: WasmEmitter, op: 'increment' | 'decrement', x: ValueRef): void {
+  const decimal = isInline(x) ? !Number.isInteger(x.value) : x.valtype === F64;
+  if (decimal) em.i32ToF64();
+  pushValueAs(em, x, decimal ? F64 : I32);
+  if (op === 'increment') em.op(decimal ? OP_F64_ADD : OP_I32_ADD);
+  else em.op(decimal ? OP_F64_SUB : OP_I32_SUB);
+  if (decimal) em.op(OP_I32_WRAP_F64);
 }
 
 // WASM has native f64 intrinsics for sqrt/abs/floor/ceil/min/max (round is
@@ -5630,10 +5640,9 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
       // result = (cur || v) for or; (cur && v) for and; truncated to bool 0/1
       em.i32Const(0); // store addr
       // cur (as i32 boolean: cur != 0)
-      em.i32Const(0); em.f64Load(off, 3); em.f64ToI32();
-      em.i32Const(0); em.op(OP_I32_NE_OP);
+      em.i32Const(0); em.f64Load(off, 3); truthy(em, F64);
       // v as i32 boolean
-      pushValueAs(em, v, I32);
+      pushYes(em, v);
       em.i32Const(0); em.op(OP_I32_NE_OP);
       em.op(op === 'or' ? OP_I32_OR : OP_I32_AND);
       em.i32ToF64();
@@ -5715,7 +5724,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
       emitCellRead(ctx, attr, true);
       // current as 0/1 bool
       em.i32Const(0); em.op(OP_I32_NE_OP);
-      pushValueAs(em, v, I32);
+      pushYes(em, v);
       em.i32Const(0); em.op(OP_I32_NE_OP);
       em.op(op === 'or' ? OP_I32_OR : OP_I32_AND);
       em.i32Store8(attr.writeOffset, 0);
@@ -5730,13 +5739,11 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     switch (op) {
       case 'increment':
         if (!v) { ctx.errors.push('updateAttribute increment: missing value'); return false; }
-        pushValueAs(em, v, isF ? F64 : I32);
-        em.op(isF ? OP_F64_ADD : OP_I32_ADD);
+        if (isF) { pushValueAs(em, v, F64); em.op(OP_F64_ADD); } else growWhole(em, op, v);
         break;
       case 'decrement':
         if (!v) { ctx.errors.push('updateAttribute decrement: missing value'); return false; }
-        pushValueAs(em, v, isF ? F64 : I32);
-        em.op(isF ? OP_F64_SUB : OP_I32_SUB);
+        if (isF) { pushValueAs(em, v, F64); em.op(OP_F64_SUB); } else growWhole(em, op, v);
         break;
       case 'max':
         if (!v) { ctx.errors.push('updateAttribute max: missing value'); return false; }

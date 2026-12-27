@@ -34,7 +34,7 @@
 //   J — decimals: every operation of Count Matching, Group Assert, Aggregate, Group Reduce and
 //       the two Filters, over whole numbers and decimals, compared with either; the result and
 //       the Positions; lists of an attribute that only some have.
-//   K — decimals where a node asks for Yes or No, or which case it is.
+//   K — decimals where a node asks for Yes or No, or adds to a whole number.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
@@ -116,6 +116,7 @@ async function load(edits = []) {
 //                                             operation of Count Matching or Group Assert), { choose: [E, LIST, LIST] },
 //                                             { these: [E, ..] } several wires into one input
 //              | ['yes', E, [..], [..]]      a Conditional on the number itself: everything but 0 is Yes
+//              | ['grow', name, operation, E] Update Attribute (Update Indicator without an entity)
 //              | ['bonds', [..]]              once for every bond of an agent: two passes
 //              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
 //              | ['casesOf', E, [E, ..], [[..], ..], [..] otherwise]   the same for every case equal to the first E
@@ -192,13 +193,14 @@ function interpret(program, read, write, indicators, near, draw) {
     if (s[0] === 'pick') return run(s[2][value(s[1])], on);
     if (s[0] === 'twice') { part(s[1], on); return part(s[2], on); }
     if (s[0] === 'macro') return part(s[1], on);
-    if (s[0] === 'set') write[s[1]] = value(s[2]);
+    if (s[0] === 'set') write[s[1]] = write === indicators ? value(s[2]) : value(s[2]) | 0;
     else if (s[0] === 'var') vars[s[1]] = value(s[2]);
     else if (s[0] === 'arr') { const at = value(s[1]); arr[at] = value(s[2]); }
     else if (s[0] === 'two') { const at = value(s[1]); two[at] = value(s[2]); }
     else if (s[0] === 'all') { const c = value(s[2]); for (const j of value(s[1])) near.setC(j, c); }
     else if (s[0] === 'ind') indicators[s[1]] = value(s[2]);
     else if (s[0] === 'up') { indicators[s[1]] += value(s[2]); largest = Math.max(largest, Math.abs(indicators[s[1]])); }
+    else if (s[0] === 'grow') { const y = GROW[s[2]](write[s[1]], value(s[3])); write[s[1]] = write === indicators ? y : y | 0; }
     else if (s[0] === 'yes') run(value(s[1]) !== 0 ? s[2] : s[3]);
     else if (s[0] === 'if') run(COMPARE[s[1][0]](value(s[1][1]), s[1][2]) ? s[2] : s[3]);
     else if (s[0] === 'cases' || s[0] === 'casesOf') {
@@ -256,6 +258,7 @@ const FOLDS = {
 };
 const LOGIC = { AND: (x, y) => x && y, OR: (x, y) => x || y, XOR: (x, y) => x !== y, NOT: x => !x };
 const FORMULAS = { 'a and (b or not a)': (a, b) => a && (b || !a), 'a xor b': (a, b) => !a !== !b, 'a > b or a = 0': (a, b) => a > b || a === 0 };
+const GROW = { increment: (y, x) => y + x, decrement: (y, x) => y - x, max: (y, x) => Math.max(y, x), min: (y, x) => Math.min(y, x), or: (y, x) => +Boolean(y || x), and: (y, x) => +Boolean(y && x) };
 /** Which numbers Count Matching counts and Group Assert means. */
 const PASSES = {
   equals: (y, x) => y === x, notEquals: (y, x) => y !== x, greater: (y, x) => y > x, lesser: (y, x) => y < x,
@@ -419,6 +422,10 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
         const config = { variableId: s[0] }, id = step('setArrayElement', config);
         value(g, s[1], id, 'index', config);
         value(g, s[2], id, 'value', config);
+        from = [[id, 'next']];
+      } else if (s[0] === 'grow') {
+        const config = { [spec.entity ? 'attributeId' : 'indicatorId']: s[1], operation: s[2] }, id = step(spec.entity ? 'updateAttribute' : 'updateIndicator', config);
+        value(g, s[3], id, 'value', config);
         from = [[id, 'next']];
       } else if (s[0] === 'yes') {
         const id = step('conditional', {}, 'check');
@@ -1000,8 +1007,8 @@ const PICKED = none => {
   const pick = of => one('pick', { fold: 'groupOperator', op: 'random', of }), off = of => plus(pick(of), { times: [{ get: of, place: { placeOf: pick(of) } }, -1] });
   return { 'one picked of an array': off(ARR), 'one picked of one': plus(pick({ these: [plus(A_, 1)] }), { placeOf: pick({ these: [plus(A_, 1)] }) }), ...(none && { 'one picked of nothing': plus(pick(none), { placeOf: pick(none) }) }), ...(none?.around && { 'is there anything to pick of what only some neighbours have': { fold: 'aggregate', op: 'min', of: { these: [{ placeOf: pick({ held: 'hood', of: 'd' }) }, 0] } } }) };
 };
-const NEVER = [], TO_B = x => [['set', 'b', x]], HALF = half(A_), PART = { minus: [HALF, 1] }; // 0, 0.5, 1, 1.5 and one less
-/** Decimals where a Yes or No is asked for, or which case it is. */
+const TO_B = x => [['set', 'b', x]], HALF = half(A_), PART = { minus: [HALF, 1] }; // 0, 0.5, 1, 1.5 and one less
+/** Decimals where a Yes or No, a whole number or a count is asked for. */
 const DECIMALS = {
   'a Conditional': [['yes', HALF, TO_B(1), TO_B(2)]], 'a Conditional on a negative one': [['yes', PART, TO_B(1), TO_B(2)]], 'a Value Switch': TO_B({ choose: [HALF, 1, 2] }),
   'a Value Switch between lists': TO_B({ len: { choose: [HALF, ARR, TWO] } }),
@@ -1010,6 +1017,15 @@ const DECIMALS = {
   'a Switch with conditions': [['cases', [HALF, PART], [TO_B(1), [['set', 'c', 3]]], TO_B(9)]], 'a Switch on a decimal': [['casesOf', HALF, [1.5, 1, HALF], [TO_B(1), TO_B(2), [['set', 'c', 3]]], TO_B(9)]],
   'a Switch on a whole number': [['casesOf', HALF, [0, 1, HALF], [TO_B(1), TO_B(2), [['set', 'c', 3]]], TO_B(9)]],
 };
+/** Whole numbers set to a decimal, or changed by one. */
+const WHOLE = { 'Set to a decimal': [['set', 'b', HALF], ['set', 'c', PART]], ...Object.fromEntries(Object.keys(GROW).map(op => [`Update, ${op}`, [['set', 'b', 1], ['grow', 'b', op, PART]]])), 'Update, from below 0': [['set', 'b', -4], ['grow', 'b', 'increment', HALF]] };
+/** Cells only: an agent's whole number is a decimal of the card, with room for 24 bits. */
+const LARGE = { 'Update, past the largest whole number': [['set', 'b', 2 ** 31 - 1], ['grow', 'b', 'increment', HALF]], 'Update, near the largest whole number': [['set', 'b', 2e9 + 1], ['grow', 'b', 'decrement', HALF]] };
+/** An indicator that counts in whole numbers does so on a card, and keeps decimals on JS and WASM: not compared. */
+function decimalRules(o) {
+  const { kind, entity, gpu } = ROOTS[o.root];
+  return { ...DECIMALS, ...((entity || !gpu || !o.sync) && WHOLE), ...(kind === 'cells' && entity && LARGE) };
+}
 const WITH = { 'a decimal': [1.5, 2.5], 'a computed decimal': [half(A_), plus(half(A_), 1)], 'a whole number': [plus(A_, 1), 3] };
 
 // ===========================================================================
@@ -1109,7 +1125,7 @@ async function sections(M, report, only) {
       keep(label, [...FILL, ...program], o);
     }
   }
-  if (wants('K')) for (const o of cases()) for (const [rule, program] of Object.entries(DECIMALS)) {
+  if (wants('K')) for (const o of cases()) for (const [rule, program] of Object.entries(decimalRules(o))) {
     const label = `K ${rule} [${nameOf(o)}]`;
     report(label, await check(M, [...FILL, ...program], o));
     keep(label, [...FILL, ...program], o);
@@ -1301,6 +1317,11 @@ const CONTROLS = [
   breaks('0.5 is No in a Conditional: WASM cells', 'K', 'wasm/compile.ts', 'if (cut) truthy(em, F64);', 'if (cut) em.f64ToI32();'),
   breaks('the same in a Switch: WASM agents', 'K', 'agentWasm/compile.ts', 'if (v.valtype === F64) { em.op(OP_F64_ABS); em.f64Const(0); em.op(OP_F64_GT); }', 'if (v.valtype === F64) em.op(OP_I32_TRUNC_SAT_F64_S);'),
   breaks('a Switch compares whole numbers: WebGPU', 'K', 'webgpu/compile.ts', "const type = value.type === 'f32' || caseValue.type === 'f32' ? 'f32' : 'i32';", "const type = 'i32';"),
+  breaks('1 - 0.5 is 1: WASM cells', 'K', 'wasm/compile.ts', 'const decimal = isInline(x) ? !Number.isInteger(x.value) : x.valtype === F64;', 'const decimal = false;'),
+  breaks('a sum too large stops at the largest number: WASM cells', 'K', 'wasm/compile.ts', 'if (decimal) em.op(OP_I32_WRAP_F64);', 'if (decimal) em.op(new Uint8Array([0xfc, 2]));'),
+  breaks('1 - 0.5 is 1: WebGPU cells', 'K', 'webgpu/compile.ts', "newExpr = !isF && v.type === 'f32' && !Number.isInteger(Number(v.expr)) ?", 'newExpr = false ?'),
+  breaks('a whole number is rounded: WebGPU agents, Update', 'K', 'agentWebgpu/compile.ts', '`trunc(${expr})`', '`round(${expr})`'),
+  breaks('a whole number is rounded: WebGPU agents, Set', 'K', 'agentWebgpu/compile.ts', "          if (t !== 'float') v = `trunc(${v})`;\n          ctx.lines.push(`  ${attrAt(ctx, attr, 'idx'", "          if (t !== 'float') v = `round(${v})`;\n          ctx.lines.push(`  ${attrAt(ctx, attr, 'idx'"),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],

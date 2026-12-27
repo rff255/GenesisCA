@@ -2633,7 +2633,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
         if (base !== undefined && inArr) {
           const t = ctx.agentAttrType.get(attr) || 'float';
           let v = inF32(ctx, node, 'value', 0);
-          if (t !== 'float') v = `round(${v})`;
+          if (t !== 'float') v = `trunc(${v})`;
           const k = fresh(ctx, 'sasK'), id = fresh(ctx, 'sasId'), vL = fresh(ctx, 'sasV');
           ctx.lines.push(`  { let ${vL}: f32 = ${v};`);
           ctx.lines.push(`    for (var ${k}: i32 = 0; ${k} < ${inArr.lenName}; ${k} = ${k} + 1) {`);
@@ -2647,7 +2647,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
           const id = castTo(resolveValueInput(ctx, node, 'agentId', -1), 'i32');
           const t = ctx.agentAttrType.get(attr) || 'float';
           let v = inF32(ctx, node, 'value', 0);
-          if (t !== 'float') v = `round(${v})`;
+          if (t !== 'float') v = `trunc(${v})`;
           const sa = fresh(ctx, 'saa');
           // Range-only guard (NO alive check): unified spawning stages a Created
           // agent at alive=0 until Add To World, so a fresh handle in
@@ -2659,7 +2659,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
         } else {
           const t = ctx.agentAttrType.get(attr) || 'float';
           let v = inF32(ctx, node, 'value', 0);
-          if (t !== 'float') v = `round(${v})`;
+          if (t !== 'float') v = `trunc(${v})`;
           ctx.lines.push(`  ${attrAt(ctx, attr, 'idx', 'write')} = ${v};`);
         }
       }
@@ -2683,14 +2683,14 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
           case 'max': expr = `max(${cur}, ${inF32(ctx, node, 'value', 0)})`; break;
           case 'min': expr = `min(${cur}, ${inF32(ctx, node, 'value', 0)})`; break;
           case 'toggle': expr = `select(1.0, 0.0, ${cur} != 0.0)`; break;
-          case 'or': expr = `select(${cur}, 1.0, ${inF32(ctx, node, 'value', 0)} != 0.0)`; break;
-          case 'and': expr = `select(0.0, ${cur}, ${inF32(ctx, node, 'value', 0)} != 0.0)`; break;
+          case 'or': expr = `select(0.0, 1.0, ${cur} != 0.0 || ${inF32(ctx, node, 'value', 0)} != 0.0)`; break;
+          case 'and': expr = `select(0.0, 1.0, ${cur} != 0.0 && ${inF32(ctx, node, 'value', 0)} != 0.0)`; break;
           case 'next': expr = `f32((i32(round(${cur})) + 1) % ${tagLen})`; break;
           case 'previous': expr = `f32(((i32(round(${cur})) - 1) % ${tagLen} + ${tagLen}) % ${tagLen})`; break;
           default: expr = `${cur} + ${inF32(ctx, node, 'value', 1)}`; break; // increment
         }
         const t = ctx.agentAttrType.get(attr) || 'float';
-        const wrapped = t !== 'float' ? `round(${expr})` : `(${expr})`;
+        const wrapped = t !== 'float' ? `trunc(${expr})` : `(${expr})`;
         ctx.lines.push(`  ${attrAt(ctx, attr, 'idx', 'write')} = ${wrapped};`);
       }
       compileFlowChain(ctx, node.id, 'next');
