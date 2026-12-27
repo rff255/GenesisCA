@@ -1,5 +1,7 @@
-// The asynchronous cell step in the simulation WORKER itself: which cell comes when, and
-// which random numbers it gets, for a given seed.
+// Random numbers in the simulation WORKER itself, for a given seed. First the asynchronous
+// cell step: which cell comes when, and which numbers it gets. Then everything that draws, in
+// one model: the agents' places, the Init Event, Grid Init, Grid Periodic, the agents, the
+// cells. They share one row of numbers, whichever engine runs the cells and the agents.
 //
 //   node scripts/verify-async-order.mjs
 //
@@ -18,6 +20,8 @@ const ENTRY = `import './src/simulator/engine/sim.worker.ts';
 export { compileGraph } from './src/modeler/vpl/compiler/compile.ts';
 export { compileGraphWasm } from './src/modeler/vpl/compiler/wasm/compile.ts';
 export { computeLayoutFromModel, buildViewerIds } from './src/modeler/vpl/compiler/wasm/layout.ts';
+export { compileAgentGraph } from './src/modeler/vpl/compiler/compile.ts';
+export { compileAgentGraphWasmForModel, buildAgentLayoutExtras } from './src/modeler/vpl/compiler/agentWasm/compile.ts';
 export { hasGlyphsInModel } from './src/modeler/vpl/compiler/glyphsUsage.ts';
 export { migrateForHarness } from './src/dev/compileHarness.ts';
 export { migrateSetCellLooksNodes } from './src/model/setCellLooksMigration.ts';`;
@@ -87,10 +91,14 @@ function placesModel(M, asyncScheme, d3) {
     graphEdges: [wire('flow', 'step', 'do', 'up', 'do'), wire('flow', 'up', 'next', 'place', 'do'), wire('flow', 'place', 'next', 'drawn', 'do'), wire('value', 'n', 'value', 'place', 'value'), wire('value', 'r', 'value', 'drawn', 'value')],
   });
 }
+/** This file's own copy of the generator, from the seed on. */
+function numbers() {
+  let s = SEED;
+  return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 2 ** 32; };
+}
 /** What that must give, from the seed alone. */
 function places(asyncScheme, N, gens) {
-  let s = SEED;
-  const random = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 2 ** 32; };
+  const random = numbers();
   const order = Array.from({ length: N }, (_, i) => i), board = { place: new Int32Array(N), drawn: new Int32Array(N) };
   return Array.from({ length: gens }, () => {
     if (asyncScheme === 'random-order') for (let i = N - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
@@ -100,7 +108,94 @@ function places(asyncScheme, N, gens) {
   });
 }
 
+// One model in which everything draws a number from 0 to 999 and keeps it.
+const [WIDE, HIGH, AGENTS, SIZE] = [6, 5, 4, 20];
+function everythingDraws(M, o) {
+  const node = (id, nodeType, config = {}) => ({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } });
+  const wire = (cat, a, out, b, into) => ({ id: `${a}${b}${into}`, source: a, target: b, sourceHandle: `output_${cat}_${out}`, targetHandle: `input_${cat}_${into}` });
+  const attr = id => ({ id, name: id, type: 'integer', defaultValue: '0', description: '', isModelAttribute: false });
+  /** `event` stores a number of its own, with the node `into`. */
+  const draws = (event, into, config, eventConfig = {}) => [[node(event, event, eventConfig), node(`${event}R`, 'getRandom', { randomType: 'integer', _port_min: '0', _port_max: '999' }), node(`${event}W`, into, config)],
+    [wire('flow', event, 'do', `${event}W`, 'do'), wire('value', `${event}R`, 'value', `${event}W`, 'value')]];
+  const cells = [draws('step', 'setAttribute', { attributeId: 'step' }), draws('initEvent', 'setAttribute', { attributeId: 'init' }),
+    draws('gridInit', 'setCellAtPosition', { attributeId: 'event', _port_x: '1', _port_y: '1' }), draws('gridPeriodic', 'setCellAtPosition', { attributeId: 'event', _port_x: '2', _port_y: '1' }, { period: 1, phase: 0 })];
+  const agents = [draws('behaviourStep', 'setAttribute', { attributeId: 'held' })];
+  return M.migrateForHarness({
+    schemaVersion: 2, properties: { name: 'everything draws', updateMode: o.sync ? 'synchronous' : 'asynchronous', asyncScheme: 'random-order', gridWidth: WIDE, gridHeight: HIGH, dimension: o.d3 ? '3d' : '2d', gridDepth: o.d3 ? 2 : 1, boundaryTreatment: 'torus', useWasm: true, tags: [] },
+    topologyMode: { gridCells: true, agents: true },
+    centerBased: { enabled: true, maxAgents: 10, maxBonds: 2, worldWidth: SIZE, worldHeight: SIZE, worldDepth: o.d3 ? SIZE : 1, seedCount: AGENTS, seedPattern: 'scatter', defaultRadius: 0.5, neighbourQueryRadius: 2, agentUpdateMode: 'sync',
+      agentCapabilities: { motion: 'static', body: true, collision: 'off', bonds: 'manual', autoBond: false, growth: false, division: false, lifespan: false, populationBirth: false, populationDeath: false } },
+    attributes: [attr('step'), attr('init'), attr('event')], agentAttributes: [attr('held')], bondAttributes: [], neighborhoods: [], variables: [], agentVariables: [], macroDefs: [], mappings: [{ id: 'look', name: 'look', description: '', isAttributeToColor: true }], agentMappings: [], indicators: [],
+    // Without an Output Mapping, a Reset runs one step to colour the board.
+    graphNodes: [...cells.flatMap(c => c[0]), node('look', 'outputMapping', { mappingId: 'look' })], graphEdges: cells.flatMap(c => c[1]), agentGraphNodes: agents[0][0], agentGraphEdges: agents[0][1],
+  });
+}
+/** What every place holds after a Reset and after each generation, from the seed alone. */
+function allDrawn(o, gens) {
+  const random = numbers(), n = WIDE * HIGH * (o.d3 ? 2 : 1), one = () => Math.floor(random() * 1000), of = k => Array.from({ length: k }, one);
+  const x = Array.from({ length: AGENTS }, () => { const at = random(); for (let k = o.d3 ? 2 : 1; k > 0; k--) random(); return at; });
+  const event = Array(n).fill(0), init = of(n);
+  event[WIDE + 1] = one();
+  const states = [{ x, init, event: [...event] }];
+  for (let g = 0; g < gens; g++) {
+    event[WIDE + 2] = one();
+    const held = of(AGENTS), order = Array.from({ length: n }, (_, i) => i), step = Array(n);
+    if (!o.sync) {
+      // The order goes on from the one before.
+      const last = states.at(-1).order ?? order;
+      order.splice(0, n, ...last);
+      for (let i = n - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    }
+    for (const i of order) step[i] = one();
+    states.push({ init, event: [...event], held, step, order });
+  }
+  return states;
+}
+async function runAll(M, o, cellsWasm, agentsWasm, gens) {
+  const { workerSays, tellWorker } = globalThis, model = everythingDraws(M, o), { gridDepth, updateMode } = model.properties;
+  const js = M.compileGraph(model.graphNodes, model.graphEdges, model), wasm = M.compileGraphWasm(model.graphNodes, model.graphEdges, model, M.computeLayoutFromModel(model), M.buildViewerIds(model));
+  const agents = M.compileAgentGraph(model.agentGraphNodes, model.agentGraphEdges, model, 0), w = M.compileAgentGraphWasmForModel(model), extras = M.buildAgentLayoutExtras(model);
+  if (js.error || wasm.error || agents.error || w.error) throw new Error(js.error || wasm.error || agents.error || w.error);
+  workerSays.length = 0;
+  // Said before there is a grid, the seed must still hold when there is one.
+  tellWorker({ type: 'setRngSeed', seed: SEED });
+  tellWorker({
+    type: 'init', width: WIDE, height: HIGH, depth: gridDepth, attributes: model.attributes, agentAttributes: model.agentAttributes, bondAttributes: [], neighborhoods: [], boundaryTreatment: 'torus', updateMode, asyncScheme: 'random-order',
+    stepCode: js.stepCode, initCode: js.initCode, gridInitCode: js.gridInitCode, gridPeriodicCodes: js.gridPeriodicCodes, inputColorCodes: [], outputMappingCodes: js.outputMappingCodes, stopMessages: [], activeViewer: 'look', interactionTables: [], indicators: [],
+    wasmStepBytes: wasm.bytes, wasmMinPages: wasm.minMemoryPages, wasmExports: wasm.exports, viewerIds: wasm.viewerIds, useWasm: cellsWasm, useWebGPU: false, webgpuStopCheckInterval: 1, hasGlyphs: false,
+    agents: true, gridCells: true, centerBased: model.centerBased, agentBehaviourCode: agents.behaviourCode, agentOutputMappingCodes: [], agentInputMappingCodes: [], agentFieldGates: extras.fieldGates, agentBondReqSlots: 1, agentDividePartitions: [],
+    agentTarget: agentsWasm ? 'wasm' : 'js', agentWasmBytes: w.bytes, agentWasmViewerGuardIds: w.viewerGuardIds, agentLayoutExtras: extras, agentWasmLayoutSig: { maxHashBins: w.layout.maxHashBins, totalBytes: w.layout.totalBytes, scratchBytes: w.layout.scratchBytes },
+  });
+  const wait = () => new Promise(done => setTimeout(done, 60)); // the modules arrive later
+  const states = [stateNow()];
+  await wait();
+  tellWorker({ type: 'setRngSeed', seed: SEED });
+  tellWorker({ type: 'reset', activeViewer: 'look', reqId: 1 });
+  await wait();
+  for (let g = 0; g <= gens; g++) {
+    if (g > 0) tellWorker({ type: 'step', count: 1, activeViewer: 'look', reqId: 1 + g });
+    states.push(stateNow());
+  }
+  return states;
+  function stateNow() {
+    tellWorker({ type: 'getState' });
+    const { attributes, agents: held } = workerSays.findLast(m => m.type === 'state');
+    return { ...Object.fromEntries(['step', 'init', 'event'].map(id => [id, [...new Int32Array(attributes[id].buffer)]])), x: [...new Float64Array(held.x)].slice(0, AGENTS), held: [...new Int32Array(held.attrs.held.buffer)].slice(0, AGENTS) };
+  }
+}
+
 async function suite(M, report) {
+  for (const sync of [true, false]) for (const d3 of [false, true]) for (const cellsWasm of [false, true]) for (const agentsWasm of [false, true]) {
+    const want = allDrawn({ sync, d3 }, 4), [atOnce, ...got] = await runAll(M, { sync, d3 }, cellsWasm, agentsWasm, 4);
+    let wrong = String(atOnce.x) === String(got[0].x) ? '' : 'the seed is lost when the grid is made';
+    for (const [g, state] of want.entries()) for (const part of ['x', 'init', 'event', 'held', 'step']) {
+      // The places: which part of the free width, so the margin of the world does not matter.
+      const values = part === 'x' && state.x ? got[g].x.map(x => (x - got[0].x[0]) / (got[0].x[1] - got[0].x[0])) : got[g][part], should = part === 'x' && state.x ? state.x.map(x => (x - state.x[0]) / (state.x[1] - state.x[0])) : state[part];
+      const k = should?.findIndex((v, i) => Math.abs(v - values[i]) > 1e-9) ?? -1;
+      if (k >= 0) wrong ||= `generation ${g}, ${part} ${k} = ${values[k]}, want ${should[k]}`;
+    }
+    report(`everything draws, ${sync ? 'sync' : 'async'}, ${d3 ? '3D' : '2D'}, cells on ${cellsWasm ? 'WASM' : 'JS'}, agents on ${agentsWasm ? 'WASM' : 'JS'}`, wrong);
+  }
   for (const scheme of ['random-order', 'random-independent']) for (const d3 of [false, true]) {
     const model = placesModel(M, scheme, d3), N = 9 * 7 * (d3 ? 3 : 1), want = places(scheme, N, 5);
     for (const [way, how] of Object.entries(WAYS)) report(`${scheme}, ${d3 ? '3D' : '2D'}, ${way}`, differs(await run(M, model, how, { place: new Int32Array(N), drawn: new Int32Array(N) }, 5), want));
@@ -123,8 +218,8 @@ async function suite(M, report) {
 let failed = 0, passed = 0;
 await suite(await load(), (what, problem) => { if (problem) { failed++; console.log(`✗ ${what}: ${problem}`); } else passed++; });
 for (const [what, from, to] of [
-  ['the order is drawn from the numbers of an engine that does not run', '(rngCellView && useWasm && wasmStepFn)', '(rngCellView && wasmStepFn)'],
-  ['the order is drawn from numbers that WASM does not use', '(rngCellView && useWasm && wasmStepFn)', '(false && rngCellView)'],
+  ['WASM cells have a row of numbers of their own', 'rngState = new Uint32Array(buf, wasmLayout.rngStateOffset, 1);', 'new Uint32Array(buf, wasmLayout.rngStateOffset, 1)[0] = randomNow!;'],
+  ['a new grid forgets where the numbers were', 'rngState[0] = randomNow!;', 'rngState[0] = 0x12345678;'],
   ['the order is not drawn again', "if (asyncScheme === 'random-order') {", 'if (false) {'],
 ]) {
   let hit = '';

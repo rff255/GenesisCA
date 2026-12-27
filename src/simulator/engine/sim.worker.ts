@@ -989,12 +989,6 @@ let generation = 0;
 // its own GPU-side counter inside one submit (see posCommit), and the dispatch
 // sites seed it explicitly.
 let generationCellView: Int32Array | null = null;
-/** C7 (P7) - VIEW over the WASM cell-grid RNG cell (layout.rngStateOffset), the
- *  stream the WASM-compiled step actually reads and writes. Kept in lockstep with
- *  the JS-side `rngState` by `nextRandom` + `setRngSeed`, so an engine-side draw
- *  (the async visit order, agent scatter seeding) lands on whichever cell the
- *  ACTIVE engine consumes. Null until initGrid allocates the memory. */
-let rngCellView: Uint32Array | null = null;
 let generationAgentView: Float64Array | null = null;
 function setGeneration(v: number): void {
   // RULE TRACE (P7b / review finding F3) — DROP THE BREAKPOINT LATCH ON A
@@ -4095,9 +4089,12 @@ function syncModelAttrsToMemory(): void {
     new Float64Array(buf, off, 1)[0] = num;
   }
 }
-// xorshift32 state shared across all compiled functions. Persists across steps so
-// the random stream advances as the user expects. Seeded once with a non-zero value.
-const rngState = new Uint32Array(1);
+/** THE random number state (xorshift32, never 0) of the simulation, one for everything on the CPU: compiled rules
+ *  on JS and WASM, cells and agents, and the engine's own draws. `initGrid` moves it into the
+ *  memory of the WASM cell module, which reads it there. Two of them ("JS's and WASM's")
+ *  made a seeded run of a WASM model with a rule that is always JS - Grid Init, Grid
+ *  Periodic, the agents - differ from the same run on JS. */
+let rngState: Uint32Array = new Uint32Array(1);
 rngState[0] = (Date.now() * 0x9e3779b9) >>> 0 || 0x12345678;
 
 /** C7 (P7) — determinism. Draw ONE value in [0,1) from the SHARED seeded stream,
@@ -4106,30 +4103,17 @@ rngState[0] = (Date.now() * 0x9e3779b9) >>> 0 || 0x12345678;
  *  visit order) join the stream instead of calling `Math.random()`, so
  *  `setRngSeed(S)` + Reset reproduces a run exactly on the CPU engines.
  *
- *  WHY IT IS PARITY-SAFE: `rngState` is the one shared cell — the JS step reads
- *  `_rngState[0]` into `_rs` at entry and writes it back at exit, and the WASM
- *  path copies `rngState[0]` into the module's memory cell immediately before
- *  each call and reads it back after. So a draw taken here (always BEFORE the
- *  step function runs) is seen identically by both engines.
- *
  *  NB the module-load seed stays `Date.now()`-derived on purpose: determinism is
  *  something you ASK for (`setRngSeed`, the protocol the Overseer already uses),
  *  not something that makes every user's first run of every stochastic model
  *  identical. And Reset does NOT re-seed — the stream advances across Resets,
  *  matching the documented behaviour of the cell Init Event's Get Random. */
 function nextRandom(): number {
-  // READ the cell the ACTIVE engine advances: the WASM module owns the in-memory
-  // cell (it loads/stores its own `_rs` there), the JS-compiled step owns
-  // `rngState`. Reading the wrong one makes an engine-side draw run on a stream
-  // nothing else touches - which is exactly how a seeded run stops reproducing.
-  // (`useWasm`: a module can be loaded while the JS step is the one that runs.)
-  let s = ((rngCellView && useWasm && wasmStepFn) ? rngCellView[0]! : rngState[0]!) || 0x12345678;
+  let s = rngState[0]! || 0x12345678;
   s = (s ^ (s << 13)) >>> 0;
   s = (s ^ (s >>> 17)) >>> 0;
   s = (s ^ (s << 5)) >>> 0;
-  // WRITE both, the same discipline `setRngSeed` uses, so the two never drift.
   rngState[0] = s;
-  if (rngCellView) rngCellView[0] = s;
   return s / 4294967296;
 }
 let stepFn: Function | null = null;
@@ -4825,13 +4809,10 @@ function initGrid(): void {
     orientationWriteView = null;
   }
 
-  // RNG state lives in memory at layout.rngStateOffset (Uint32Array of length 1).
-  // Sync the existing seed into memory so WASM and JS share the same starting
-  // state. The write happens AFTER the order-array block below: C7 (P7) draws the
-  // cyclic shuffle from the shared stream, so syncing before it would leave the
-  // WASM cell `total` draws stale for the Init Event that runs next.
-  const rngView = new Uint32Array(buf, wasmLayout.rngStateOffset, 1);
-  rngCellView = rngView;
+  // The random number state moves into this memory, with the value it has.
+  const [randomNow] = rngState;
+  rngState = new Uint32Array(buf, wasmLayout.rngStateOffset, 1);
+  rngState[0] = randomNow!;
 
   // Stop-event flag view ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â shared between JS step (writes via `_stopFlag[0]=idx`)
   // and WASM step (i32.store at stopFlagOffset). Reset to 0 on init.
@@ -4866,10 +4847,6 @@ function initGrid(): void {
     orderArray = null;
     skippedArray = null;
   }
-
-  // Now that any init-time draws (the cyclic shuffle) have advanced the stream,
-  // publish it to the WASM memory cell.
-  rngView[0] = rngState[0]!;
 }
 
 /** Constant boundary: write each attr's boundary value (falls back to default
@@ -5377,9 +5354,7 @@ function runStep(deferIndicatorScan: boolean = false): void {
 
   // Async mode: shuffle/populate order array before each step.
   // C7 (P7): both schemes draw from the SHARED seeded stream (nextRandom), taken
-  // HERE - before the step function runs, which is what lets the JS step
-  // (_rngState[0] at entry) and the WASM step (the memory cell copied in right
-  // before the call) see the same advanced state. Without this an ASYNCHRONOUS
+  // HERE - before the step function runs, JS or WASM, which goes on from there. Without this an ASYNCHRONOUS
   // model could never reproduce, seed or no seed.
   if (updateMode === 'asynchronous' && orderArray) {
     if (asyncScheme === 'random-order') {
@@ -10475,13 +10450,6 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       // the PR6b-2 bit-parity test): force the shared xorshift32 seed so a
       // run is reproducible.
       rngState[0] = ((msg as { seed?: number }).seed ?? 0x12345678) >>> 0 || 0x12345678;
-      // The WASM step/init read the RNG from the in-memory cell (a view synced
-      // from rngState[0] only at initGrid) — write it too, or seeding is a
-      // silent no-op on the WASM target (the bug the Overseer E2E caught:
-      // an identical seed policy gave different WASM replicate statistics).
-      if (wasmMemory && wasmLayout) {
-        new Uint32Array(wasmMemory.buffer, wasmLayout.rngStateOffset, 1)[0] = rngState[0]!;
-      }
       // WebGPU: re-derive the per-cell PCG streams from the new global seed
       // (statistical reproducibility — the documented per-target RNG stance).
       if (useWebGPU && webgpuRuntime?.stepReady) {
