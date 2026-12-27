@@ -980,7 +980,7 @@ const FOLDED = [['aggregate', ['sum', 'product', 'min', 'max', 'and', 'or', 'ave
 /** A number picked at random is the one at the Position given; of nothing it is 0, at -1. */
 const PICKED = none => {
   const pick = of => one('pick', { fold: 'groupOperator', op: 'random', of }), off = of => plus(pick(of), { times: [{ get: of, place: { placeOf: pick(of) } }, -1] });
-  return { 'one picked of an array': off(ARR), 'one picked of one': plus(pick({ these: [plus(A_, 1)] }), { placeOf: pick({ these: [plus(A_, 1)] }) }), ...(none && { 'one picked of nothing': plus(pick(none), { placeOf: pick(none) }) }) };
+  return { 'one picked of an array': off(ARR), 'one picked of one': plus(pick({ these: [plus(A_, 1)] }), { placeOf: pick({ these: [plus(A_, 1)] }) }), ...(none && { 'one picked of nothing': plus(pick(none), { placeOf: pick(none) }) }), ...(none?.around && { 'is there anything to pick of what only some neighbours have': { fold: 'aggregate', op: 'min', of: { these: [{ placeOf: pick({ held: 'hood', of: 'd' }) }, 0] } } }) };
 };
 const WITH = { 'a decimal': [1.5, 2.5], 'a computed decimal': [half(A_), plus(half(A_), 1)], 'a whole number': [plus(A_, 1), 3] };
 
@@ -1064,25 +1064,21 @@ async function sections(M, report, only) {
   }
   if (wants('J')) for (const o of cases()) {
     const spec = ROOTS[o.root], agents = spec.kind === 'agents', there = spec.entity || spec.reads;
-    let k = 0;
-    for (const [list, l] of Object.entries({ ...HOLDING, ...(there && (agents ? HELD_BY_AGENTS : HELD_BY_CELLS)) })) for (const [other, [is, to]] of Object.entries(WITH)) for (const op of Object.keys(PASSES)) {
-      if (!['step', 'behaviourStep'].includes(o.root) && k++ % 7) continue;
-      const label = `J ${op}: ${list}, with ${other} [${nameOf(o)}]`, where = one('where', { matching: l, is, to, by: op });
-      const program = [...FILL, ['set', 'b', { fold: ASSERTS.includes(op) ? 'groupStatement' : 'groupCounting', op, of: l, is, to }], ['set', 'c', l.attr ? { len: where } : plus({ fold: 'aggregate', op: 'sum', of: where }, { len: where })]]; // agents nearby come in no order
-      report(label, await check(M, program, o));
-      keep(label, program, o);
-    }
-  }
-  if (wants('J')) for (const o of cases()) {
-    const spec = ROOTS[o.root], agents = spec.kind === 'agents', there = spec.entity || spec.reads, rules = {};
-    Object.assign(rules, PICKED(there && agents && { filter: NEAR2, holds: 99 }));
+    const rules = PICKED(there && (agents ? { filter: NEAR2, holds: 99 } : { around: 99 }));
     // Sixteen times the result is whole for these lists.
     for (const { fold, op } of FOLDED) for (const list of ['an array of whole numbers', 'several decimals', 'one decimal']) rules[`${fold} ${op}: ${list}`] = { times: [{ fold, op, of: HOLDING[list] }, 16] };
     if (there) for (const by of Object.keys(KEEPS)) for (const [other, [is]] of Object.entries(WITH)) rules[`${by}: those who hold it, with ${other}`] = { len: agents ? { filter: NEAR2, holds: is, by } : { around: is, by } };
-    for (const [rule, e] of Object.entries(rules)) {
-      const program = [...FILL, ['set', 'b', e]];
-      report(`J ${rule} [${nameOf(o)}]`, await check(M, program, o));
-      keep(`J ${rule} [${nameOf(o)}]`, program, o);
+    const programs = Object.entries(rules).map(([rule, e]) => [rule, [['set', 'b', e]]]);
+    let k = 0;
+    for (const [list, l] of Object.entries({ ...HOLDING, ...(there && (agents ? HELD_BY_AGENTS : HELD_BY_CELLS)) })) for (const [other, [is, to]] of Object.entries(WITH)) for (const op of Object.keys(PASSES)) {
+      if (!['step', 'behaviourStep'].includes(o.root) && k++ % 7) continue;
+      const where = one('where', { matching: l, is, to, by: op });
+      programs.push([`${op}: ${list}, with ${other}`, [['set', 'b', { fold: ASSERTS.includes(op) ? 'groupStatement' : 'groupCounting', op, of: l, is, to }], ['set', 'c', l.attr ? { len: where } : plus({ fold: 'aggregate', op: 'sum', of: where }, { len: where })]]]); // agents nearby come in no order
+    }
+    for (const [rule, program] of programs) {
+      const label = `J ${rule} [${nameOf(o)}]`;
+      report(label, await check(M, [...FILL, ...program], o));
+      keep(label, [...FILL, ...program], o);
     }
   }
   if (wants('H')) await picks(M, report);
@@ -1267,6 +1263,8 @@ const CONTROLS = [
   breaks('a list is as long as there are agents, however many numbers are wired in: WebGPU agents', 'I', 'agentWebgpu/compile.ts', 'return Math.max(cap, ...[...ctx.adj.inputToSources.values()].map(numbers => numbers.length));', 'return cap;'),
   breaks('the median is not of the sorted list: WebGPU agents', 'J', 'agentWebgpu/compile.ts', '${s}Gap > 0;', '${s}Gap > 99;'),
   breaks('a random pick leaves its position: WebGPU agents', 'J', 'agentWebgpu/compile.ts', '${resName} = f32(${arrLoad(arr, idxName)});', '${resName} = f32(${arrLoad(arr, `0`)});'),
+  breaks('a pick from an empty list has a position: WASM cells', 'J', 'wasm/compile.ts', 'em.localGet(arr.lenLocal); em.op(OP_I32_EQZ); em.op(OP_I32_SUB);', ''),
+  breaks('the same where no neighbour has the attribute: WASM cells', 'J', 'wasm/compile.ts', 'em.localGet(filledLocal); em.op(OP_I32_EQZ); em.op(OP_I32_SUB);', ''),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],

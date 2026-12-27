@@ -3690,18 +3690,18 @@ function emitRandomViaScratchFromSubAttrNbr(
   em.localGet(rsLocal); em.localGet(rsLocal); em.i32Const(5);  em.op(OP_I32_SHL); em.op(OP_I32_XOR); em.localSet(rsLocal);
   em.i32Const(0); em.localGet(rsLocal); em.i32Store(ctx.layout.rngStateOffset, 2);
 
-  // Random index in [0, filledLocal). When filledLocal == 0, idx == 0.
+  // Random index in [0, filledLocal), or -1 when no neighbour has the attribute.
   em.localGet(rsLocal);
   em.op(OP_F64_CONVERT_I32_U);
   em.f64Const(4294967296); em.op(OP_F64_DIV);
   em.localGet(filledLocal); em.i32ToF64();
   em.op(OP_F64_MUL);
   em.f64ToI32();
+  em.localGet(filledLocal); em.op(OP_I32_EQZ); em.op(OP_I32_SUB);
   const idxLocal = em.allocLocal(I32);
   em.localSet(idxLocal);
 
-  // Result: if filled > 0, arr[idx]; else 0 (closest defined analog to JS
-  // `arr[0] === undefined` for empty array, which writes as 0 to typed arrays).
+  // Result: if filled > 0, arr[idx]; else 0, as on JS.
   const resultLocal = em.allocLocal(elemValtype);
   em.localGet(filledLocal);
   em.i32Const(0);
@@ -3870,12 +3870,13 @@ function emitArrayAggregate(
       em.localGet(arr.lenLocal); em.i32ToF64();
       em.op(OP_F64_MUL);
       em.f64ToI32();
+      em.localGet(arr.lenLocal); em.op(OP_I32_EQZ); em.op(OP_I32_SUB); // of nothing: -1, and 0 as the result
       const idxLocal = em.allocLocal(I32);
       em.localSet(idxLocal);
-      // Load element at idxLocal
-      em.localGet(idxLocal);
-      emitArrayLoadElem(em, arr);
+      if (arr.elemValtype === F64) em.f64Const(0); else em.i32Const(0);
       const ref = storeResult(em, arr.elemValtype);
+      em.localGet(arr.lenLocal);
+      em.ifThen(() => { em.localGet(idxLocal); emitArrayLoadElem(em, arr); em.localSet(ref.localIdx); });
       setCachedPort(ctx, node.id, 'index', { localIdx: idxLocal, valtype: I32 });
       setCachedPort(ctx, node.id, 'result', ref);
       return ref;
