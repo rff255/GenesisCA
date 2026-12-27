@@ -3491,7 +3491,7 @@ for (const { name: f, raw, setup, invariant } of entries) {
 
   // Stores: A = plain JS; B = wasmBacked (sync attrs if the model is sync).
   const syncAttrs = cfg?.agentUpdateMode === 'sync';
-  const layoutExtras = { ...m.buildAgentLayoutExtras(model), fieldTotal: total, syncAttrs };
+  const layoutExtras = { ...m.buildAgentLayoutExtras(model), scratchBytes: wasmR.layout.scratchBytes, fieldTotal: total, syncAttrs };
   // P2: BOTH stores get the model's bond-attribute specs — the wasmBacked one so
   // its baked offsets match the module the compiler emitted (createAgentStore
   // overrides layoutExtras.bondAttrSpecs with these), the JS one so its ragged

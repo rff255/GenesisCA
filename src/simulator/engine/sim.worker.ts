@@ -51,7 +51,7 @@ import {
   type GraphMetric, type GraphMetricPasses,
 } from './graphMetrics';
 import { DEFAULT_DIVIDE_PARTITION, type DividePartitionSpec } from '../../modeler/vpl/compiler/dividePartition';
-import { instantiateAgentWasm } from '../../modeler/vpl/compiler/agentWasm/compile';
+import { agentWasmFailure, instantiateAgentWasm } from '../../modeler/vpl/compiler/agentWasm/compile';
 import { buildAgentAbiArgs, type AgentAbiShape, type AgentAbiRuntime } from '../../modeler/vpl/compiler/agentAbi';
 import { computeAgentWebGPULayout, type AgentWebGPULayout } from '../../modeler/vpl/compiler/agentWebgpu/layout';
 import {
@@ -349,7 +349,7 @@ interface InitMsg {
    *  disagrees (→ JS fallback + a loud error) — a mismatch means the hash /
    *  scratch / lookup-table / field regions sit at different offsets in the
    *  store vs the module (silent wrong-offset reads/writes). */
-  agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number };
+  agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number };
   /** PR7 G3-runtime: the compiled WebGPU agent shaders (only when
    *  `agentTarget === 'webgpu'`). The behaviour shader is the per-agent loop; the
    *  force shader is the standalone integrator. The worker builds a dedicated
@@ -423,7 +423,7 @@ interface PaintManualMsg {
   activeViewer: string;
 }
 interface ResetMsg { type: 'reset'; activeViewer: string; reqId?: number }
-interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentUsesField?: boolean; agentUsesDensity?: boolean; rulesReadComputedIndicator?: boolean; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
+interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentUsesField?: boolean; agentUsesDensity?: boolean; rulesReadComputedIndicator?: boolean; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
 interface UpdateLookupTableMsg {
   type: 'updateLookupTable';
   attrId: string;
@@ -1335,7 +1335,7 @@ let pendingAgentWasmBytes: Uint8Array | null = null;
 let pendingAgentLayoutExtras: AgentLayoutExtras | null = null;
 /** The layout signature the WASM agent module was compiled against — asserted
  *  against the store layout before instantiation (offset-desync guard). */
-let pendingAgentWasmLayoutSig: { maxHashBins: number; totalBytes: number } | null = null;
+let pendingAgentWasmLayoutSig: { maxHashBins: number; totalBytes: number; scratchBytes: number } | null = null;
 /** PR6b-2 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the instantiated WASM `behaviour(...)` export (null on the JS target /
  *  before instantiation / on a failed instantiate ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ JS fallback). Signature:
  *  `(highWater, hashValid, nBinsX, nBinsY, nBinsZ, binSizeX, binSizeY, binSizeZ,
@@ -1691,6 +1691,12 @@ function instantiateAgentWasmIfNeeded(): void {
   // wrong-offset reads/writes, NOT a crash. Refuse + run the JS behaviour fn
   // on the same wasmBacked views (proven safe — the agentWasmBackedDev path).
   const sig = pendingAgentWasmLayoutSig;
+  // An edit of the rule in a live run can change how much room its lists need. The room
+  // lies between other regions, so a run cannot get more.
+  if (sig && store.layout && sig.scratchBytes !== store.layout.scratchBytes) {
+    postFallback('[agents] The rule now needs another amount of room for its lists of agents than this run has. It runs on JS until you press Recompile.');
+    return;
+  }
   if (sig && store.layout && (sig.maxHashBins !== store.layout.maxHashBins || sig.totalBytes !== store.layout.totalBytes)) {
     postFallback(`[agents] compiled WASM layout (hash ${sig.maxHashBins}, ${sig.totalBytes} B) does not match the worker store layout (hash ${store.layout.maxHashBins}, ${store.layout.totalBytes} B) — agent loop runs on JS. This is a compile/worker dims desync; please report it.`);
     return;
@@ -2596,7 +2602,7 @@ function runAgentStep(): void {
         fpBinSizeX = binSizeX; fpBinSizeY = binSizeY; fpBinSizeZ = binSizeZ;
         fpOriginX = originX; fpOriginY = originY; fpOriginZ = originZ;
       } catch (e) {
-        postFallback('[agents] WASM behaviour run failed, falling back to JS: ' + ((e as Error)?.message || e));
+        postFallback('[agents] WASM behaviour run failed, falling back to JS: ' + agentWasmFailure(e));
         agentBehaviourWasmFn = null;
         agentForcePassWasmFn = null;  // W1 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â drop the force pass too; this step runs fully on JS
         if (agentBehaviourFn) { try { runBehaviourJs(); ranWasm = true; } catch { agentBehaviourFn = null; } }

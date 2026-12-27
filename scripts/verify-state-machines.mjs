@@ -557,6 +557,8 @@ async function runAgents(M, model, spec, opts, generations) {
   const all = storedOf(spec);
   const wasmR = M.compileAgentGraphWasmForModel(model);
   if (wasmR.error || wasmR.bytes.length === 0) return `WASM: ${wasmR.error}`;
+  const usualRoom = M.buildAgentLayoutExtras(model).scratchBytes;
+  if (spec.usualRoom && wasmR.listBytes > usualRoom) return `WASM: asks for ${wasmR.listBytes} bytes of lists, more than the usual ${usualRoom}`;
   const jsR = M.compileAgentGraph(model.agentGraphNodes, model.agentGraphEdges, model, 0);
   const code = opts.root ? jsR.behaviourCode : jsR.behaviourCode;
   if (jsR.error || !code) return `JS: ${jsR.error}`;
@@ -570,7 +572,7 @@ async function runAgents(M, model, spec, opts, generations) {
   const specs = all.map(a => ({ id: a.id, type: a.type, defaultValue: a.def ?? 0 }));
   const bornFn = spec.born && (0, eval)(jsR.divisionCode);
   if (spec.born && !jsR.divisionCode) return 'JS: no division code';
-  const extras = { ...M.buildAgentLayoutExtras(model), fieldTotal: W * H * D, syncAttrs: sync };
+  const extras = { ...M.buildAgentLayoutExtras(model), scratchBytes: wasmR.layout.scratchBytes, fieldTotal: W * H * D, syncAttrs: sync };
   const common = { syncAttrs: sync, bondAttrSpecs: [], bondReqSlots: extras.bondReqSlots ?? 1, fieldGates: extras.fieldGates };
   const A = M.createAgentStore(cfg, specs, { wasmBacked: false, ...common });
   const B = M.createAgentStore(cfg, specs, { wasmBacked: true, maxHashBins: wasmR.layout.maxHashBins, layoutExtras: extras, ...common });
@@ -928,9 +930,9 @@ const CELLS_ONLY = {
 /** `n` times the same question, with a distance of its own each so that no list is reused. */
 const crowd = n => Array.from({ length: n }, (_, k) => ['>', { near: 'days', op: '>', v: 3, radius: 1.2 + k / 100 }, 1]);
 const AGENTS_ONLY = {
-  // Everybody is near everybody: each list is as long as a list can be.
+  // Everybody is near everybody: each list is as long as a list can be. One at a time is alive.
   'many long lists': () => ({
-    cpuOnly: true, crowded: true,
+    cpuOnly: true, crowded: true, usualRoom: true,
     attrs: NUMBERS,
     machines: [{ id: 'm', start: spread(1, 2), states: [{ name: 'A', while: [{ add: 'days', v: 1 }] }, { name: 'B', while: [{ add: 'days', v: -1 }] }],
       arrows: [
@@ -1549,7 +1551,7 @@ async function chance(M, model, agents) {
     const wasmR = M.compileAgentGraphWasmForModel(model), jsR = M.compileAgentGraph(model.agentGraphNodes, model.agentGraphEdges, model, 0);
     const fn = (0, eval)(jsR.behaviourCode);
     const all = [...spec.attrs, { id: 'm', type: 'tag' }].map(a => ({ id: a.id, type: a.type, defaultValue: 0 }));
-    const extras = { ...M.buildAgentLayoutExtras(model), fieldTotal: 400, syncAttrs: true };
+    const extras = { ...M.buildAgentLayoutExtras(model), scratchBytes: wasmR.layout.scratchBytes, fieldTotal: 400, syncAttrs: true };
     const common = { syncAttrs: true, bondAttrSpecs: [], bondReqSlots: extras.bondReqSlots ?? 1, fieldGates: extras.fieldGates };
     const A = M.createAgentStore(model.centerBased, all, { wasmBacked: false, ...common }), B = M.createAgentStore(model.centerBased, all, { wasmBacked: true, maxHashBins: wasmR.layout.maxHashBins, layoutExtras: extras, ...common });
     for (const s of [A, B]) { s.worldWidth = 20; s.worldHeight = 20; s.worldDepth = 1; M.seedAgents(s, Array.from({ length: 200 }, (_, i) => ({ x: i % 20, y: Math.floor(i / 20), radius: 0.5 })), 0.5); }
@@ -1659,7 +1661,7 @@ const CONTROLS = [
   breaks('a shared list stays in the branch that first needs it, WebGPU', 'A neighbours asked for', ['(scope === CELL_TOP && !ctx.captureBase)', 'scope === CELL_TOP', 'src/modeler/vpl/compiler/webgpu/compile.ts']),
   // --- lists of agents ---
   breaks('lists are never shared', LISTS, ['if (this.shared) this.taken = before;', '', SLOTS]),
-  breaks('room is never freed for the next lists', 'A many long lists', ['if (ctx.nearbySlots.shared) {', 'if (false) {', AW]),
+  breaks('room is never freed for the next lists', 'A many long lists', ['if (ctx.arraysMade === snap.arraysBefore) return;', 'return;', AW]),
   breaks('lists are shared while they are in use', LISTS, ['new Set(this.taken.values())', 'new Set<number>()', SLOTS]),
   breaks('an engine takes a rule it has no room for', 'D five do not', ['if (ctx.nearbySlots.used > agentLayout.nearbyScratchSlots)', 'if (ctx.nearbySlots.used < 0)', AW]),
   breaks('Diagnostics does not say which machine', 'D five do not', ['names.push(', 'void (', 'src/model/targetDiagnosis.ts']),

@@ -24,6 +24,8 @@
 //   D — what must stay as it was: nothing is copied where nothing on the way can change
 //       what is read, one shared read stays one read, copies share their list of agents
 //       (so no engine is lost), and Rule Trace finds the user's node behind every copy.
+//   E — the room WebAssembly has for the lists of an agent: enough for a long array
+//       variable, and never written past (A has loops that fill a list with every pass).
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
@@ -51,7 +53,7 @@ export { compileGraphWasm } from './src/modeler/vpl/compiler/wasm/compile.ts';
 export { computeLayoutFromModel, buildViewerIds } from './src/modeler/vpl/compiler/wasm/layout.ts';
 export { compileGraphWebGPU } from './src/modeler/vpl/compiler/webgpu/compile.ts';
 export { isAgentGraphWebGPUSupported, compileAgentGraphWebGPUForModel } from './src/modeler/vpl/compiler/agentWebgpu/compile.ts';
-export { compileAgentGraphWasmForModel, instantiateAgentWasm, buildAgentLayoutExtras, isAgentGraphWasmSupported } from './src/modeler/vpl/compiler/agentWasm/compile.ts';
+export { compileAgentGraphWasmForModel, agentWasmFailure, instantiateAgentWasm, buildAgentLayoutExtras, isAgentGraphWasmSupported } from './src/modeler/vpl/compiler/agentWasm/compile.ts';
 export { buildAgentAbiArgs } from './src/modeler/vpl/compiler/agentAbi.ts';
 export { createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents } from './src/simulator/engine/agentEngine.ts';
 `;
@@ -78,7 +80,7 @@ async function load(edits = []) {
     } }],
   });
   if (applied.size !== edits.length) throw new Error('a mutated file was not part of the bundle');
-  return import(pathToFileURL(outfile).href);
+  return { ...(await import(pathToFileURL(outfile).href)), edits };
 }
 
 // ===========================================================================
@@ -91,7 +93,8 @@ async function load(edits = []) {
 //              | ['twice', [..], [..]]        a Sequence: both parts lead into what follows, so it runs twice
 //              | ['move', E] the agent goes to that x (only in D)
 //              | ['loop', E, [..]] | ['range', E, E, [..]] | ['macro', [..]]
-//              | ['each', LIST, [..]]         LIST: { arr: 1 } the array, { nearby: E } the agents that near
+//              | ['each', LIST, [..]]         LIST: { arr: 1 } the array, { nearby: E } the agents that near,
+//                                             { join: [LIST, LIST] } the agents of both
 //              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
 //              | ['casesOf', E, [E, ..], [[..], ..], [..] otherwise]   the same for every case equal to the first E
 //   E          number | { a: attribute } | { v: variable } | { at: E } array element
@@ -120,7 +123,9 @@ function interpret(program, read, write, indicators, near) {
     if (e.one) return value(e.of);
     if (e.arr) return [...arr];
     if (e.nearby !== undefined) return near(value(e.nearby));
+    if (e.join) return [...new Set(e.join.flatMap(value))];
     if (e.near !== undefined) return near(value(e.near)).length;
+    if (e.len) return value(e.len).length;
     if (e.at !== undefined) return arr[value(e.at)];
     const sum = value(e.sum[0]) + value(e.sum[1]);
     largest = Math.max(largest, Math.abs(sum));
@@ -221,6 +226,11 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
       const config = {}, id = g.node('getNearbyAgents', config);
       value(g, e.nearby, id, 'radius', config);
       return [id, 'agents'];
+    }
+    if (e.join) {
+      const id = g.node('joinAgents', { operation: 'union' });
+      e.join.forEach((list, k) => g.wire('value', output(g, list), [id, 'ab'[k]]));
+      return [id, 'result'];
     }
     if (e.chance) return [g.node('getRandom', { randomType: 'integer', _port_min: '0', _port_max: '999' }), 'value'];
     if (e.near !== undefined || e.len) {
@@ -436,7 +446,7 @@ async function runAgents(M, model, opts) {
   if (js.error || !code) return [['JS', js.error ?? 'no code']];
   const wasm = spec.wasm ? M.compileAgentGraphWasmForModel(model) : null;
   const specs = NAMES.map(id => ({ id, type: 'integer', defaultValue: 0 }));
-  const extras = { ...M.buildAgentLayoutExtras(model), fieldTotal: W * H * D, syncAttrs: opts.sync };
+  const extras = { ...M.buildAgentLayoutExtras(model), ...(wasm && { scratchBytes: wasm.layout.scratchBytes }), fieldTotal: W * H * D, syncAttrs: opts.sync };
   const common = { syncAttrs: opts.sync, bondAttrSpecs: [], bondReqSlots: extras.bondReqSlots ?? 1, fieldGates: extras.fieldGates };
   const bins = M.computeAgentMaxHashBins(W, H, D, 1.5, 0.5, 2);
   const store = more => {
@@ -466,8 +476,13 @@ async function runAgents(M, model, opts) {
       const nb = hash.nBinsX * hash.nBinsY * hash.nBinsZ;
       new Int32Array(buf, L.hashBinStartOffset, nb + 1).set(hash.binStart.subarray(0, nb + 1));
       new Int32Array(buf, L.hashBinAgentsOffset, hash.binStart[nb]).set(hash.binAgents.subarray(0, hash.binStart[nb]));
-      inst.behaviour(B.highWater, 1, hash.nBinsX, hash.nBinsY, hash.nBinsZ, hash.binSizeX, hash.binSizeY, hash.binSizeZ, W, H, D, 1, hash.originX, hash.originY, hash.originZ);
-      out.push(['WASM', { ...Object.fromEntries(NAMES.map(n => [n, B.attrWrite[n]])), ind: new Float64Array(B.memory.buffer, L.indicatorsOffset, 3) }]);
+      // Behind the room for lists lie the model's numbers, the indicators, the fields.
+      const end = L.scratchOffset + L.scratchBytes, behind = new Uint8Array(buf, end), before = behind.slice();
+      const ruleWrites = [[L.indicatorsOffset, 24], ...NAMES.map(n => [B.attrWrite[n].byteOffset, B.attrWrite[n].byteLength])];
+      const untouched = () => behind.every((b, i) => b === before[i] || ruleWrites.some(([at, size]) => end + i >= at && end + i < at + size));
+      let stopped = '';
+      try { inst.behaviour(B.highWater, 1, hash.nBinsX, hash.nBinsY, hash.nBinsZ, hash.binSizeX, hash.binSizeY, hash.binSizeZ, W, H, D, 1, hash.originX, hash.originY, hash.originZ); } catch (e) { stopped = M.agentWasmFailure(e); }
+      out.push(['WASM', !untouched() ? 'wrote behind the room for lists' : stopped || { ...Object.fromEntries(NAMES.map(n => [n, B.attrWrite[n]])), ind: new Float64Array(B.memory.buffer, L.indicatorsOffset, 3) }]);
     }
     const gpu = M.isAgentGraphWebGPUSupported(model) ? M.compileAgentGraphWebGPUForModel(model) : { error: 'not supported' };
     out.push(['WebGPU', gpu.error ?? attempt(gpu.shaderCode, () => {
@@ -574,6 +589,19 @@ const NEAR_RULES = {
   'one list is walked while its body asks for a longer one': [
     ['var', 'v', 2], ['each', one('l', { nearby: V }), [['var', 'v', 3], ['each', one('l', { nearby: V }), [['var', 'w', plus(W_, 1)]]], ['var', 'v', 2], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_]],
 };
+/** Agents only: rules that fill many lists. WebAssembly has room for 16 as long as there may
+ *  be agents (100 here), all at the same time; a pass of a loop gives its room back. */
+const BOTH = { join: [{ nearby: 2 }, { nearby: 1.2 }] }, CLOSE = one('l', { join: [{ nearby: 1 }, { nearby: 1.2 }] });
+const ROOM_RULES = {
+  'a loop fills a new list with every pass': [['loop', 900, [['var', 'w', plus(W_, { len: BOTH })]]], ['set', 'b', W_], ['set', 'c', { len: BOTH }]],
+  'a list from before the loop, read in it and after it': [
+    ['set', 'c', { len: CLOSE }], ['loop', 900, [['var', 'w', plus(W_, { len: { join: [{ nearby: 2 }, CLOSE] } })]]], ['each', CLOSE, [['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_]],
+  'loops in loops, around a list that is walked': [
+    ['each', BOTH, [['loop', 200, [['each', { join: [{ nearby: 1.2 }, { nearby: 2 }] }, [['var', 'w', plus(W_, 1)]]]]], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_]],
+  'lists in the branches of a loop': [
+    ['loop', 900, [['if', ['>', { i: 1 }, 450], [['var', 'w', plus(W_, { len: BOTH })]], [['var', 'v', { len: BOTH }], ['var', 'w', plus(W_, 1)]]]]], ['set', 'b', W_], ['set', 'c', V]],
+  'an array is copied to be walked, with every pass': [['loop', 900, [['each', ARR, [['arr', 0, plus({ x: 1 }, 1)]]]]], ['set', 'b', { at: 0 }]],
+};
 /** KNOWN FAULT, not of meeting points: an indicator read after it was set gives the value
  *  from before, on every engine. Only compared with the same rule drawn by hand. */
 const INDICATOR_RULES = {
@@ -676,7 +704,7 @@ async function sections(M, report, only) {
     const name = nameOf(o), agents = ROOTS[o.root].kind === 'agents';
     const rules = [];
     if (wants('A')) {
-      const near = agents && (o.root === 'behaviourStep' || o.root === 'periodicStep') ? NEAR_RULES : {};
+      const near = agents && (o.root === 'behaviourStep' || o.root === 'periodicStep') ? { ...NEAR_RULES, ...ROOM_RULES } : {};
       for (const [rule, program] of Object.entries({ ...RULES, ...EACH_RULES, ...near, ...(seesWrites(o) ? ATTRIBUTE_RULES : {}) })) {
         if (!(mergesReads(o) && READS_TWICE.includes(rule))) rules.push([`A ${rule} [${name}]`, program]);
       }
@@ -698,6 +726,29 @@ async function sections(M, report, only) {
     }
   }
   if (wants('D')) await unchanged(M, report);
+  if (wants('E')) await room(M, report);
+}
+
+/** E. The room WebAssembly has for lists: it holds what a rule may need, and its end is an end. */
+async function room(M, report) {
+  const agent = { root: 'behaviourStep', sync: true, d3: false };
+  const wasm = async (M, model, o = agent) => (await runAgents(M, model, o)).find(([engine]) => engine === 'WASM')[1];
+  const long = [['arr', 0, 1], ['arr', 3, plus(A_, 2)], ['each', BOTH, [['var', 'w', plus(W_, 1)]]], ['set', 'b', plus({ at: 0 }, { at: 3 })], ['set', 'c', plus({ at: 1 }, W_)]];
+  const model = modelOf(long, agent);
+  model.agentVariables.find(v => v.kind === 'array').length = 5000;
+  report('E an array variable longer than there are agents', differs(await wasm(M, model), expected(long, agent, N_AGENTS)));
+  // More lists that are full, all at the same time, than there is room for by default: the
+  // rule gets more, and is not stopped.
+  for (const [what, o] of [['', agent], [', asynchronous', { ...agent, sync: false }], [', asynchronous, 3D', { ...agent, sync: false, d3: true }]]) {
+    const near = one('l', { nearby: 2 }), crowd = [['set', 'b', [...Array(120)].map(() => ({ len: { join: [near, near] } })).reduce(plus)]];
+    const model = modelOf(crowd, o);
+    model.centerBased.maxAgents = N_AGENTS;
+    report(`E 120 full lists of agents at the same time${what}`, differs(await wasm(M, model, o), expected(crowd, o, N_AGENTS)));
+  }
+  // Were the count wrong: stopped, with a reason, and nothing written behind the room.
+  const small = await load([...M.edits, { file: 'agentWasm/compile.ts', from: 'maxAgents * 8 * 16', to: 'maxAgents * 8 / 100' }, { file: 'agentWasm/compile.ts', from: 'if (needed <= result.layout.scratchBytes) return result;', to: 'if (needed) return result;' }]);
+  const got = await wasm(small, modelOf([['set', 'b', { len: { join: [CLOSE, { join: [CLOSE, CLOSE] }] } }]], agent));
+  report('E a rule that fills more lists than there is room for is stopped', /more lists of agents at the same time/.test(got) ? '' : typeof got === 'string' ? got : 'not stopped');
 }
 
 /** D. What must stay as it was. */
@@ -809,6 +860,12 @@ const CONTROLS = [
   ...['wasm', 'webgpu'].map(engine => breaks(`the length of an array variable is known in one branch only: ${engine}`, 'A', `${engine}/compile.ts`, "if (node.data.nodeType !== 'getVariable') ctx.arrayRefs", 'ctx.arrayRefs')),
   breaks('what is computed from an element is never declared', 'A', 'webgpu/compile.ts', "preEmitValueNodes(ctx, node.id, 'body', new Set());", ''),
   breaks('a loop whose bound is a variable is taken for a value', 'A', 'volatileHoist.ts', "|| getNodeDef(nodeMap.get(c)?.data.nodeType ?? '')?.ports.some(p => p.category === 'flow')", ''),
+  breaks('the room of a pass of a loop is not free again, WASM agents', 'A', 'agentWasm/compile.ts', 'if (ctx.arraysMade === snap.arraysBefore) return;', 'return;'),
+  breaks('the room of the block around is given back too, WASM agents', 'A', 'agentWasm/compile.ts', 'em.insertAt(snap.start, () => { em.localGet(ctx.scratchTopLocal); em.localSet(top); });', 'em.insertAt(snap.start, () => { em.i32Const(ctx.layout.scratchOffset); em.localSet(top); });'),
+  breaks('the room is not made bigger, WASM agents', 'E', 'agentWasm/compile.ts', 'if (needed <= result.layout.scratchBytes) return result;', 'if (needed) return result;'),
+  breaks('a joined list is not counted, WASM agents', 'E', 'agentWasm/compile.ts', '(a?.most ?? 0) + (b?.most ?? 0)', '0'),
+  breaks('the end of the room is not checked, WASM agents', 'E', 'agentWasm/compile.ts', 'em.ifThen(() => em.op(OP_UNREACHABLE));', 'em.ifThen(() => {});'),
+  breaks('an array variable is not counted, WASM agents', 'E', 'agentWasm/compile.ts', 'allocScratch(ctx, lenLocal, len, elemBytes', 'allocScratch(ctx, lenLocal, 0, elemBytes'),
   breaks('the default of a Switch runs after a case that matched', 'A', 'agentWebgpu/compile.ts', '`  if (!${matched}) {`', "'  if (true) {'"),
 ];
 

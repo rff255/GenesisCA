@@ -227,6 +227,7 @@ export const OP_I32_EQ = byte(0x46);
 export const OP_I32_NE = byte(0x47);
 export const OP_I32_LT_S = byte(0x48);
 export const OP_I32_GT_S = byte(0x4a);
+export const OP_I32_GT_U = byte(0x4b);
 export const OP_I32_LE_S = byte(0x4c);
 export const OP_I32_GE_S = byte(0x4e);
 export const OP_I32_ADD = byte(0x6a);

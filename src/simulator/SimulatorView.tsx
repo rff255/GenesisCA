@@ -5172,7 +5172,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // (Decision D-TARGET). PR-A2 returns a placeholder (agents seed + render but
   // don't behave); PR-A3 wires the real compileAgentGraph over
   // model.agentGraphNodes (the behaviourStep loop + value-outs + force hooks).
-  const compileAgentModel = useCallback((stopIdxBase = 0, dimsModel?: CAModel): { behaviourCode?: string; initCode?: string; periodicCodes?: PeriodicEventCode[]; divisionCode?: string; outputMappingCodes?: Array<{ mappingId: string; code: string }>; inputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; stopMessages: string[]; dividePartitions?: DividePartitionSpec[]; colorViewer: string; error?: string; agentTarget: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number }; agentResidencyClean?: boolean; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: Array<{ mappingId: string; code: string; usesBondStore: boolean; usesBondStoreWrite?: boolean; usesIndicators: boolean; usesAux: boolean; usesGeneration?: boolean }>; agentWebgpuOmSupported?: boolean } => {
+  const compileAgentModel = useCallback((stopIdxBase = 0, dimsModel?: CAModel): { behaviourCode?: string; initCode?: string; periodicCodes?: PeriodicEventCode[]; divisionCode?: string; outputMappingCodes?: Array<{ mappingId: string; code: string }>; inputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; stopMessages: string[]; dividePartitions?: DividePartitionSpec[]; colorViewer: string; error?: string; agentTarget: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentResidencyClean?: boolean; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: Array<{ mappingId: string; code: string; usesBondStore: boolean; usesBondStoreWrite?: boolean; usesIndicators: boolean; usesAux: boolean; usesGeneration?: boolean }>; agentWebgpuOmSupported?: boolean } => {
     // A simulator Resize / image-import overrides the live grid dims WITHOUT
     // touching model state, and the agent WASM/WebGPU compilers bake dims-derived
     // layout regions (the spatial-hash reserve, fieldTotal). Compiling from the
@@ -5237,7 +5237,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     let agentWebgpuOmSupported = false;
     let agentLayoutExtras: AgentLayoutExtras | undefined;
     let agentWasmViewerGuardIds: string[] | undefined;
-    let agentWasmLayoutSig: { maxHashBins: number; totalBytes: number } | undefined;
+    let agentWasmLayoutSig: { maxHashBins: number; totalBytes: number; scratchBytes: number } | undefined;
     let agentResidencyClean = false;   // PR7c — behaviour-scoped, from the GPU compiler's flags
     if (agentTarget === 'wasm') {
       try {
@@ -5253,13 +5253,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           // / cell fields / array scratch) — the worker builds the SAME-offset store
           // layout with these (the baked-offset lockstep) + copies the external
           // regions in/out around the WASM call.
-          agentLayoutExtras = { ...buildAgentLayoutExtras(m), syncAttrs: m.centerBased?.agentUpdateMode === 'sync' };
+          agentLayoutExtras = { ...buildAgentLayoutExtras(m), scratchBytes: r.layout.scratchBytes, syncAttrs: m.centerBased?.agentUpdateMode === 'sync' };
           // Layout-lockstep signature: the worker asserts its store layout matches
           // the module's baked layout BEFORE instantiating. A mismatch (any future
           // dims/extras desync) would put the hash / scratch / lookup-table / field
           // regions at DIFFERENT offsets in the store vs the module — silent
           // wrong-offset reads/writes, the baked-offset corruption class.
-          agentWasmLayoutSig = { maxHashBins: r.layout.maxHashBins, totalBytes: r.layout.totalBytes };
+          agentWasmLayoutSig = { maxHashBins: r.layout.maxHashBins, totalBytes: r.layout.totalBytes, scratchBytes: r.layout.scratchBytes };
         }
       } catch (e) {
         // eslint-disable-next-line no-console

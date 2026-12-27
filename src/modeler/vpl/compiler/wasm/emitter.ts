@@ -36,6 +36,17 @@ export class WasmEmitter {
     return this.numParams + this.locals.length - 1;
   }
 
+  /** Where the next instruction goes. */
+  get position(): number { return this.bytes.length; }
+
+  /** Emit `body` at an earlier position. Nothing in a function body refers to a byte
+   *  position (branches count blocks), so what follows it stays right. */
+  insertAt(position: number, body: () => void): void {
+    const tail = this.bytes.splice(position);
+    body();
+    this.bytes = this.bytes.concat(tail);
+  }
+
   /** Build the function body (locals + expr + END). */
   buildBody(): Uint8Array {
     // Group consecutive locals of same type into runs to compress LEB128 output.

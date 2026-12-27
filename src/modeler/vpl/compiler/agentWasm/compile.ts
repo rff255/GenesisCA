@@ -77,7 +77,7 @@ import {
   exportEntry, EXPORT_FUNC,
   importEntry, importMemoryDesc, importFuncDesc,
   OP_I32_ADD, OP_I32_SUB, OP_I32_MUL, OP_I32_REM_S, OP_I32_DIV_S,
-  OP_I32_GE_S, OP_I32_GT_S, OP_I32_LT_S, OP_I32_NE, OP_I32_EQ, OP_I32_EQZ,
+  OP_I32_GE_S, OP_I32_GT_S, OP_I32_GT_U, OP_I32_LT_S, OP_I32_NE, OP_I32_EQ, OP_I32_EQZ, OP_UNREACHABLE,
   OP_I32_AND, OP_I32_OR, OP_I32_XOR, OP_I32_SHL, OP_I32_SHR_U,
   OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV,
   OP_F64_ABS, OP_F64_NEG, OP_F64_SQRT, OP_F64_MIN, OP_F64_MAX, OP_F64_FLOOR, OP_F64_CEIL,
@@ -253,7 +253,12 @@ export interface AgentWasmResult {
   /** Set when that is the error: how many lists of agents the rule needs at the same time
    *  (listSlots.ts). Diagnostics shows it. */
   listsNeeded?: number;
+  /** The most room its arrays can take at the same time. */
+  listBytes?: number;
 }
+
+/** A rule whose arrays can take more room than this at the same time is refused. */
+const MOST_LIST_BYTES = 2 ** 29;
 
 // ---------------------------------------------------------------------------
 // Adjacency — a small self-contained value/flow graph walk for the supported
@@ -328,6 +333,8 @@ interface AgentArrayRef {
   elemBytes: number;
   /** true → the elements are f64 (gathered float attr values); else i32. */
   isF64: boolean;
+  /** It can never be longer than this. */
+  most: number;
 }
 
 interface AgentWasmCtx {
@@ -362,6 +369,12 @@ interface AgentWasmCtx {
   /** Per-agent bump-pointer scratch top (i32 byte offset). Reset to scratchBase at
    *  loop top; advanced past each array alloc. */
   scratchTopLocal: number;
+  /** How many arrays the code so far fills (see `exitCacheScope`). */
+  arraysMade: number;
+  /** Bytes of the array scratch that the arrays filled at this place can take together, and
+   *  the largest number that reached. */
+  room: number;
+  peakRoom: number;
   /** The current forEach iteration locals, innermost last (for nested loops — the
    *  supported set is single-level, but kept general). Each entry exposes the
    *  forEach node id + its element (i32 local) + index (i32 local). */
@@ -465,8 +478,14 @@ function setCachedPort(ctx: AgentWasmCtx, nodeId: string, portId: string, ref: V
 
 /** Bump-allocate an array of `lenLocal` elements (`elemBytes` each) in the per-agent
  *  scratch region. Returns offset/len locals. The scratchTop bump is unrolled into
- *  the emit stream so each agent gets a fresh slab (reset at loop top). */
-function allocScratch(ctx: AgentWasmCtx, lenLocal: number, elemBytes: number, isF64: boolean): AgentArrayRef {
+ *  the emit stream so each agent gets a fresh slab (reset at loop top), and what a flow
+ *  block fills is free again at its end (`exitCacheScope`).
+ *  `most` is how long the array can get. The most that is ever taken at the same time is
+ *  counted from it, and the region is made that big (`compileAgentGraphWasmForModel`). So
+ *  the check of the end, BEFORE anything is written, only answers for a wrong `most`: it
+ *  stops the module (`agentWasmFailure`, and the worker goes on with JS) instead of writing
+ *  over the model's numbers behind the region. */
+function allocScratch(ctx: AgentWasmCtx, lenLocal: number, most: number, elemBytes: number, isF64: boolean): AgentArrayRef {
   const em = ctx.em;
   const offsetLocal = em.allocLocal(I32);
   // offset = scratchTop;  scratchTop += len * elemBytes (8-align so f64 stays aligned)
@@ -477,12 +496,23 @@ function allocScratch(ctx: AgentWasmCtx, lenLocal: number, elemBytes: number, is
   // round up to 8
   em.i32Const(7); em.op(OP_I32_ADD); em.i32Const(-8); em.op(OP_I32_AND);
   em.localSet(ctx.scratchTopLocal);
-  return { offsetLocal, lenLocal, elemBytes, isF64 };
+  em.localGet(ctx.scratchTopLocal); em.i32Const(ctx.layout.scratchOffset + ctx.layout.scratchBytes); em.op(OP_I32_GT_U);
+  em.ifThen(() => em.op(OP_UNREACHABLE));
+  ctx.arraysMade++;
+  ctx.room += Math.ceil(most * elemBytes / 8) * 8;
+  ctx.peakRoom = Math.max(ctx.peakRoom, ctx.room);
+  return { offsetLocal, lenLocal, elemBytes, isF64, most };
+}
+
+/** What to tell the user when the module stopped. Its only `unreachable` is the check above. */
+export function agentWasmFailure(e: unknown): string {
+  const message = (e as Error)?.message || String(e);
+  return /unreachable/.test(message) ? 'a rule fills more lists of agents at the same time than WebAssembly has room for' : message;
 }
 
 /** The array as it is now, in room of its own. */
 function copyOfArray(ctx: AgentWasmCtx, from: AgentArrayRef): AgentArrayRef {
-  const em = ctx.em, to = allocScratch(ctx, from.lenLocal, from.elemBytes, from.isF64), k = em.allocLocal(I32);
+  const em = ctx.em, to = allocScratch(ctx, from.lenLocal, from.most, from.elemBytes, from.isF64), k = em.allocLocal(I32);
   em.i32Const(0); em.localSet(k);
   em.block(() => em.loop(() => {
     em.localGet(k); em.localGet(from.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
@@ -2315,7 +2345,7 @@ function resolveInputArray(ctx: AgentWasmCtx, node: GraphNode, portId: string): 
 function materialiseScalars(ctx: AgentWasmCtx, sources: Array<{ nodeId: string; portId: string }>): AgentArrayRef {
   const em = ctx.em;
   const lenLocal = em.allocLocal(I32); em.i32Const(sources.length); em.localSet(lenLocal);
-  const arr = allocScratch(ctx, lenLocal, 8, true);
+  const arr = allocScratch(ctx, lenLocal, sources.length, 8, true);
   sources.forEach((s, i) => {
     const idxL = em.allocLocal(I32); em.i32Const(i); em.localSet(idxL);
     storeArrayElemAddr(em, arr, idxL);
@@ -2340,7 +2370,7 @@ function compileArrayNode(ctx: AgentWasmCtx, nodeId: string, portId: string): Ag
       // Get Agents In View reuses the SAME gather + injects a cone test (below);
       // Get Nearby Agents (no cone) is byte-identical to before.
       const { baseLocal, lenLocal } = emitNearbyFill(ctx, node);
-      ref = { offsetLocal: baseLocal, lenLocal, elemBytes: 4, isF64: false };
+      ref = { offsetLocal: baseLocal, lenLocal, elemBytes: 4, isF64: false, most: ctx.layout.maxAgents };
       break;
     }
     case 'senseHemifield': ref = emitSenseHemifieldArray(ctx, node, portId); break;
@@ -2352,7 +2382,7 @@ function compileArrayNode(ctx: AgentWasmCtx, nodeId: string, portId: string): Ag
     case 'getVariable': {
       const variableId = (node.data.config?.['variableId'] as string) || '';
       const v = ctx.arrayVarLocals.get(variableId);
-      if (!v) { const lenL = ctx.em.allocLocal(I32); ctx.em.i32Const(0); ctx.em.localSet(lenL); ref = allocScratch(ctx, lenL, 8, true); }
+      if (!v) { const lenL = ctx.em.allocLocal(I32); ctx.em.i32Const(0); ctx.em.localSet(lenL); ref = allocScratch(ctx, lenL, 0, 8, true); }
       else ref = v;
       break;
     }
@@ -2370,7 +2400,7 @@ function emitBondedAgents(ctx: AgentWasmCtx, _node: GraphNode): AgentArrayRef {
   const bc = em.allocLocal(I32); pushI32Elem(em, L.i32['bondCount']!, ctx.idxLocal); em.localSet(bc);
   // worst-case len = bondCount; allocate scratch sized maxBonds (an upper bound)
   const cap = em.allocLocal(I32); em.i32Const(L.maxBonds); em.localSet(cap);
-  const arr = allocScratch(ctx, cap, 4, false);
+  const arr = allocScratch(ctx, cap, L.maxBonds, 4, false);
   const lenLocal = em.allocLocal(I32); em.i32Const(0); em.localSet(lenLocal);
   const base = em.allocLocal(I32); em.localGet(ctx.idxLocal); em.i32Const(L.maxBonds); em.op(OP_I32_MUL); em.localSet(base);
   const bpOff = L.bondI32['bondPartner']!;
@@ -2394,7 +2424,7 @@ function emitBondedAgents(ctx: AgentWasmCtx, _node: GraphNode): AgentArrayRef {
       em.br(0);
     });
   });
-  return { offsetLocal: arr.offsetLocal, lenLocal, elemBytes: 4, isF64: false };
+  return { ...arr, lenLocal };
 }
 
 /** Get Agents Attribute — gather one attr over an id array → an f64 value array.
@@ -2403,8 +2433,8 @@ function emitAgentsAttribute(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef 
   const em = ctx.em;
   const attrId = (node.data.config?.['attributeId'] as string) || '';
   const inArr = resolveInputArray(ctx, node, 'agents');
-  if (!inArr) { const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL); return allocScratch(ctx, lenL, 8, true); }
-  const out = allocScratch(ctx, inArr.lenLocal, 8, true);
+  if (!inArr) { const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL); return allocScratch(ctx, lenL, 0, 8, true); }
+  const out = allocScratch(ctx, inArr.lenLocal, inArr.most, 8, true);
   const outLen = em.allocLocal(I32); em.i32Const(0); em.localSet(outLen);
   const gi = em.allocLocal(I32); em.i32Const(0); em.localSet(gi);
   em.block(() => {
@@ -2428,7 +2458,7 @@ function emitAgentsAttribute(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef 
       em.br(0);
     });
   });
-  return { offsetLocal: out.offsetLocal, lenLocal: outLen, elemBytes: 8, isF64: true };
+  return { ...out, lenLocal: outLen };
 }
 
 /** Filter Agents — keep ids whose attribute satisfies the comparison. Multi-output
@@ -2439,8 +2469,8 @@ function emitFilterAgents(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef {
   const attrId = (cfg['attributeId'] as string) || '';
   const op = (cfg['operation'] as string) || 'equals';
   const inArr = resolveInputArray(ctx, node, 'agents');
-  if (!inArr) { const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL); const e = allocScratch(ctx, lenL, 4, false); setCachedPort(ctx, node.id, 'count', { localIdx: lenL, valtype: I32 }); return e; }
-  const out = allocScratch(ctx, inArr.lenLocal, 4, false);
+  if (!inArr) { const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL); const e = allocScratch(ctx, lenL, 0, 4, false); setCachedPort(ctx, node.id, 'count', { localIdx: lenL, valtype: I32 }); return e; }
+  const out = allocScratch(ctx, inArr.lenLocal, inArr.most, 4, false);
   const outLen = em.allocLocal(I32); em.i32Const(0); em.localSet(outLen);
   const cmp = em.allocLocal(F64); pushValueInputF64(ctx, node, 'compare', 0); em.localSet(cmp);
   const fi = em.allocLocal(I32); em.i32Const(0); em.localSet(fi);
@@ -2467,7 +2497,7 @@ function emitFilterAgents(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef {
     });
   });
   setCachedPort(ctx, node.id, 'count', { localIdx: outLen, valtype: I32 });
-  return { offsetLocal: out.offsetLocal, lenLocal: outLen, elemBytes: 4, isF64: false };
+  return { ...out, lenLocal: outLen };
 }
 
 /** Join Agents — union / intersection of two id arrays (dedup, skip -1). */
@@ -2480,7 +2510,7 @@ function emitJoinAgents(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef {
   const bLen = b ? b.lenLocal : (() => { const l = em.allocLocal(I32); em.i32Const(0); em.localSet(l); return l; })();
   // worst-case capacity = aLen + bLen
   const cap = em.allocLocal(I32); em.localGet(aLen); em.localGet(bLen); em.op(OP_I32_ADD); em.localSet(cap);
-  const out = allocScratch(ctx, cap, 4, false);
+  const out = allocScratch(ctx, cap, (a?.most ?? 0) + (b?.most ?? 0), 4, false);
   const outLen = em.allocLocal(I32); em.i32Const(0); em.localSet(outLen);
   // contains(x): linear scan of out[0..outLen)
   const containsOut = (xLocal: number): void => {
@@ -2537,21 +2567,21 @@ function emitJoinAgents(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef {
     pushFrom(a, null); pushFrom(b, null);
   }
   setCachedPort(ctx, node.id, 'count', { localIdx: outLen, valtype: I32 });
-  return { offsetLocal: out.offsetLocal, lenLocal: outLen, elemBytes: 4, isF64: false };
+  return { ...out, lenLocal: outLen };
 }
 
 /** Pick N Random Agents — partial Fisher-Yates over the shared `_rs` stream. */
 function emitPickNRandomAgents(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef {
   const em = ctx.em, rs = ctx.rsLocal;
   const inArr = resolveInputArray(ctx, node, 'agents');
-  if (!inArr) { const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL); return allocScratch(ctx, lenL, 4, false); }
+  if (!inArr) { const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL); return allocScratch(ctx, lenL, 0, 4, false); }
   const n = em.allocLocal(I32); pushValueAs(em, resolveValueInput(ctx, node, 'n', 1), I32); em.localSet(n);
   // k = min(max(n,0), len). ifThenElse blocks are empty-type → store into k inside.
   const k = em.allocLocal(I32);
   em.localGet(n); em.i32Const(0); em.op(OP_I32_GT_S); em.ifThenElse(() => { em.localGet(n); em.localSet(k); }, () => { em.i32Const(0); em.localSet(k); });
   em.localGet(k); em.localGet(inArr.lenLocal); em.op(OP_I32_GT_S); em.ifThen(() => { em.localGet(inArr.lenLocal); em.localSet(k); });
   // work = copy of input (i32)
-  const work = allocScratch(ctx, inArr.lenLocal, 4, false);
+  const work = allocScratch(ctx, inArr.lenLocal, inArr.most, 4, false);
   const ci = em.allocLocal(I32); em.i32Const(0); em.localSet(ci);
   em.block(() => { em.loop(() => {
     em.localGet(ci); em.localGet(inArr.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
@@ -2559,7 +2589,7 @@ function emitPickNRandomAgents(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRe
     em.localGet(ci); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(ci);
     em.br(0);
   }); });
-  const out = allocScratch(ctx, k, 4, false);
+  const out = allocScratch(ctx, k, inArr.most, 4, false);
   const pi = em.allocLocal(I32); em.i32Const(0); em.localSet(pi);
   em.block(() => { em.loop(() => {
     em.localGet(pi); em.localGet(k); em.op(OP_I32_GE_S); em.brIf(1);
@@ -2578,7 +2608,7 @@ function emitPickNRandomAgents(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRe
     em.localGet(pi); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(pi);
     em.br(0);
   }); });
-  return { offsetLocal: out.offsetLocal, lenLocal: k, elemBytes: 4, isF64: false };
+  return out;
 }
 
 /** valueSwitch array mode — zero-copy OP_SELECT of the two branch arrays. */
@@ -2588,14 +2618,14 @@ function emitValueSwitchArray(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef
   const elA = resolveInputArray(ctx, node, 'elseValue');
   if (!ifA || !elA) {
     const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL);
-    return allocScratch(ctx, lenL, 8, true);
+    return allocScratch(ctx, lenL, 0, 8, true);
   }
   const cond = em.allocLocal(I32);
   pushValueAs(em, resolveValueInput(ctx, node, 'condition', 0), F64); em.f64Const(0); em.op(OP_F64_NE); em.localSet(cond);
   const offL = em.allocLocal(I32), lenL = em.allocLocal(I32);
   em.localGet(ifA.offsetLocal); em.localGet(elA.offsetLocal); em.localGet(cond); em.op(OP_SELECT); em.localSet(offL);
   em.localGet(ifA.lenLocal); em.localGet(elA.lenLocal); em.localGet(cond); em.op(OP_SELECT); em.localSet(lenL);
-  return { offsetLocal: offL, lenLocal: lenL, elemBytes: ifA.elemBytes, isF64: ifA.isF64 };
+  return { offsetLocal: offL, lenLocal: lenL, elemBytes: ifA.elemBytes, isF64: ifA.isF64, most: Math.max(ifA.most, elA.most) };
 }
 
 /** Advance the shared xorshift32 `_rs` (in-register), JS-bit-parity (13/17/5). */
@@ -2659,7 +2689,7 @@ function emitArrayReduce(ctx: AgentWasmCtx, node: GraphNode, portId: string): Va
   const cfg = node.data.config as Record<string, unknown>;
   const op = (cfg['operation'] as string) || 'sum';
   const arr = resolveInputArray(ctx, node, type === 'groupStatement' || type === 'groupCounting' ? 'values' : 'values');
-  const empty = (): AgentArrayRef => { const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL); return allocScratch(ctx, lenL, 8, true); };
+  const empty = (): AgentArrayRef => { const lenL = em.allocLocal(I32); em.i32Const(0); em.localSet(lenL); return allocScratch(ctx, lenL, 0, 8, true); };
   const a = arr ?? empty();
 
   if (type === 'groupOperator') return emitGroupOperator(ctx, node, a, op, portId);
@@ -2726,7 +2756,7 @@ function emitAggregate(ctx: AgentWasmCtx, a: AgentArrayRef, op: string): number 
  *  `slice().sort((a,b)=>a-b)` + even/odd average). */
 function emitMedian(ctx: AgentWasmCtx, a: AgentArrayRef, accLocal: number): void {
   const em = ctx.em;
-  const work = allocScratch(ctx, a.lenLocal, 8, true);
+  const work = allocScratch(ctx, a.lenLocal, a.most, 8, true);
   const ci = em.allocLocal(I32); em.i32Const(0); em.localSet(ci);
   em.block(() => { em.loop(() => {
     em.localGet(ci); em.localGet(a.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
@@ -4346,8 +4376,8 @@ function emitSenseHemifieldGather(ctx: AgentWasmCtx, node: GraphNode): void {
   // Array scratch for the CONSUMED sides only (the bump-pointer slab; capacity =
   // highWater, the max possible in-view neighbour count). Nothing is emitted for
   // an unconsumed side.
-  const leftArr = used.left ? allocScratch(ctx, ctx.highWaterLocal, 4, false) : null;
-  const rightArr = used.right ? allocScratch(ctx, ctx.highWaterLocal, 4, false) : null;
+  const leftArr = used.left ? allocScratch(ctx, ctx.highWaterLocal, L.maxAgents, 4, false) : null;
+  const rightArr = used.right ? allocScratch(ctx, ctx.highWaterLocal, L.maxAgents, 4, false) : null;
 
   const aliveOff = L.u8['alive']!;
   const test = (jL: number) => {
@@ -4439,8 +4469,8 @@ function emitSenseHemifieldGather(ctx: AgentWasmCtx, node: GraphNode): void {
     rightCount: { localIdx: rightL, valtype: I32 },
   };
   for (const k of Object.keys(refs)) ctx.valueCache.set(`${node.id}:${k}`, refs[k]!);
-  if (leftArr) ctx.arrayCache.set(`${node.id}:${HEMIFIELD_LEFT_ARRAY}`, { offsetLocal: leftArr.offsetLocal, lenLocal: leftL, elemBytes: 4, isF64: false });
-  if (rightArr) ctx.arrayCache.set(`${node.id}:${HEMIFIELD_RIGHT_ARRAY}`, { offsetLocal: rightArr.offsetLocal, lenLocal: rightL, elemBytes: 4, isF64: false });
+  if (leftArr) ctx.arrayCache.set(`${node.id}:${HEMIFIELD_LEFT_ARRAY}`, { ...leftArr, lenLocal: leftL });
+  if (rightArr) ctx.arrayCache.set(`${node.id}:${HEMIFIELD_RIGHT_ARRAY}`, { ...rightArr, lenLocal: rightL });
 }
 
 /** Sense Hemifield, VALUE side (leftCount / rightCount). Runs the gather once. */
@@ -4459,7 +4489,7 @@ function emitSenseHemifieldArray(ctx: AgentWasmCtx, node: GraphNode, portId: str
   const ref = ctx.arrayCache.get(`${node.id}:${portId}`);
   if (ref) return ref;
   const lenL = ctx.em.allocLocal(I32); ctx.em.i32Const(0); ctx.em.localSet(lenL);
-  return allocScratch(ctx, lenL, 4, false);
+  return allocScratch(ctx, lenL, 0, 4, false);
 }
 
 /** The 3×3[×3] hash-bin stencil over the in-memory binStart/binAgents, torus-
@@ -4615,6 +4645,7 @@ function emitForEach(ctx: AgentWasmCtx, node: GraphNode): void {
   const wired = resolveInputArray(ctx, node, 'array');
   if (!wired) return; // no array wired → body + done skipped (JS parity)
   const roomBefore = walksCopy(node) ? em.allocLocal(I32) : undefined;
+  const { room } = ctx;
   if (roomBefore !== undefined) { em.localGet(ctx.scratchTopLocal); em.localSet(roomBefore); }
   const arr = roomBefore === undefined ? wired : copyOfArray(ctx, wired);
   const fiL = em.allocLocal(I32); em.i32Const(0); em.localSet(fiL);
@@ -4640,7 +4671,7 @@ function emitForEach(ctx: AgentWasmCtx, node: GraphNode): void {
       em.br(0);
     });
   });
-  if (roomBefore !== undefined) { em.localGet(roomBefore); em.localSet(ctx.scratchTopLocal); }
+  if (roomBefore !== undefined) { em.localGet(roomBefore); em.localSet(ctx.scratchTopLocal); ctx.room = room; }
   ctx.walked = walkedBefore;
   ctx.forEachStack.pop();
   forEachElemIsF64.delete(node.id);
@@ -4680,26 +4711,23 @@ function clearVolatileCache(ctx: AgentWasmCtx): void {
 // taken BEFORE the entry clearVolatileCache, so volatile handling is unchanged.
 // ---------------------------------------------------------------------------
 
-interface AgentCacheScope { v: Set<string>; a: Set<string>; closeLists: () => void; }
+interface AgentCacheScope { v: Set<string>; a: Set<string>; closeLists: () => void; start: number; arraysBefore: number; room: number }
 
 function enterCacheScope(ctx: AgentWasmCtx): AgentCacheScope {
-  const { em } = ctx;
-  let closeLists = ctx.nearbySlots.open();
-  if (ctx.nearbySlots.shared) {
-    // A rule with so many lists would also fill the array scratch, which has a fixed size.
-    // The arrays this block fills are forgotten at its end, so their room is free again.
-    const top = em.allocLocal(I32);
-    em.localGet(ctx.scratchTopLocal); em.localSet(top);
-    const close = closeLists;
-    closeLists = () => { close(); em.localGet(top); em.localSet(ctx.scratchTopLocal); };
-  }
-  return { v: new Set(ctx.valueCache.keys()), a: new Set(ctx.arrayCache.keys()), closeLists };
+  return { v: new Set(ctx.valueCache.keys()), a: new Set(ctx.arrayCache.keys()), closeLists: ctx.nearbySlots.open(), start: ctx.em.position, arraysBefore: ctx.arraysMade, room: ctx.room };
 }
 
 function exitCacheScope(ctx: AgentWasmCtx, snap: AgentCacheScope): void {
   for (const k of [...ctx.valueCache.keys()]) if (!snap.v.has(k)) ctx.valueCache.delete(k);
   for (const k of [...ctx.arrayCache.keys()]) if (!snap.a.has(k)) ctx.arrayCache.delete(k);
   snap.closeLists();
+  // The arrays this block filled are forgotten now, so their room is free again. Without
+  // this, a loop takes new room with every pass and runs out of it.
+  if (ctx.arraysMade === snap.arraysBefore) return;
+  const { em } = ctx, top = em.allocLocal(I32);
+  em.insertAt(snap.start, () => { em.localGet(ctx.scratchTopLocal); em.localSet(top); });
+  em.localGet(top); em.localSet(ctx.scratchTopLocal);
+  ctx.room = snap.room;
 }
 
 // ---------------------------------------------------------------------------
@@ -5870,6 +5898,9 @@ export function compileAgentGraphWasm(
     volatileNodes: new Set<string>(),
     nearbySlots: new ListSlots(nearby.size > agentLayout.nearbyScratchSlots),
     scratchTopLocal: -1,
+    arraysMade: 0,
+    room: 0,
+    peakRoom: 0,
     forEachStack: [],
     loopStack: [],
     forEachBondStack: [],
@@ -5985,7 +6016,7 @@ export function compileAgentGraphWasm(
       const len = Math.max(0, Number(v.length) || 0);
       const elemBytes = agentAttrKind(v.dataType) === 'float64' ? 8 : 4;
       const lenLocal = em.allocLocal(I32); em.i32Const(len); em.localSet(lenLocal);
-      const ref = allocScratch(ctx, lenLocal, elemBytes, elemBytes === 8);
+      const ref = allocScratch(ctx, lenLocal, len, elemBytes, elemBytes === 8);
       ctx.arrayVarLocals.set(v.id, ref);
     }
     // The bump-pointer scratch base = scratchTop AFTER the array vars (reset each
@@ -6132,7 +6163,7 @@ export function compileAgentGraphWasm(
     code: [body, forceBody],
   });
 
-  return { bytes, pages: agentLayout.pages, layout: agentLayout, supportedTypes: [...seen], viewerGuardIds };
+  return { bytes, pages: agentLayout.pages, layout: agentLayout, supportedTypes: [...seen], viewerGuardIds, listBytes: ctx.peakRoom };
 }
 
 /** Encode a scalar Variable's initialValue → f64. */
@@ -6229,12 +6260,11 @@ export function buildAgentLayoutExtras(model: CAModel): AgentLayoutExtras {
     }
   }
   const maxAgents = Math.max(1, Math.floor((model.centerBased?.maxAgents as number) ?? 2000));
-  // Generous per-agent array-scratch bound: 16 arrays of up to maxAgents f64 each
-  // (each array producer / array var reuses the slab per agent; chained producers
-  // sum, so 16× covers realistic graphs; the bump pointer never grows unbounded).
-  const scratchBytes = maxAgents * 8 * 16;
   return {
-    scratchBytes,
+    // Room for 16 arrays. A rule that can fill more at the same time gets more:
+    // `compileAgentGraphWasmForModel` counts, and `layout.scratchBytes` of its result has
+    // to be put here for the store.
+    scratchBytes: maxAgents * 8 * 16,
     modelAttrKeys: modelAttrKeysOf(model),
     indicatorCount: (model.indicators ?? []).length,
     lookupTables,
@@ -6284,6 +6314,12 @@ export function compileAgentGraphWasmForModel(model: CAModel): AgentWasmResult {
   const maxBonds = resolveMaxBonds(cfg);
   const maxHashBins = agentMaxHashBinsForModel(model);
   const extras: AgentLayoutExtras = { ...buildAgentLayoutExtras(model), syncAttrs: model.centerBased?.agentUpdateMode === 'sync' };
-  const layout = computeAgentMemoryLayout(maxAgents, maxBonds, specs, maxHashBins, extras);
-  return compileAgentGraphWasm(model.agentGraphNodes ?? [], model.agentGraphEdges ?? [], model, layout);
+  const compile = (scratchBytes?: number): AgentWasmResult => {
+    const layout = computeAgentMemoryLayout(maxAgents, maxBonds, specs, maxHashBins, { ...extras, scratchBytes: scratchBytes ?? extras.scratchBytes });
+    return compileAgentGraphWasm(model.agentGraphNodes ?? [], model.agentGraphEdges ?? [], model, layout);
+  };
+  const result = compile(), needed = result.listBytes ?? 0;
+  if (needed <= result.layout.scratchBytes) return result;
+  if (needed <= MOST_LIST_BYTES) return compile(needed);
+  return { ...result, bytes: new Uint8Array(), error: `agentWasm: the lists of agents that the rule fills at the same time can take ${Math.ceil(needed / 2 ** 20)} MB; it has room for ${MOST_LIST_BYTES / 2 ** 20} MB.` };
 }
