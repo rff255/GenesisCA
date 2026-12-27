@@ -58,6 +58,8 @@ import { periodicParams } from '../modeler/vpl/compiler/periodicExpand';
 import { agentGraphReadsEngineDensity } from '../modeler/vpl/compiler/densityExpand';
 import { analyzeGeometryTaint } from '../modeler/vpl/compiler/geometryTaint';
 import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
+import { ruleUse } from '../modeler/vpl/compiler/graphScans';
+import { planRuleMeasures } from '../simulator/engine/ruleValues';
 
 // ---------------------------------------------------------------------------
 // Shape
@@ -307,13 +309,28 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
   // loop: the agent gathers the field as of the previous cell step, deposits,
   // THEN the cell CA steps and incorporates the deposit).
   // =========================================================================
+  const use = ruleUse(model);
+  const measured = planRuleMeasures(model.indicators ?? [], use, model.attributes);
+  const names = [...new Set(measured.map(m => model.indicators!.find(i => i.id === m.of)!.name))].join(', ');
+  const cost = [
+    ...(measured.some(m => m.attrId) ? ['one more pass over the cells for each attribute that is counted (on WebGPU also a wait for the graphics card)'] : []),
+    ...(measured.some(m => m.metric) ? ['one more walk over the bonds'] : []),
+  ].join(' and ');
+  push({
+    id: 'indicators.rules', title: 'Measure the indicators that rules read', owner: 'engine', tempo: 'generation',
+    active: measured.length > 0, capability: 'a Get Indicator node that reads a linked or graph indicator, or one of its values',
+    detail: measured.length === 0 ? undefined
+      : `${names} · cost: ${cost}, ${use.reads.length > 0 ? 'every generation' : 'in the generations a periodic event runs'}`,
+  });
+  const setNames = use.sets.map(id => model.attributes.find(a => a.id === id)!.name).join(', ');
+  const setsNote = use.sets.length > 0 ? ` · the periodic events set ${setNames}, for everything after them` : '';
   if (gridOn) {
     push({
       id: 'periodic.grid', title: 'Your Grid Periodic Event', owner: 'graph', tempo: 'generation',
       active: content.cell.has('gridPeriodic'),
       capability: 'a Grid Periodic Event node in the Cells graph',
       detail: content.gridCadences.length > 0
-        ? `runs ONCE globally on ${describeCadences(content.gridCadences)}`
+        ? `runs ONCE globally on ${describeCadences(content.gridCadences)}${setsNote}`
         : 'runs ONCE globally every Nth generation — before both layers step',
     });
   }
@@ -323,7 +340,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
       active: content.agent.has('agentPeriodic'),
       capability: 'a Population Periodic Event node in the Agents graph',
       detail: content.agentCadences.length > 0
-        ? `runs ONCE globally (not per agent) on ${describeCadences(content.agentCadences)}`
+        ? `runs ONCE globally (not per agent) on ${describeCadences(content.agentCadences)}${setsNote}`
         : 'runs ONCE globally (not per agent) every Nth generation — before the behaviour',
     });
   }
@@ -523,7 +540,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
 
   // Indicators aggregate over BOTH layers' state (linked = cell attributes,
   // graph = the agent bond graph), so the phase belongs to neither half.
-  const indicatorCount = (model.indicators ?? []).filter(i => i.kind !== 'standalone').length;
+  const indicatorCount = (model.indicators ?? []).filter(i => i.kind === 'linked' || i.kind === 'graph').length;
   push({
     id: 'indicators', title: 'Indicator aggregation', owner: 'engine', tempo: 'generation',
     active: indicatorCount > 0, capability: 'a linked or graph indicator',

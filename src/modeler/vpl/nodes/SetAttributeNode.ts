@@ -1,5 +1,6 @@
 import type { NodeTypeDef } from '../types';
 import { agentRootHasSelf, agentRootRelaxesGuard } from '../types';
+import { modelAttrWriteJS } from '../compiler/modelAttrWrites';
 
 /** Set Attribute — write a value into an attribute of the current CELL, or (on
  *  the Agents graph) of an agent.
@@ -52,6 +53,9 @@ import { agentRootHasSelf, agentRootRelaxesGuard } from '../types';
  *  visible to a later agent this step; use commutative patterns (accumulate,
  *  max) when order matters. The id is range-guarded either way.
  *
+ *  A MODEL attribute can be written too, but only by what runs once for the whole model
+ *  (`compiler/modelAttrWrites.ts`, which marks such a node with `_whole`).
+ *
  *  Extra attribute slots (+ Attribute) write several attributes in slot order,
  *  each with its own input port; a wired `Agent` FANS OUT to every slot, so one
  *  node writes N attributes on one target (see `multiAttrExpand.ts`). */
@@ -79,6 +83,7 @@ export const SetAttributeNode: NodeTypeDef = {
   compile: (nodeId, config, inputs, _boundary, ctx) => {
     const attr = config.attributeId as string || '_undef';
     const value = inputs['value'] || '0';
+    if (config._whole) return modelAttrWriteJS(config, value);
     // Unwired (and every CELL root) ⇒ the historical self-write, byte-for-byte.
     // `agentId` carries no inline widget, so `inputs['agentId']` is set iff an
     // edge feeds it — the Set Velocity wiredness test.

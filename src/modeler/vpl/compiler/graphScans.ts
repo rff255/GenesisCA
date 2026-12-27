@@ -1,10 +1,19 @@
-import type { CAModel, GraphNode } from '../../../model/types';
+import type { CAModel, GraphNode, Indicator } from '../../../model/types';
 import { stateMachineView } from './stateMachines';
+import { expandMacros } from './macroExpand';
+import { nodesRunBy } from './divisionUse';
+import { OTHER_EVENTS, WHOLE_MODEL_ROOTS } from './modelAttrWrites';
+import { multiAttrSlotIndices, slotAttrKey } from './multiAttrExpand';
+
+/** The indicators as the engines have them: the model's own, then one for each category a
+ *  rule reads (`categorySlots.ts`). All that lays out memory or talks to the worker about
+ *  indicators must use this list, for a position in it is what the rules hold. */
+export const engineIndicators = (model: CAModel): Indicator[] => stateMachineView(model).indicators ?? [];
 
 /**
- * Two questions the simulator asks about the graphs BEFORE they are compiled. Here,
- * not in SimulatorView, so `verify-state-machines.mjs` can check that they also see
- * what a state machine contains. Both follow macros, as compiling flattens them.
+ * What the simulator asks about the graphs BEFORE they are compiled. Here, not in
+ * SimulatorView, so `verify-state-machines.mjs` can check that it also sees what a state
+ * machine contains. Macros are followed, as compiling flattens them.
  */
 
 function anyNode(model: CAModel, nodes: readonly GraphNode[] | undefined, hit: (n: GraphNode) => boolean): boolean {
@@ -31,13 +40,53 @@ export function agentGraphUsesField(model: CAModel): boolean {
   return anyNode(m, m.agentGraphNodes, n => FIELD_NODE_TYPES.has(n.data?.nodeType));
 }
 
-/** Does any rule read a COMPUTED (graph / linked) indicator? Then the worker refreshes
- *  those once per GENERATION instead of once per drawn frame, so what a rule sees does
- *  not depend on the generations-per-frame setting. */
-export function rulesReadComputedIndicators(model: CAModel): boolean {
-  const computed = new Set((model.indicators || []).filter(i => i.kind !== 'standalone').map(i => i.id));
-  if (computed.size === 0) return false;
+/**
+ * What the worker must know about rules to run them in the order that
+ * docs/areas/state-machines.md defines ("Order inside a generation"): which indicators to
+ * measure before a generation, and what the events that run once for the whole model change.
+ * Lists of ids, of `engineIndicators`.
+ */
+export interface RuleUse {
+  /** Computed indicators (linked, graph, one category) that rules of cells or agents or
+   *  mappings read: measured before every generation. */
+  reads: string[];
+  /** The same, read by periodic events only: measured when one is due. */
+  eventReads: string[];
+  /** Standalone indicators the periodic events read or change, and those they change. */
+  eventIndicators: string[];
+  eventWrites: string[];
+  /** Model attributes the periodic events set, a state machine's own tag included. */
+  sets: string[];
+}
+
+const INDICATOR_WRITES: ReadonlySet<string> = new Set(['setIndicator', 'updateIndicator']);
+
+export function ruleUse(model: CAModel): RuleUse {
   const m = stateMachineView(model);
-  const reads = (n: GraphNode): boolean => n.data?.nodeType === 'getIndicator' && computed.has(String(n.data.config?.indicatorId));
-  return anyNode(m, m.graphNodes, reads) || anyNode(m, m.agentGraphNodes, reads);
+  const computed = new Set((m.indicators ?? []).filter(i => i.kind !== 'standalone').map(i => i.id));
+  const wholeAttributes = new Set(m.attributes.filter(a => a.isModelAttribute).map(a => a.id));
+  const reads = new Set<string>(), eventReads = new Set<string>();
+  const eventIndicators = new Set<string>(), eventWrites = new Set<string>(), sets = new Set<string>();
+  for (const [nodes, edges] of [[m.graphNodes, m.graphEdges], [m.agentGraphNodes, m.agentGraphEdges]] as const) {
+    if (!nodes?.length) continue;
+    const flat = expandMacros(nodes, edges ?? [], m);
+    const isEvent = (n: GraphNode): boolean => WHOLE_MODEL_ROOTS.has(n.data?.nodeType);
+    for (const n of nodesRunBy(flat.nodes.filter(isEvent), flat.nodes, flat.edges)) {
+      const type = n.data?.nodeType, cfg = n.data?.config ?? {}, indicator = String(cfg.indicatorId ?? '');
+      if (type === 'getIndicator') (computed.has(indicator) ? eventReads : eventIndicators).add(indicator);
+      if (INDICATOR_WRITES.has(type)) { eventIndicators.add(indicator); eventWrites.add(indicator); }
+      if (type === 'setAttribute') {
+        for (const id of [cfg.attributeId, ...multiAttrSlotIndices(cfg).map(i => cfg[slotAttrKey(i)])]) {
+          if (wholeAttributes.has(String(id))) sets.add(String(id));
+        }
+      }
+    }
+    const others = flat.nodes.filter(n => OTHER_EVENTS.has(n.data?.nodeType));
+    for (const n of nodesRunBy(others, flat.nodes, flat.edges)) {
+      const id = String(n.data?.config?.indicatorId ?? '');
+      if (n.data?.nodeType === 'getIndicator' && computed.has(id)) reads.add(id);
+    }
+  }
+  for (const id of reads) eventReads.delete(id);
+  return { reads: [...reads], eventReads: [...eventReads], eventIndicators: [...eventIndicators], eventWrites: [...eventWrites], sets: [...sets] };
 }

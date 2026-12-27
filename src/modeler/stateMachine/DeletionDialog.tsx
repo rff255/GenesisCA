@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Deletion } from '../../model/deletion';
+import type { Subject } from '../../model/diagramEdits';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import styles from './StateDiagram.module.css';
 
@@ -7,8 +8,7 @@ import styles from './StateDiagram.module.css';
 export function DeletionDialog({ title, deletion, everyone, boards, confirmLabel = 'Delete', onConfirm, onCancel }: {
   title: string;
   deletion: Deletion;
-  /** "cell" or "agent". */
-  everyone: string;
+  everyone: Subject;
   /** States go: say what happens to boards that hold one. */
   boards: boolean;
   confirmLabel?: string;
@@ -18,7 +18,7 @@ export function DeletionDialog({ title, deletion, everyone, boards, confirmLabel
   const [owned, setOwned] = useState<'delete' | 'keep'>('delete');
   const { also, owned: attributes, within, uses } = deletion;
   const names = attributes.map(a => a.name).join(', '), one = attributes.length === 1;
-  const an = everyone === 'agent' ? 'An agent' : 'A cell';
+  const an = everyone === 'agent' ? 'An agent' : everyone === 'model' ? 'A diagram' : 'A cell';
   const choice = (value: 'delete' | 'keep', text: string) => (
     <label className={styles.dialogChoice}><input type="radio" name="owned" checked={owned === value} onChange={() => setOwned(value)} />{text}</label>
   );

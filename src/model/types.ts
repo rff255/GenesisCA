@@ -908,7 +908,11 @@ export type DiagramInput = { name: string } & (
   /** The entity's own attribute: its number, or the answer to `test`. */
   | { kind: 'attribute'; attributeId: string; test?: DiagramTest }
   | { kind: 'modelAttribute'; attributeId: string; test?: DiagramTest }
-  | { kind: 'indicator'; indicatorId: string }
+  /** An indicator's number. `category`: how many have this value, for one that counts
+   *  each value (see `indicatorCategory.ts`). */
+  | { kind: 'indicator'; indicatorId: string; category?: string }
+  /** The number of the generation: 0 is the first. */
+  | { kind: 'generation' }
   /** A random number between `min` and `max`. */
   | { kind: 'random'; min: string; max: string }
   /** Cells: how many neighbours pass `test`. */
@@ -1025,7 +1029,9 @@ export interface MacroFile {
  *  (node/edge count, degree stats, components) computed by the worker over the
  *  bond-graph agent population. It has no compiler presence at all — nothing
  *  writes it from a rule graph, so it is READ-ONLY like `linked`. */
-export type IndicatorKind = 'standalone' | 'linked' | 'graph';
+/** `category`: ONE value of another indicator's counts. Only in what the engines run,
+ *  never in a model (`model/indicatorCategory.ts`). */
+export type IndicatorKind = 'standalone' | 'linked' | 'graph' | 'category';
 export type LinkedAggregation = 'frequency' | 'total';
 export type AccumulationMode = 'per-generation' | 'accumulated';
 
@@ -1103,6 +1109,8 @@ export interface Indicator {
    *  Typed as a string here so `types.ts` stays free of engine imports; the
    *  canonical union is `GraphMetric` in `simulator/engine/graphMetrics.ts`. */
   graphMetric?: string;
+  /** `category` only: the value `category` of the counts of the indicator `of`. */
+  counts?: { of: string; category: string };
   // Display:
   watched: boolean;                     // eye toggle — controls display in simulator
   /** Chart display defaults (axis range / ticks / series colors). The
@@ -1167,6 +1175,9 @@ export interface SimulationState {
   agents?: SerializedAgentState;
   // Simulator controls (runtime model-attribute values + UI)
   modelAttrs?: Record<string, number>;
+  /** The values a run of this board starts from, where rules had changed `modelAttrs`
+   *  before it was saved. Reset goes back to these. */
+  startModelAttrs?: Record<string, number>;
   activeViewer?: string;
   /** The active AGENT viewer (the Agents group of the transport bar's viewer popup). */
   activeAgentViewer?: string;

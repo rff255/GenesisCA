@@ -1,5 +1,5 @@
 import type { ArrowCheck, Attribute, CAModel, GraphNode, MacroDef } from './types';
-import { attributeOf, attributesOnlyOf, deleteElements, isAgentAttribute, isUntouched, siblingsOf } from './diagramEdits';
+import { attributeOf, attributesOnlyOf, deleteElements, isUntouched, siblingsOf, subjectOf } from './diagramEdits';
 import { elementName, HOOK_NAMES, idsOf, ownedGraphName, removeDiagram } from './stateMachine';
 import { markUsesOfOptions } from './tagOptionCascade';
 import { deepEqualPlain } from './graphEquality';
@@ -94,7 +94,7 @@ export function deletionOf(model: CAModel, attrId: string, ids: readonly string[
   const also = goneFrom(model, after, attr, asked);
   if (options.includes(Number(attr.defaultValue) || 0)) {
     const next = attributeOf(after, attrId)!;
-    also.push(next.tagOptions?.length ? `the start: new ones will start in ${next.tagOptions[Number(next.defaultValue) || 0]}` : 'the start');
+    also.push(next.tagOptions?.length ? `the start: ${subjectOf(model, attrId) === 'model' ? 'the model' : 'new ones'} will start in ${next.tagOptions[Number(next.defaultValue) || 0]}` : 'the start');
   }
   const owned = attributesOnlyOf(model, attrId, asked);
   return { also, owned, within: within(model, owned), uses: usesOf(model, after, attr, options, labelOf) };
@@ -116,7 +116,7 @@ export function deletionOfDiagram(model: CAModel, attrId: string, withAttribute:
   if (newType) for (const a of siblingsOf(followTypeChange(model, attr, newType), attrId)) {
     const was = attributeOf(model, a.id)!;
     if (was.parentAttributeId !== attrId) continue;
-    if (!a.parentAttributeId) also.push(`${a.name}: it will belong to every ${isAgentAttribute(model, attrId) ? 'agent' : 'cell'}`);
+    if (!a.parentAttributeId) also.push(`${a.name}: it will belong to every ${subjectOf(model, attrId)}`);
     else if ((was.parentValues?.length ?? 0) + (was.parentGroups?.length ?? 0) > 0) also.push(`what ${a.name} belongs to: it has to be chosen again`);
   }
   const stays = new Set(allNodes(after).map(n => n.id));

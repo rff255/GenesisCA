@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react';
 import type { Attribute, CAModel, MacroDef, MacroOwner } from '../../model/types';
-import { arrowOf, attributeOf, isAgentAttribute, isThere, siblingsOf } from '../../model/diagramEdits';
+import { arrowOf, attributeOf, isThere, rulesOf, siblingsOf } from '../../model/diagramEdits';
 import { elementName, HOOK_NAMES } from '../../model/stateMachine';
 import { NEEDS_THE_STEP } from './compiler/agentAbi';
+import { AGENT_SELF_ONLY_TYPES, CELL_SELF_ONLY_TYPES } from './compiler/needsOne';
 import { ALLOWED_IN_CHECK } from './compiler/stateMachines';
 import { getNodeDef } from './nodes/registry';
 import { getLiveShown } from '../../live/liveState';
@@ -34,17 +35,21 @@ export const useOpenGraphId = (): string | undefined => useSyncExternalStore(sub
  *  word (`stateMachines.ts`, from the same lists): it also sees what was pasted. */
 export function whyNotHere(nodeType: string, model: CAModel): string | undefined {
   if (diagramOfScope(getOpenMacroScope().slice(-1)[0])) return 'A diagram holds no nodes. Open one of its rules, or go back';
-  const role = openOwnedGraph(model)?.owner.role;
-  if (!role) return undefined;
+  const open = openOwnedGraph(model), role = open?.owner.role;
+  if (!open || !role) return undefined;
   if (role === 'check' && !ALLOWED_IN_CHECK.has(nodeType)) return 'A check may only change local variables';
   if (getNodeDef(nodeType)?.category === 'event') return 'This graph starts at its own start node';
+  if (open.attr.isModelAttribute && nodeType !== 'runStateMachine' && nodeType !== 'isInState') { // these two also work for the model
+    const agents = rulesOf(model, open.attr.id) === 'agents';
+    if ((agents ? AGENT_SELF_ONLY_TYPES : CELL_SELF_ONLY_TYPES).has(nodeType)) return `It needs one ${agents ? 'agent' : 'cell'}, and this diagram runs once for the whole model`;
+  }
   if (role === 'divided' && NEEDS_THE_STEP.division.has(nodeType)) return 'It does not work right after a division';
   return undefined;
 }
 
 /** Show the diagram of a tag in place of the rules, from anywhere. */
 export function openDiagram(model: CAModel, attrId: string): void {
-  const open = (): void => openScope?.(isAgentAttribute(model, attrId) ? 'agents' : 'cells', ['root', diagramScopeId(attrId)]);
+  const open = (): void => openScope?.(rulesOf(model, attrId), ['root', diagramScopeId(attrId)]);
   if (!getLiveShown()) { open(); return; }
   // Half a window has no room for it beside the attribute panels. They close first: the view
   // it opens with is fitted to the room there is.

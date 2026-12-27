@@ -131,6 +131,8 @@ The Overseer pairing (`ovLoadAgentsCsv` over a session-scoped named CSV store) �
 
 ## Reset restores the saved board — `ModelProperties.resetRestoresBoard` (branch `tasks_batch_2026_08`)
 
+**Model attributes that rules change.** A state file holds `modelAttrs`, the values of the moment, and `startModelAttrs`, those Reset goes back to; the second only where they differ. A file or preset WITHOUT a board stores the starting values as `modelAttrs`, since "summer" is not a parameter anybody set. The one place that decides is `saveModelAttrs` ([fileOperations.ts](src/model/fileOperations.ts)). An imported board carries neither, so it leaves the sliders alone.
+
 Some boards are **DATA, not a seeded pattern** — an imported GIS landscape, a hand-painted starting configuration — and **no Init Event can regenerate them**, so a plain Reset wiped them. **`ModelProperties.resetRestoresBoard?: boolean`** (additive, **absent ⇒ false ⇒ today's behaviour**, no migration) makes Reset reseed **and then apply the model's embedded `simulationState` on top**. **UI + orchestration ONLY** — `git status` touches no file under `src/modeler/vpl/compiler/`, no `sim.worker.ts` and no `engine/` file except `overseerRuntime.ts`; the reset / `loadState` / `stateLoaded` machinery it composes already existed.
 
 ### THE TWO ACTIONS, and why the flag only sets the DEFAULT

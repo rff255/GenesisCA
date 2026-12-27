@@ -46,6 +46,7 @@ import { unshareFlow } from '../unshareFlow';
 import { injectLinkedOutputMappings } from '../linkedOutputMappings';
 import { collapseReroutes } from '../rerouteCollapse';
 import { expandMultiAttrs } from '../multiAttrExpand';
+import { markModelAttrWrites } from '../modelAttrWrites';
 import { expandComposites } from '../expandComposites';
 import { lowerVectorAttrs } from '../vectorAttr';
 import { expandMacros } from '../macroExpand';
@@ -1980,8 +1981,8 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
     // definition. We can't always know the read use-case at compile time —
     // expose as f32 (the common case); CAS-based ops work in u32 directly.
     const ind = (ctx.model.indicators || []).find(i => i.id === id);
-    const isInt = ind && (ind.kind === 'standalone') &&
-      (ind.dataType === 'integer' || ind.dataType === 'tag' || ind.dataType === 'bool');
+    const isInt = ind && (ind.kind === 'category' || (ind.kind === 'standalone' &&
+      (ind.dataType === 'integer' || ind.dataType === 'tag' || ind.dataType === 'bool')));
     if (isInt) {
       return emitLet(ctx, 'i32', `bitcast<i32>(atomicLoad(&indicators[${idx}u]))`, 'ind');
     }
@@ -4173,6 +4174,13 @@ export function compileGraphWebGPU(
   // single-slot primitives the WGSL emitters already compile. BEFORE lowerVectorAttrs
   // so a vector attribute in an extra slot lowers normally. See multiAttrExpand.ts.
   const maExpanded = expandMultiAttrs(collapsed.nodes, collapsed.edges, model);
+  const whole = markModelAttrWrites(maExpanded.nodes, maExpanded.edges, model);
+  if (whole.error) {
+    return {
+      shaderCode: '', entryPoints: { step: 'step', outputMappings: [] },
+      layout, viewerIds: {}, error: whole.error,
+    };
+  }
   // Vector stored-attribute lowering — Get/Set Vector nodes → Make/Break Vector over
   // per-component scalar reads/writes + reassign `model` to the component-expanded
   // attrs/variables (computeWebGPULayout above expands identically). BEFORE

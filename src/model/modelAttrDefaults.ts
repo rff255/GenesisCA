@@ -10,6 +10,7 @@
  *  the engine actually runs with. */
 
 import type { Attribute } from './types';
+import { encodeAttrValue } from './attrValueEncoding';
 import { hexToRgba } from './colorHex';
 import { modelAttrSlotKeys } from './attributeScope';
 
@@ -43,6 +44,7 @@ export function computeDefaultModelAttrs(attributes: Attribute[]): Record<string
         // Lives in the separate `interactionTables` payload, not in this scalar
         // record — don't allocate a slot.
         break;
+      case 'tag': mAttrs[a.id] = encodeAttrValue(a, a.defaultValue); break;
       default: mAttrs[a.id] = 0;
     }
   }

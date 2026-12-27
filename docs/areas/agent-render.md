@@ -748,6 +748,8 @@ still-worker-presented composite until the ack commits the fresh one, exactly as
 
 ## RULE TRACE — a traced agent is a state-reading term (2026-09-12)
 
+**A model whose rules read a computed indicator, or that has a periodic event, does not stay on the card**: both need the CPU at the start of a generation. See [`state-machines.md`](state-machines.md) § *What it costs*.
+
 **Rule Trace** re-evaluates one agent's behaviour against the CPU store every frame, which makes a traced
 agent a **state-reading feature exactly like an open inspector**. The feature is documented in
 [`rule-trace.md`](rule-trace.md); three things land in this area.

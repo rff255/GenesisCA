@@ -16,7 +16,7 @@ import {
   uploadModelAttrs, uploadActiveViewer, uploadIndicators, uploadIndicatorsAt, dispatchStep,
   dispatchOutputMapping, dispatchColorPassAndPresent, presentToCanvas, readbackAttrs, readbackColors,
   readbackBatched, unpackAttrsFromReadback, unpackAttrFromReadback, resetStopFlag, seedRngState,
-  setupReductionPipelines, dispatchReductions, setupDirectRender,
+  setupReductionPipelines, dispatchReductions, readbackReductions, setupDirectRender,
   dispatchInit, uploadOrientation, uploadFacePatternLookup, uploadInteractionTable,
   clearGlyphBuffersWebGPU, uploadCellGeneration,
   setupVoxelRender, uploadVoxelView, uploadVoxelViz, presentVoxels, destroyVoxelRender, debugReadVoxelInstances,
@@ -29,6 +29,8 @@ import { subAttrInfo, ownersMatch } from '../../modeler/vpl/compiler/subAttribut
 import { buildActiveOffsets, createActiveSet, rebuildActiveSet, applyTransition, compactActiveSet, type ActiveSet } from './activeSet';
 import { packNI, packNI3 } from '../../modeler/vpl/compiler/niCodec';
 import type { Attribute, CenterBasedConfig, SkipIsolatedEmptyConfig } from '../../model/types';
+import type { RuleUse } from '../../modeler/vpl/compiler/graphScans';
+import { measureCells, planRuleMeasures, RuleSums, type RuleMeasure } from './ruleValues';
 import { cbNum, usesBondingPhysics, usesSoftCollision, usesPositionalCollision, usesEngineSprings, usesEngineGrowth, chargeBinEdgeOf, chargeParamsOf, usesGlobalCharge, layoutIterationsOf, effectiveAgentDt, legacyPhysicsFlagsInEffect } from '../../model/centerBased';
 import { normalizeFieldGates, ALL_FIELD_GATES_ON, motionModeCode, type AgentFieldGates } from '../../model/agentFieldGating';
 // C1 — the MODEL-derivable half of residency eligibility, shared with the
@@ -320,9 +322,8 @@ interface InitMsg {
    *  pass skips its whole neighbour scan (~70% of a custom-force model's
    *  force-pass cost). Absent → true (the historical always-scan). */
   agentUsesDensity?: boolean;
-  /** Does any rule graph READ a computed (graph/linked) indicator? Drives the
-   *  per-generation refresh of the rule-readable indicator slots. */
-  rulesReadComputedIndicator?: boolean;
+  /** What rules read of the whole model, and what its events change (graphScans). */
+  ruleUse?: RuleUse;
   /** PR7c GPU residency: the agent graph has NO structural / spawn / radius-write
    *  nodes (divideAgent, killAgent, formBond, breakBond, createAgent,
    *  addAgentToWorld, setAgentRadius, setTargetRadius) — one of the eligibility
@@ -425,7 +426,7 @@ interface PaintManualMsg {
   activeViewer: string;
 }
 interface ResetMsg { type: 'reset'; activeViewer: string; reqId?: number }
-interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmMinPages?: number; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentUsesField?: boolean; agentUsesDensity?: boolean; rulesReadComputedIndicator?: boolean; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
+interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmMinPages?: number; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentUsesField?: boolean; agentUsesDensity?: boolean; ruleUse?: RuleUse; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
 interface UpdateLookupTableMsg {
   type: 'updateLookupTable';
   attrId: string;
@@ -437,7 +438,10 @@ interface UpdateLookupTableMsg {
   dims?: number[];
   data?: number[];
 }
-interface UpdateModelAttrsMsg { type: 'updateModelAttrs'; attrs: Record<string, number> }
+interface UpdateModelAttrsMsg { type: 'updateModelAttrs'; attrs: Record<string, number>;
+  /** Counts the changes the user interface made; echoed in `stepped`, so a value measured
+   *  before the last change does not undo it on screen. */
+  seq?: number }
 interface ImportImageMsg { type: 'importImage'; pixels: Uint8ClampedArray; mappingId: string; activeViewer: string;
   /** "Mapping Cells" paste-centered: write only this sub-region (cells outside
    *  are preserved). `pixels` is then sized region.w*region.h (row-major). Absent
@@ -485,6 +489,8 @@ interface IndicatorDef {
   /** GRA P6 — `graph` kind only: which graph-global quantity to measure
    *  (a `GraphMetric`; absent ⇒ nodeCount). */
   graphMetric?: string;
+  /** kind `category` only (`categorySlots.ts`): which one, of which indicator. */
+  counts?: { of: string; category: string };
   watched: boolean;
 }
 
@@ -517,6 +523,8 @@ interface LoadStateMsg {
   height: number;
   attributes: Record<string, { type: string; buffer: ArrayBuffer }>;
   modelAttrs: Record<string, number>;
+  /** What Reset goes back to, where rules had changed `modelAttrs`. */
+  startModelAttrs?: Record<string, number>;
   colors: ArrayBuffer;
   orderArray?: ArrayBuffer;
   /** Bond-Graph Agents: the agent SoA + bond store snapshot (PR-B1). */
@@ -1011,7 +1019,7 @@ function setGeneration(v: number): void {
 /** Named `advanceGeneration`, not `bumpGeneration`: `runAgentBatchResident`
  *  already takes a BOOLEAN param called `bumpGeneration`, and a module function it
  *  shadows would be a trap waiting to happen. */
-function advanceGeneration(by = 1): void { setGeneration(generation + by); }
+function advanceGeneration(by = 1): void { setGeneration(generation + by); boardChanged(); }
 
 // SoA: one typed array per attribute, double-buffered (A = read, B = write)
 let attrsA: Record<string, ArrayLike<number> & { [i: number]: number; length: number }> = {};
@@ -3150,11 +3158,6 @@ function runAgentStep(): void {
   // wraps the frame). Per simulation step, so the animation only progresses while
   // the sim runs. Gated on the model having sprites.
   if (hasAgentSprites) advanceAgentSprites(s);
-
-  // Rule-readable indicators: refresh the graph-global metrics from the SETTLED
-  // graph so the NEXT generation's Get Indicator reads this generation's value.
-  // Gated - no-op unless a rule actually reads a computed indicator.
-  refreshRuleReadableIndicators();
 }
 
 /** PR7 G3-runtime ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â one agent generation on the WebGPU agent target. The GPU
@@ -3187,7 +3190,7 @@ function chargeDispatchFields(cfg: CenterBasedConfig | null): { doCharge: number
  *  `_indicatorIdx` = the index into `indicatorsList`). int/tag standalone
  *  indicators are bitcast<i32>; everything else bitcast<f32>. */
 function agentWebgpuIndicatorIsInt(): boolean[] {
-  return indicatorsList.map(ind => ind.kind === 'standalone' && (ind.dataType === 'integer' || ind.dataType === 'tag'));
+  return indicatorsList.map(ind => ind.kind === 'category' || (ind.kind === 'standalone' && (ind.dataType === 'integer' || ind.dataType === 'tag')));
 }
 
 /** Mutation messages that must NOT run while a GPU agent step's readback is in
@@ -3402,6 +3405,12 @@ function buildGpuFieldBridge(): GpuFieldBridge | null {
  *  Until then a bonded model gets the per-generation GPU path (behaviour + force
  *  still dispatch on the GPU), whose cost the ACTIVE WINDOW made track the live
  *  population instead of the maxAgents ceiling. */
+/** A rule of the cells may read a measure of the bond graph, so it must see the agents of
+ *  every generation. */
+function cellRulesMayReadGraph(): boolean {
+  return gridCellsEnabled && ruleMeasures.some(m => m.metric);
+}
+
 function agentResidentEligible(): boolean {
   const s = agentStore, rt = agentWebgpuRuntime, cfg = centerBasedConfig;
   if (!s || !rt || !rt.ready || agentTarget !== 'webgpu' || !cfg) return false;
@@ -3434,6 +3443,7 @@ function agentResidentEligible(): boolean {
     usesSpawn: !!rt.usesSpawn,
     usesStop: !!rt.usesStop,
     usesIndicators: !!rt.indicatorsBuf,   // indicator accumulation needs per-gen sync
+    cellsReadGraph: cellRulesMayReadGraph(),
     usesSpriteWrite: !!rt.usesSpriteWrite, // the CPU ticks sprite frames per generation
     // GLOBAL periodic events are per-generation CPU functions on BOTH layers —
     // derived from what the worker actually COMPILED, not re-scanned.
@@ -3578,7 +3588,7 @@ async function runAgentBatchResident(count: number, bumpGeneration: boolean = tr
     }
     // D: a decoupled grid+agents batch counts the generation via the grid's cell
     // steps (bumpGeneration=false); an agents-only batch owns the count here.
-    if (bumpGeneration) setGeneration(generation + count);
+    if (bumpGeneration) advanceGeneration(count);
     residentBatchCount++;   // C3: "engaged" = a batch really took this path
     return true;
   } catch (e) {
@@ -3826,8 +3836,6 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
   // target), bonds form/break, killed agents recycle, and the divisionEvent fn
   // (also CPU/JS) reassigns daughters. A no-op for Boids (no structural requests).
   runAgentStructuralPhase();
-  // Same per-generation rule-readable indicator refresh as the CPU path.
-  refreshRuleReadableIndicators();
   return true;
 }
 
@@ -4133,7 +4141,9 @@ let gridInitFn: Function | null = null;
  *  resolved cadence. `runPeriodicEvents()` fires the due ones at the TOP of every
  *  generation, on EVERY compile target (the WASM / WebGPU step compilers never see
  *  the root). Empty ⇒ the whole mechanism is a single `.length === 0` test. */
-let gridPeriodicFns: Array<{ period: number; phase: number; fn: Function }> = [];
+let gridPeriodicFns: Array<{ period: number; phase: number; fn: Function;
+  /** It reads or writes cells. One that does not needs no copy of the board. */
+  cells: boolean }> = [];
 
 /** Per-table Float64Array of length `rowCount * colCount` (row-major). Keyed by
  *  attribute id. Rebuilt on init / recompile / updateLookupTable. */
@@ -4478,12 +4488,12 @@ function startWebGPUInit(
       // O5 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â set up GPU-side reduction pipelines for any GPU-eligible
       // watched linked indicators. Skipped indicators (float total, integer
       // /float frequency) keep using the existing CPU readback fallback.
-      setupReductionPipelines(rt, linkedDefs);
+      setupReductionPipelines(rt, defsToCountOnGpu());
       // Initial indicator values
       const vals: Record<string, number> = {};
       // EVERY indicator slot, not just the standalone ones: a rule can read a
       // COMPUTED indicator's scalar (a graph metric / a linked Total), which
-      // syncComputedIndicatorScalars mirrors into cachedIndicators. A
+      // measureForRules puts into cachedIndicators. A
       // frequency/spatial indicator's slot stays 0, exactly as before.
       for (const [id, idx] of indicatorSlotById) vals[id] = cachedIndicators[idx]!;
       uploadIndicators(rt, vals, isIntEncodedIndicator);
@@ -4544,14 +4554,39 @@ let standalonePerGenIdx: number[] = [];
 let standaloneIds: Array<{ idx: number; id: string }> = [];
 // id -> slot for EVERY indicator (all kinds). `Get Indicator` compiles to
 // `_indicators[slot]`, so this is how a COMPUTED indicator's scalar value reaches
-// a rule (see syncComputedIndicatorScalars).
+// a rule (see measureForRules).
 let indicatorSlotById: Map<string, number> = new Map();
-// Set by refreshRuleReadableIndicators so sendColors does not recompute the graph
-// metrics a second time in the same generation. Cleared by sendColors.
-let graphResultsFreshForSend = false;
-// Does any rule graph READ a computed (graph / linked) indicator? Drives the
-// per-generation refresh; false ⇒ the historical once-per-batch schedule.
-let rulesReadComputedIndicator = false;
+// RULES AND THE WHOLE MODEL (docs/areas/state-machines.md, "Order inside a generation").
+// A generation first MEASURES the computed indicators that rules read, so what a rule sees
+// does not depend on how many generations run between two drawn frames; then the periodic
+// events run, which may set model attributes and indicators; then agents; then cells.
+let ruleUse: RuleUse = { reads: [], eventReads: [], eventIndicators: [], eventWrites: [], sets: [] };
+let ruleMeasures: RuleMeasure[] = [];
+const ruleSums = new RuleSums();
+/** Slots: measured for cells, agents and mappings; standalone ones that periodic events
+ *  change; and of these the ones that start every generation at their default. */
+let ruleReadSlots: number[] = [];
+let eventWriteSlots: number[] = [];
+let eventPerGenSlots: number[] = [];
+/** `ruleMeasures` hold for the board as it stands. */
+let ruleValuesFresh = false;
+/** The same for `graphResults`. */
+let graphResultsFresh = false;
+/** `beginGeneration` ran for the generation that is computed now. */
+let generationBegun = false;
+/** On a WebGPU grid: the events of this generation worked with the card's indicators. */
+let eventIndicatorsPulled = false;
+/** What Reset gives back to the model attributes: the values from outside (the model, a
+ *  slider, a preset, the Overseer, a loaded board), without what rules changed. */
+let startModelAttrs: Record<string, unknown> = {};
+let modelAttrsSeq = 0;
+/** Call when cells, agents or bonds changed. */
+function boardChanged(): void {
+  ruleValuesFresh = false;
+  graphResultsFresh = false;
+  generationBegun = false;
+  eventIndicatorsPulled = false;
+}
 let linkedDefs: Array<{
   id: string;
   accumulationMode: string;
@@ -5014,8 +5049,11 @@ function traceNbrRow(nbr: NeighborhoodDef, idx: number): ArrayLike<number> {
  *  `traceNbrIdx` is the RULE TRACE's only intrusion into the engine's arg
  *  builders: when the neighbour table was dropped (WebGPU grid) it substitutes
  *  that cell's row (see `traceNbrRow`). Absent — every engine call site — the
- *  args are byte-identical to before. */
-function buildLoopArgs(useActiveList: boolean = true, traceNbrIdx?: number): unknown[] {
+ *  args are byte-identical to before.
+ *
+ *  `visitOrder` false: for a function declared WITHOUT `order` and `_skipped`, which an
+ *  asynchronous model gives to the step alone. With them, its `_generation` is the order. */
+function buildLoopArgs(useActiveList: boolean = true, traceNbrIdx?: number, visitOrder = true): unknown[] {
   // 3D Grid CA: `depth` + `WH` follow W/H ONLY for a 3D grid (depth > 1),
   // matching the compiler's buildLoopParams (gated on is3dModel === dimension
   // 3d && gridDepth > 1, which is exactly depth > 1 here). 2D args byte-identical.
@@ -5036,7 +5074,7 @@ function buildLoopArgs(useActiveList: boolean = true, traceNbrIdx?: number): unk
   if (variegated || hasLookupTables) {
     args.push(orientationReadView, orientationWriteView, facePatternLookup, cachedInteractionTables);
   }
-  if (updateMode === 'asynchronous' && orderArray) {
+  if (updateMode === 'asynchronous' && orderArray && visitOrder) {
     args.push(orderArray);
     // `_skipped` is the same shape as orderArray (length=total) so the JS step
     // emit's `if (_skipped[idx] !== 0) continue;` works directly. WASM ignores
@@ -5279,6 +5317,7 @@ function runStep(deferIndicatorScan: boolean = false): void {
   // mutation-handler tails (`else if (stepFn) runStep()`) can still reach here ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â
   // an empty cell step over a huge agent world would be a multi-second stall.
   if (!gridCellsEnabled) return;
+  beginGeneration();
   colorsDirty = true;   // the step (or its colour writes) may rewrite `colors`
   // Wave 3: triple branch ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â WebGPU > WASM > JS. WebGPU only takes the
   // dispatch when the runtime has finished its async buffer + pipeline setup.
@@ -5331,7 +5370,8 @@ function runStep(deferIndicatorScan: boolean = false): void {
   if (glyphCodes) glyphCodes.fill(0);
   if (glyphColors) glyphColors.fill(0);
 
-  // Reset per-generation standalone indicators to defaults
+  // Reset per-generation standalone indicators to defaults (`beginGeneration` did it for
+  // those that periodic events change)
   if (standalonePerGenIdx.length > 0) {
     for (const i of standalonePerGenIdx) cachedIndicators[i] = standaloneDefaults[i]!;
   }
@@ -5560,6 +5600,8 @@ function runStep(deferIndicatorScan: boolean = false): void {
  */
 function runStepWebGPU(): void {
   if (!webgpuRuntime || !webgpuRuntime.stepReady) return;
+  beginGeneration();
+  uploadIndicatorSlots([...ruleReadSlots, ...(eventIndicatorsPulled ? eventWriteSlots : eventPerGenSlots)]);
   if (standalonePerGenIdx.length > 0) {
     for (const i of standalonePerGenIdx) cachedIndicators[i] = standaloneDefaults[i]!;
   }
@@ -5645,6 +5687,8 @@ function refreshColorsAfterInputWebGPU(): void {
   if (!rt || !rt.stepReady) return;
   const omExists = rt.entryPoints.outputMappings.some(o => o.mappingId === activeViewer);
   if (omExists) {
+    measureForRules();
+    uploadIndicatorSlots(ruleReadSlots);
     runColorPassWebGPU();
     return;
   }
@@ -5768,6 +5812,7 @@ function patchWebGPUCells(idxs: ArrayLike<number>, attrIds?: ReadonlySet<string>
  *  upload path must agree with `getIndicator`'s read encoding. */
 function isIntEncodedIndicator(id: string): boolean {
   const ind = indicatorsList.find(i => i.id === id);
+  if (ind?.kind === 'category') return true;
   if (!ind || ind.kind !== 'standalone') return false;
   return ind.dataType === 'integer' || ind.dataType === 'tag' || ind.dataType === 'bool';
 }
@@ -5780,12 +5825,21 @@ function syncIndicatorsCpuToGpu(): void {
   const vals: Record<string, number> = {};
   // EVERY indicator slot, not just the standalone ones: a rule can read a
   // COMPUTED indicator's scalar (a graph metric / a linked Total), which
-  // syncComputedIndicatorScalars mirrors into cachedIndicators. A
+  // measureForRules puts into cachedIndicators. A
   // frequency/spatial indicator's slot stays 0, exactly as before.
   for (const [id, idx] of indicatorSlotById) vals[id] = cachedIndicators[idx]!;
   // Linked indicator atomic slots stay 0 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â linked aggregation runs CPU-side
   // post-step from the readback attrs.
   uploadIndicators(webgpuRuntime, vals, isIntEncodedIndicator);
+}
+
+function decodeStandaloneIndicators(rt: WebGPURuntime, bytes: Uint8Array): void {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (const { idx, id } of standaloneIds) {
+    const slot = rt.layout.indicatorIds.indexOf(id);
+    if (slot < 0) continue;
+    cachedIndicators[idx] = isIntEncodedIndicator(id) ? view.getInt32(slot * 4, true) : view.getFloat32(slot * 4, true);
+  }
 }
 
 /** Pull GPU buffers back to the CPU mirrors that sendColors + stop-event +
@@ -5941,22 +5995,7 @@ async function finalizeStepWebGPU(opts: { needAttrs?: boolean; needColors?: bool
     colorsDirty = true;
   }
   if (indicatorsRegion >= 0) {
-    const bytes = sliced[indicatorsRegion]!;
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const f32buf = new ArrayBuffer(4);
-    const f32view = new Float32Array(f32buf);
-    const u32view = new Uint32Array(f32buf);
-    for (const { idx, id } of standaloneIds) {
-      const slot = rt.layout.indicatorIds.indexOf(id);
-      if (slot < 0) continue;
-      const raw = view.getUint32(slot * 4, true);
-      if (isIntEncodedIndicator(id)) {
-        cachedIndicators[idx] = raw | 0;
-      } else {
-        u32view[0] = raw;
-        cachedIndicators[idx] = f32view[0]!;
-      }
-    }
+    decodeStandaloneIndicators(rt, sliced[indicatorsRegion]!);
   }
   if (stopRegion >= 0) {
     const bytes = sliced[stopRegion]!;
@@ -6004,6 +6043,7 @@ async function finalizeStepWebGPU(opts: { needAttrs?: boolean; needColors?: bool
       // for linked indicators) takes the new value as-is; accumulated keeps
       // a running sum on the CPU side.
       const def = linkedDefs.find(d => d.id === id);
+      if (!def?.watched) continue;   // counted for rules only
       const v = decoded[id]!;
       if (def && def.accumulationMode === 'accumulated') {
         if (typeof v === 'number') {
@@ -6107,8 +6147,9 @@ function compileFns(
   gridPeriodicFns = [];
   for (const gp of gridPeriodicCodes) {
     try {
+      const cells = /\b[rw]_/.test(gp.code.slice(gp.code.indexOf('{')));
       // eslint-disable-next-line no-eval
-      gridPeriodicFns.push({ period: gp.period, phase: gp.phase, fn: eval(gp.code) as Function });
+      gridPeriodicFns.push({ period: gp.period, phase: gp.phase, fn: eval(gp.code) as Function, cells });
     } catch (e) {
       self.postMessage({ type: 'error', message: '[gridPeriodic] Grid Periodic Event compile failed: ' + ((e as Error)?.message || e) });
     }
@@ -6249,6 +6290,11 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
   }
 }
 
+/** Must the Init Events run on the CPU although the card has the cells? See `runInit`. */
+function cpuMustInit(): boolean {
+  return gridInitFn !== null || ruleMeasures.some(m => m.attrId && !m.eventsOnly);
+}
+
 /** Run the per-cell Init function for the entire grid (one cell per
  *  iteration). Sync mode swaps r/w buffers after, so subsequent reads from
  *  readAttrs see the init-time writes. Async mode shares a single buffer so
@@ -6274,7 +6320,8 @@ function runInit(): void {
   // Taking the GPU shortcut here left the CPU without the per-cell init's
   // writes AND skipped the upload -> the seed silently never reached the GPU
   // (the reported "switch the Accretor to WebGPU and Reset shows no seed").
-  const useWebGPUInit = useWebGPU && webgpuRuntime?.stepReady && webgpuRuntime.initPipeline !== null && gridInitFn === null;
+  // The same where rules read a measurement of the cells: the first colours need it at once.
+  const useWebGPUInit = useWebGPU && webgpuRuntime?.stepReady && webgpuRuntime.initPipeline !== null && !cpuMustInit();
   const callWasm = useWasm && wasmInitFn !== null;
   const isSync = updateMode !== 'asynchronous';
   if (!useWebGPUInit && !callWasm && !initFn) return;
@@ -6382,10 +6429,15 @@ function runGridInit(): boolean {
 /** Does any GRID periodic event fire on the current generation? Hoisted out so
  *  the WebGPU-grid branch can decide whether to pay the readback/upload round
  *  trip WITHOUT compiling anything, and pay it only on a firing generation. */
-function gridPeriodicDue(): boolean {
+function gridPeriodicDue(needsCells = false): boolean {
   if (gridPeriodicFns.length === 0 || !gridCellsEnabled) return false;
-  for (const p of gridPeriodicFns) if (generation % p.period === p.phase) return true;
+  for (const p of gridPeriodicFns) if (generation % p.period === p.phase && (p.cells || !needsCells)) return true;
   return false;
+}
+
+/** Does any periodic event, of the grid or the agents, run in this generation? */
+function periodicEventsDue(): boolean {
+  return gridPeriodicDue() || (!!agentStore && simulateAgents && agentPeriodicFns.some(p => generation % p.period === p.phase));
 }
 
 /** Run the GRID periodic events due this generation.
@@ -6403,29 +6455,31 @@ function gridPeriodicDue(): boolean {
  *  does not do it: it is synchronous, and the readback is async. */
 function runGridPeriodicEvents(): boolean {
   if (gridPeriodicFns.length === 0 || !gridCellsEnabled) return false;
-  let ran = false;
+  let ran = false, wrote = false;
   const isSync = updateMode !== 'asynchronous';
   // RULE TRACE — a periodic root is GLOBAL (no element), so it is traced WHOLE
   // and BEFORE any of this firing writes anything. Selected by its OWN cadence
   // test rather than by index against `gridPeriodicFns`, so a root that failed
   // to eval on either side cannot shift the pairing. GPU freshness is the
   // caller's (the WebGPU-grid branch reads back before calling this).
-  traceDuePeriodicRoots('cell', buildLoopArgs);
+  const eventArgs = (): unknown[] => buildLoopArgs(true, undefined, false);
+  traceDuePeriodicRoots('cell', eventArgs);
   for (const p of gridPeriodicFns) {
     if (generation % p.period !== p.phase) continue;
-    if (!ran && isSync) {
+    if (!wrote && p.cells && isSync) {
       for (const attr of cellAttrs) {
         (writeAttrs[attr.id] as Uint8Array).set(readAttrs[attr.id] as Uint8Array);
       }
     }
     ran = true;
+    wrote ||= p.cells;
     try {
-      (p.fn as (...a: unknown[]) => void)(...buildLoopArgs());
+      (p.fn as (...a: unknown[]) => void)(...eventArgs());
     } catch (e) {
       self.postMessage({ type: 'error', message: '[gridPeriodic] Grid Periodic Event failed: ' + ((e instanceof Error) ? e.message : String(e)) });
     }
   }
-  if (!ran) return false;
+  if (!wrote) return ran;
   if (isSync) {
     for (const attr of cellAttrs) {
       (readAttrs[attr.id] as Uint8Array).set(writeAttrs[attr.id] as Uint8Array);
@@ -6515,14 +6569,36 @@ function drainPeriodicStop(): number {
   return v;
 }
 
+/** Can the generation that is due be computed at all? With every layer frozen, or while a
+ *  card that is the only engine for the cells is still being set up, it cannot: the counter
+ *  stands still, and an event would run again and again. */
+function generationCanAdvance(): boolean {
+  if (simulateCells && gridCellsEnabled && (stepFn || useWebGPU)) {
+    return (useWebGPU && !!webgpuRuntime?.stepReady) || (!!stepFn && !nbrTableDropped && !attrWriteAliased);
+  }
+  return !!agentStore && simulateAgents;
+}
+
 /** Fire every GLOBAL periodic event due this generation (grid then agents), and
  *  return any Stop Event they raised (0 = none — see drainPeriodicStop).
- *  The JS/WASM-grid entry point; the WebGPU-grid branch calls the two halves
- *  itself so it can wrap the grid half in the GPU readback/upload round trip. */
+ *  The WebGPU-grid branch wraps this in the readbacks and uploads that the events need. */
 function runPeriodicEvents(): number {
+  beginGeneration();
+  if (!generationCanAdvance()) return 0;
+  const before = ruleUse.sets.map(key => cachedModelAttrs[key]);
   const ranGrid = runGridPeriodicEvents();
   const ranAgent = runAgentPeriodicEvents();
+  if (ruleUse.sets.some((key, i) => cachedModelAttrs[key] !== before[i])) shareModelAttrs();
   return (ranGrid || ranAgent) ? drainPeriodicStop() : 0;
+}
+
+/** Hand `cachedModelAttrs`, which JS reads as it is, to the other engines. */
+function shareModelAttrs(): void {
+  syncModelAttrsToMemory();
+  if (webgpuRuntime?.stepReady) uploadModelAttrs(webgpuRuntime, cachedModelAttrs as Record<string, number>);
+  // An Output Mapping may read them: every cell needs its colour again.
+  colorsDirty = true;
+  sieColorDirtyAll = true;
 }
 
 /** "Skip Isolated Empty Cells": (re)build the active-set STRUCTURE from the model
@@ -6587,6 +6663,8 @@ function setupActiveSet(): void {
 /** Populate the active set from the current READ buffer (after init / reset /
  *  gridInit / loadState / a paint mutation). No-op when the feature is off. */
 function rebuildActiveSetFromGrid(): void {
+  ruleValuesFresh = false;   // every edit of the board comes through here, more than once in a Reset
+  graphResultsFresh = false;
   if (!activeSet) return;
   const attr = readAttrs[sieEmptyAttrId];
   if (attr) rebuildActiveSet(activeSet, attr as unknown as { [i: number]: number });
@@ -6603,6 +6681,7 @@ function runColorPass(sparseOk: boolean = false): void {
   // Agents-only: no colors region + nothing renders the grid (agent views go
   // through runAgentColorPass instead).
   if (!gridCellsEnabled) return;
+  measureForRules();   // a mapping sees the indicators of the board it paints
   // Glyph buffers: zero before every colour pass so per-cell setCellGlyph
   // writes see a fresh canvas. "Codepoint 0" is the renderer's "skip this
   // cell" signal. Cheap memset ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â at 5000Ãƒâ€šÃ‚Â² this is ~3ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“6ms; for typical grids
@@ -6654,7 +6733,6 @@ function initIndicators(defs: IndicatorDef[]): void {
     cachedIndicators = new Float64Array(defs.length);
   }
   standaloneDefaults = new Float64Array(defs.length);
-  standalonePerGenIdx = [];
   standaloneIds = [];
   indicatorSlotById = new Map(defs.map((d, i) => [d.id, i] as const));
   linkedDefs = [];
@@ -6662,6 +6740,7 @@ function initIndicators(defs: IndicatorDef[]): void {
   graphDefs = [];
   graphResults = {};
   linkedAccumulators = {};
+  setupRuleUse(defs);
 
   for (let i = 0; i < defs.length; i++) {
     const ind = defs[i]!;
@@ -6672,9 +6751,6 @@ function initIndicators(defs: IndicatorDef[]): void {
       cachedIndicators[i] = dv;
       standaloneDefaults[i] = dv;
       standaloneIds.push({ idx: i, id: ind.id });
-      if (ind.accumulationMode === 'per-generation') {
-        standalonePerGenIdx.push(i);
-      }
     } else if (ind.kind === 'linked') {
       const linkedAttr = cellAttrs.find(a => a.id === ind.linkedAttributeId)
         || modelAttrsList.find(a => a.id === ind.linkedAttributeId);
@@ -6723,6 +6799,7 @@ function resetIndicators(): void {
   linkedAccumulators = {};
   linkedResults = {};
   graphResults = {};
+  ruleSums.restart(0);
 }
 
 /** GRA P6 — recompute the declared graph-global metrics over the agent store.
@@ -6743,6 +6820,7 @@ function resetIndicators(): void {
  *  spawning, so none of it can have changed. */
 function computeGraphIndicators(): void {
   if (graphDefs.length === 0) return;
+  graphResultsFresh = true;
   graphComputeCalls++;
   const s = agentStore;
   if (!s) {
@@ -6765,50 +6843,118 @@ function computeGraphIndicators(): void {
   }
 }
 
-/** Mirror every COMPUTED indicator whose value is a single number (a scalar graph
- *  metric, a linked `total`) into `cachedIndicators[slot]` — the one f64 slot per
- *  indicator that `Get Indicator` compiles to on every target.
+/** The card counts for the charts (watched) and for rules. */
+function defsToCountOnGpu(): typeof linkedDefs {
+  return linkedDefs.map(d => (d.watched || !ruleMeasures.some(m => m.of === d.id) ? d : { ...d, watched: true }));
+}
+
+/** What `ruleUse` means for the indicators of this model, as places in `cachedIndicators`. */
+function setupRuleUse(defs: IndicatorDef[]): void {
+  ruleMeasures = planRuleMeasures(defs, ruleUse, cellAttrs);
+  const slotsOf = (ids: string[], keep: (d: IndicatorDef) => boolean = () => true): number[] =>
+    defs.flatMap((d, i) => (ids.includes(d.id) && keep(d) ? [i] : []));
+  ruleReadSlots = slotsOf(ruleUse.reads);
+  eventWriteSlots = slotsOf(ruleUse.eventWrites);
+  const perGeneration = (d: IndicatorDef): boolean => d.kind === 'standalone' && d.accumulationMode === 'per-generation';
+  eventPerGenSlots = slotsOf(ruleUse.eventWrites, perGeneration);
+  standalonePerGenIdx = defs.flatMap((d, i) => (perGeneration(d) && !eventPerGenSlots.includes(i) ? [i] : []));
+  boardChanged();
+}
+
+function ruleMeasuresDue(): RuleMeasure[] {
+  if (ruleMeasures.length === 0) return ruleMeasures;
+  const events = periodicEventsDue();
+  return events ? ruleMeasures : ruleMeasures.filter(m => !m.eventsOnly);
+}
+
+/** Measure the computed indicators that rules read, from the board as it stands, into the
+ *  places that Get Indicator reads. The same board is measured once.
  *
- *  WHY: a rule could previously only read a STANDALONE indicator, because nothing
- *  ever wrote the computed kinds into that slot. Every shipped agent/GRA model has
- *  only graph + linked indicators, so Get Indicator was unusable there.
- *
- *  The RESULT's runtime shape is the classifier — a frequency map / degree
- *  histogram / spatial curve is not a number, so it is skipped and its slot stays
- *  at whatever it was (0). That matches `indicatorScalarBlocker` in
- *  model/indicatorValue.ts, which is what the picker and the badge use, so the UI
- *  can never offer a value the engine will not deliver.
- *
- *  Standalone slots are NEVER touched here — the graph owns those. */
-function syncComputedIndicatorScalars(): void {
-  if (indicatorSlotById.size === 0) return;
-  for (const id of Object.keys(graphResults)) {
-    const v = graphResults[id];
-    if (typeof v !== 'number') continue;
-    const slot = indicatorSlotById.get(id);
-    if (slot !== undefined) cachedIndicators[slot] = v;
+ *  `counted`: totals and counts that the graphics card made (`measureForRulesOnGpu`).
+ *  Without it, cells that only the card holds keep the values of the last measurement. */
+function measureForRules(counted?: Record<string, number | Record<string, number>>): void {
+  if (ruleValuesFresh) return;
+  ruleValuesFresh = true;   // unless cells are left out below
+  const due = ruleMeasuresDue();
+  if (due.length === 0) return;
+  const put = (m: RuleMeasure, value: number): void => {
+    const v = m.accumulated ? ruleSums.add(m.id, generation, value) : value;
+    if (cachedIndicators[m.slot] === v) return;
+    cachedIndicators[m.slot] = v;
+    sieColorDirtyAll = true;   // an Output Mapping may read it
+  };
+  if (due.some(m => m.metric) && !graphResultsFresh) computeGraphIndicators();
+  const cells = new Map<string, RuleMeasure[]>();
+  for (const m of due) {
+    if (m.metric) {
+      const v = graphResults[m.of];
+      put(m, typeof v === 'number' ? v : (v as Record<string, number> | undefined)?.[m.category ?? ''] ?? 0);
+      continue;
+    }
+    const v = counted?.[m.of];
+    if (v !== undefined) put(m, typeof v === 'number' ? v : v[m.category ?? ''] ?? 0);
+    // Kept up by the CPU's own step only, so on a WebGPU grid they are those of the start.
+    else if (sieIncrementalActive && sieLinkedBaselineValid && !useWebGPU) {
+      put(m, (m.held === undefined ? sieLinkedTotal.get(m.of) : sieLinkedFreq.get(m.of)?.get(m.held)) ?? 0);
+    } else cells.set(m.attrId!, [...(cells.get(m.attrId!) ?? []), m]);
   }
-  for (const id of Object.keys(linkedResults)) {
-    const v = linkedResults[id];
-    if (typeof v !== 'number') continue;
-    const slot = indicatorSlotById.get(id);
-    if (slot !== undefined) cachedIndicators[slot] = v;
+  for (const [attrId, ms] of cells) {
+    if (gpuOwnsAttrs && !counted) { ruleValuesFresh = false; continue; }
+    const has = cellHasAttr(cellAttrs.find(a => a.id === attrId));
+    measureCells(ms, readAttrs[attrId]!, gridCellsEnabled ? total : 0, has).forEach((v, k) => put(ms[k]!, v));
   }
 }
 
-/** Per-GENERATION refresh of the rule-readable indicator slots, run at the tail of
- *  a generation (after the structural phase = the settled graph). Gated on the
- *  model's rules actually READING a computed indicator, so a model that only
- *  CHARTS its graph metrics keeps paying the P6 once-per-batch cost.
- *
- *  Without this the value would refresh once per BATCH, so at 20 gens/frame a rule
- *  gating on `nodes (N)` would read a number up to 20 generations old — a silent
- *  coupling between a DISPLAY throughput setting and rule semantics. */
-function refreshRuleReadableIndicators(): void {
-  if (!rulesReadComputedIndicator) return;
-  computeGraphIndicators();
-  graphResultsFreshForSend = true;
-  syncComputedIndicatorScalars();
+/** The same while the card holds the cells: it counts what it can (`webgpuReduce.ts`), and
+ *  only the attributes of the others are read back. A model whose rules read no such
+ *  indicator pays nothing. */
+async function measureForRulesOnGpu(): Promise<void> {
+  const rt = webgpuRuntime;
+  if (ruleValuesFresh || ruleMeasures.length === 0) return;
+  const due = ruleMeasuresDue().filter(m => m.attrId);
+  if (!rt || !gpuOwnsAttrs || due.length === 0) { measureForRules(); return; }
+  const plan = rt.reductionPlan;
+  const byCard = plan ? gpuHandledIds(plan) : new Set<string>();
+  let counted: Record<string, number | Record<string, number>> = {};
+  if (plan && due.some(m => byCard.has(m.of))) {
+    dispatchReductions(rt);
+    const raw = await readbackReductions(rt);
+    if (raw) counted = decodeReductions(plan, raw);
+  }
+  const wanted = new Set(due.filter(m => !(m.of in counted)).flatMap(m =>
+    [m.attrId!, ...(subInfoOf(cellAttrs.find(a => a.id === m.attrId))?.owners ?? []).map(o => o.parent.id)]));
+  const attrs = rt.layout.attrs.filter(a => wanted.has(a.id));
+  if (attrs.length > 0) {
+    const parts = await readbackBatched(rt, attrs.map(a => ({ src: rt.attrsReadBuf!, srcOffset: a.byteOffset, size: a.count * 4 })));
+    attrs.forEach((a, k) => unpackAttrFromReadback(rt.layout, a.id, parts[k]!, readAttrs));
+  }
+  measureForRules(counted);
+}
+
+/** The start of a generation, before its periodic events. Once per generation, also for a
+ *  step that is run only to colour the board. */
+function beginGeneration(): void {
+  if (generationBegun) return;
+  generationBegun = true;
+  measureForRules();
+  for (const i of eventPerGenSlots) cachedIndicators[i] = standaloneDefaults[i]!;
+}
+
+/** On a WebGPU grid the card holds the standalone indicators. Events run on the CPU, so
+ *  they get its values first; `runStepWebGPU` gives back what they changed. */
+async function pullIndicatorsForEvents(): Promise<void> {
+  const rt = webgpuRuntime;
+  if (ruleUse.eventIndicators.length === 0 || !rt?.indicatorsBuf || !periodicEventsDue()) return;
+  const [bytes] = await readbackBatched(rt, [{ src: rt.indicatorsBuf, srcOffset: 0, size: rt.layout.indicatorsBytes }]);
+  decodeStandaloneIndicators(rt, bytes!);
+  eventIndicatorsPulled = true;
+}
+
+function uploadIndicatorSlots(slots: number[]): void {
+  if (slots.length === 0 || !webgpuRuntime) return;
+  const values: Record<string, number> = {};
+  for (const i of slots) values[webgpuRuntime.layout.indicatorIds[i]!] = cachedIndicators[i]!;
+  uploadIndicatorsAt(webgpuRuntime, slots, values, isIntEncodedIndicator);
 }
 
 /** WASM-path fallback. The JS-compiled step function contains injected
@@ -7105,6 +7251,14 @@ function traceBreakPendingField(): { traceBreakPending?: true } {
   return tracePendingBreak !== null ? { traceBreakPending: true } : {};
 }
 
+/** What every `stepped` carries besides the board: also the model attributes that rules set,
+ *  for the sliders, and which change from the sliders they were computed with. */
+function steppedExtras(): { traceBreakPending?: true; modelAttrs?: Record<string, number>; modelAttrsSeq?: number } {
+  if (ruleUse.sets.length === 0) return traceBreakPendingField();
+  const modelAttrs = Object.fromEntries(ruleUse.sets.map(key => [key, Number(cachedModelAttrs[key])]));
+  return { ...traceBreakPendingField(), modelAttrs, modelAttrsSeq };
+}
+
 function sendColors(): void {
   const ackId = stepAckId;
   stepAckId = undefined;
@@ -7113,13 +7267,10 @@ function sendColors(): void {
   const hasLinked = linkedDefs.length > 0;
   // GRA P6 — refresh the graph-global metrics from the SETTLED agent graph (the
   // structural phase has already run for this batch). No-op when none declared.
-  // Skipped when the per-generation refresh (rules read a computed indicator)
-  // already ran it for this generation — see refreshRuleReadableIndicators.
-  if (!graphResultsFreshForSend) computeGraphIndicators();
-  graphResultsFreshForSend = false;
-  // Mirror every scalar computed result into its rule-readable slot, so the NEXT
-  // step's Get Indicator sees it (one generation stale, exactly like `density`).
-  syncComputedIndicatorScalars();
+  computeGraphIndicators();
+  // Agent mappings below see the indicators of the board they paint. The next generation
+  // begins with the same board, so this is not measured twice.
+  measureForRules();
   const hasGraph = graphDefs.length > 0;
   let indicators: Record<string, number | Record<string, number> | Record<string, number[]>> | undefined;
   if (hasStandalone || hasLinked || hasGraph) {
@@ -7246,11 +7397,11 @@ function sendColors(): void {
   if ((gridDisplayOwnedByGpu() || agentCompositeActive) && !recordingNeedsColors) {
     if (glyphsPayload) {
       self.postMessage(
-        { type: 'stepped', ...traceBreakPendingField(), generation, indicators, sieActive, reqId: ackId, glyphCodes: glyphsPayload.codes, glyphColors: glyphsPayload.colors, agents: agentsPayload, agentLiveCount },
+        { type: 'stepped', ...steppedExtras(), generation, indicators, sieActive, reqId: ackId, glyphCodes: glyphsPayload.codes, glyphColors: glyphsPayload.colors, agents: agentsPayload, agentLiveCount },
         { transfer: [glyphsPayload.codes.buffer, glyphsPayload.colors.buffer, ...agentTransfers] },
       );
     } else {
-      self.postMessage({ type: 'stepped', ...traceBreakPendingField(), generation, indicators, sieActive, reqId: ackId, agents: agentsPayload, agentLiveCount }, { transfer: agentTransfers });
+      self.postMessage({ type: 'stepped', ...steppedExtras(), generation, indicators, sieActive, reqId: ackId, agents: agentsPayload, agentLiveCount }, { transfer: agentTransfers });
     }
     postInspectCellsData();
     return;
@@ -7261,7 +7412,7 @@ function sendColors(): void {
   // the WebGPU direct-render branch above). At agent-world scales this is the
   // difference between a usable sim and copying WÃƒâ€šÃ‚Â·HÃƒâ€šÃ‚Â·DÃƒâ€šÃ‚Â·4 bytes every step.
   if (!gridCellsEnabled && (!colorsDirty || colors.length === 0)) {
-    self.postMessage({ type: 'stepped', ...traceBreakPendingField(), generation, indicators, sieActive, reqId: ackId, agents: agentsPayload, agentLiveCount }, { transfer: agentTransfers });
+    self.postMessage({ type: 'stepped', ...steppedExtras(), generation, indicators, sieActive, reqId: ackId, agents: agentsPayload, agentLiveCount }, { transfer: agentTransfers });
     postInspectCellsData();
     return;
   }
@@ -7269,12 +7420,12 @@ function sendColors(): void {
   colorsDirty = false;
   if (glyphsPayload) {
     self.postMessage(
-      { type: 'stepped', ...traceBreakPendingField(), generation, colors: copy, indicators, sieActive, reqId: ackId, glyphCodes: glyphsPayload.codes, glyphColors: glyphsPayload.colors, agents: agentsPayload, agentLiveCount },
+      { type: 'stepped', ...steppedExtras(), generation, colors: copy, indicators, sieActive, reqId: ackId, glyphCodes: glyphsPayload.codes, glyphColors: glyphsPayload.colors, agents: agentsPayload, agentLiveCount },
       { transfer: [copy.buffer, glyphsPayload.codes.buffer, glyphsPayload.colors.buffer, ...agentTransfers] },
     );
   } else {
     self.postMessage(
-      { type: 'stepped', ...traceBreakPendingField(), generation, colors: copy, indicators, sieActive, reqId: ackId, agents: agentsPayload, agentLiveCount },
+      { type: 'stepped', ...steppedExtras(), generation, colors: copy, indicators, sieActive, reqId: ackId, agents: agentsPayload, agentLiveCount },
       { transfer: [copy.buffer, ...agentTransfers] },
     );
   }
@@ -7806,6 +7957,7 @@ async function traceCurrentState(): Promise<void> {
   if (!traceArmed() || traceFns.size === 0 || traceCodesStale) return;
   const fresh = traceAwaitFreshness();
   if (fresh) await fresh;
+  await measureForRulesOnGpu();
   traceCurrentStateSync();
 }
 
@@ -7834,6 +7986,7 @@ function traceBeforeGenerationSync(traceable: boolean): boolean {
   // is traced again (the panel keeps showing it) but does not break again, so
   // the `step` the user sends to resume runs it through.
   const suppressBreak = generation === traceBreakGen;
+  beginGeneration();   // the trace reads what the rule is about to read
   const hit = traceCurrentStateSync();
   if (hit === null || suppressBreak) return false;
   traceBreakGen = generation;
@@ -8034,6 +8187,9 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
     agentGpuUploadPending = true;
   }
 
+  // Any other message may edit the board, or change what is due.
+  if (msg.type !== 'step') boardChanged();
+
   switch (msg.type) {
     // --- RULE TRACE (P2) ---------------------------------------------------
     case 'setTrace': {
@@ -8089,6 +8245,8 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       fieldSpecs = cellAttrs.filter(a => a.agentAccess === 'read' || a.agentAccess === 'readWrite');
       modelAttrsList = msg.attributes.filter(a => a.isModelAttribute);
       indicatorsList = msg.indicators || [];
+      if (msg.ruleUse) ruleUse = msg.ruleUse;
+      ruleSums.restart(0);
       neighborhoods = msg.neighborhoods;
       boundaryTreatment = msg.boundaryTreatment;
       updateMode = msg.updateMode || 'synchronous';
@@ -8110,6 +8268,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           cachedModelAttrs[attr.id] = defaultValue(attr);
         }
       }
+      startModelAttrs = { ...cachedModelAttrs };
 
       activeViewer = msg.activeViewer; syncActiveViewerToMemory();
       viewerIdMap = msg.viewerIds || {};
@@ -8206,7 +8365,6 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       agentsEnabled = !!msg.agents;
       agentUsesField = !!msg.agentUsesField;
       agentUsesDensity = msg.agentUsesDensity ?? true;
-      rulesReadComputedIndicator = !!msg.rulesReadComputedIndicator;
       agentGraphResidencyClean = !!msg.agentResidencyClean;
       centerBasedConfig = msg.centerBased ?? null;
       checkLegacyPhysicsFlags();   // C6 (P5) — one-time per worker
@@ -8388,36 +8546,22 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
               sinceDrain = 0;
             }
             sinceDrain++;
+            await measureForRulesOnGpu();
+            await pullIndicatorsForEvents();
             // RULE TRACE — the EVERY-GENERATION hook, at the very top of the
             // generation: before the periodic events, before the agent step,
             // before the cell dispatch. A breakpoint hit therefore pauses with
             // NOTHING of this generation applied (invariant I4).
             if (await traceBeforeGeneration(traceable)) break;
             // ── GLOBAL periodic events (WebGPU GRID branch) ───────────────
-            // THE STALE-MIRROR CASE. After a GPU step the live cell state is
-            // GPU-resident and the CPU `readAttrs` mirror is stale, so a grid
-            // periodic event that writes cells must (a) read the attrs back
-            // first — or it would compute from stale values — and (b) upload
-            // after, or the write is silently discarded by the next dispatch.
-            // Both are paid ONLY on a firing generation (the `gridPeriodicDue`
-            // test is one modulo per event), which is why the round trip is
-            // gated here rather than folded into runGridPeriodicEvents.
-            let periodicRan = false;
-            if (gridPeriodicDue()) {
-              if (gpuOwnsAttrs) await ensureCpuAttrsFresh();
-              if (runGridPeriodicEvents()) {
-                // It RAN — so a Stop Event it raised must be drained below,
-                // independently of whether the upload below can happen.
-                periodicRan = true;
-                if (webgpuRuntime) { uploadAttrs(webgpuRuntime, readAttrs); gpuOwnsAttrs = false; }
-              }
-            }
-            // The AGENT half needs no round trip (the agent SoA is its own
-            // buffer set, and a periodic-event model is never GPU-resident).
-            if (runAgentPeriodicEvents()) periodicRan = true;
-            // A Stop Event raised inside a periodic root must be captured BEFORE
-            // the cell step clears the shared flag (see drainPeriodicStop).
-            const periodicStopIdx = periodicRan ? drainPeriodicStop() : 0;
+            // The events run on the CPU, and after a GPU step the CPU's cells are
+            // stale: an event that reads or writes cells needs them read back first
+            // and uploaded after. Paid only on a firing generation, and only for
+            // events that touch cells. (The agents' half needs no round trip.)
+            const eventCells = gridPeriodicDue(true);
+            if (eventCells && gpuOwnsAttrs) await ensureCpuAttrsFresh();
+            const periodicStopIdx = runPeriodicEvents();
+            if (eventCells && webgpuRuntime) { uploadAttrs(webgpuRuntime, readAttrs); gpuOwnsAttrs = false; }
             // Bond-Graph Agents on a WebGPU grid (PR5 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â independent targets,
             // C-D1). ONE generation = the closed agentÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬Âgrid loop, same ordering
             // as the JS/WASM branch (agents step BEFORE the cell step), but with
@@ -8518,6 +8662,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           // mirror, so it needs the colour pass to have run AND the readback to
           // happen — both display fast paths (skipColorPass at ∞ gens/frame, and
           // the E2 composite's no-readback) are overridden for the run.
+          if (ruleReadSlots.length > 0) { await measureForRulesOnGpu(); uploadIndicatorSlots(ruleReadSlots); }
           if (!msg.skipColorPass || recordingNeedsColors) runColorPassWebGPU();
           // L1 REGRESSION FIX (the "canvas turns black" report). `skipColorPass`
           // (unlimited gens/frame) is a throughput request aimed at the CPU display
@@ -9015,6 +9160,11 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
     case 'reset': {
       stepAckId = msg.reqId;
       activeViewer = msg.activeViewer; syncActiveViewerToMemory();
+      // First, so that the Init Events see them.
+      if (Object.keys(startModelAttrs).some(k => startModelAttrs[k] !== cachedModelAttrs[k])) {
+        Object.assign(cachedModelAttrs, startModelAttrs);
+        shareModelAttrs();
+      }
       resetGrid();
       // Bond-Graph Agents ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Reset re-seeds the agent population (clear + re-seed
       // the configured initial count + the agent Init Event, PR-A3). Re-allocates
@@ -9030,7 +9180,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       // Grid Init Event models bypass the GPU init pipeline (see runInit) — the
       // CPU is the init authority, and the !useGPUInit branch below uploads the
       // complete CPU state (per-cell init + the grid-init seed) to the GPU.
-      const useGPUInit = !!(webgpuReset && webgpuRuntime?.initPipeline && !gridInitFn);
+      const useGPUInit = !!(webgpuReset && webgpuRuntime?.initPipeline && !cpuMustInit());
       const hadInit = initFn !== null || (useWasm && wasmInitFn !== null) || useGPUInit || gridInitFn !== null;
       // GPU init path: push the CPU defaults to GPU BEFORE dispatching init so
       // the init shader reads from a known-good attrsReadBuf. dispatchInit then
@@ -9160,7 +9310,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         checkLegacyPhysicsFlags();   // C6 (P5) — one-time per worker
         if (rc.agentUsesField !== undefined) agentUsesField = !!rc.agentUsesField;
         if (rc.agentUsesDensity !== undefined) agentUsesDensity = !!rc.agentUsesDensity;
-        if (rc.rulesReadComputedIndicator !== undefined) rulesReadComputedIndicator = !!rc.rulesReadComputedIndicator;
+        if (rc.ruleUse) { ruleUse = rc.ruleUse; setupRuleUse(indicatorsList); }
         if (rc.agentResidencyClean !== undefined) agentGraphResidencyClean = !!rc.agentResidencyClean;
         if (rc.agentColorViewer !== undefined) agentColorViewer = rc.agentColorViewer || '';
         if (rc.agentHasSprites !== undefined) hasAgentSprites = !!rc.agentHasSprites;
@@ -9822,7 +9972,9 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
     case 'updateModelAttrs': {
       for (const [key, val] of Object.entries(msg.attrs as Record<string, number>)) {
         cachedModelAttrs[key] = val;
+        startModelAttrs[key] = val;
       }
+      modelAttrsSeq = msg.seq ?? modelAttrsSeq;
       syncModelAttrsToMemory();
       // "Skip Isolated Empty Cells": model attrs are legitimate Output-Mapping
       // inputs — inactive cells' colours may need recomputing, so the next
@@ -9865,12 +10017,13 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
     }
 
     case 'updateIndicators': {
+      indicatorsList = msg.indicators;
       initIndicators(msg.indicators);
       // O5 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â refresh the GPU reduction plan whenever watched/linked status
       // changes. Cheap (no buffer reallocation when the plan is unchanged at
       // setupReductionPipelines's level ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â though the function does rebuild
       // on every call; acceptable since this fires only on user edit).
-      if (webgpuRuntime?.stepReady) setupReductionPipelines(webgpuRuntime, linkedDefs);
+      if (webgpuRuntime?.stepReady) setupReductionPipelines(webgpuRuntime, defsToCountOnGpu());
       break;
     }
 
@@ -10498,6 +10651,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         usesSpawn: !!rt?.usesSpawn,
         usesStop: !!rt?.usesStop,
         usesIndicators: !!rt?.indicatorsBuf,
+        cellsReadGraph: cellRulesMayReadGraph(),
         usesSpriteWrite: !!rt?.usesSpriteWrite,
         hasStopMessages: stopMessages.length > 0,
         bondSlots: s.maxBonds,
@@ -10666,6 +10820,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           generation, width, height, depth,   // 3D Grid CA: echo depth so save doesn't truncate
           attributes: attrBuffers,
           modelAttrs: { ...cachedModelAttrs },
+          ...(Object.keys(startModelAttrs).some(k => startModelAttrs[k] !== cachedModelAttrs[k]) ? { startModelAttrs: { ...startModelAttrs } } : {}),
           indicators: indicatorsSnapshot,
           linkedAccumulators: JSON.parse(JSON.stringify(linkedAccumulators)),
           colors: colorsCopy.buffer,
@@ -10751,6 +10906,8 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       for (const [key, val] of Object.entries(msg.modelAttrs)) {
         cachedModelAttrs[key] = val;
       }
+      startModelAttrs = { ...cachedModelAttrs, ...msg.startModelAttrs };
+      syncModelAttrsToMemory();
 
       // Variegated Cells: saved .gcastate files don't carry orientation yet
       // (added when orientation save/load lands as a follow-up). Clear the

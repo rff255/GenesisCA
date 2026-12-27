@@ -121,3 +121,114 @@ What follows from a deleted or retyped attribute is one function for all three a
 - [verify-diagram-edits.mjs](scripts/verify-diagram-edits.mjs): every edit, random edits with undo and redo to equal models, the deletion dialog, the problems, the drawn shapes.
 - [state-machine-gpu-page.mjs](scripts/state-machine-gpu-page.mjs): the same models on a real graphics card, inside the app.
 - [test-tag-options.mjs](scripts/test-tag-options.mjs): the diagram follows its tag's options.
+
+## Whole-model machines
+
+A tag among the **Model Attributes** can have a diagram: one state for the whole model (a season, an
+experiment's phase). It is lowered by the same code as a cell's or an agent's
+([stateMachines.ts](src/modeler/vpl/compiler/stateMachines.ts)); what is different is that it runs
+once, that rules now CHANGE model attributes, and that the order inside a generation matters.
+
+### Impact map: who holds a model attribute's value
+
+| Place | Who writes it | What keeps it right |
+|---|---|---|
+| `cachedModelAttrs` (worker) | **the truth**. The events write it directly (`modelAttrs["id"] = …`): on every engine they are JS functions in the worker | — |
+| `startModelAttrs` (worker) | init, `updateModelAttrs`, `loadState` | what **Reset** goes back to. Never written by a rule |
+| WASM memory of the cells | `syncModelAttrsToMemory` | `shareModelAttrs()`, after the events |
+| Memory of the agents, GPU buffers of cells and agents | the uploads of each step | `shareModelAttrs()` marks them; the agents' `auxF32` is uploaded with every step |
+| Lookup tables | the user only | rules cannot set one, nor a colour |
+| Sliders, presets, the Overseer | `changeModelAttrs` (SimulatorView), the ONE way to change a model attribute from outside | `modelAttrsSeq`, see below |
+| `modelAttrs` of `stepped` | `steppedExtras()`: only the ones in `ruleUse.sets` | absent for a model without such a rule |
+| `.gcastate`, presets, `getState` | `saveModelAttrs` ([fileOperations.ts](src/model/fileOperations.ts)) | with a board: the values now, plus `startModelAttrs` where they differ. Without a board (parameters only, or "controls only"): the STARTING values |
+| Exported page, capture | nothing of their own | the page runs the same worker and the same view |
+| Overseer (`O.modelAttrs`) | its own writes, and the `stepped` that answers its batch | `overseerRuntime.ts` merges it, so Read Model Attribute after Run Generations gives the value now |
+
+### Order inside a generation — the same on every engine
+
+1. **Measure.** Every computed indicator that a rule reads (`ruleUse`: a linked total, one category, a
+   graph metric) is measured from the board as it stands, right from generation 0 and also after a
+   brush stroke, once. Standalone per-generation indicators that an EVENT writes go back to their default.
+2. **Grid Periodic Events**, then **Population Periodic Events**, in the order of the nodes in the
+   file. An event sees what the event before it set.
+3. **The agents' step.** It sees the new model attributes.
+4. **The cells' step.** It sees them too. The other per-generation standalone indicators go back to
+   their default here.
+5. The colours are made from the attributes and indicators of the generation just finished.
+
+- An accumulated indicator sums the boards of the generations AFTER the start; the board a run starts
+  from counts as 0, as in the panel.
+- The events do not run when the generation cannot advance (`generationCanAdvance`: a frozen layer in
+  Simulator, a GPU engine still being built). Otherwise a timer in a rule would run on.
+- **An outside change wins until the next arrow.** It becomes the start value as well, so Reset gives
+  back what the user chose. A `stepped` that was under way when the user moved a slider still holds the
+  old value; the view sends a number (`seq`) with each change, the worker repeats the last one in
+  `modelAttrsSeq`, and the view ignores values of rules with an older number.
+
+### `ruleUse(model)` — the one scan
+
+[graphScans.ts](src/modeler/vpl/compiler/graphScans.ts). It says which computed indicators are read
+(`reads`, or `eventReads` when only events do, so that they are measured only on generations when one is
+due), which standalone ones the events touch, and which model attributes they set. SimulatorView sends it
+with init and recompile. It runs on `stateMachineView`, so formulas and hooks count. Every shipped model
+but Growing Graphs (graph metrics) has an empty one and pays nothing.
+
+### What it costs
+
+| | |
+|---|---|
+| A linked total or category on JS / WASM | one pass over the cells per generation. With skipped isolated cells nothing extra, as long as ALL linked indicators can be kept up to date from the cells that change ([`simulation-engine.md`](simulation-engine.md)); otherwise that pass is the largest cost |
+| The same on WebGPU cells | counted on the card, but the few numbers come back EVERY generation, so the batch waits for each |
+| A graph metric | one pass over the agents and bonds |
+| A periodic event beside agents on WebGPU | the agents do not stay on the card for a whole batch (`residencyModelBlockers`) |
+
+Diagnostics says all of this: the phase `indicators.rules` in
+[generationPipeline.ts](src/model/generationPipeline.ts) and the facts `cellsReadGraph`,
+`usesPeriodicEvents` in [targetDiagnosis.ts](src/model/targetDiagnosis.ts).
+
+### Where a model attribute may be set
+
+[modelAttrWrites.ts](src/modeler/vpl/compiler/modelAttrWrites.ts) is the one rule, used by the
+compilers, the badge ([modelAttrWriteIssues.ts](src/modeler/vpl/nodes/modelAttrWriteIssues.ts)) and the
+picker. Allowed: under a Grid or Population Periodic Event, and in the graphs of a machine of the model.
+Elsewhere thousands of cells would write one number in no defined order, so it is refused on every
+engine, not only on WebGPU. A value outside the attribute's bounds is cut off to them.
+
+- `needsOne.ts` lists the nodes that need one cell or agent. A machine of the model may not contain
+  them, and `verify-model-machines.mjs` section D checks the list against the generated code of
+  every node: **a new node that uses the current cell or agent must be added there.**
+- A machine of the model and one of the cells or agents cannot run each other. Is In State works across.
+- One machine may be run from both graphs. Its macro and variables (`sm_<id>`) are shared, so both
+  graphs get the variables.
+- `modelAttrWrites.ts` and `needsOne.ts` must not import the node registry: nodes import them.
+
+### One category of an indicator
+
+Get Indicator and a formula's indicator input can name a `category` of an indicator that counts each
+value (linked frequency of a tag, Binary or Integer; degree histogram). A model never stores more
+indicators for it: `engineIndicators(model)` = the model's own, then one of kind `category` per value
+that is read ([categorySlots.ts](src/modeler/vpl/compiler/categorySlots.ts)). **Whatever sizes, numbers
+or lists `_indicators` must use `engineIndicators`, not `model.indicators`**; whatever shows indicators
+to the user must use `model.indicators`. The category is stored as its NAME; renaming a tag option
+renames it (`tagOptionCascade.ts`), and a name that is gone is refused with a message.
+
+### Traps
+
+- The board can be edited several times inside one message (Reset seeds, then a Grid Init Event runs),
+  so `rebuildActiveSetFromGrid` clears `ruleValuesFresh`; a new path that writes cells must go through it.
+- `buildLoopArgs()` passes `order` and `_skipped` in an asynchronous model. Only the STEP declares them.
+  Periodic events use `buildLoopArgs(true, undefined, false)`.
+- On a WebGPU grid Reset runs the Init Events on the CPU when a rule measures cells (`cpuMustInit`): the
+  first colours may need the measurement before anything could be read back.
+- The counts that skipped isolated cells keep up to date (`sieIncrementalActive`) belong to the CPU's own
+  step. On a WebGPU grid they stay those of the start, so `measureForRules` must not use them there.
+- Reading a category that no rule read before adds an indicator, so in Live it asks for a rebuild, like
+  adding an indicator does; choosing another one of the same number does not.
+- On WebGPU cells, `ruleValuesFresh` must stay false when the cells are owned by the card and were skipped.
+- With skipped isolated cells, a model attribute set by a rule repaints ALL cells (`sieColorDirtyAll`):
+  an isolated cell's colour can depend on it.
+
+Harness: `scripts/verify-model-machines.mjs` (Node, all of the above, with controls),
+`scripts/model-machine-gpu-page.mjs` (the same scripts on a real card). Both drive the worker through
+`scripts/model-machine-follow.mjs`. On the card, a message without a number (a brush stroke) must be
+answered before the next step is sent, or its answer is taken for the step's.

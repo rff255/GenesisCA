@@ -101,7 +101,7 @@ export function resolveSlotAttr(
   if (nodeType === 'getAgentAttribute') {
     return (model.agentAttributes ?? []).find(a => a.id === attrId);
   }
-  return model.attributes.find(a => a.id === attrId && !a.isModelAttribute)
+  return model.attributes.find(a => a.id === attrId && (!a.isModelAttribute || nodeType === 'setAttribute'))
     ?? (model.agentAttributes ?? []).find(a => a.id === attrId);
 }
 

@@ -1579,7 +1579,9 @@ console.log('\n--- Tier I: class C — ONE source for the element lists (P4) ---
   // --- the option METADATA a class-C list can carry -------------------------
   const indOpts = M.elementOptionsFor('getIndicator', 'indicatorId', model);
   check('I7 Get Indicator lists a non-scalar indicator DISABLED with its reason',
-    indOpts.find(o => o.value === 'i_freq')?.disabled === true && !!indOpts.find(o => o.value === 'i_freq')?.title);
+    indOpts.find(o => o.value === 'i_spat')?.disabled === true && !!indOpts.find(o => o.value === 'i_spat')?.title);
+  check('I7b …and one that counts each value apart selectable: the node asks which value',
+    indOpts.find(o => o.value === 'i_freq')?.disabled === undefined);
   check('I8 …and a scalar one selectable', indOpts.find(o => o.value === 'i_std')?.disabled === undefined);
   check('I9 the leading PLACEHOLDER is part of the shared list',
     indOpts[0].value === '' && M.elementOptionsFor('getNeighborsAttribute', 'neighborhoodId', model)[0].label === 'Neighborhood...');

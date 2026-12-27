@@ -122,9 +122,11 @@ import { buildLogicVarMap, parseLogicExpression } from '../expression/logicParse
 import { is3dModel } from '../compile';
 import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
+import { engineIndicators } from '../graphScans';
 import { collapseReroutes } from '../rerouteCollapse';
 import { listsBehind, makeProducesArray } from '../arrayRelay';
 import { expandMultiAttrs } from '../multiAttrExpand';
+import { markModelAttrWrites } from '../modelAttrWrites';
 import { expandForceToAgents } from '../forceToAgentsExpand';
 import { expandNeighbourCensus } from '../censusExpand';
 import { expandDensityRadius } from '../densityExpand';
@@ -5704,6 +5706,8 @@ function flattenAgentGraph(nodes: GraphNode[], edges: GraphEdge[], model: CAMode
   // Multi-attribute slot expansion — multi-slot Get/Set Attribute nodes become the
   // single-slot primitives the gate + emitter already handle. See multiAttrExpand.ts.
   ({ nodes: n, edges: e } = expandMultiAttrs(n, e, model));
+  const whole = markModelAttrWrites(n, e, model);
+  if (whole.error) return { nodes, edges, model, error: whole.error };
   // FOV `facing` heading source → Get Self Attribute [vector] → Break Vector → wired
   // heading (BEFORE vector lowering). No-op unless a facing FOV node is used.
   ({ nodes: n, edges: e } = lowerFacingSource(n, e, model));
@@ -6287,7 +6291,7 @@ export function buildAgentLayoutExtras(model: CAModel): AgentLayoutExtras {
     // to be put here for the store.
     scratchBytes: maxAgents * 8 * 16,
     modelAttrKeys: modelAttrKeysOf(model),
-    indicatorCount: (model.indicators ?? []).length,
+    indicatorCount: engineIndicators(model).length,
     lookupTables,
     fieldIds,
     fieldTotal: W * H * D,

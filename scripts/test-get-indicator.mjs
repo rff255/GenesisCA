@@ -74,7 +74,9 @@ ok(M.detectMissingConfig('getIndicator', { indicatorId: '' }, mdl([okInd])).leng
 ok(M.detectMissingConfig('getIndicator', { indicatorId: 'gone' }, mdl([okInd])).length > 0, 'a deleted indicator badges');
 ok(M.detectMissingConfig('getIndicator', { indicatorId: 'n' }, mdl([okInd, freqInd])).length === 0, 'a scalar GRAPH indicator does NOT badge');
 const fIssues = M.detectMissingConfig('getIndicator', { indicatorId: 'f' }, mdl([okInd, freqInd]));
-ok(fIssues.length > 0 && /histogram/.test(fIssues[0]), 'a histogram selection badges WITH the reason');
+ok(fIssues.length > 0 && /choose which one/.test(fIssues[0]), 'a histogram without a chosen degree badges and says so');
+ok(M.detectMissingConfig('getIndicator', { indicatorId: 'f', category: '0' }, mdl([okInd, freqInd])).length === 0, 'with a degree it does not');
+ok(/has no value "99"/.test(M.detectMissingConfig('getIndicator', { indicatorId: 'f', category: '99' }, mdl([okInd, freqInd]))[0] ?? ''), 'a degree nobody can have badges');
 
 // ------------------------------------ 3. compile is shape-agnostic (slot = index)
 section('3. compile — the slot is the index in model.indicators, any kind');

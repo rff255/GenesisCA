@@ -578,6 +578,15 @@ export function deserializeAgentState(s: import('./types').SerializedAgentState)
   return out;
 }
 
+/** The values belong to the board they are saved with. Without a board they are the
+ *  parameters, as set from outside: not what a rule made of them. */
+function saveModelAttrs(
+  out: SimulationState, from: { modelAttrs: Record<string, number>; startModelAttrs?: Record<string, number> }, withBoard: boolean,
+): void {
+  out.modelAttrs = withBoard ? { ...from.modelAttrs } : { ...from.modelAttrs, ...from.startModelAttrs };
+  if (withBoard && from.startModelAttrs) out.startModelAttrs = { ...from.startModelAttrs };
+}
+
 export function serializeSimState(
   workerState: {
     generation: number;
@@ -587,6 +596,8 @@ export function serializeSimState(
     depth?: number;
     attributes: Record<string, { type: string; buffer: ArrayBuffer }>;
     modelAttrs: Record<string, number>;
+    /** What the run started from, where rules changed `modelAttrs`. */
+    startModelAttrs?: Record<string, number>;
     indicators: Record<string, number>;
     linkedAccumulators: Record<string, number | Record<string, number>>;
     colors: ArrayBuffer;
@@ -651,7 +662,7 @@ export function serializeSimState(
     }
   }
   if (wantControls) {
-    serialized.modelAttrs = workerState.modelAttrs;
+    saveModelAttrs(serialized, workerState, wantGrid);
     serialized.activeViewer = uiSettings.activeViewer;
     if (uiSettings.activeAgentViewer !== undefined) serialized.activeAgentViewer = uiSettings.activeAgentViewer;
     serialized.brushColor = uiSettings.brushColor;
@@ -684,6 +695,8 @@ export function serializePreset(
     depth?: number;   // 3D Grid CA
     attributes: Record<string, { type: string; buffer: ArrayBuffer }>;
     modelAttrs: Record<string, number>;
+    /** What the run started from, where rules changed `modelAttrs`. */
+    startModelAttrs?: Record<string, number>;
     indicators: Record<string, number>;
     linkedAccumulators: Record<string, number | Record<string, number>>;
     colors: ArrayBuffer;
@@ -704,7 +717,8 @@ export function serializePreset(
     lookupTableData?: Record<string, number[]>;
   },
 ): SimulationState {
-  const out: SimulationState = { schemaVersion: SCHEMA_VERSION, modelAttrs: { ...workerState.modelAttrs } };
+  const out: SimulationState = { schemaVersion: SCHEMA_VERSION };
+  saveModelAttrs(out, workerState, opts.includeGrid);
   // Grid dimensions and boundary treatment are saved even for parameter-only presets so loading
   // one can restore the model structure, not just the scalar parameters.
   if (modelStructure?.boundaryTreatment) out.boundaryTreatment = modelStructure.boundaryTreatment;

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ArrowCheck, Attribute, CAModel, DiagramArrow, DiagramInput, DiagramTest } from '../../model/types';
-import { isThere, setCheck, siblingsOf } from '../../model/diagramEdits';
+import type { ArrowCheck, Attribute, CAModel, DiagramArrow, DiagramInput, DiagramTest, Indicator } from '../../model/types';
+import { isThere, setCheck, siblingsOf, subjectOf, type Subject } from '../../model/diagramEdits';
 import { automaticName, changeInput, firstCondition, inputText, OPERATORS, renameInput, unusedInputs, wordProblem } from '../../model/diagramText';
 import { resolveMaxBonds } from '../../model/centerBased';
+import { categoryChoice, indicatorReadBlocker } from '../../model/indicatorCategory';
 import { formulaProblem } from '../vpl/compiler/stateMachines';
 import { NumberField } from '../vpl/widgets/InlineWidgets';
 import { setShowAllAttributes, useShowAllAttributes } from './attributeScope';
@@ -60,7 +61,7 @@ export function FormulaEditor({ arrow, check }: { arrow: DiagramArrow; check: Fo
 
   const add = (): void => {
     // The state itself is known on its own arrow: with nothing else to read, ask for luck.
-    const read = newInput(model, attr, 'attribute', arrow);
+    const read = newInput(model, attr, subjectOf(model, attr.id) === 'model' ? 'random' : 'attribute', arrow);
     const x = read.kind === 'attribute' && read.attributeId === attr.id ? newInput(model, attr, 'random', arrow) : read;
     x.name = automaticName(model, x, check.inputs.map(i => i.name));
     flush();
@@ -97,6 +98,16 @@ export function FormulaEditor({ arrow, check }: { arrow: DiagramArrow; check: Fo
   </>;
 }
 
+/** An indicator, with the first of its categories where it has some. */
+const firstReading = (model: CAModel, i: Indicator): { indicatorId: string; category?: string } => {
+  const choice = categoryChoice(i, model);
+  return { indicatorId: i.id, ...(choice ? { category: choice === 'number' ? '0' : choice[0] ?? '' } : {}) };
+};
+const readable = (model: CAModel, i: Indicator): boolean => !indicatorReadBlocker(i, firstReading(model, i).category, model);
+/** The diagrams a formula can ask about: those of the same cell or agent, and the model's. */
+const diagramsFor = (model: CAModel, tag: Attribute): Attribute[] =>
+  [...siblingsOf(model, tag.id), ...(tag.isModelAttribute ? [] : model.attributes.filter(a => a.isModelAttribute))].filter(a => a.diagram);
+
 /** Something this kind of input can read, to start with. */
 function newInput(model: CAModel, tag: Attribute, kind: Kind, arrow: DiagramArrow): DiagramInput {
   const own = siblingsOf(model, tag.id).filter(single);
@@ -106,7 +117,8 @@ function newInput(model: CAModel, tag: Attribute, kind: Kind, arrow: DiagramArro
   switch (kind) {
     case 'attribute': return { name, kind, attributeId: first.id, test: testOf(first) };
     case 'modelAttribute': { const a = model.attributes.find(x => x.isModelAttribute && single(x))!; return { name, kind, attributeId: a.id, test: testOf(a) }; }
-    case 'indicator': { const i = model.indicators![0]!; return { name, kind, indicatorId: i.id }; }
+    case 'indicator': return { name, kind, ...firstReading(model, model.indicators.find(i => readable(model, i))!) };
+    case 'generation': return { name, kind };
     case 'random': return { name, kind, min: '0', max: '1' };
     case 'neighborCount': return { name, kind, neighborhoodId: model.neighborhoods[0]!.id, attributeId: tag.id, test: testOf(tag)! };
     case 'agentCount': return { name, kind, among: 'nearby', radius: '3' };
@@ -116,13 +128,14 @@ function newInput(model: CAModel, tag: Attribute, kind: Kind, arrow: DiagramArro
 }
 
 /** Every kind, with why it has nothing to choose in this model. */
-function kindsFor(model: CAModel, agents: boolean): Array<{ kind: Kind; text: string; off?: string }> {
+function kindsFor(model: CAModel, subject: Subject): Array<{ kind: Kind; text: string; off?: string }> {
   return [
-    { kind: 'attribute', text: 'Attribute' },
+    ...(subject === 'model' ? [] : [{ kind: 'attribute' as const, text: 'Attribute' }]),
     { kind: 'modelAttribute', text: 'Model attribute', off: model.attributes.some(a => a.isModelAttribute && single(a)) ? undefined : 'the model has none' },
-    { kind: 'indicator', text: 'Indicator', off: model.indicators?.length ? undefined : 'the model has none' },
+    { kind: 'indicator', text: 'Indicator', off: model.indicators?.some(i => readable(model, i)) ? undefined : model.indicators?.length ? 'none has a number to read' : 'the model has none' },
+    { kind: 'generation', text: 'Generation' },
     { kind: 'random', text: 'Random number' },
-    ...(agents ? [
+    ...(subject === 'model' ? [] : subject === 'agent' ? [
       { kind: 'agentCount' as const, text: 'Count of nearby agents' },
       { kind: 'bonded' as const, text: 'Count of bonded agents', off: resolveMaxBonds(model.centerBased) > 0 ? undefined : model.centerBased?.agentCapabilities?.bonds === 'off' ? 'bonds are off' : 'Max bonds is 0' },
     ] : [{ kind: 'neighborCount' as const, text: 'Count of neighbours', off: model.neighborhoods.length ? undefined : 'there is no neighborhood' }]),
@@ -133,15 +146,17 @@ function kindsFor(model: CAModel, agents: boolean): Array<{ kind: Kind; text: st
 function InputEditor({ arrow, check, index, store, onRemove }: {
   arrow: DiagramArrow; check: Formula; index: number; store: (next: Formula, key?: string) => void; onRemove: () => void;
 }) {
-  const { model, attr, agents } = useDiagramTools();
+  const { model, attr, subject } = useDiagramTools();
   const x = check.inputs[index]!, own = siblingsOf(model, attr.id);
   const put = (next: DiagramInput, key?: string): void => store(changeInput(model, check, index, next), key);
   const [word, setWord] = useState<string | null>(null);
   const wrong = word === null ? undefined : wordProblem(check.inputs, index, word.trim());
   const kind: Kind = x.kind === 'agentCount' && x.among === 'bonded' ? 'bonded' : x.kind;
-  const kinds = kindsFor(model, agents);
-  const diagrams = own.filter(a => a.diagram);
+  const kinds = kindsFor(model, subject);
+  const diagrams = diagramsFor(model, attr);
   const typing = `input ${arrow.id} ${index}`;
+  const indicator = x.kind === 'indicator' ? model.indicators?.find(i => i.id === x.indicatorId) : undefined;
+  const categories = indicator && categoryChoice(indicator, model);
 
   return <>
     <Row label="Name in the formula">
@@ -166,10 +181,23 @@ function InputEditor({ arrow, check, index, store, onRemove }: {
     </>}
     {x.kind === 'indicator' && (
       <Row label="Indicator">
-        <select className={styles.input} value={x.indicatorId} onChange={e => put({ ...x, indicatorId: e.target.value })}>
-          {!model.indicators?.some(i => i.id === x.indicatorId) && <option value={x.indicatorId}>(deleted)</option>}
-          {(model.indicators ?? []).map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+        <select className={styles.input} value={x.indicatorId} onChange={e => put({ name: x.name, kind: 'indicator', ...firstReading(model, model.indicators.find(i => i.id === e.target.value)!) })}>
+          {!indicator && <option value={x.indicatorId}>(deleted)</option>}
+          {(model.indicators ?? []).map(i => {
+            const why = readable(model, i) ? null : indicatorReadBlocker(i, firstReading(model, i).category, model);
+            return <option key={i.id} value={i.id} disabled={!!why}>{i.name}{why && ` (${why})`}</option>;
+          })}
         </select>
+      </Row>
+    )}
+    {x.kind === 'indicator' && categories && (
+      <Row label="How many are">
+        {categories === 'number' ? <NumberField className={styles.input} integer value={x.category ?? '0'} noSpinner onNumber={n => put({ ...x, category: String(n) }, typing)} /> : (
+          <select className={styles.input} value={x.category ?? ''} aria-label="Which value to count" onChange={e => put({ ...x, category: e.target.value })}>
+            {!categories.includes(x.category ?? '') && <option value={x.category ?? ''}>{x.category ? `${x.category} (deleted)` : 'Choose a value...'}</option>}
+            {categories.map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+        )}
       </Row>
     )}
     {x.kind === 'random' && (
@@ -198,13 +226,13 @@ function InputEditor({ arrow, check, index, store, onRemove }: {
     {x.kind === 'state' && <>
       {diagrams.length > 1 && (
         <Row label="Diagram">
-          <select className={styles.input} value={x.attributeId} onChange={e => put({ ...x, attributeId: e.target.value, stateId: own.find(a => a.id === e.target.value)!.diagram!.states[0]?.id ?? '' })}>
+          <select className={styles.input} value={x.attributeId} onChange={e => put({ ...x, attributeId: e.target.value, stateId: diagrams.find(a => a.id === e.target.value)!.diagram!.states[0]?.id ?? '' })}>
             {!diagrams.some(a => a.id === x.attributeId) && <option value={x.attributeId}>(deleted)</option>}
-            {diagrams.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            {diagrams.map(a => <option key={a.id} value={a.id}>{a.name}{a.isModelAttribute && !attr.isModelAttribute ? ' (model)' : ''}</option>)}
           </select>
         </Row>
       )}
-      <Row label="State"><StateSelect className={styles.input} tag={own.find(a => a.id === x.attributeId)} value={x.stateId} onChange={stateId => put({ ...x, stateId })} /></Row>
+      <Row label="State"><StateSelect className={styles.input} tag={diagrams.find(a => a.id === x.attributeId)} value={x.stateId} onChange={stateId => put({ ...x, stateId })} /></Row>
     </>}
     <button className={styles.button} onClick={onRemove}>Remove input</button>
   </>;

@@ -11,7 +11,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useListReorder } from '../panels/useListReorder';
 import { useOpenAttribute } from './openAttribute';
 import { select, useDiagramSelection } from './diagramSelection';
-import { capital, nodeLabel, useDiagramTools, whyNoGraph } from './diagramTools';
+import { capital, newcomers, nodeLabel, useDiagramTools, whyNoGraph } from './diagramTools';
 import { FormulaEditor } from './FormulaEditor';
 import { NameField } from './NameField';
 import { StateSelect } from './StateSelect';
@@ -106,14 +106,14 @@ function SeveralPanel({ ids }: { ids: readonly string[] }) {
 }
 
 function ElementPanel({ id }: { id: string }) {
-  const { model, attr, d, agents, problems, edit, open, remove } = useDiagramTools();
+  const { model, attr, d, subject, problems, edit, open, remove } = useDiagramTools();
   const openAttribute = useOpenAttribute();
   const at = d.states.findIndex(s => s.id === id), group = d.groups.find(g => g.id === id);
   const around = groupPath(d, group ? group.parentId : d.states[at]?.groupId).map(g => g.name);
   const options = optionsIn(d, id) ?? [];
   const owned = siblingsOf(model, attr.id).filter(a => { const o = optionsWith(attr, a); return o && options.length > 0 && options.every(i => o.includes(i)); });
   const direct = (a: typeof owned[number]): boolean => !!(group ? a.parentGroups?.includes(id) : a.parentValues?.includes(String(at)));
-  const hooks: Array<typeof HOOKS[number]> = ['enter', 'while', 'leave', ...(agents ? ['divided' as const] : [])];
+  const hooks: Array<typeof HOOKS[number]> = ['enter', 'while', 'leave', ...(subject === 'agent' ? ['divided' as const] : [])];
   const starts = at >= 0 && (Number(attr.defaultValue) || 0) === at;
   const first = arrivalOption(d, id);
 
@@ -123,7 +123,8 @@ function ElementPanel({ id }: { id: string }) {
       {around.length > 0 && <div className={styles.row}><span className={styles.rowName}>In group</span><span>{around.join(' › ')}</span></div>}
     </div>
     <Problems of={problems.filter(p => p.at === id)} />
-    <div className={styles.section}>
+    {/* An attribute of the model is there whatever the state. */}
+    {subject !== 'model' && <div className={styles.section}>
       <div className={styles.heading}>Attributes of this {group ? 'group' : 'state'}</div>
       {owned.map(a => (
         <button key={a.id} className={styles.line} onClick={() => openAttribute(a.id)} title="Open this attribute">
@@ -132,7 +133,7 @@ function ElementPanel({ id }: { id: string }) {
       ))}
       <button className={styles.button} onClick={() => { const a = newId('attribute'); edit(m => addOwnedAttribute(m, attr.id, id, a)); openAttribute(a); }}
         title={`A new attribute that only ${group ? 'the states of this group' : 'this state'} ${group ? 'have' : 'has'}`}>+ Attribute</button>
-    </div>
+    </div>}
     <div className={styles.section}>
       <div className={styles.heading}>Rules of this {group ? 'group' : 'state'}</div>
       {hooks.map(h => {
@@ -158,7 +159,7 @@ function ElementPanel({ id }: { id: string }) {
     <div className={styles.section}>
       <div className={styles.heading}>Settings</div>
       <div className={styles.row}>
-        {!group && <button className={styles.button} disabled={starts} title={starts ? 'They start here already' : 'It becomes the default value of the attribute'} onClick={() => edit(m => startIn(m, attr.id, id))}>Start new {agents ? 'agents' : 'cells'} here</button>}
+        {!group && <button className={styles.button} disabled={starts} title={starts ? 'This is the start already' : 'It becomes the default value of the attribute'} onClick={() => edit(m => startIn(m, attr.id, id))}>Start {newcomers(subject)} here</button>}
         <button className={styles.button} onClick={() => remove([id])}>Delete…</button>
       </div>
     </div>

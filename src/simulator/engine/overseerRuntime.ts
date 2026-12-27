@@ -267,11 +267,12 @@ export class OverseerRuntime {
   // ------------------------------------------------------------ worker plumbing
 
   private onWorkerMessage(e: MessageEvent): void {
-    const msg = e.data as { type?: string; reqId?: number; generation?: number; indicators?: IndicatorMap; message?: string };
+    const msg = e.data as { type?: string; reqId?: number; generation?: number; indicators?: IndicatorMap; modelAttrs?: Record<string, number>; message?: string };
     if (msg.type === 'stepped') {
       if (typeof msg.generation === 'number') this.lastGen = msg.generation;
       if (msg.indicators) this.lastIndicators = msg.indicators;
       if (this.pending && msg.reqId === this.pending.reqId) {
+        Object.assign(this.modelAttrs, msg.modelAttrs);   // what the rules set
         const p = this.pending;
         this.pending = null;
         p.resolve();

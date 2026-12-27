@@ -67,7 +67,7 @@ export { agentGraphUsesBondRequests } from './src/modeler/vpl/compiler/bondReque
 export { cellUsesGeneration, agentUsesGeneration } from './src/modeler/vpl/compiler/generationUse.ts';
 export { hasGlyphsInModel } from './src/modeler/vpl/compiler/glyphsUsage.ts';
 export { analyzeGeometryTaint } from './src/modeler/vpl/compiler/geometryTaint.ts';
-export { agentGraphUsesField, rulesReadComputedIndicators } from './src/modeler/vpl/compiler/graphScans.ts';
+export { agentGraphUsesField, ruleUse } from './src/modeler/vpl/compiler/graphScans.ts';
 `;
 
 /** Bundle the shipped modules, optionally with in-memory source edits. */
@@ -1105,8 +1105,8 @@ function scanRows(M) {
     ['diagnoseTargets, agents', agent, 'updateIndicator', { indicatorId: 'flag', operation: 'toggle' }, m => M.diagnoseTargets(m)],
     ['describeGenerationPipeline', agent, 'killAgent', {}, m => M.describeGenerationPipeline(m)],
     ['analyzeGeometryTaint', agent, 'getSelfPosition', {}, m => M.analyzeGeometryTaint(m)],
-    ['rulesReadComputedIndicators', cell, 'getIndicator', { indicatorId: 'count' }, m => M.rulesReadComputedIndicators(m)],
-    ['rulesReadComputedIndicators, a formula', cell, 'getIndicator', { indicatorId: 'count' }, m => M.rulesReadComputedIndicators(m),
+    ['ruleUse', cell, 'getIndicator', { indicatorId: 'count' }, m => M.ruleUse(m)],
+    ['ruleUse, a formula', cell, 'getIndicator', { indicatorId: 'count' }, m => M.ruleUse(m),
       { kind: 'formula', expression: 'n > 1', inputs: [{ name: 'n', kind: 'indicator', indicatorId: 'count' }] }],
     ['isAgentGraphWasmSupported', agent, 'getNearbyAgents', {}, m => M.isAgentGraphWasmSupported(m), nearbyInput, true],
   ];
@@ -1284,7 +1284,7 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
     badFormula('a state that is not there', { expression: 'v', inputs: [{ name: 'v', kind: 'attribute', attributeId: 'm', test: { op: '==', value: '9' } }] }, 'no such value');
     badFormula('a count of a state that is not there', { expression: 'v > 1', inputs: [{ name: 'v', kind: 'neighborCount', neighborhoodId: 'hood', attributeId: 'm', test: { op: '==', value: '9' } }] }, 'no such value');
     refused('the tag of the other layer', agent, (m, _a) => { const list = m.agentAttributes; m.attributes.push(list.find(a => a.id === 'q')); m.agentAttributes = list.filter(a => a.id !== 'q'); root(m, agent).push(runner('r2', 'q')); }, '"q!"', 'belongs to the cells');
-    refused('a Model Attribute', cell, (m, a) => { a.isModelAttribute = true; }, 'Model Attribute');
+    refused('a Model Attribute', cell, (m, a) => { a.isModelAttribute = true; }, 'one value for the whole model', 'Grid Periodic Event');
     refused('an attribute that is gone', cell, m => { m.attributes = m.attributes.filter(a => a.id !== 'm'); }, 'not in this model');
     const under = (o, event, words) => refused(`run under ${event}`, o, m => {
       root(m, o).push({ id: 'ev', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: event, config: { period: 2, phase: 0, mappingId: 'look' } } }, runner('r2', 'q'));

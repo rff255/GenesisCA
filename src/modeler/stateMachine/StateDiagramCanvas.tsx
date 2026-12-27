@@ -18,7 +18,7 @@ import { useThemeTokens } from '../../styles/useThemeTokens';
 import { diagramScopeId, getSavedGraphViewport, setSavedGraphViewport, showGridGlobal, snapEnabledGlobal } from '../vpl/graphState';
 import { arrowShapes, type ArrowShape, type Point } from './arrowShapes';
 import { select, useDiagramSelection } from './diagramSelection';
-import { capital, useDiagramTools } from './diagramTools';
+import { capital, newcomers, useDiagramTools } from './diagramTools';
 import { DiagramMenu, type MenuPlace } from './DiagramMenu';
 import { NameField } from './NameField';
 import styles from './StateDiagram.module.css';
@@ -102,12 +102,12 @@ function BoxName({ id }: { id: string }) {
 }
 
 function StateBox({ id, data }: NodeProps<Node<BoxData>>) {
-  const { attr, d, agents } = useDiagramTools();
+  const { attr, d, subject } = useDiagramTools();
   const start = d.states[Number(attr.defaultValue) || 0]?.id === id;
   const of = d.groups.filter(g => g.initialStateId === id).map(g => g.name);
   return (
     <div className={`${styles.state} ${data.hot ? styles.hot : ''}`}>
-      {start && <span className={styles.startDot} title={`New ${agents ? 'agents' : 'cells'} start here`} />}
+      {start && <span className={styles.startDot} title={`${capital(newcomers(subject))} ${subject === 'model' ? 'starts' : 'start'} here`} />}
       <BoxName id={id} />
       {of.length > 0 && <span className={styles.groupStart} title={`An arrow to ${of.join(' or ')} arrives here`}>▸</span>}
       <Badge id={id} />

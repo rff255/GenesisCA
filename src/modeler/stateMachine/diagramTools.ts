@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { Attribute, CAModel, DiagramArrow, MacroOwner, StateDiagram } from '../../model/types';
 import { formulaAsGraph, type MachineProblem } from '../vpl/compiler/stateMachines';
+import type { Subject } from '../../model/diagramEdits';
 import { getNodeDef } from '../vpl/nodes/registry';
 import { displayNodeLabel } from '../vpl/graphState';
 
@@ -9,8 +10,8 @@ export interface DiagramTools {
   model: CAModel;
   attr: Attribute;
   d: StateDiagram;
-  /** The tag belongs to the agents, not to the cells. */
-  agents: boolean;
+  /** What the diagram runs for. */
+  subject: Subject;
   problems: readonly MachineProblem[];
   /** One step of undo. `key`: typing in the same field is one step too. */
   edit: (fn: (m: CAModel) => CAModel, key?: string) => void;
@@ -39,4 +40,6 @@ export function whyNoGraph(model: CAModel, attrId: string, arrow: DiagramArrow):
   const { error } = formulaAsGraph(model, attrId, arrow.id, 'x');
   return error && `The formula has to be readable first: ${error}`;
 }
+/** Who starts in the start state: "new cells", "new agents" or "the model". */
+export const newcomers = (subject: Subject): string => (subject === 'model' ? 'the model' : `new ${subject}s`);
 export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

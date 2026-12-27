@@ -52,6 +52,7 @@ import { canonicalizeAccessorEdges } from '../accessorCSE';
 import { injectLinkedOutputMappings } from '../linkedOutputMappings';
 import { collapseReroutes } from '../rerouteCollapse';
 import { expandMultiAttrs } from '../multiAttrExpand';
+import { markModelAttrWrites } from '../modelAttrWrites';
 import { expandComposites } from '../expandComposites';
 import { lowerVectorAttrs } from '../vectorAttr';
 import { expandMacros } from '../macroExpand';
@@ -7577,6 +7578,8 @@ export function compileGraphWasm(
   // lowerVectorAttrs so a vector attribute in an extra slot lowers normally.
   // Hot-path no-op. See multiAttrExpand.ts.
   ({ nodes: graphNodes, edges: graphEdges } = expandMultiAttrs(graphNodes, graphEdges, model));
+  const whole = markModelAttrWrites(graphNodes, graphEdges, model);
+  if (whole.error) return { bytes: new Uint8Array(), minMemoryPages: 1, error: whole.error, viewerIds, exports: [] };
 
   // Vector stored-attribute lowering — Get/Set Vector nodes → Make/Break Vector
   // over per-component scalar reads/writes + reassign `model` to the

@@ -20,6 +20,7 @@ import { injectLinkedOutputMappings } from './linkedOutputMappings';
 import { injectAgentLinkedOutputMappings } from './agentLinkedOutputMappings';
 import { collapseReroutes } from './rerouteCollapse';
 import { expandMultiAttrs, MULTI_ATTR_TYPES, buildExtraSlotPorts } from './multiAttrExpand';
+import { markModelAttrWrites } from './modelAttrWrites';
 import { expandForceToAgents } from './forceToAgentsExpand';
 import { expandNeighbourCensus, buildCensusPorts } from './censusExpand';
 import { expandDensityRadius } from './densityExpand';
@@ -1144,7 +1145,7 @@ function compileRoot(
       // element variable is in scope.
       if (isBodyDep && bodyTarget) {
         bodyTarget.push(bodyIndent + code.trimEnd());
-      } else if (loopInvariant.has(nodeId)) {
+      } else if (loopInvariant.has(nodeId) && !volatileValues.has(nodeId)) {
         preLoopValueLines.push('  ' + code.trimEnd());
       } else {
         routeValueEmit(nodeId, code);
@@ -1993,6 +1994,11 @@ export function compileGraph(
   {
     const r = expandMultiAttrs(graphNodes, graphEdges, model);
     graphNodes = r.nodes; graphEdges = r.edges; fold(r.origin);
+  }
+  {
+    const r = markModelAttrWrites(graphNodes, graphEdges, model);
+    if (r.error) return { stepCode: '', initCode: '', gridInitCode: '', gridPeriodicCodes: [], inputColorCodes: [], outputMappingCodes: [], stopMessages: [], error: r.error };
+    graphNodes = r.nodes;
   }
 
   // Vector stored-attribute lowering — rewrite Get/Set Vector Attribute into
@@ -3159,6 +3165,11 @@ export function compileAgentGraph(
   { const r = expandForceToAgents(agentNodes, agentEdges, model); agentNodes = r.nodes; agentEdges = r.edges; fold(r.origin); }
   // Multi-attribute slot expansion (agent scope) — see the cell compiler + multiAttrExpand.ts.
   { const r = expandMultiAttrs(agentNodes, agentEdges, model); agentNodes = r.nodes; agentEdges = r.edges; fold(r.origin); }
+  {
+    const r = markModelAttrWrites(agentNodes, agentEdges, model);
+    if (r.error) return { behaviourCode: '', initCode: '', periodicCodes: [], divisionCode: '', stopMessages: [], outputMappingCodes: [], inputMappingCodes: [], dividePartitions: [], error: r.error };
+    agentNodes = r.nodes;
+  }
   // FOV `facing` heading source → Get Self Attribute [vector] → Break Vector → wired
   // heading (BEFORE vector lowering, so the synthesized read is lowered). No-op unless
   // a Get Agents In View / Sense Hemifield uses a resolvable facing source.

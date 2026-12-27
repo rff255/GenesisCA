@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Attribute, CAModel } from '../../model/types';
 import { useModel } from '../../model/ModelContext';
-import { arrowOf, deleteElements, isAgentAttribute } from '../../model/diagramEdits';
+import { arrowOf, deleteElements, subjectOf, type Subject } from '../../model/diagramEdits';
 import { deletionOf, deletionOfDiagram, isHarmless, type Deletion } from '../../model/deletion';
 import { arrowName, elementName, idsOf, removeDiagram } from '../../model/stateMachine';
 import { removeAttribute, removeWithOwned } from '../../model/attributeCascade';
@@ -21,10 +21,10 @@ function called(attr: Attribute, id: string): string {
  *  (`dialog`, to be drawn by the caller) that lists what does. Each is one step of undo. */
 export function useAskedDeletions() {
   const { editModel, getModel } = useModel();
-  const [asking, setAsking] = useState<(Question & { agents: boolean }) | null>(null);
+  const [asking, setAsking] = useState<(Question & { subject: Subject }) | null>(null);
   const deletions = useMemo(() => {
     const ask = (attr: Attribute, q: Question): void => {
-      if (!isHarmless(q.deletion)) { setAsking({ ...q, agents: isAgentAttribute(getModel(), attr.id) }); return; }
+      if (!isHarmless(q.deletion)) { setAsking({ ...q, subject: subjectOf(getModel(), attr.id) }); return; }
       editModel(m => q.edit(m, 'delete'));
       q.after?.();
     };
@@ -61,7 +61,7 @@ export function useAskedDeletions() {
     ...deletions,
     dialog: asking && (
       <DeletionDialog
-        title={asking.title} confirmLabel={asking.confirmLabel} deletion={asking.deletion} everyone={asking.agents ? 'agent' : 'cell'} boards={asking.boards}
+        title={asking.title} confirmLabel={asking.confirmLabel} deletion={asking.deletion} everyone={asking.subject} boards={asking.boards}
         onCancel={() => setAsking(null)}
         onConfirm={owned => { editModel(m => asking.edit(m, owned)); asking.after?.(); setAsking(null); }}
       />

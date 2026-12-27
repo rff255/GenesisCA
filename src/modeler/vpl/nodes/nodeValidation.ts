@@ -13,10 +13,12 @@ import { VECTOR_LOWERED } from '../compiler/vectorAttr';
 import { multiAttrSlotIndices, slotAttrKey } from '../compiler/multiAttrExpand';
 import { censusAttribute, censusOptions } from '../compiler/censusExpand';
 import { isGraphFrequencyMetric, type GraphMetric } from '../../../simulator/engine/graphMetrics';
-import { indicatorScalarBlocker } from '../../../model/indicatorValue';
+import { indicatorReadBlocker } from '../../../model/indicatorCategory';
+import { modelAttrWriteBlocker } from '../compiler/modelAttrWrites';
 import { isMultiAxisTable, resolveAxes, MAX_LOOKUP_TABLE_ENTRIES } from '../compiler/variegation';
 import { is3dModelLike } from '../compiler/niCodec';
 import { needsTheStepIssues } from './needsTheStep';
+import { AGENT_SELF_ONLY_TYPES, AGENT_SELF_ONLY_WHEN_UNWIRED } from '../compiler/needsOne';
 import { inputBrushKindForNode, rootOutputPortIdsForNode } from '../../../model/inputMappingParams';
 import { optionsIn } from '../../../model/stateMachine';
 
@@ -234,11 +236,21 @@ export function detectMissingConfig(
       checkSlots(hasModelAttr, 'a model attribute');
       break;
 
-    case 'setAttribute':
+    // Universal: a cell attr (Cells graph) OR an agent attr (Agents graph), and a model
+    // attr where the rule runs for the whole model (`modelAttrWriteIssues` says where not).
+    case 'setAttribute': {
+      const settable = (id: unknown): boolean => hasOwnAttr(id) || hasModelAttr(id);
+      if (!settable(config.attributeId)) issues.push('Select an attribute');
+      checkSlots(settable, 'an attribute');
+      for (const id of [config.attributeId, ...multiAttrSlotIndices(config).map(i => config[slotAttrKey(i)])]) {
+        const attr = model.attributes.find(a => a.id === id && a.isModelAttribute);
+        const blocker = attr && modelAttrWriteBlocker(attr);
+        if (blocker) issues.push(`"${attr.name}" ${blocker}`);
+      }
+      break;
+    }
     case 'updateAttribute':
-      // Universal: a cell attr (Cells graph) OR an agent attr (Agents graph).
       if (!hasOwnAttr(config.attributeId)) issues.push('Select an attribute');
-      if (nodeType === 'setAttribute') checkSlots(hasOwnAttr, 'an attribute');
       break;
 
     // Grid Init Event write primitive — always writes a CELL attribute.
@@ -565,8 +577,8 @@ export function detectMissingConfig(
     case 'getIndicator': {
       const ind = (model.indicators || []).find(i => i.id === config.indicatorId);
       if (!ind) { issues.push('Select an indicator'); break; }
-      const blocker = indicatorScalarBlocker(ind);
-      if (blocker) issues.push(`"${ind.name}" is ${blocker} — pick a single-value indicator`);
+      const blocker = indicatorReadBlocker(ind, config.category, model);
+      if (blocker) issues.push(`"${ind.name}" ${blocker}`);
       break;
     }
 
@@ -1032,76 +1044,13 @@ export const OVERSEER_UNIVERSAL_TYPES = new Set<string>([
   'interpolation', 'arrayElement', 'arrayLength', 'getModelAttribute',
 ]);
 
-/** Agent nodes that READ agent state — INVALID in the Agent Init Event, which runs
- *  ONCE per Reset (there is no "current agent" and no live population to scan) and
- *  is for SPAWNING + configuring NEW agents by handle (Create Agent → Set Agent
- *  Position/Radius/Attribute → Add Agent To World). Two ways such a node breaks the
- *  init closure:
- *    • SELF readers emit the per-agent loop variable `idx` (e.g. `_agentX[idx]`);
- *      `idx` doesn't exist in the non-looping init function.
- *    • BY-ID readers emit a range guard `… < highWater` (and array readers also
- *      `_alive[id]`). Per [agentAbi.ts](../compiler/agentAbi.ts) `deriveAgentAbi`,
- *      `highWater` + `_alive` are in the loop/division ABI ONLY — NOT init — so the
- *      compiled init closure references an undefined `highWater`/`_alive`.
- *  Either way `runAgentInit` throws a cryptic `[agents] init … failed: <sym> is not
- *  defined` and the whole init aborts (no agents spawn) — the footgun this badge
- *  preempts. So EVERY agent-SoA reader is unconditionally init-invalid (wiring makes
- *  no difference: a wired by-id read still emits `< highWater`).
- *
- *  NOT here (genuinely valid in init): the by-id SETTERS — a WIRED `setAttribute`
- *  (see AGENT_SELF_ONLY_WHEN_UNWIRED) / `setAgentPosition` / `setAgentRadius` /
- *  `setAgentSprite` relax their range guard to
- *  `_agentMaxAgents` (which IS in the init ABI) under the init/behaviour root; and the array ops that touch NO init-absent symbol
- *  (`joinAgents` / `pickRandomAgent` / `pickNRandomAgents` — they only index their
- *  input id array + `_rs`, so they run fine over a Local-Variable handle array). */
-const AGENT_SELF_ONLY_TYPES = new Set<string>([
-  // self identity / geometry readers (emit bare `idx`)
-  'getSelfPosition', 'getSelfHandle', 'getRadius', 'getAge', 'getBondDegree',
-  'neighbourDensity', 'getCurvature',
-  // self-centred neighbour access + the self bond loop
-  'getNearbyAgents', 'getAgentsInView', 'senseHemifield', 'getBondedAgents', 'forEachBond',
-  // by-id readers — WIRED they emit `< highWater` (getAgentOffset also
-  // `_agentX[idx]`); array readers (getAgentsAttribute/filterAgents) also
-  // `_alive[id]`. None is in the init ABI. UNWIRED, the three optional-id
-  // readers (getAgentAttribute / getAgentPosition / getAgentRadius) mean SELF,
-  // i.e. `idx` — equally absent there. So they are init-invalid EITHER WAY and
-  // stay unconditional here; their emitters additionally degrade to the typed
-  // default in a selfless root, so a stale placement is inert rather than fatal.
-  'getAgentOffset', 'getAgentPosition', 'getVelocity', 'getAgentRadius',
-  'getAgentAttribute', 'getAgentsAttribute', 'filterAgents',
-  // P2 bond attributes — both scan the SELF bond list (`idx * maxBonds`,
-  // `_agentBondCount[idx]`), neither of which is in the init ABI.
-  'getBondAttribute', 'setBondAttribute',
-  // self writers. `setVelocity` is CONDITIONAL — see AGENT_SELF_ONLY_WHEN_UNWIRED.
-  // `killAgent` is unconditional even though it now takes an optional id: its
-  // `_killRequest` buffer is loop-only in the ABI, so neither wiring works in init.
-  // The four bond verbs are unconditional for the same reason — the structural
-  // REQUEST QUEUE (`_bondBreakReq` / `_bondFormReq`) is loop-only, so a Form or
-  // Break Bond with its `agentA` WIRED is just as init-invalid as an unwired one.
-  'setVelocity', 'applyForce', 'setTargetRadius', 'divideAgent', 'formBond', 'breakBond', 'rewireBond', 'transferBond', 'killAgent',
-  // field bridge (sampled/deposited at the SELF position)
-  'sampleField', 'fieldGradient', 'readCellsUnder', 'affectCellsUnder', 'secreteToField',
-  // universal self-attribute nodes (on the agent SoA at idx) — valid in the
-  // Behaviour Step, invalid in the Init Event. `setAttribute` is CONDITIONAL —
-  // see AGENT_SELF_ONLY_WHEN_UNWIRED (wired, it is a by-id setter).
-  'getCellAttribute', 'updateAttribute', 'isInState', 'runStateMachine',
-]);
-
-/** Optional-id nodes whose init-validity depends on WIRING: unwired they write the
- *  per-agent loop variable `idx` (init-invalid), wired they take the by-id setter's
- *  `_agentMaxAgents` guard, which IS in the init ABI — so seeding a newborn's
- *  velocity on its Create Agent handle is legitimate. Value = the id port to test.
- *  (Kill Agent is NOT here: its `_killRequest` buffer is loop-only either way.) */
-const AGENT_SELF_ONLY_WHEN_UNWIRED: Record<string, string> = {
-  setAttribute: 'agentId',
-  setVelocity: 'agentId',
-  setTargetRadius: 'agentId',
-};
+/** Self-only nodes that are not when they name a Model Attribute. */
+const WHOLE_MODEL_WHEN_NAMED: ReadonlySet<string> = new Set(['isInState', 'runStateMachine', 'setAttribute']);
 
 /** Memoised "which nodes reachable from the agentInit root are init-invalid agent
  *  readers" set, keyed on the agent graph arrays' identity (ModelContext hands
  *  fresh arrays on every edit, so this invalidates naturally). */
-let _agentInitSelfCache: { nodes: unknown; edges: unknown; mappings: unknown; set: Map<string, string> } | null = null;
+let _agentInitSelfCache: { nodes: unknown; edges: unknown; mappings: unknown; attributes: unknown; set: Map<string, string> } | null = null;
 
 /** Kill Agent is init-invalid EITHER WAY (its `_killRequest` buffer is loop-only
  *  in the init ABI) but SPAWNER-valid when wired — the spawner kind carries the
@@ -1118,7 +1067,8 @@ function agentInitSelfOnlyNodeIds(model: CAModel): Map<string, string> {
   // The SPAWNER roots are resolved from `agentMappings`, so a brush-kind flip
   // must invalidate this cache too (it changes which roots have no `self`).
   const mappings = model.agentMappings;
-  if (_agentInitSelfCache && _agentInitSelfCache.nodes === nodes
+  const attributes = model.attributes;
+  if (_agentInitSelfCache && _agentInitSelfCache.attributes === attributes && _agentInitSelfCache.nodes === nodes
     && _agentInitSelfCache.edges === edges && _agentInitSelfCache.mappings === mappings) {
     return _agentInitSelfCache.set;
   }
@@ -1172,6 +1122,9 @@ function agentInitSelfOnlyNodeIds(model: CAModel): Map<string, string> {
     for (const id of vseen) {
       const n = nodeMap.get(id);
       if (!n || !AGENT_SELF_ONLY_TYPES.has(n.data?.nodeType)) continue;
+      // The attribute the node names is one value of the whole model, which needs no agent.
+      const named = n.data.config?.attributeId;
+      if (WHOLE_MODEL_WHEN_NAMED.has(n.data.nodeType) && model.attributes.some(a => a.id === named && a.isModelAttribute)) continue;
       // Conditional types are init-valid once their id port is wired (by-id guard).
       const idPort = whenUnwired[n.data?.nodeType];
       if (idPort && wiredValuePorts.has(`${id}:${idPort}`)) continue;
@@ -1184,7 +1137,7 @@ function agentInitSelfOnlyNodeIds(model: CAModel): Map<string, string> {
       }
     }
   }
-  _agentInitSelfCache = { nodes, edges, mappings, set: result };
+  _agentInitSelfCache = { nodes, edges, mappings, attributes, set: result };
   return result;
 }
 

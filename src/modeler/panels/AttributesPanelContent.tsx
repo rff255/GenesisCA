@@ -1055,7 +1055,7 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
                 </div>
               );
             })()}
-            {selected.type === 'tag' && !selected.isModelAttribute && !selectedIsBond && (
+            {selected.type === 'tag' && !selectedIsBond && (
               <DiagramSection attr={selected} onRemove={() => asked.dropDiagram(selected)} />
             )}
 

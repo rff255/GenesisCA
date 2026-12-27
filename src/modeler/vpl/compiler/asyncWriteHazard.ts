@@ -93,6 +93,8 @@ const DIRECT_READER_TYPES = new Set<string>([
   'getRadius',
   'getAgentRadius',
   'getIndicator',
+  // Changes during an event that runs once for the whole model (modelAttrWrites.ts).
+  'getModelAttribute',
 ]);
 
 const indicatorKey = (n: GraphNode): string => `indicator ${String(n.data.config.indicatorId ?? '')}`;
@@ -114,6 +116,7 @@ function attrKeysRead(node: GraphNode): string[] {
   const cfg = node.data.config;
   switch (node.data.nodeType) {
     case 'getCellAttribute':
+    case 'getModelAttribute':
     case 'getNeighborAttributeByIndex':
     case 'getNeighborAttributeByTag':
     case 'getNeighborsAttribute':
@@ -208,12 +211,14 @@ function attrKeysWritten(node: GraphNode): string[] {
 
 /** Can a write to an attribute be read again under this root? Cells and agents each have
  *  their own update mode; right after a division and while painting, reads and writes share
- *  one buffer in every mode. */
+ *  one buffer in every mode. An event for the whole model writes model attributes, which
+ *  everything after it reads at once. */
 export function writesAreSeen(rootType: string, model: CAModel | undefined): boolean {
   switch (rootType) {
     case 'step': case 'initEvent': return model?.properties?.updateMode === 'asynchronous';
     case 'behaviourStep': return model?.centerBased?.agentUpdateMode !== 'sync';
     case 'divisionEvent': case 'agentInputMapping': return true;
+    case 'gridPeriodic': case 'agentPeriodic': return true; // model attributes
     default: return false;
   }
 }

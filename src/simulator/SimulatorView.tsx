@@ -8,7 +8,7 @@ import { compileGraph, compileAgentGraph, type CompileResult, type PeriodicEvent
 import { expandVectorAttributes, encodeAttrSets, decodeVectorFromValues } from '../modeler/vpl/compiler/vectorAttr';
 import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import { hasGlyphsInModel } from '../modeler/vpl/compiler/glyphsUsage';
-import { agentGraphUsesField, rulesReadComputedIndicators } from '../modeler/vpl/compiler/graphScans';
+import { agentGraphUsesField, engineIndicators, ruleUse } from '../modeler/vpl/compiler/graphScans';
 import { agentGraphReadsEngineDensity } from '../modeler/vpl/compiler/densityExpand';
 import { CURRENT_VIEWER_SENTINEL } from '../modeler/vpl/nodes/SetCellLooksNode';
 import { compileGraphWasm } from '../modeler/vpl/compiler/wasm/compile';
@@ -1995,6 +1995,23 @@ function safeCompileGraph(
  *  statistically equivalent. Before this, reading your own rule meant SWITCHING
  *  THE ENGINE (and then debugging a different one than you were running), and two
  *  of the three engines showed no source at all. */
+/** The indicators for the worker: those of the engines (`engineIndicators`), as it reads them. */
+function indicatorMessages(model: CAModel) {
+  return engineIndicators(model).map(i => ({
+    id: i.id, kind: i.kind, dataType: i.dataType,
+    defaultValue: i.defaultValue, accumulationMode: i.accumulationMode,
+    tagOptions: i.tagOptions,
+    linkedAttributeId: i.linkedAttributeId, linkedAggregation: i.linkedAggregation,
+    binCount: i.binCount,
+    xAxis: i.xAxis, spatialBinMode: i.spatialBinMode,
+    spatialBinCount: i.spatialBinCount, spatialBinSize: i.spatialBinSize,
+    trackedValues: i.trackedValues,
+    graphMetric: i.graphMetric,
+    counts: i.counts,
+    watched: i.watched,
+  }));
+}
+
 /**  Since the port-ready-document change this is no longer just the compiled
  *  functions: `buildModelDocument` prepends the MODEL DEFINITION (every fact the
  *  functions depend on but do not contain — geometry, storage, neighbour tables,
@@ -3729,6 +3746,36 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // snapshot the live values without a stale closure.
   const runtimeModelAttrsLatest = useRef(runtimeModelAttrs);
   runtimeModelAttrsLatest.current = runtimeModelAttrs;
+  // The periodic events of a rule may set model attributes too, a state machine of the model
+  // above all: `stepped` reports their values (`showRuleValues`). A change made HERE is
+  // counted, so that values computed before the worker had it do not undo it on screen.
+  const modelAttrsSeqRef = useRef(0);
+  /** The values from outside the rules, which Reset goes back to. */
+  const startModelAttrsRef = useRef<Record<string, number>>({});
+  /** Reported and not yet shown: the panel follows at 10 Hz. */
+  const ruleValuesToShow = useRef<Record<string, number> | null>(null);
+  const ruleValuesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentModelAttrs = useCallback(() => ({ ...runtimeModelAttrsLatest.current, ...ruleValuesToShow.current }), []);
+  /** Every change of model attributes from the interface, a preset or the Overseer. */
+  const changeModelAttrs = useCallback((attrs: Record<string, number>) => {
+    startModelAttrsRef.current = { ...startModelAttrsRef.current, ...attrs };
+    runtimeModelAttrsLatest.current = { ...currentModelAttrs(), ...attrs };
+    ruleValuesToShow.current = null;
+    setRuntimeModelAttrs(runtimeModelAttrsLatest.current);
+    workerRef.current?.postMessage({ type: 'updateModelAttrs', attrs, seq: ++modelAttrsSeqRef.current });
+  }, [currentModelAttrs]);
+  const showRuleValues = useCallback((values: Record<string, number>, seq: number) => {
+    if (seq !== modelAttrsSeqRef.current) return;
+    const shown = currentModelAttrs();
+    if (Object.keys(values).every(key => values[key] === shown[key])) return;
+    ruleValuesToShow.current = values;
+    ruleValuesTimer.current ??= setTimeout(() => {
+      ruleValuesTimer.current = null;
+      const show = ruleValuesToShow.current;
+      ruleValuesToShow.current = null;
+      if (show) setRuntimeModelAttrs(prev => ({ ...prev, ...show }));
+    }, 100);
+  }, [currentModelAttrs]);
 
   // ------------------------------------------------------------------
   // Overseer (experiment orchestration). Everything here is gated on
@@ -3854,7 +3901,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       screenshot: () => handleScreenshot('save', false),
       startRecording: () => startRecording(),
       stopRecording: () => stopRecording(false),
-      modelAttrsSnapshot: () => ({ ...runtimeModelAttrsLatest.current }),
+      modelAttrsSnapshot: currentModelAttrs,
       seedPolicy: model.overseerConfig?.seedPolicy ?? 'none',
       baseSeed: model.overseerConfig?.baseSeed ?? 12345,
       onUpdate: () => bumpOverseerVersion(),
@@ -5130,7 +5177,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
   const refreshShowCode = useCallback((m: CAModel, result: CompileResult, agent?: AgentCodeBundle) => {
     setCompiledCode(referenceSourceFor(m, result, {
-      modelAttrs: runtimeModelAttrsLatest.current,
+      modelAttrs: currentModelAttrs(),
       activeViewer: activeViewerRef.current,
       agent: agent ?? agentCodeRef.current,
     }));
@@ -5353,15 +5400,6 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     (): boolean => agentGraphReadsEngineDensity(model),
     [model],
   );
-
-  // Does ANY rule graph read a COMPUTED (graph / linked) indicator via Get
-  // Indicator? Those values are produced once per rendered frame; when a rule
-  // consumes one the worker refreshes it once per GENERATION instead, so the
-  // number a rule sees can't silently depend on the gens/frame throughput
-  // setting. False ⇒ the historical per-batch schedule, zero added cost.
-  // Scans BOTH graphs (Get Indicator is universal) and is macro-aware, exactly
-  // like agentUsesField / agentUsesDensity.
-  const rulesReadComputedIndicator = useCallback((): boolean => rulesReadComputedIndicators(model), [model]);
 
   // Draw using ImageData + zoom/pan transform
   /** Render the CURSOR LAYER — the cell-brush silhouette, the agent-brush
@@ -7945,6 +7983,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // it, and the `traceBreak` handler right behind this one owns the visible
       // pause.
       if (msg.traceBreakPending) playingRef.current = false;
+      if (msg.modelAttrs) showRuleValues(msg.modelAttrs, msg.modelAttrsSeq);
       // `colors` may be ABSENT: WebGPU direct render skips it, and agents-only
       // models ship the (static) buffer only when it changed — keep the last one.
       if (msg.colors !== undefined) {
@@ -8786,7 +8825,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     }
 
     // Initialize runtime model attrs from defaults
-    setRuntimeModelAttrs(computeDefaultModelAttrs(model.attributes));
+    startModelAttrsRef.current = computeDefaultModelAttrs(model.attributes);
+    modelAttrsSeqRef.current = 0;   // the new worker counts from 0
+    ruleValuesToShow.current = null;
+    setRuntimeModelAttrs(startModelAttrsRef.current);
 
     // Snapshot interaction-table defaults the first time we see this
     // modelVersion (= a fresh LOAD_MODEL / NEW_MODEL — modelVersion bumps in
@@ -9116,19 +9158,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       interactionTables: model.attributes
         .filter(a => a.isModelAttribute && a.type === 'lookupTable')
         .map(a => buildLookupTablePayload(a, model)),
-      indicators: (model.indicators || []).map(i => ({
-        id: i.id, kind: i.kind, dataType: i.dataType,
-        defaultValue: i.defaultValue, accumulationMode: i.accumulationMode,
-        tagOptions: i.tagOptions,
-        linkedAttributeId: i.linkedAttributeId,
-        linkedAggregation: i.linkedAggregation,
-        binCount: i.binCount,
-        xAxis: i.xAxis, spatialBinMode: i.spatialBinMode,
-        spatialBinCount: i.spatialBinCount, spatialBinSize: i.spatialBinSize,
-        trackedValues: i.trackedValues,
-        graphMetric: i.graphMetric,
-        watched: i.watched,
-      })),
+      indicators: indicatorMessages(model),
       wasmStepBytes: wasmResult.error ? undefined : wasmResult.bytes,
       wasmStepError: wasmResult.error,
       wasmMinPages: wasmResult.minMemoryPages,
@@ -9183,7 +9213,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // readbacks). Cheap boolean — leave the JS/WASM grid path untouched.
       agentUsesField: agentUsesField(),
       agentUsesDensity: agentUsesDensity(),
-      rulesReadComputedIndicator: rulesReadComputedIndicator(),
+      ruleUse: ruleUse(model),
       agentResidencyClean: agentResult.agentResidencyClean,
       // PR6b-1: the resolved agent compile target + the compiled WASM agent loop
       // bytes (only when 'wasm'). The worker backs the AgentStore on a
@@ -9347,10 +9377,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       if (!workerRef.current) { resolve?.(null); return; }
 
       if (!wantGrid) {
-        // Controls only: no need to round-trip through the worker. The current
-        // model-attribute values live in `runtimeModelAttrs` (mirrors the
-        // worker's cachedModelAttrs); pass them through so a controls-only save
-        // doesn't silently zero out the user's tuned parameters.
+        // Controls only: no need to round-trip through the worker. The model
+        // attributes are saved as the user set them. What rules made of them
+        // belongs to the board, which is not saved here.
         const state = serializeSimState(
           {
             generation: 0,
@@ -9362,7 +9391,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             // controls on a 3D model (dimension mismatch).
             depth: gridDepth.current,
             attributes: {},
-            modelAttrs: { ...runtimeModelAttrs }, indicators: {}, linkedAccumulators: {},
+            modelAttrs: { ...startModelAttrsRef.current }, indicators: {}, linkedAccumulators: {},
             colors: new ArrayBuffer(0),
           },
           { activeViewer, brushColor, brushW, brushH, brushShape, brushRadius, brushRingWidth, brushLineWidth, brushMapping, targetFps, unlimitedFps, gensPerFrame, unlimitedGens, indicatorChartOverrides },
@@ -9841,7 +9870,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // overrun into rngState/order and the new module's baked offsets desync. So
       // a change in the indicator COUNT forces a full reinit (rebuilds the layout
       // + memory); same-count edits still ride the soft recompile + updateIndicators.
-      || (applied.indicators?.length ?? 0) !== (model.indicators?.length ?? 0)
+      // (`engineIndicators`: a category that a rule reads has a place of its own.)
+      || engineIndicators(applied).length !== engineIndicators(model).length
       // "Skip Isolated Empty Cells": the config drives the baked wasmMemory
       // layout (the active-list region + the compact nbr tables) AND the step
       // fn's signature — ANY change forces a full reinit so the module, memory,
@@ -10106,7 +10136,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         // PR5 (C-D1): re-detect on a graph-only edit (field nodes added/removed).
         agentUsesField: agentUsesField(),
         agentUsesDensity: agentUsesDensity(),
-      rulesReadComputedIndicator: rulesReadComputedIndicator(),
+      ruleUse: ruleUse(model),
         agentResidencyClean: agentResult.agentResidencyClean,
         // PR6b-1: re-resolve the agent target + ship the WASM bytes on recompile.
         agentTarget: agentResult.agentTarget,
@@ -10188,22 +10218,11 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // render's model: in Live a run can have been withheld, and comparing
       // against `prev` would then see "unchanged" and drop the indicator edit
       // the worker never received.
-      if (applied && applied.indicators !== model.indicators) {
+      if (applied && (applied.indicators !== model.indicators
+        || JSON.stringify(indicatorMessages(applied)) !== JSON.stringify(indicatorMessages(model)))) {
         workerRef.current?.postMessage({
           type: 'updateIndicators',
-          indicators: (model.indicators || []).map(i => ({
-            id: i.id, kind: i.kind, dataType: i.dataType,
-            defaultValue: i.defaultValue, accumulationMode: i.accumulationMode,
-            tagOptions: i.tagOptions,
-            linkedAttributeId: i.linkedAttributeId,
-            linkedAggregation: i.linkedAggregation,
-            binCount: i.binCount,
-            xAxis: i.xAxis, spatialBinMode: i.spatialBinMode,
-            spatialBinCount: i.spatialBinCount, spatialBinSize: i.spatialBinSize,
-            trackedValues: i.trackedValues,
-            graphMetric: i.graphMetric,
-            watched: i.watched,
-          })),
+          indicators: indicatorMessages(model),
           attributes: expandVectorAttributes(model.attributes).map(toAttrDefMsg),
         });
       }
@@ -14800,10 +14819,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   });
 
   // F3: Update model attribute at runtime
-  const handleModelAttrChange = (attrId: string, value: number) => {
-    setRuntimeModelAttrs(prev => ({ ...prev, [attrId]: value }));
-    workerRef.current?.postMessage({ type: 'updateModelAttrs', attrs: { [attrId]: value } });
-  };
+  const handleModelAttrChange = (attrId: string, value: number) => changeModelAttrs({ [attrId]: value });
 
   // Variegated Cells: interaction-table model attrs are live-tuneable like
   // any other model attr but their payload is the full nested map (not a
@@ -14853,9 +14869,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // `updateInteractionTable` message (so the running simulation sees the
   // restored values immediately).
   const handleResetModelAttrs = () => {
-    const defaults = computeDefaultModelAttrs(model.attributes);
-    setRuntimeModelAttrs(defaults);
-    workerRef.current?.postMessage({ type: 'updateModelAttrs', attrs: defaults });
+    changeModelAttrs(computeDefaultModelAttrs(model.attributes));
     const tableDefaults = interactionTableDefaultsRef.current;
     for (const a of model.attributes) {
       if (a.type !== 'lookupTable') continue;
@@ -15376,8 +15390,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // Restore model-attribute values independently — presets may carry these
     // without any UI controls, so gating on hasControls would silently skip them.
     if (state.modelAttrs) {
-      setRuntimeModelAttrs(prev => ({ ...prev, ...state.modelAttrs }));
-      workerRef.current?.postMessage({ type: 'updateModelAttrs', attrs: state.modelAttrs });
+      changeModelAttrs(state.modelAttrs);
+      startModelAttrsRef.current = { ...startModelAttrsRef.current, ...state.startModelAttrs };
     }
 
     // Restore interaction-table model attributes. Presets (e.g. parameter sets
@@ -15499,6 +15513,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       height: state.height,
       attributes: attrBuffers,
       modelAttrs: state.modelAttrs || {},
+      startModelAttrs: state.startModelAttrs,
       colors: colorsBuffer,
       activeViewer: state.activeViewer ?? activeViewerRef.current,
     };
@@ -16388,6 +16403,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   }, [applyCanvasFullscreen]);
 
   const modelAttrs = model.attributes.filter(a => a.isModelAttribute);
+  const setByRules = new Set(ruleUse(model).sets);
   const attrToColorMappings = model.mappings.filter(m => m.isAttributeToColor);
   // Agent Output Mappings: the agent-layer A→C views (the two-layer viewer).
   const agentColorMappings = (model.agentMappings ?? []).filter(m => m.isAttributeToColor);
@@ -16671,7 +16687,11 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               </button>
               {modelAttrs.map(a => (
                 <div key={a.id} className={styles.fieldRow}>
-                  <span className={styles.statLabel} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.description || a.name}>{a.name}</span>
+                  <span className={styles.statLabel} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.description || a.name}>{a.name}{setByRules.has(a.id) && (
+                    <span title={a.diagram
+                      ? 'A diagram also changes this. Your change wins until the next arrow.'
+                      : 'A rule also changes this. Your change wins until the rule sets it again.'}> ◉</span>
+                  )}</span>
                   {a.type === 'bool' ? (
                     <input type="checkbox" checked={(runtimeModelAttrs[a.id] ?? 0) === 1}
                       onChange={e => handleModelAttrChange(a.id, e.target.checked ? 1 : 0)} />

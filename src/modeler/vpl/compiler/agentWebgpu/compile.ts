@@ -48,9 +48,11 @@ import { buildLogicVarMap, parseLogicExpression } from '../expression/logicParse
 import { is3dModel } from '../compile';
 import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
+import { engineIndicators } from '../graphScans';
 import { collapseReroutes } from '../rerouteCollapse';
 import { listsBehind, makeProducesArray } from '../arrayRelay';
 import { expandMultiAttrs } from '../multiAttrExpand';
+import { markModelAttrWrites } from '../modelAttrWrites';
 import { expandForceToAgents } from '../forceToAgentsExpand';
 import { expandNeighbourCensus } from '../censusExpand';
 import { expandDensityRadius } from '../densityExpand';
@@ -3984,6 +3986,8 @@ function flattenAgentGraph(nodes: GraphNode[], edges: GraphEdge[], model: CAMode
   // Multi-attribute slot expansion — multi-slot Get/Set Attribute nodes become the
   // single-slot primitives the gate + emitter already handle. See multiAttrExpand.ts.
   ({ nodes: n, edges: e } = expandMultiAttrs(n, e, model));
+  const whole = markModelAttrWrites(n, e, model);
+  if (whole.error) return { nodes, edges, model, error: whole.error };
   // FOV `facing` heading source → Get Self Attribute [vector] → Break Vector → wired
   // heading (BEFORE vector lowering). No-op unless a facing FOV node is used.
   ({ nodes: n, edges: e } = lowerFacingSource(n, e, model));
@@ -4779,7 +4783,7 @@ function preResolveIndicators(nodes: GraphNode[], model: CAModel): void {
   inds.forEach((ind, i) => slotOf.set(ind.id, i));
   const isIntOf = new Map<string, boolean>();
   for (const ind of inds) {
-    isIntOf.set(ind.id, ind.kind === 'standalone' && (ind.dataType === 'integer' || ind.dataType === 'tag'));
+    isIntOf.set(ind.id, ind.kind === 'category' || (ind.kind === 'standalone' && (ind.dataType === 'integer' || ind.dataType === 'tag')));
   }
   for (const n of nodes) {
     if (n.data.nodeType !== 'getIndicator' && n.data.nodeType !== 'setIndicator' && n.data.nodeType !== 'updateIndicator') continue;
@@ -4832,7 +4836,7 @@ export function agentWebGPUExtrasOf(model: CAModel) {
       lookupTables.push({ id: a.id, rowCount, colCount });
     }
   }
-  const indicatorCount = (model.indicators ?? []).length;
+  const indicatorCount = engineIndicators(model).length;
   // STEP 3: use the PROFILE-AWARE resolver (Bonds=off ⇒ 0) so the GPU agent
   // layout's bond stride matches the CPU store + the WASM layout (all via
   // resolveMaxBonds). A direct `centerBased.maxBonds` read here would desync a

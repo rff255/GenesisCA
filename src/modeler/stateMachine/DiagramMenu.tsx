@@ -4,7 +4,7 @@ import { addArrow, moveOutOfGroup, reorderArrow, startIn } from '../../model/dia
 import { elementName, HOOK_NAMES, newId, type HOOKS } from '../../model/stateMachine';
 import type { Point } from './arrowShapes';
 import { select } from './diagramSelection';
-import { capital, useDiagramTools, whyNoGraph } from './diagramTools';
+import { capital, newcomers, useDiagramTools, whyNoGraph } from './diagramTools';
 import styles from '../vpl/GraphEditor.module.css';
 
 export interface MenuPlace { x: number; y: number; at: Point; element?: string; arrow?: string }
@@ -19,7 +19,7 @@ export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, a
   editArrow: (arrow: DiagramArrow) => void;
   addExitTo: (arrow: DiagramArrow) => void;
 }) {
-  const { model, attr, d, agents, edit, open, remove, setRenaming } = useDiagramTools();
+  const { model, attr, d, subject, edit, open, remove, setRenaming } = useDiagramTools();
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: menu.x, top: menu.y });
   // Keep it on the canvas.
@@ -36,7 +36,7 @@ export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, a
 
   const arrow = d.arrows.find(a => a.id === menu.arrow);
   const element = menu.element, state = d.states.find(s => s.id === element), group = d.groups.find(g => g.id === element);
-  const hooks: Array<typeof HOOKS[number]> = ['enter', 'while', 'leave', ...(agents ? ['divided' as const] : [])];
+  const hooks: Array<typeof HOOKS[number]> = ['enter', 'while', 'leave', ...(subject === 'agent' ? ['divided' as const] : [])];
 
   let title: string, items;
   if (arrow) {
@@ -66,7 +66,7 @@ export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, a
       {item('Rename', () => setRenaming(id))}
       {hooks.map(h => item(`Edit “${HOOK_NAMES[h]}”`, () => open(h, id)))}
       {line}
-      {state && item(`Start new ${agents ? 'agents' : 'cells'} here`, () => edit(m => startIn(m, attr.id, id)), starts ? 'They start here already' : undefined)}
+      {state && item(`Start ${newcomers(subject)} here`, () => edit(m => startIn(m, attr.id, id)), starts ? 'This is the start already' : undefined)}
       {item('Add self-arrow', () => { const arrow = newId('arrow'); edit(m => addArrow(m, attr.id, id, id, arrow)); select(attr.id, [arrow]); })}
       {(state?.groupId ?? group?.parentId) && item('Move out of group', () => edit(m => moveOutOfGroup(m, attr.id, id)))}
       {line}

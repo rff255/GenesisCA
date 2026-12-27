@@ -47,6 +47,8 @@ export interface ResidencyGraphFacts {
   usesStop: boolean;
   /** The behaviour shader reads/writes indicators (accumulation needs per-gen sync). */
   usesIndicators: boolean;
+  /** The grid is there too, and its rules may read a measure of the bond graph. */
+  cellsReadGraph?: boolean;
   /** The behaviour graph writes per-agent SPRITE state (Set Agent Sprite). The
    *  ENGINE owns sprite state between generations — `advanceAgentSprites` ticks
    *  `frame += speed` once per generation on the CPU — so a whole-batch submit,
@@ -137,6 +139,9 @@ export function residencyModelBlockers(
   }
   if (facts.usesIndicators) {
     out.push({ key: 'indicators', text: 'the behaviour graph reads or writes indicators — accumulators are synced per generation' });
+  }
+  if (facts.cellsReadGraph) {
+    out.push({ key: 'cellsReadGraph', text: 'a rule reads a measure of the bond graph, and the grid runs beside the agents — the cells need the agents of every generation' });
   }
   if (facts.usesSpriteWrite) {
     out.push({ key: 'sprites', text: 'the behaviour graph sets agent sprites — the engine advances sprite frames on the CPU once per generation, so the batch cannot run without a per-generation touch point' });

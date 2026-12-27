@@ -32,6 +32,7 @@ import { inputBrushKindOf, inputParamsOf, paramTagOptions } from '../model/input
 import { buildLoopParams, buildCellParams, buildOutputMappingParams, is3dModel, isAgentModel, agentAbiShapeOf } from '../modeler/vpl/compiler/compile';
 import type { CompileResult } from '../modeler/vpl/compiler/compile';
 import { buildAgentAbiParams, findsNearby } from '../modeler/vpl/compiler/agentAbi';
+import { engineIndicators, ruleUse } from '../modeler/vpl/compiler/graphScans';
 import { sparseSteppingEnabled } from '../modeler/vpl/compiler/sparseStepping';
 import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import { resolveAxes, buildLookupTablePayload, normalizeLookupTablePayload } from '../modeler/vpl/compiler/variegation';
@@ -523,11 +524,11 @@ function sectionRandom(): string {
 }
 
 function sectionIndicators(model: CAModel): string {
-  const inds: Indicator[] = model.indicators ?? [];
+  const inds: Indicator[] = engineIndicators(model);
   if (inds.length === 0) return '';
   const rows = inds.map((ind, i) => [
     String(i), ind.id, ind.name, ind.kind,
-    ind.kind === 'standalone' ? (ind.dataType ?? 'float') : (ind.kind === 'linked' ? `${ind.linkedAggregation ?? 'total'} of ${model.attributes.find(a => a.id === ind.linkedAttributeId)?.name ?? '?'}` : (ind.graphMetric ?? 'nodeCount')),
+    ind.kind === 'standalone' ? (ind.dataType ?? 'float') : (ind.counts ? `how many are "${ind.counts.category}"` : ind.kind === 'linked' ? `${ind.linkedAggregation ?? 'total'} of ${model.attributes.find(a => a.id === ind.linkedAttributeId)?.name ?? '?'}` : (ind.graphMetric ?? 'nodeCount')),
     ind.accumulationMode ?? 'per-generation',
     ind.kind === 'standalone' ? (ind.defaultValue ?? '0') : '—',
   ]);
@@ -548,6 +549,9 @@ function sectionIndicators(model: CAModel): string {
       'the result into `_linkedResults`. `accumulated` ones add each generation\'s',
       'value into a running total the engine keeps.',
     );
+  }
+  if (inds.some(i => i.counts)) {
+    lines.push('', 'A CATEGORY slot is one value of a frequency indicator that a rule reads.');
   }
   if (inds.some(i => i.xAxis === 'rows' || i.xAxis === 'columns' || i.xAxis === 'layers')) {
     lines.push('', 'SPATIAL indicators (rows/columns/layers axis) are a per-position histogram the', 'ENGINE recomputes from the post-step buffer each generation — never accumulated.');
@@ -732,6 +736,8 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
   const hasOM = (result.outputMappingCodes ?? []).length > 0;
   const linked = (model.indicators ?? []).some(i => i.kind === 'linked');
   const perGen = (model.indicators ?? []).some(i => i.kind === 'standalone' && (i.accumulationMode ?? 'per-generation') === 'per-generation');
+  const use = ruleUse(model);
+  const eventsWritePerGen = use.eventWrites.some(id => model.indicators.some(i => i.id === id && (i.accumulationMode ?? 'per-generation') === 'per-generation'));
   const variegated = !!model.variegatedCells?.enabled;
   const sparse = sparseSteppingEnabled(model);
   const stops = (result.stopMessages ?? []).length > 0;
@@ -787,6 +793,12 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
   L.push('');
   L.push('// ---- ONE GENERATION -------------------------------------------------');
   L.push('function runGeneration() {');
+  if (use.reads.length + use.eventReads.length > 0) {
+    L.push('  // Linked, category and graph indicators that a rule reads: measured HERE, from the');
+    L.push('  // board as it is before anything of this generation runs, into their slots.');
+    L.push(`  measureIndicators([${[...use.reads, ...use.eventReads].map(id => `'${id}'`).join(', ')}]);`);
+  }
+  if (eventsWritePerGen) L.push('  resetPerGenerationSlotsWrittenByEvents();');
   if (gridPeriodics.length > 0 || agents) {
     if (gridPeriodics.length > 0) {
       L.push('  // GLOBAL periodic events run at the TOP of the generation, BEFORE both');
@@ -812,7 +824,7 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
   }
   if (gridOn) {
     if (stops) L.push('  _stopFlag[0] = 0;');
-    if (perGen) L.push('  resetPerGenerationIndicatorSlots();');
+    if (perGen) L.push(`  resetPerGenerationIndicatorSlots();${eventsWritePerGen ? '     // not those an event writes' : ''}`);
     if (isAsync) {
       L.push('');
       L.push(`  // ASYNC (${scheme}) — the visit order, drawn from the SHARED rng stream`);

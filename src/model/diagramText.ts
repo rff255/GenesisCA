@@ -29,7 +29,8 @@ export function inputText(model: CAModel, attrId: string, x: DiagramInput): stri
   switch (x.kind) {
     case 'attribute': { const a = attributeOf(model, x.attributeId); return `attribute ${name(a)}${testText(a, x.test)}`; }
     case 'modelAttribute': { const a = attributeOf(model, x.attributeId); return `model attribute ${name(a)}${testText(a, x.test)}`; }
-    case 'indicator': return `indicator ${model.indicators?.find(i => i.id === x.indicatorId)?.name ?? '(deleted)'}`;
+    case 'indicator': return `indicator ${model.indicators?.find(i => i.id === x.indicatorId)?.name ?? '(deleted)'}${x.category ? `, how many are ${x.category}` : ''}`;
+    case 'generation': return 'the number of the generation';
     case 'random': return `random, ${x.min} to ${x.max}`;
     case 'neighborCount': {
       const a = attributeOf(model, x.attributeId);
@@ -74,6 +75,7 @@ export function automaticName(model: CAModel, x: DiagramInput, taken: readonly s
       case 'attribute': case 'modelAttribute': return attributeOf(model, x.attributeId)?.name;
       case 'indicator': return model.indicators?.find(i => i.id === x.indicatorId)?.name;
       case 'random': return 'luck';
+      case 'generation': return 'generation';
       case 'neighborCount': return 'neighbours';
       case 'agentCount': return x.among;
       case 'state': return 'in_state';

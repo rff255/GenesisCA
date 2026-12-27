@@ -6,6 +6,8 @@ import { CURRENT_VIEWER_SENTINEL } from './nodes/SetCellLooksNode';
 import { ARITHMETIC_UNARY_OPS } from './nodes/ArithmeticOperatorNode';
 import { VECTOR_OP_COLLAPSED_LABELS } from './nodes/VectorOpNode';
 import { detectMissingConfig, detectCapabilityRequirements, detectWebGPUIncompatibilities, detectWasmIncompatibilities, countMacroSubgraphIssues, detectAgentInitContextIssue } from './nodes/nodeValidation';
+import { modelAttrWriteIssues } from './nodes/modelAttrWriteIssues';
+import { categoryChoice } from '../../model/indicatorCategory';
 import { resolveEngines } from '../../model/engineResolution';
 import { INTERPOLATION_METHODS, INTERPOLATION_SHORT_LABELS, DEFAULT_INTERPOLATION_METHOD } from './nodes/interpolationMethods';
 import type { InterpolationMethod } from './nodes/interpolationMethods';
@@ -68,7 +70,7 @@ import { is3dModelLike } from './compiler/niCodec';
 import { MULTI_ATTR_TYPES, multiAttrExtraCount, buildExtraSlotPorts } from './compiler/multiAttrExpand';
 // Explicit Controls: the ONE inline-widget resolution + the two attribute
 // scopes, dually consumed here and by a control bound to the same key.
-import { inlineWidgetFor, ownAttrListFor, tagAttrScopeFor, eligibleControlKeys, partitionPickTargets, controlTargetOf, describeControlTarget, applyInterfaceEdit, groupSections, interfaceRows, resolveControlDescriptor, applyControlValue, applyControlFacet, elementOptionsFor, resolveTarget, collapsedGroupIds, toggleCollapsedGroup, CTL_COLLAPSED_KEY, CONTROL_BLOCK_REASON, CONTROL_BLOCK_NEEDS_ATTENTION } from './explicitControls';
+import { diagramAttrListFor, inlineWidgetFor, ownAttrListFor, tagAttrScopeFor, eligibleControlKeys, partitionPickTargets, controlTargetOf, describeControlTarget, applyInterfaceEdit, groupSections, interfaceRows, resolveControlDescriptor, applyControlValue, applyControlFacet, elementOptionsFor, settableAttrListFor, attrListLabel, resolveTarget, collapsedGroupIds, toggleCollapsedGroup, CTL_COLLAPSED_KEY, CONTROL_BLOCK_REASON, CONTROL_BLOCK_NEEDS_ATTENTION } from './explicitControls';
 import type { ControlKeyDescriptor, InterfaceEdit, ControlDescriptor, FacetValue } from './explicitControls';
 import { isAboutSelf } from './compiler/machineProblems';
 import { exitName, isThereNow, isUnderDivision, openDiagram, ownedGraph, startName } from './ownedGraph';
@@ -733,7 +735,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
 
   /** The tag whose diagram a Run State Machine or Is In State names. */
   const diagramTag = nodeData.nodeType === 'runStateMachine' || nodeData.nodeType === 'isInState'
-    ? ownAttrList.find(a => a.id === nodeData.config.attributeId && a.diagram) : undefined;
+    ? diagramAttrListFor(model).find(a => a.id === nodeData.config.attributeId) : undefined;
 
   // Dynamic port generation for macro nodes
   let inputPorts = def.ports.filter(p => p.kind === 'input');
@@ -1332,7 +1334,8 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       // Init-vs-Behaviour footgun: a per-agent (self) node wired into the Agent
       // Init Event (which has no per-agent `idx` loop) — a design-time warning
       // instead of the cryptic "init compile failed: idx is not defined" at runtime.
-      const initCtx = detectAgentInitContextIssue(id, model);
+      const initCtx = [...detectAgentInitContextIssue(id, model),
+        ...(nodeData.nodeType === 'setAttribute' || nodeData.nodeType === 'macro' ? modelAttrWriteIssues(id, model) : [])];
       const own = useWebGPU
         ? [...base, ...capability, ...initCtx, ...detectWebGPUIncompatibilities(nodeData.nodeType, nodeData.config, model)]
         : useWasm
@@ -1396,6 +1399,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       model.properties.useWasm,
       model.overseerConfig?.enabled,
       model.graphNodes,
+      model.graphEdges, // where a Set Attribute on a model attribute runs
       model.properties.updateMode,
       model.properties.dimension,
       model.variegatedCells?.enabled,
@@ -1745,7 +1749,8 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       const extra = multiAttrExtraCount(nodeData.config);
       collapsedLabel = (attr ? `Model - ${attr.name}` : displayNodeLabel(def)) + (extra > 0 ? ` +${extra}` : '');
     } else if (nodeData.nodeType === 'setAttribute') {
-      const attr = ownAttrList.find(a => a.id === nodeData.config.attributeId);
+      const attr = ownAttrList.find(a => a.id === nodeData.config.attributeId)
+        ?? model.attributes.find(a => a.id === nodeData.config.attributeId && a.isModelAttribute);
       if (attr) {
         const valConnected = connectedInputHandles.has(handleId({ id: 'value', kind: 'input', category: 'value' }));
         const inlineVal = nodeData.config._port_value as string | undefined;
@@ -1821,7 +1826,8 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       collapsedLabel = sprite ? `Sprite - ${sprite.name}` : displayNodeLabel(def);
     } else if (nodeData.nodeType === 'getIndicator') {
       const ind = (model.indicators || []).find(i => i.id === nodeData.config.indicatorId);
-      collapsedLabel = ind ? `Ind - ${ind.name}` : displayNodeLabel(def);
+      const category = ind && categoryChoice(ind, model) ? String(nodeData.config.category ?? '') : '';
+      collapsedLabel = ind ? `Ind - ${ind.name}${category && `: ${category}`}` : displayNodeLabel(def);
     } else if (nodeData.nodeType === 'setIndicator') {
       const ind = (model.indicators || []).find(i => i.id === nodeData.config.indicatorId);
       collapsedLabel = ind ? `Set Ind - ${ind.name}` : displayNodeLabel(def);
@@ -2908,21 +2914,50 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
           </select>
         )}
 
-        {/* Get Indicator READS, so it can read any indicator whose value is a
-            single number — standalone, a linked Total, or a scalar graph metric
-            (nodes / edges / mean degree / …). Frequency-shaped and spatial ones
-            are listed DISABLED with the reason rather than silently omitted:
-            omitting them is what made this node look broken on agent/GRA models,
-            whose indicators are all graph/linked. See model/indicatorValue.ts. */}
-        {nodeData.nodeType === 'getIndicator' && (
-          <select data-ctl-key="indicatorId"
-            className={styles.select}
-            value={(nodeData.config.indicatorId as string) || ''}
-            onChange={e => updateConfig('indicatorId', e.target.value)}
-          >
-            {elementOptions('indicatorId')}
-          </select>
-        )}
+        {/* Get Indicator reads one number: the whole value, or the category chosen
+            below it. Spatial ones and Decimal histograms are listed DISABLED with the
+            reason rather than omitted: omitting made this node look broken. */}
+        {nodeData.nodeType === 'getIndicator' && (() => {
+          const ind = (model.indicators || []).find(i => i.id === nodeData.config.indicatorId);
+          const choice = ind && categoryChoice(ind, model);
+          const category = String(nodeData.config.category ?? '');
+          return (
+            <>
+              <select data-ctl-key="indicatorId"
+                className={styles.select}
+                value={(nodeData.config.indicatorId as string) || ''}
+                onChange={e => updateNodeData(id, { ...nodeData, config: { ...nodeData.config, indicatorId: e.target.value, category: '' } })}
+              >
+                {elementOptions('indicatorId')}
+              </select>
+              {Array.isArray(choice) && (
+                <select
+                  className={styles.select}
+                  value={category}
+                  onChange={e => updateConfig('category', e.target.value)}
+                  title="Which value to read: the number of cells or agents that have it."
+                >
+                  <option value="">Choose a value...</option>
+                  {category && !choice.includes(category) && <option value={category} disabled>{category} (gone)</option>}
+                  {choice.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              )}
+              {choice === 'number' && (
+                <input
+                  className={styles.input}
+                  type="number"
+                  step={1}
+                  placeholder="Which number..."
+                  value={category}
+                  onChange={e => updateConfig('category', e.target.value)}
+                  onMouseDown={stopDrag}
+                  onDoubleClick={stopAll}
+                  title="Which whole number to read: how many cells have exactly this value."
+                />
+              )}
+            </>
+          );
+        })()}
 
         {(nodeData.nodeType === 'getVariable'
           || nodeData.nodeType === 'setVariable'
@@ -4580,8 +4615,8 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
             ? model.attributes.filter(a => a.isModelAttribute)
             : nodeData.nodeType === 'getAgentAttribute'
               ? (model.agentAttributes ?? [])
-              : ownAttrList;
-          const slotOptions = slotList.map(a => ({ value: a.id, label: a.name }));
+              : nodeData.nodeType === 'setAttribute' ? settableAttrListFor(model) : ownAttrList;
+          const slotOptions = slotList.map(a => ({ value: a.id, label: nodeData.nodeType === 'setAttribute' ? attrListLabel(a) : a.name }));
           const addSlot = () => {
             updateNodeData(id, { ...nodeData, config: { ...nodeData.config, extraCount: extraCount + 1 } });
           };
@@ -4648,7 +4683,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
             {nodeData.nodeType === 'isInState' && diagramTag && (
               <StateSelect tag={diagramTag} className={styles.select} value={(nodeData.config.stateId as string) || ''} onChange={v => updateConfig('stateId', v)} />
             )}
-            {!ownAttrList.some(a => a.diagram) && <div className={styles.nodeNote}>No tag has a state diagram yet. Add one to a tag in the Attributes panel.</div>}
+            {diagramAttrListFor(model).length === 0 && <div className={styles.nodeNote}>No tag has a state diagram yet. Add one to a tag in the Attributes panel.</div>}
             {nodeData.nodeType === 'runStateMachine' && diagramTag && isUnderDivision(model, id) && <div className={styles.nodeNote}>runs “when divided”</div>}
           </>
         )}

@@ -34,6 +34,8 @@ import { getActiveGraphKind, displayNodeLabel } from './graphState';
 import { cellFieldAttrsOf, cellAttrsOf, bondAttrsOf } from '../../model/attributeScope';
 import { censusAttributes } from './compiler/censusExpand';
 import { indicatorScalarBlocker } from '../../model/indicatorValue';
+import { categoryChoice } from '../../model/indicatorCategory';
+import { modelAttrWriteBlocker, WHOLE_MODEL_ROOTS } from './compiler/modelAttrWrites';
 import { typeDisplayName } from '../../model/typeLabels';
 import { CURRENT_VIEWER_SENTINEL } from './nodes/SetCellLooksNode';
 import { readColorScaleStopsRaw, writeColorScaleStops, type ColorScaleStop } from './nodes/ColorScaleNode';
@@ -519,6 +521,17 @@ export function ownAttrListFor(model: CAModel): Attribute[] {
     : model.attributes.filter(a => !a.isModelAttribute);
 }
 
+/** What Set Attribute can write: the graph's own attributes, and the Model Attributes once
+ *  the model has something that runs for the whole of it (only that may set them). */
+export function settableAttrListFor(model: CAModel): Attribute[] {
+  const whole = model.attributes.some(a => a.isModelAttribute && a.diagram)
+    || [model.graphNodes, model.agentGraphNodes].some(g => g?.some(n => WHOLE_MODEL_ROOTS.has(n.data?.nodeType)));
+  return [...ownAttrListFor(model), ...(whole ? model.attributes.filter(a => a.isModelAttribute && !modelAttrWriteBlocker(a)) : [])];
+}
+
+/** An attribute's name in a list that mixes both kinds. */
+export const attrListLabel = (a: Attribute): string => (a.isModelAttribute ? `${a.name} (model)` : a.name);
+
 /**
  * Tag-attribute pickers (Get Constant / Compare / Switch tag mode) reference a
  * tag attribute purely for its OPTION NAMES. Scope = every attribute whose
@@ -568,7 +581,8 @@ export function inlineWidgetFor(
   let kind = port.inlineWidget as InlineWidgetResolution['kind'] | undefined;
   const ownAttrList = ownAttrListFor(model);
   const setAttrId = config.attributeId as string;
-  const setAttr = setAttrId ? ownAttrList.find(a => a.id === setAttrId) : undefined;
+  const setAttr = !setAttrId ? undefined : ownAttrList.find(a => a.id === setAttrId)
+    ?? (nodeType === 'setAttribute' ? model.attributes.find(a => a.id === setAttrId && a.isModelAttribute) : undefined);
 
   if (kind && (nodeType === 'setAttribute' || nodeType === 'updateAttribute' || nodeType === 'setNeighborhoodAttribute' || nodeType === 'setNeighborAttributeByIndex' || nodeType === 'setCellAtPosition') && port.id === 'value') {
     const attr = setAttr;
@@ -988,15 +1002,20 @@ const tagAttrOpts = (model: CAModel, suffix: boolean): ControlOption[] => [
 // The active graph's OWN attribute set (D10 — `ownAttrListFor` reads
 // `getActiveGraphKind()`, so the control's list is the in-node picker's list by
 // construction, on either graph).
-regElement(['getCellAttribute', 'setAttribute', 'setCellAtPosition'], 'attributeId',
+regElement(['getCellAttribute', 'setCellAtPosition'], 'attributeId',
   { label: 'Attribute', options: m => idOpts('Select...', ownAttrListFor(m)) });
+regElement(['setAttribute'], 'attributeId',
+  { label: 'Attribute', options: m => idOpts('Select...', settableAttrListFor(m).map(a => ({ id: a.id, name: attrListLabel(a) }))) });
 regElement(['updateAttribute'], 'attributeId',
   { label: 'Attribute', options: m => idOpts('Select...', ownAttrListFor(m)), coupled: true });
-const withDiagram = (model: CAModel): Attribute[] => ownAttrListFor(model).filter(a => a.diagram);
+/** Diagrams of the graph's own cells or agents, and of the whole model. */
+export const diagramAttrListFor = (model: CAModel): Attribute[] =>
+  [...ownAttrListFor(model), ...model.attributes.filter(a => a.isModelAttribute)].filter(a => a.diagram);
+const diagramOpts = (model: CAModel): ControlOption[] => idOpts('Choose a diagram...', diagramAttrListFor(model).map(a => ({ id: a.id, name: attrListLabel(a) })));
 regElement(['runStateMachine'], 'attributeId',
-  { label: 'State diagram', options: m => idOpts('Choose a diagram...', withDiagram(m)) });
+  { label: 'State diagram', options: diagramOpts });
 regElement(['isInState'], 'attributeId',
-  { label: 'State diagram', options: m => idOpts('Choose a diagram...', withDiagram(m)), coupled: true });
+  { label: 'State diagram', options: diagramOpts, coupled: true });
 regElement(['getAgentsAttribute', 'filterAgents', 'getAgentAttribute'], 'attributeId',
   { label: 'Agent attribute', options: m => idOpts('Agent attribute...', m.agentAttributes ?? []) });
 regElement(['getBondAttribute', 'setBondAttribute'], 'attributeId',
@@ -1061,10 +1080,11 @@ regElement(['updateIndicator'], 'indicatorId',
   { label: 'Indicator', options: m => idOpts('Select...', (m.indicators ?? []).filter(i => i.kind === 'standalone')), coupled: true });
 regElement(['getIndicator'], 'indicatorId', {
   label: 'Indicator',
-  // Frequency-shaped and spatial indicators are listed DISABLED WITH THE REASON
-  // rather than omitted — see model/indicatorValue.ts.
+  // An indicator that counts each value apart is read one category at a time. Those that
+  // hold no single number either way are listed DISABLED WITH THE REASON rather than
+  // omitted — see model/indicatorValue.ts.
   options: m => [opt('', 'Select...'), ...(m.indicators ?? []).map(i => {
-    const blocker = indicatorScalarBlocker(i);
+    const blocker = categoryChoice(i, m) ? null : indicatorScalarBlocker(i);
     const kindTag = i.kind === 'standalone' ? '' : i.kind === 'graph' ? ' (graph)' : ' (linked)';
     const o: ControlOption = { value: i.id, label: `${i.name}${kindTag}${blocker ? ' — ' + blocker : ''}` };
     if (blocker) { o.disabled = true; o.title = blocker; }

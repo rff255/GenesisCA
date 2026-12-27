@@ -376,6 +376,26 @@ The proof standard for any change touching this feature: a feature-OFF compile (
 
 ---
 
+## What a generation begins with: measured indicators, events, model attributes
+
+Every loop that runs a generation calls `runPeriodicEvents()` first, and through it `beginGeneration()`:
+measure what rules read, then the events, then `shareModelAttrs()` when they set a model attribute. The
+order, and why: [`state-machines.md`](state-machines.md) § *Order inside a generation*. For a change in
+this file it means:
+
+- **A new step loop** must call `runPeriodicEvents()` at the top (on a WebGPU grid with
+  `measureForRulesOnGpu()` and `pullIndicatorsForEvents()` awaited before it). `runStep` and
+  `runStepWebGPU` call `beginGeneration()` themselves for a step that only colours the board.
+- **A new way to change cells or agents** needs nothing if it is a message: `boardChanged()` runs before
+  every message but `step`. Inside a message, go through `rebuildActiveSetFromGrid()`.
+- **A new way to change model attributes** from outside goes through `updateModelAttrs` or `loadState`,
+  which also set `startModelAttrs`, the values Reset goes back to.
+- **WebGPU Reset**: the Init Events run on the CPU when rules measure the cells (`cpuMustInit`), as with a
+  Grid Init Event, because the first colours may need the measurement at once.
+- `stepped` carries `modelAttrs` (only those that rules set) and `modelAttrsSeq`: `steppedExtras()`.
+
+---
+
 ## RULE TRACE — the hooks in the batch loops (2026-09-12)
 
 The worker half of **Rule Trace** — the root registry, the wire protocol, the sandbox call, the

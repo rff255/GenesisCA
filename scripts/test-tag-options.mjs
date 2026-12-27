@@ -151,6 +151,13 @@ function fixture() {
         isModelAttribute: true, valueType: 'tag', valueTagAttributeId: 'cTag',
         rowKeySource: { kind: 'single' }, colKeySource: { kind: 'single' }, tableValues: { value: { value: 2 } },
       }),
+      // the diagram of a Model Attribute, whose arrow asks how many cells are "Re" / "Red"
+      attr('watcher', 'tag', { isModelAttribute: true, tagOptions: ['A', 'B'], diagram: {
+        states: [{ id: 'wA', x: 0, y: 0 }, { id: 'wB', x: 1, y: 0 }], groups: [],
+        arrows: [{ id: 'wArrow', from: 'wA', exits: [{ id: 'wx', to: 'wB' }], check: { kind: 'formula', expression: 'a > b + c', inputs: [
+          { name: 'a', kind: 'indicator', indicatorId: 'ind', category: 'Re' }, { name: 'b', kind: 'indicator', indicatorId: 'ind', category: 'Red' },
+          { name: 'c', kind: 'indicator', indicatorId: 'other', category: 'Re' }] } }],
+      } }),
     ],
     agentAttributes: [attr('aTag', 'tag', { tagOptions: OPTS })],
     bondAttributes: [attr('bTag', 'tag', { tagOptions: OPTS })],
@@ -182,6 +189,7 @@ function fixture() {
     overseerGraphEdges: [],
     macroDefs: [
       macro('mCell', cellNodes('mc_')), macro('mAgent', [...agentNodes('ma_'), ...bondNodes('mb_')]),
+      macro('mReads', [node('g_read', 'getIndicator', { indicatorId: 'ind', category: 'Re' }), node('g_other', 'getIndicator', { indicatorId: 'other', category: 'Re' })]),
       macro('mOverseer', [node('mo_read', 'ovReadIndicator', { indicatorId: 'ind', category: 'Re' })]),
     ],
   }));
@@ -407,6 +415,10 @@ const HOLDERS = {
       build: (m, i) => { isModelTag(m); m.presets[0].state.modelAttrs = { cTag: i, sub: 3 }; },
       read: m => String(m.presets[0].state.modelAttrs.cTag),
     },
+    'preset: the value a run starts from': {
+      build: (m, i) => { isModelTag(m); m.presets[0].state.startModelAttrs = { cTag: i }; },
+      read: m => String(m.presets[0].state.startModelAttrs.cTag),
+    },
     'preset: a tag-valued table': {
       build: (m, i) => { m.presets[0].state.interactionTables.tValued = { value: { value: i } }; },
       read: m => String(m.presets[0].state.interactionTables.tValued.value.value),
@@ -567,6 +579,9 @@ function run(M, log) {
     const ec = m.properties.endConditions.indicatorConditions;
     check(`${where}: end conditions follow`, ec[0].category === c[2] && ec[1].category === c[3], `${ec[0].category} / ${ec[1].category}`);
     check(`${where}: Overseer reads follow`, cfgOf(m, 'o_read').category === c[2] && cfgOf(m, 'o_spatial').category === c[3] && cfgOf(m, 'mo_read').category === c[2]);
+    check(`${where}: Get Indicator follows`, cfgOf(m, 'g_read').category === c[2] && cfgOf(m, 'g_other').category === 'Re', cfgOf(m, 'g_read').category);
+    const asked = m.attributes.find(x => x.id === 'watcher').diagram.arrows[0].check.inputs.map(x => x.category);
+    check(`${where}: the formula of a diagram follows`, eq(asked, [c[2], c[3], 'Re']), asked.join());
     check(`${where}: an UNSET category stays unset`, cfgOf(m, 'o_unset').category === '');
     check(`${where}: preset chart colours follow`, eq(m.presets[0].state.indicatorChartOverrides.ind.seriesColors, { [c[2]]: '#333333' }));
     // … and another attribute's option of the same name is never touched
@@ -810,8 +825,10 @@ const CONTROLS = [
     { file: PLAN, from: 'if (isBlank(name)) {', to: 'if (false) {' }] },
   { what: 'the name-keyed stores outside the graphs not renamed', edits: [
     { file: PLAN, from: 'if (renames.size === 0) return model;', to: 'return model;' }] },
-  { what: 'the Overseer categories not renamed', edits: [
-    { file: CASCADE, from: "(nt === 'ovReadIndicator' || nt === 'ovCollectSpatial')", to: 'false' }] },
+  { what: 'the categories that nodes name not renamed', edits: [
+    { file: CASCADE, from: "(nt === 'getIndicator' || nt === 'ovReadIndicator' || nt === 'ovCollectSpatial')", to: 'false' }] },
+  { what: 'the category in a formula not renamed', edits: [
+    { file: CASCADE, from: '? { ...x, category: edit.renames.get(x.category) ?? x.category } : x', to: '? x : x' }] },
   { what: 'table rows not re-keyed', edits: [
     { file: PLAN, from: 'if (oi >= 0 && Object.prototype', to: 'if (oi === ni && name === oldOpts[oi] && Object.prototype' }] },
   { what: 'the canvas does not adopt what the reducer rewrote', edits: [
@@ -852,7 +869,8 @@ const CONTROLS = [
   forgets('Update Attribute wrap count', "if (nt === 'updateAttribute' &&", 'if (false &&'),
   forgets('Neighbour Census wires', 'mapEdges(agentNodes, model.agentGraphEdges ?? [])', 'model.agentGraphEdges'),
   forgets('Neighbour Census wires inside a macro', 'edges = mapEdges(d.nodes, d.edges)', 'edges = d.edges'),
-  forgets('preset: the parameter value', 'edit.indexStable || held === undefined ? p', 'true ? p'),
+  forgets('preset: the parameter value', "['modelAttrs', 'startModelAttrs'] as const", "['startModelAttrs'] as const"),
+  forgets('preset: the value a run starts from', "['modelAttrs', 'startModelAttrs'] as const", "['modelAttrs'] as const"),
   forgets('preset: a multi-axis table', "tableValues: undefined, tableData: v }).tableData", "tableValues: undefined, tableData: v }) && v"),
   forgets('preset: a tag-valued table', "tableValues: v, tableData: undefined }).tableValues", "tableValues: v, tableData: undefined }) && v"),
   forgets('preset: a rows x columns table', "tableValues: v, tableData: undefined }).tableValues", "tableValues: v, tableData: undefined }) && v"),

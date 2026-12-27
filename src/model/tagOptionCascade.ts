@@ -130,8 +130,8 @@ function remapNode(n: GraphNode, h: Holders): GraphNode {
       && cfg._tagLen !== undefined && cfg._tagLen !== edit.options.length) {
     set('_tagLen', edit.options.length);
   }
-  // The Overseer's two measurement nodes name a category, i.e. an option NAME.
-  if ((nt === 'ovReadIndicator' || nt === 'ovCollectSpatial') && cfg.category
+  // The nodes that read one category of an indicator hold an option NAME.
+  if ((nt === 'getIndicator' || nt === 'ovReadIndicator' || nt === 'ovCollectSpatial') && cfg.category
       && h.indicatorIds.has(String(cfg.indicatorId)) && edit.renames.has(String(cfg.category))) {
     set('category', edit.renames.get(String(cfg.category))!);
   }
@@ -228,6 +228,25 @@ export function remapTableForTagEdit(
   }
   return !edit.indexStable && table.valueType === 'tag' && table.valueTagAttributeId === attrId
     ? remapTableCells(next, edit) : next;
+}
+
+/** A diagram's formulas name a category of an indicator as Get Indicator does. */
+function renameCategoriesInDiagram(a: Attribute, { indicatorIds, edit }: Holders): Attribute {
+  if (!a.diagram || edit.renames.size === 0) return a;
+  return {
+    ...a,
+    diagram: {
+      ...a.diagram,
+      arrows: a.diagram.arrows.map(arrow => (arrow.check.kind !== 'formula' ? arrow : {
+        ...arrow,
+        check: {
+          ...arrow.check,
+          inputs: arrow.check.inputs.map(x => (x.kind === 'indicator' && x.category && indicatorIds.has(x.indicatorId)
+            ? { ...x, category: edit.renames.get(x.category) ?? x.category } : x)),
+        },
+      })),
+    },
+  };
 }
 
 /** Apply a table rewrite to the copies of table values that presets carry. */
@@ -333,17 +352,21 @@ export function applyTagOptionsEdit(
   let m = mapGraphs(after, n => remapNode(n, holders), (nodes, edges) => remapEdges(nodes, edges, holders));
   m = {
     ...m,
-    attributes: after.attributes.map(attribute),
-    ...(after.agentAttributes ? { agentAttributes: after.agentAttributes.map(attribute) } : {}),
+    attributes: after.attributes.map(a => renameCategoriesInDiagram(attribute(a), holders)),
+    ...(after.agentAttributes ? { agentAttributes: after.agentAttributes.map(a => renameCategoriesInDiagram(attribute(a), holders)) } : {}),
     ...(after.bondAttributes ? { bondAttributes: after.bondAttributes.map(attribute) } : {}),
     mappings: after.mappings.map(x => remapMapping(x, attrId, edit)),
     ...(after.agentMappings ? { agentMappings: after.agentMappings.map(x => remapMapping(x, attrId, edit)) } : {}),
   };
   if (after.presets) {
     m.presets = mapPresetTables(after.presets, after, table)!.map(p => {
-      const held = p.state.modelAttrs?.[attrId];
-      return edit.indexStable || held === undefined ? p
-        : { ...p, state: { ...p.state, modelAttrs: { ...p.state.modelAttrs, [attrId]: Number(remapTagIndex(edit, held)) } } };
+      if (edit.indexStable) return p;
+      const state = { ...p.state };
+      for (const key of ['modelAttrs', 'startModelAttrs'] as const) {
+        const held = state[key]?.[attrId];
+        if (held !== undefined) state[key] = { ...state[key], [attrId]: Number(remapTagIndex(edit, held)) };
+      }
+      return { ...p, state };
     });
   }
   if (!edit.indexStable) {

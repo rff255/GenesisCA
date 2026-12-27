@@ -3,7 +3,7 @@ import { ReactFlowProvider } from '@xyflow/react';
 import type { CAModel, DiagramArrow } from '../../model/types';
 import { useModel } from '../../model/ModelContext';
 import {
-  addExit, addGraph, addRunNode, attributeOf, isAgentAttribute, openAsGraph,
+  addExit, addGraph, addRunNode, attributeOf, openAsGraph, rulesOf, subjectOf,
 } from '../../model/diagramEdits';
 import { newId, ownedDef } from '../../model/stateMachine';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -98,7 +98,7 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
   }, [attrId, open]);
 
   const tools = useMemo((): DiagramTools | null => (attr && d ? {
-    model, attr, d, agents: isAgentAttribute(model, attrId), problems, edit, renaming, setRenaming, open, remove: ids => deleteFrom(attr, ids),
+    model, attr, d, subject: subjectOf(model, attrId), problems, edit, renaming, setRenaming, open, remove: ids => deleteFrom(attr, ids),
   } : null), [attr, attrId, d, deleteFrom, edit, model, open, problems, renaming]);
   if (!tools || !attr || !d) return null; // the editor leaves a scope that is gone
 
@@ -139,7 +139,7 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
 /** Says that nothing runs the diagram, and offers to add the node that does. */
 function Banner({ attrId, onShowNode }: { attrId: string; onShowNode: (nodeId: string) => void }) {
   const { model, editModel, getModel } = useModel();
-  const attr = attributeOf(model, attrId)!, agents = isAgentAttribute(model, attrId);
+  const attr = attributeOf(model, attrId)!, agents = rulesOf(model, attrId) === 'agents';
   const runs = useMemo(() => runsOf(model, attr), [model, attr]);
   const add = (event: 'step' | 'divided'): void => {
     const id = newId('n');
@@ -159,6 +159,6 @@ function Banner({ attrId, onShowNode }: { attrId: string; onShowNode: (nodeId: s
   );
   return <>
     {runs.step === 0 && line('step', loose ? 'The node that runs this diagram is not connected, so nothing happens yet.' : 'No node runs this diagram, so nothing happens yet.')}
-    {agents && runs.divided === 0 && hasWhenDivided(model, attrId) && line('divided', 'No node under Division Event runs this diagram, so “when divided” never happens.')}
+    {subjectOf(model, attrId) === 'agent' && runs.divided === 0 && hasWhenDivided(model, attrId) && line('divided', 'No node under Division Event runs this diagram, so “when divided” never happens.')}
   </>;
 }

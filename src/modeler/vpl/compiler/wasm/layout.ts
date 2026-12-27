@@ -32,6 +32,7 @@
 import type { CAModel } from '../../../../model/types';
 import { FACE_SLOT_COUNT, resolveKeyLabels, resolveAxes, isMultiAxisTable } from '../variegation';
 import { hasGlyphsInModel } from '../glyphsUsage';
+import { engineIndicators } from '../graphScans';
 import { expandVectorAttributes } from '../vectorAttr';
 import { modelAttrSlotKeys } from '../../../../model/attributeScope';
 import { sparseSteppingEnabled } from '../sparseStepping';
@@ -531,7 +532,7 @@ export function computeLayoutFromModel(
       ? n.coords
       : (n.coords3d ?? []).map(c => [c[0], c[1]] as [number, number])) as Array<[number, number]>,
   }));
-  const indicators = (model.indicators || []).map(i => ({ id: i.id, kind: i.kind }));
+  const indicators = engineIndicators(model).map(i => ({ id: i.id, kind: i.kind }));
   // 3D Grid CA: total = W*H*D (only honour gridDepth in a 3D model — mirrors the
   // worker's `depth` derivation so the baked `total` literal can't desync).
   const depth = model.properties.dimension === '3d' ? Math.max(1, model.properties.gridDepth ?? 1) : 1;

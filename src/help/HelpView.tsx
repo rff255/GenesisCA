@@ -704,12 +704,14 @@ export function HelpView() {
             <em> Total</em>, or a scalar graph metric &mdash; on the Cells graph and the Agents graph
             alike, and on every compile target. So a rewriting rule can gate on its own
             measurement (&quot;stop dividing past N nodes&quot;, &quot;modulate by mean degree&quot;).
-            Indicators with no single value &mdash; a frequency map, a degree histogram, a spatial
-            curve &mdash; are still listed in the picker but <em>disabled</em>, with the reason shown,
-            so it is always clear why one cannot be chosen. A computed value is read as of the
-            <em> end of the previous generation</em> (the same one-step lag as neighbour density),
-            and it is refreshed every generation &mdash; never once per frame &mdash; so the number a
-            rule sees never depends on the Gens/Frame setting. A standalone indicator that the rule
+            An indicator that counts <em>each value</em> (the frequency of a tag, a Binary or an
+            Integer, or the degree histogram) can be read too: choose the value in the second list,
+            and the node gives how many have it. Indicators with no such number (the frequency of a
+            Decimal, a curve by row or column) are still listed in the picker but <em>disabled</em>,
+            with the reason shown. A computed value is measured at the
+            <em> start of every generation</em>, from the board as it then is, so in the first
+            generation a rule already reads the board you started from, and never a number that
+            depends on the Gens/Frame setting. A standalone indicator that the rule
             itself has just changed is read with its new value. <strong>Set Indicator</strong> and
             <strong> Update Indicator</strong> stay standalone-only: a linked or graph value is
             computed from the model, so writing it would just be overwritten next generation.
@@ -981,6 +983,16 @@ export function HelpView() {
             singleton</strong>: place several with different periods to get a fast and a slow
             clock in one model. <code>Period</code> is clamped to at least 1 and <code>Phase</code>{' '}
             folds into <code>[0, Period)</code>, so a period of 1 fires every generation.
+          </p>
+          <p className={styles.p}>
+            It can also change the <strong>Model Attributes</strong>: here, and under the
+            Population Periodic Event, <strong>Set Attribute</strong> lists them as well (all but
+            colors and lookup tables). A season, a rising temperature or a food supply that follows
+            an indicator is one Set Attribute away. In the simulator such an attribute has the mark
+            &#9673;, its control follows the rule, and it stays yours: a value you set wins until
+            the rule sets it again, and <strong>Reset</strong> goes back to the value <em>you</em>{' '}
+            set last. A value outside the attribute&rsquo;s bounds is cut off to them. Elsewhere in
+            a rule a Model Attribute can only be read, because every cell would write the one value.
           </p>
           <p className={styles.p}>
             It fires at the <strong>top of the generation</strong> &mdash; before the agent step
@@ -1330,7 +1342,7 @@ export function HelpView() {
               <tr><td>Generation Step</td><td>Entry point for per-generation cell update logic. Connect &quot;DO&quot; to start the flow chain. Singleton.</td></tr>
               <tr><td>Init Event</td><td>Runs once per cell on simulator <strong>Reset</strong> (after defaults, before the first color pass; not on a state restore). Outputs <code>x</code>, <code>y</code>, <code>maxX</code>, <code>maxY</code> (plus <code>z</code>, <code>maxZ</code> in 3D models). Singleton. Useful for procedural initial state (gradients, noise, random orientations).</td></tr>
               <tr><td>Grid Init Event</td><td>Runs <strong>once globally</strong> on Reset (and first load) &mdash; the free-form counterpart to the per-cell Init Event. Loop inside <code>DO</code> and write arbitrary cells with <strong>Set Cell (at Position)</strong> to seed procedurally (random seeds, shapes, a middle box). Outputs <code>width</code>, <code>height</code> (plus <code>depth</code> in 3D). Singleton; no current cell.</td></tr>
-              <tr><td>Grid Periodic Event</td><td>Runs <strong>once globally</strong> (not per cell, no current cell) on generations where <code>generation % Period === Phase</code> &mdash; the Grid Init Event on a clock. Loop + <strong>Set Cell (at Position)</strong> to add substrate or redraw a region, or read an indicator and fire a <strong>Stop Event</strong>. Outputs the grid size plus <strong>Step Index</strong> = &lfloor;generation &divide; Period&rfloor;. <strong>Not a singleton</strong> &mdash; several cadences per graph. Fires at the top of the generation, so what it writes is visible to that same generation&apos;s rule. Runs on every compile target.</td></tr>
+              <tr><td>Grid Periodic Event</td><td>Runs <strong>once globally</strong> (not per cell, no current cell) on generations where <code>generation % Period === Phase</code> &mdash; the Grid Init Event on a clock. Loop + <strong>Set Cell (at Position)</strong> to add substrate or redraw a region, or read an indicator and fire a <strong>Stop Event</strong>. Can change Model Attributes with <strong>Set Attribute</strong>. Outputs the grid size plus <strong>Step Index</strong> = &lfloor;generation &divide; Period&rfloor;. <strong>Not a singleton</strong> &mdash; several cadences per graph. Fires at the top of the generation, so what it writes is visible to that same generation&apos;s rule. Runs on every compile target.</td></tr>
               <tr><td>Input Mapping (C&rarr;A)</td><td>Entry point for Color-to-Attribute mapping (brush/image import). Its value outputs are the <strong>parameters its mapping declares</strong> &mdash; one port per parameter (three for a <em>color</em> one). A mapping that declares none keeps the classic <code>R</code>, <code>G</code>, <code>B</code> outputs. See &ldquo;Input Mapping Parameters&rdquo; under Mappings.</td></tr>
               <tr><td>Output Mapping (A&rarr;C)</td><td>Entry point for Attribute-to-Color visualization. Runs as a separate sequential pass after the Generation Step, ensuring colors reflect the final cell state. A mapping can instead be marked <strong>Linked</strong> in the Mappings panel (pick an attribute and the color pass is auto-generated &mdash; see &ldquo;Linked Output Mappings&rdquo; below); if you also add this node for a linked mapping, the auto pass runs first as a background and your graph overrides the cells it paints.</td></tr>
               <tr><td>Stop Event</td><td>Terminates the simulation run with a user-defined message when its DO flow input fires. Use for end conditions that need graph-level logic (complex spatial patterns, multi-attribute combinations). The text widget on the node body holds the message. First triggered stop in a step wins.</td></tr>
@@ -1415,7 +1427,7 @@ export function HelpView() {
           <table className={styles.table}>
             <thead><tr><th>Node</th><th>Description</th></tr></thead>
             <tbody>
-              <tr><td>Set Attribute</td><td>Write a value to the current cell&apos;s attribute for the next generation. Supports multiple attribute <strong>slots</strong> (&quot;+ Attribute&quot;): one node writes several attributes, each with its own input port and type-adaptive inline widget, executed in slot order &mdash; no need to chain a Set node per attribute.</td></tr>
+              <tr><td>Set Attribute</td><td>Write a value to the current cell&apos;s attribute for the next generation. Supports multiple attribute <strong>slots</strong> (&quot;+ Attribute&quot;): one node writes several attributes, each with its own input port and type-adaptive inline widget, executed in slot order &mdash; no need to chain a Set node per attribute. Under a Grid or Population Periodic Event it can also set <strong>Model Attributes</strong>.</td></tr>
               <tr><td>Update Attribute</td><td>Modify the current cell&apos;s attribute in place: increment / decrement / max / min for numbers, toggle / or / and for binary, next / previous for tags. The unary operations (toggle, next, previous) need no Value input.</td></tr>
               <tr><td>Set Neighborhood Attribute</td><td><strong>(Async only)</strong> Set a cell attribute for ALL cells in a neighborhood to a given value.</td></tr>
               <tr><td>Set Neighbor Attr By Index</td><td><strong>(Async only)</strong> Set a cell attribute for ONE specific neighbor (by index 0..N&minus;1) to a given value.</td></tr>
@@ -1444,7 +1456,7 @@ export function HelpView() {
           <table className={styles.table}>
             <thead><tr><th>Node</th><th>Description</th></tr></thead>
             <tbody>
-              <tr><td>Get Indicator</td><td>Read an indicator whose value is a single number — standalone, a linked Total, or a scalar graph metric (nodes / edges / mean degree / max degree / components). Frequency maps, degree histograms and spatial curves are listed but disabled: they have no single value. A computed value is read as of the end of the previous generation.</td></tr>
+              <tr><td>Get Indicator</td><td>Read an indicator whose value is a single number — standalone, a linked Total, or a scalar graph metric (nodes / edges / mean degree / max degree / components). For an indicator that counts each value, choose one value in the second list. The frequency of a Decimal and curves by row or column are listed but disabled. A computed value is measured at the start of each generation.</td></tr>
               <tr><td>Set Indicator</td><td>Set a standalone indicator to a specific value.</td></tr>
               <tr><td>Update Indicator</td><td>Modify a standalone indicator based on its current value and an input (increment, decrement, max, min, toggle, OR, AND, next, previous).</td></tr>
             </tbody>

@@ -24,10 +24,27 @@ export function attributeOf(model: CAModel, attrId: string): Attribute | undefin
 }
 /** The list `attrId` is in: attributes can only belong to one of the same list. */
 export function siblingsOf(model: CAModel, attrId: string): Attribute[] {
-  const agents = model.agentAttributes ?? [];
-  return agents.some(a => a.id === attrId) ? agents : model.attributes.filter(a => !a.isModelAttribute);
+  const subject = subjectOf(model, attrId);
+  return subject === 'agent' ? model.agentAttributes! : model.attributes.filter(a => !!a.isModelAttribute === (subject === 'model'));
 }
 export const isAgentAttribute = (model: CAModel, attrId: string): boolean => !!model.agentAttributes?.some(a => a.id === attrId);
+
+/** What has the attribute, and so what its diagram runs for: every cell, every agent, or
+ *  the model as a whole. */
+export type Subject = 'cell' | 'agent' | 'model';
+export const subjectOf = (model: CAModel, attrId: string): Subject =>
+  (isAgentAttribute(model, attrId) ? 'agent' : model.attributes.some(a => a.id === attrId && a.isModelAttribute) ? 'model' : 'cell');
+
+/** The rules the graphs of a diagram are drawn with. Either can run a diagram of the model:
+ *  the ones that do, or else the ones the model has. */
+export function rulesOf(model: CAModel, attrId: string): 'cells' | 'agents' {
+  const subject = subjectOf(model, attrId);
+  if (subject !== 'model') return subject === 'agent' ? 'agents' : 'cells';
+  const run = (nodes: readonly GraphNode[] | undefined): boolean =>
+    !!nodes?.some(n => n.data.nodeType === 'runStateMachine' && n.data.config.attributeId === attrId);
+  if (run(model.graphNodes)) return 'cells';
+  return run(model.agentGraphNodes) || (model.topologyMode?.gridCells === false && !!model.topologyMode.agents) ? 'agents' : 'cells';
+}
 
 function mapAttributes(model: CAModel, fn: (a: Attribute) => Attribute): CAModel {
   const list = (l: Attribute[]): Attribute[] => {
@@ -63,7 +80,7 @@ function setOptions(model: CAModel, attrId: string, requested: string[]): CAMode
 
 /** One state per option, in a row. */
 export function addDiagram(model: CAModel, attrId: string): CAModel {
-  return withAttribute(model, attrId, a => (a.type !== 'tag' || a.isModelAttribute || a.diagram ? a : {
+  return withAttribute(model, attrId, a => (a.type !== 'tag' || a.diagram ? a : {
     ...a,
     diagram: { states: (a.tagOptions ?? []).map((_, i) => ({ id: newId('state'), x: 40 + 220 * (i % 6), y: 40 + 130 * Math.floor(i / 6) })), groups: [], arrows: [] },
   }));
@@ -314,15 +331,17 @@ export function dropUntouched(model: CAModel, defId: string): CAModel {
 }
 
 /** Run the diagram: a Run State Machine beside the main event of the rules (or beside the
- *  Division Event), wired when nothing hangs on that event yet. */
+ *  Division Event; for the whole model, a periodic event of every generation), wired when
+ *  nothing hangs on that event yet. */
 export function addRunNode(model: CAModel, attrId: string, event: 'step' | 'divided', id = newId('n')): CAModel {
-  const agents = isAgentAttribute(model, attrId);
+  const agents = rulesOf(model, attrId) === 'agents', whole = subjectOf(model, attrId) === 'model';
   const nodes = (agents ? model.agentGraphNodes : model.graphNodes) ?? [], edges = (agents ? model.agentGraphEdges : model.graphEdges) ?? [];
-  const type = event === 'divided' ? 'divisionEvent' : agents ? 'behaviourStep' : 'step';
+  const type = event === 'divided' ? 'divisionEvent' : whole ? (agents ? 'agentPeriodic' : 'gridPeriodic') : agents ? 'behaviourStep' : 'step';
   const node = (nodeId: string, nodeType: string, position: { x: number; y: number }, config = {}): GraphNode => ({ id: nodeId, type: 'caNode', position, data: { nodeType, config } });
-  const found = nodes.find(n => n.data.nodeType === type);
+  // One that is already there may run every tenth generation: the diagram gets its own.
+  const found = nodes.find(n => n.data.nodeType === type && (!whole || Number(n.data.config.period ?? 1) === 1));
   const below = Math.max(0, ...nodes.map(n => n.position.y + 240));
-  const root = found ?? node(`${id}_event`, type, { x: 0, y: nodes.length > 0 ? below : 0 });
+  const root = found ?? node(`${id}_event`, type, { x: 0, y: nodes.length > 0 ? below : 0 }, whole ? { period: 1, phase: 0 } : {});
   const free = (p: { x: number; y: number }): boolean => !nodes.some(n => Math.abs(n.position.x - p.x) < 230 && Math.abs(n.position.y - p.y) < 130);
   const at = { x: root.position.x + 280, y: root.position.y };
   while (!free(at)) at.y += 40;

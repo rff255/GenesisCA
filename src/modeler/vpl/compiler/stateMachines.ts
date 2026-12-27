@@ -1,12 +1,16 @@
 import type {
   Attribute, CAModel, DiagramArrow, DiagramInput, DiagramTest, GraphEdge, GraphNode, MacroDef, MacroOwner, Variable,
 } from '../../../model/types';
-import { arrivalOption, arrowName, elementName, groupPath, optionsIn, ownedDef } from '../../../model/stateMachine';
+import { rulesOf } from '../../../model/diagramEdits';
+import { arrivalOption, arrowName, elementName, groupPath, HOOK_NAMES, optionsIn, ownedDef } from '../../../model/stateMachine';
 import { expandMacros } from './macroExpand';
 import { collapseReroutes } from './rerouteCollapse';
 import { attrValueLiteralJS, isSubAttribute, subAttrInfo, type AttrOwner } from './subAttribute';
 import { expandVectorAttributes } from './vectorAttr';
 import { NEEDS_THE_STEP } from './agentAbi';
+import { categoryIndicators, readCategoriesFrom } from './categorySlots';
+import { indicatorReadBlocker } from '../../../model/indicatorCategory';
+import { AGENT_SELF_ONLY_TYPES, AGENT_SELF_ONLY_WHEN_UNWIRED, CELL_SELF_ONLY_TYPES } from './needsOne';
 import { buildLogicVarMap, MAX_VISIBLE, parseLogicExpression, VISIBLE_PORT_IDS } from './expression/logicParser';
 
 /**
@@ -29,6 +33,10 @@ import { buildLogicVarMap, MAX_VISIBLE, parseLogicExpression, VISIBLE_PORT_IDS }
  * Attributes that belong to states (sub-attributes of the tag): those only the NEW state
  * owns get their default before "leave", so whatever the arrow gives them stays; those
  * only the OLD state owned get theirs before the state changes.
+ *
+ * A tag among the MODEL Attributes can have a diagram too. It is the same machine, for the
+ * one value the whole model has, so it runs where a rule runs once: under a Grid Periodic
+ * Event or a Population Periodic Event. Both graphs share its generated macro and variables.
  *
  * Under the Division Event a run is something else (`buildDivided`): no arrow is tested,
  * the "when divided" actions run, outer groups first, once per daughter.
@@ -66,6 +74,8 @@ export const KEYS = {
 export const RUN_ROOTS: Record<MachineGraphKind, readonly string[]> = {
   cells: ['step'], agents: ['behaviourStep', 'periodicStep'],
 };
+/** The event that runs a rule once for the whole model, for the diagram of a Model Attribute. */
+export const WHOLE_ROOT: Record<MachineGraphKind, string> = { cells: 'gridPeriodic', agents: 'agentPeriodic' };
 /** The others, by the name the user sees. */
 const OTHER_ROOTS: Readonly<Record<string, string>> = {
   initEvent: 'Init Event', gridInit: 'Grid Init Event', gridPeriodic: 'Grid Periodic Event',
@@ -263,11 +273,18 @@ class Lowering {
     if (this.kind === 'agents') graph = this.clearAtStart(this.passDaughter(graph));
     if (graph.nodes === nodes && this.machines.size === 0
         && (this.model.macroDefs ?? []).every(d => this.defs.get(d.id) === d)) return this.model;
+    const added = (to: MachineGraphKind): Variable[] => {
+      const own = this.model[KEYS[to].variables] ?? [];
+      return [...own, ...this.variables.filter(v => !own.some(o => o.id === v.id))];
+    };
+    // The macro of a Model Attribute's machine serves both graphs, so both need its variables.
+    const shared = [...this.machines.keys()].some(id => this.model.attributes.some(a => a.isModelAttribute && id === `sm_${a.id}`));
     return {
       ...this.model,
+      ...(shared ? { variables: added('cells'), agentVariables: added('agents') } : {}),
       [k.nodes]: graph.nodes,
       [k.edges]: graph.edges,
-      [k.variables]: [...(this.model[k.variables] ?? []), ...this.variables],
+      [k.variables]: added(this.kind),
       macroDefs: [...this.defs.values()],
     };
   }
@@ -311,7 +328,7 @@ class Lowering {
     return { nodes, edges: b.edges, answer };
   }
 
-  /** The tag a machine node names. Undefined = it names none yet: the node does nothing. */
+  /** The tag a machine node names, a Model Attribute's in either graph. Undefined = it names none yet: the node does nothing. */
   private tagOf(n: GraphNode): Attribute | undefined {
     const id = String(n.data.config?.attributeId ?? '');
     if (!id) return undefined;
@@ -319,7 +336,7 @@ class Lowering {
     if (attr) return attr.type === 'tag' && attr.diagram ? attr : undefined;
     const other = this.otherAttributes.find(a => a.id === id);
     if (!other) return fail(`node: the attribute "${id}" is not in this model.`);
-    if (other.isModelAttribute) return fail(`"${other.name}": a Model Attribute cannot be used by Run State Machine or Is In State yet.`);
+    if (other.isModelAttribute) return other.type === 'tag' && other.diagram ? other : undefined;
     return fail(`"${other.name}" belongs to the ${this.kind === 'agents' ? 'cells' : 'agents'}, so the ${this.kind} rules cannot use it.`);
   }
 
@@ -344,7 +361,13 @@ class Lowering {
       }
       if (done.has(attr)) return;
       const owned = (this.model.macroDefs ?? []).filter(d => d.owner?.attributeId === attr.id).flatMap(d => d.nodes);
-      for (const inner of this.runsIn(owned)) visit(inner, [...path, attr]);
+      for (const inner of this.runsIn(owned)) {
+        if (!!inner.isModelAttribute !== !!attr.isModelAttribute) {
+          const whole = inner.isModelAttribute ? inner : attr;
+          fail(`"${attr.name}" runs "${inner.name}". The diagram of "${whole.name}" runs once for the whole model and the other one for every ${this.kind === 'agents' ? 'agent' : 'cell'}, so neither can run the other.`);
+        }
+        visit(inner, [...path, attr]);
+      }
       done.add(attr);
     };
     for (const attr of this.runsIn(nodes)) visit(attr, []);
@@ -356,7 +379,8 @@ class Lowering {
   private runsUnderDivision(nodes: GraphNode[], edges: GraphEdge[]): Set<string> {
     const divided = new Set<string>(), stepped = new Set<string>();
     const isRoot = (t: string): boolean => t === 'divisionEvent' || OTHER_ROOTS[t] !== undefined;
-    if (!nodes.some(n => isRoot(n.data?.nodeType)) || this.runsIn(nodes).length === 0) return divided;
+    const runs = this.runsIn(nodes);
+    if (runs.length === 0 || !(nodes.some(n => isRoot(n.data?.nodeType)) || runs.some(a => a.isModelAttribute))) return divided;
     const expanded = expandMacros(nodes, edges, this.model);
     if (expanded.error) return divided; // the compiler reports it
     const flat = collapseReroutes(expanded.nodes, expanded.edges);
@@ -374,7 +398,11 @@ class Lowering {
       for (const id of seen) {
         const n = byId.get(id);
         const attr = n?.data.nodeType === RUN ? this.tagOf(n) : undefined;
-        if (attr) {
+        if (attr?.isModelAttribute) {
+          if (type !== WHOLE_ROOT[this.kind]) {
+            fail(`"${attr.name}" is one value for the whole model, so its diagram cannot run under ${OTHER_ROOTS[type] ?? spelled(type === 'step' ? 'generationStep' : type === 'periodicStep' ? 'agentPeriodicStep' : type)}. Run it under a ${OTHER_ROOTS[WHOLE_ROOT[this.kind]]}.`);
+          }
+        } else if (attr) {
           if (OTHER_ROOTS[type]) fail(`"${attr.name}" runs under ${OTHER_ROOTS[type]}. Run it under ${allowed}.`);
           const placed = expanded.origin?.get(id)?.macroPath?.[0] ?? id;
           (type === 'divisionEvent' ? divided : stepped).add(placed);
@@ -392,6 +420,22 @@ class Lowering {
     walkNodes(this.model, def.nodes, n => {
       if (EDITOR_ONLY.has(n.type) || ALLOWED_IN_CHECK.has(n.data.nodeType)) return;
       failAt(attr, arrow.id, `its check contains ${spelled(n.data.nodeType)}. A check can only read, decide, and set local variables.`);
+    });
+  }
+
+  /** What a diagram of the whole model does runs for no cell and no agent. */
+  private rejectNeedsOne(attr: Attribute, elementId: string, what: string, def: MacroDef): void {
+    if (!attr.isModelAttribute) return;
+    const agents = this.kind === 'agents', types = agents ? AGENT_SELF_ONLY_TYPES : CELL_SELF_ONLY_TYPES;
+    const edges = [def, ...(this.model.macroDefs ?? [])].flatMap(d => d.edges);
+    walkNodes(this.model, def.nodes, n => {
+      const type = n.data?.nodeType, target = String(n.data?.config?.attributeId ?? '');
+      if (isMachineNode(n) ? !this.attributes.some(a => a.id === target)
+        : type === 'setAttribute' ? this.model.attributes.some(a => a.id === target && a.isModelAttribute) : !types.has(type)) return;
+      const idPort = agents ? AGENT_SELF_ONLY_WHEN_UNWIRED[type] : undefined;
+      if (idPort && edges.some(e => e.target === n.id && e.targetHandle === `input_value_${idPort}`)) return;
+      failAt(attr, elementId, `its ${what} contains ${spelled(type)}, which needs one ${agents ? 'agent' : 'cell'}. `
+        + 'This diagram runs once for the whole model.');
     });
   }
 
@@ -541,6 +585,9 @@ class Lowering {
   // --- reading ---------------------------------------------------------------
 
   private own(b: Builder, attributeId: string): Port {
+    if (this.model.attributes.some(a => a.id === attributeId && a.isModelAttribute)) {
+      return { node: b.node('getModelAttribute', { attributeId, isColorAttr: false }), port: 'value' };
+    }
     return { node: b.node('getCellAttribute', { attributeId }), port: 'value' };
   }
 
@@ -605,6 +652,10 @@ class Lowering {
     const config: Config = { expression, visibleCount: Math.max(1, inputs.length) };
     inputs.forEach((x, i) => { config[`_varName_${VISIBLE_PORT_IDS[i]!}`] = x.name; });
     const node = b.node('logicalExpression', config);
+    if (attr.isModelAttribute && inputs.some(x => x.kind === 'attribute' || x.kind === 'neighborCount' || x.kind === 'agentCount'
+      || (x.kind === 'state' && this.attributes.some(a => a.id === x.attributeId)))) {
+      no(`it asks about one ${this.kind === 'agents' ? 'agent' : 'cell'}. This diagram runs once for the whole model, so use an indicator.`);
+    }
     inputs.forEach((x, i) => b.value(this.input(b, x, text => no(`input "${x.name}": ${text}`), readable), node, VISIBLE_PORT_IDS[i]!));
     return { node, port: 'result' };
   }
@@ -654,11 +705,19 @@ class Lowering {
         return tested({ node: b.node('getModelAttribute', { attributeId: a.id, isColorAttr: false }), port: 'value' }, a, x.test);
       }
       case 'indicator': {
+        const ind = this.model.indicators.find(i => i.id === x.indicatorId);
+        const blocker = ind && indicatorReadBlocker(ind, x.category, this.model);
+        if (blocker) no(`"${ind.name}" ${blocker}.`);
         // The WebGPU compile reads the position the JS compile stamped on the user's own
         // node; this one is new each time, so it carries its position from the start.
         const _indicatorIdx = indicatorAt(this.model, x.indicatorId) ?? no('its indicator is missing.');
-        return { node: b.node('getIndicator', { indicatorId: x.indicatorId, ...(readable ? {} : { _indicatorIdx }) }), port: 'value' };
+        return {
+          node: b.node('getIndicator', { indicatorId: x.indicatorId, ...(readable ? {} : { _indicatorIdx }), ...(x.category ? { category: x.category } : {}) }),
+          port: 'value',
+        };
       }
+      case 'generation':
+        return { node: b.node('getGeneration'), port: 'value' };
       case 'random':
         return {
           node: b.node('getRandom', { randomType: 'float', _port_min: number(x.min, 'the minimum'), _port_max: number(x.max, 'the maximum') }),
@@ -691,7 +750,8 @@ class Lowering {
         return counted({ node: id, port: 'values' }, a, x.test);
       }
       case 'state': {
-        const a = this.attributes.find(y => y.id === x.attributeId);
+        const a = this.attributes.find(y => y.id === x.attributeId)
+          ?? this.model.attributes.find(y => y.id === x.attributeId && y.isModelAttribute);
         const tag = a?.diagram ? a : no('its diagram is missing.');
         if (!optionsIn(tag.diagram!, x.stateId)) no(`choose a state of "${tag.name}".`);
         return readable ? { node: b.node(IS_IN, { attributeId: tag.id, stateId: x.stateId }), port: 'result' } : this.membership(b, tag, x.stateId);
@@ -704,7 +764,8 @@ class Lowering {
   /** `divided`: what runs under the Division Event instead. */
   private machine(attr: Attribute, divided = false): MacroDef {
     const id = `sm_${attr.id}${divided ? '_divided' : ''}`;
-    const built = this.machines.get(id);
+    // A Model Attribute's was made already when the other graph runs it as well.
+    const built = this.machines.get(id) ?? (attr.isModelAttribute ? this.defs.get(id) : undefined);
     if (built) return built;
     const { nodes, edges } = divided ? this.buildDivided(attr, id) : this.buildMachine(attr, id);
     const def: MacroDef = {
@@ -725,6 +786,7 @@ class Lowering {
     const inputs = new Set(def?.nodes.filter(n => n.data.nodeType === 'macroInput').map(n => n.id));
     if (!def?.edges.some(e => inputs.has(e.source) && e.sourceHandle.startsWith('output_flow_'))) return null;
     if (role !== 'divided') {
+      this.rejectNeedsOne(attr, elementId, role === 'action' || role === 'check' ? role : `"${HOOK_NAMES[role]}" action`, def);
       this.macro(def.id);
       return { node: b.macro(def), port: 'do' };
     }
@@ -809,6 +871,7 @@ class Lowering {
       if (!saved.edges.some(e => ends.has(e.target))) {
         failAt(attr, arrow.id, arrow.exits.length > 1 ? 'nothing leads to its exits, so it never fires.' : 'nothing leads to its exit, so it never fires.');
       }
+      this.rejectNeedsOne(attr, arrow.id, 'check', saved);
       this.macro(saved.id);
       const at = b.macro(this.defs.get(saved.id)!);
       const answers: Flow[] = [];
@@ -885,9 +948,9 @@ export function formulaProblem({ inputs, expression }: Pick<Extract<DiagramArrow
   return unknown ? `there is no input called "${unknown}".` : error && `${error.replace(/"([^"]*)" on port \w+/, '"$1"')}.`;
 }
 
-const loweringFor = (model: CAModel, attrId: string, found?: MachineProblem[]): { lowering: Lowering; attr: Attribute } | undefined => {
+const loweringFor = (model: CAModel, attrId: string, found?: MachineProblem[], kind: MachineGraphKind = rulesOf(model, attrId)): { lowering: Lowering; attr: Attribute } | undefined => {
   const agents = model.agentAttributes?.find(a => a.id === attrId), attr = agents ?? model.attributes.find(a => a.id === attrId);
-  return attr?.diagram ? { attr, lowering: new Lowering(model, agents ? 'agents' : 'cells', found) } : undefined;
+  return attr?.diagram ? { attr, lowering: new Lowering(model, kind, found) } : undefined;
 };
 
 /** Everything that would stop the rule of one diagram, each with the element it is about:
@@ -896,7 +959,11 @@ export function machineErrors(model: CAModel, attrId: string): MachineProblem[] 
   const m = loweringFor(model, attrId, []);
   if (!m) return [];
   const loop = ownershipLoop(model.agentAttributes?.includes(m.attr) ? model.agentAttributes : model.attributes);
-  return loop ? [{ text: loop }] : m.lowering.collect(m.attr);
+  if (loop) return [{ text: loop }];
+  const own = m.lowering.collect(m.attr);
+  // Both graphs may run a diagram of the model, and what works in one may not in the other.
+  const other = m.attr.isModelAttribute && rulesOf(model, attrId) === 'cells' && model.agentGraphNodes?.some(n => n.data?.nodeType === RUN && n.data.config?.attributeId === attrId);
+  return other ? [...own, ...loweringFor(model, attrId, [], 'agents')!.lowering.collect(m.attr).filter(p => !own.some(x => x.at === p.at && x.text === p.text))] : own;
 }
 
 /** The formula of an arrow, or `always`, as nodes that give the same answer. `error`: it
@@ -956,14 +1023,15 @@ export function withStateMachines(
   const given = model[k.nodes] === nodes && model[k.edges] === edges ? model : { ...model, [k.nodes]: nodes, [k.edges]: edges };
   const own = lower(given, kind);
   if (own.error) return { nodes, edges, model, error: own.error };
-  if (own.model === given) return { nodes, edges, model };
   // The passes and layouts ask the model about BOTH graphs.
-  const both = lower(own.model, kind === 'cells' ? 'agents' : 'cells').model;
-  return { nodes: both[k.nodes] ?? [], edges: both[k.edges] ?? [], model: both };
+  const both = own.model === given ? given : lower(own.model, kind === 'cells' ? 'agents' : 'cells').model;
+  const done = readCategoriesFrom(stateMachineView(given).indicators ?? [], both);
+  if (done === given) return { nodes, edges, model };
+  return { nodes: done[k.nodes] ?? [], edges: done[k.edges] ?? [], model: done };
 }
 
 const views = new WeakMap<CAModel, { parts: unknown[]; view: CAModel }>();
-const partsOf = (m: CAModel): unknown[] => [m.graphNodes, m.graphEdges, m.agentGraphNodes, m.agentGraphEdges, m.macroDefs, m.attributes, m.agentAttributes];
+const partsOf = (m: CAModel): unknown[] => [m.graphNodes, m.graphEdges, m.agentGraphNodes, m.agentGraphEdges, m.macroDefs, m.attributes, m.agentAttributes, m.indicators];
 
 /** The model as the compilers see it, for everything that scans graphs without
  *  compiling them. The model itself when it has no state machine; a graph whose
@@ -974,7 +1042,8 @@ export function stateMachineView<T extends object | null | undefined>(model: T):
   const parts = partsOf(m);
   const known = views.get(m);
   if (known && known.parts.every((p, i) => p === parts[i])) return known.view as unknown as T;
-  const view = lower(lower(m, 'cells').model, 'agents').model;
+  const lowered = lower(lower(m, 'cells').model, 'agents').model;
+  const view = readCategoriesFrom(categoryIndicators(lowered), lowered);
   views.set(m, { parts, view });
   return view as unknown as T;
 }

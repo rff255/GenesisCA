@@ -96,6 +96,7 @@ genesis-ca/
 │   │       ├── NodeExplorer.tsx        # Right-side searchable node list panel
 │   │       ├── nodes/                # 153 node types (one file each) + registry.ts
 │   │       │   ├── nodeValidation.ts  # detectMissingConfig() — drives warning badges
+│   │       │   ├── modelAttrWriteIssues.ts # The badge on a Set Attribute that may not set a Model Attribute where it stands
 │   │       │   ├── needsTheStep.ts    # which nodes a Division Event / an Input Mapping refuses: the compiler's message and the editor's badge
 │   │       │   ├── GridPeriodicEventNode.ts   # Cells: the GLOBAL periodic root (runs ONCE per firing generation, not per cell)
 │   │       │   ├── AgentPeriodicEventNode.ts  # Agents: the GLOBAL periodic root (once per firing, NO self — spawn/sweep/stop)
@@ -114,6 +115,9 @@ genesis-ca/
 │   │           ├── flowCopies.ts     # What both share: node copies, whose they are, which of them share an agent list
 │   │           ├── wiresOf.ts        # A node's entries in the compilers' edge maps, indexed (never scan a whole map per node)
 │   │           ├── graphScans.ts     # Whole-model questions the simulator asks of a graph (does an agent rule use a field, does a rule read a computed indicator)
+│   │           ├── categorySlots.ts  # One category of an indicator, read by a rule → an indicator of its own (`engineIndicators`)
+│   │           ├── modelAttrWrites.ts # Where a rule may set a MODEL attribute, and the message where it may not (all compilers + the badge)
+│   │           ├── needsOne.ts       # The nodes that need one cell or agent, so cannot run once for the whole model
 │   │           ├── volatileHoist.ts  # Shared analyzer: LCA emit-scope for getVariable-derived values
 │   │           ├── asyncWriteHazard.ts # Shared analyzer: attribute and indicator reads that may follow a write (seeded into volatile set)
 │   │           ├── rerouteCollapse.ts # Pre-compile pass: strips reroute relay nodes, rewires consumers to the real source
@@ -162,6 +166,7 @@ genesis-ca/
 │   │   │   └── gl3d.ts               # 3D Grid CA: WebGL2 voxel renderer (instanced cubes, orbit, clip, pick, lighting, cell gaps)
 │   │   └── engine/
 │   │       ├── SimEngine.ts          # Fallback engine (reference only)
+│   │       ├── ruleValues.ts         # What the worker measures for rules that read a total, a category or a graph metric; the running sums
 │   │       ├── graphMetrics.ts       # GRA P6: graph-global metrics over the agent population (N/E/degree stats/histogram/components) — shared by the worker AND verify-graph-rewrite.mjs
 │   │       ├── overseerRuntime.ts    # Overseer: main-thread experiment runtime (drives the worker via reqId-correlated messages; Journal + Series stores)
 │   │       ├── sceneWireframe.ts     # The ONE 3D bounds/floor-grid/origin-axes line geometry + SCENE_MSAA_SAMPLES (the shared draw state) — used by the worker's voxel AND agent-sphere free-mode line passes and by gl3d
@@ -234,6 +239,7 @@ genesis-ca/
 │   ├── verify-agent-webgpu-step.mjs # One whole generation of the agents on WebGPU: the real worker on a device in memory (gpu-on-cpu.mjs), JS / WASM / WebGPU against own values, 2D/3D; source-mutation controls
 │   ├── gpu-on-cpu.mjs               # Shared by harnesses: a WebGPU device in memory for the agent runtime; its compute passes run through wgsl-on-cpu.mjs
 │   ├── wgsl-on-cpu.mjs              # Shared by harnesses: runs a shader of ours in Node (WGSL turned into JS), so WebGPU output is checked by value; f64, one thread, not a card
+│   ├── verify-model-machines.mjs     # State machines of the whole model, rules that set model attributes, and the order inside a generation: the real worker through random scripts against model-machine-interpreter.mjs; --write <dir> for model-machine-gpu-page.mjs. All three drive a worker through model-machine-follow.mjs
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --write <dir> for state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
 │   ├── verify-diagram-edits.mjs      # Every edit of a state diagram, undo and redo, the deletion dialog, the problems, the drawn arrows; source-mutation controls
 │   ├── diagramLib.mjs                # Shared by scripts that BUILD a model with state diagrams: one description by names → diagram + owned macros; places all nodes with the app's Organize

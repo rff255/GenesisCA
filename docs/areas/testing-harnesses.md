@@ -17,6 +17,22 @@
 
 Run one with `node scripts/<name>.mjs`. Several take flags (`--wasm`, `--mutate`, `--self-test`, `--capture`/`--compare`, `--check`) — read the header.
 
+## Choosing cases
+
+Comprehensive does not mean many. A blind sample repeats what is common and can still miss what is rare.
+
+- **A case is kept for what it ADDS**: a construct in the emitted code, a branch of the engine, a
+  combination of features (cells / agents, sync / async, 2D / 3D, births, bonds) that no chosen case
+  has. Random generation is a way to FIND such cases, not a reason to run all of them each time.
+- **The proof that a smaller set lost nothing is the negative controls**: each must still fail its
+  section. A fault found later becomes a hand-written case, with its control.
+- **In the app and on a graphics card, run only what Node cannot show**: that the driver takes each
+  construct, upload, readback, batches, what is on the screen. One model for each. The values
+  themselves are compared in Node, where the shader runs translated (`wgsl-on-cpu.mjs`).
+- **While working, run what the change can break.** The full set of everything runs once, at the end
+  of a large change.
+- **Two heavy processes at a time**: more of them only slow each other down on a normal computer.
+
 ## Gates — run these before calling a change done
 
 | script | what it holds |

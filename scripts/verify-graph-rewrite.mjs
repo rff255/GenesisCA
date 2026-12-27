@@ -3583,7 +3583,7 @@ function shippedRig(model, { seedSpecs = null } = {}) {
   // RULE-READABLE INDICATORS. `Get Indicator` compiles to `_indicators[<slot>]`
   // where the slot is the indicator's INDEX in `model.indicators`, and the worker
   // mirrors every COMPUTED metric whose result is a single number into that slot
-  // once per generation (`refreshRuleReadableIndicators`). A rig that passed a
+  // once per generation (`measureForRules`). A rig that passed a
   // zero-length buffer read `undefined` for such a node, so a rule gated on e.g.
   // `nodes (N) <= cap` silently never fired — the shipped `Growing Graphs` node
   // cap is exactly that shape. Mirror the worker instead.

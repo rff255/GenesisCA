@@ -5,7 +5,7 @@ import type { NodeTypeDef } from '../types';
 export const IsInStateNode: NodeTypeDef = {
   type: 'isInState',
   label: 'Is In State',
-  description: 'True when the current cell or agent is in a state of a state diagram, or in any state of a group.',
+  description: 'True when the current cell or agent, or the model, is in a state of a state diagram, or in any state of a group.',
   category: 'logic',
   color: '#1a237e',
   ports: [

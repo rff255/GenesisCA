@@ -1,9 +1,9 @@
 import type { Attribute, CAModel, DiagramArrow, GraphNode, MacroDef } from '../../../model/types';
 import { arrivalOption, groupPath, ownedDef } from '../../../model/stateMachine';
-import { attributeOf, isAgentAttribute, isThere, siblingsOf } from '../../../model/diagramEdits';
+import { attributeOf, isThere, siblingsOf, subjectOf } from '../../../model/diagramEdits';
 import { expandMacros } from './macroExpand';
 import { collapseReroutes } from './rerouteCollapse';
-import { KEYS, machineErrors, RUN_ROOTS, walkNodes, type MachineProblem } from './stateMachines';
+import { KEYS, machineErrors, RUN_ROOTS, walkNodes, WHOLE_ROOT, type MachineProblem } from './stateMachines';
 
 /**
  * All that is worth telling the user about a state diagram: what stops its rule, which
@@ -37,8 +37,17 @@ function flowOf(model: CAModel, nodes: MacroDef['nodes'], edges: MacroDef['edges
 /** How often one step, or one division, runs the diagram of `attr`: the most any single
  *  path does, counted up to 2. */
 export function runsOf(model: CAModel, attr: Attribute): { step: number; divided: number } {
-  const kind = isAgentAttribute(model, attr.id) ? 'agents' : 'cells', k = KEYS[kind];
-  const main = flowOf(model, model[k.nodes] ?? [], model[k.edges] ?? []);
+  const subject = subjectOf(model, attr.id);
+  if (subject === 'model') {
+    // Either graph can run it. Events of different generations are not counted together.
+    return { step: Math.max(...(['cells', 'agents'] as const).map(kind => runsUnder(model, attr, kind, [WHOLE_ROOT[kind]]).step)), divided: 0 };
+  }
+  const kind = subject === 'agent' ? 'agents' : 'cells';
+  return runsUnder(model, attr, kind, RUN_ROOTS[kind]);
+}
+
+function runsUnder(model: CAModel, attr: Attribute, kind: 'cells' | 'agents', roots: readonly string[]): { step: number; divided: number } {
+  const k = KEYS[kind], main = flowOf(model, model[k.nodes] ?? [], model[k.edges] ?? []);
   const inner = new Map<string, Flow>();
 
   const along = (flow: Flow, from: string, divided: boolean, inside: readonly string[]): number => {
@@ -72,9 +81,9 @@ export function runsOf(model: CAModel, attr: Attribute): { step: number; divided
       const start = d.nodes.find(n => n.data.nodeType === 'macroInput');
       return start ? along(flow, start.id, divided, inside) : 0;
     }));
-  const under = (roots: readonly string[], divided: boolean): number =>
-    Math.max(0, ...[...main.nodes.values()].filter(n => roots.includes(n.data.nodeType)).map(n => along(main, n.id, divided, [])));
-  return { step: under(RUN_ROOTS[kind], false), divided: kind === 'agents' ? under(['divisionEvent'], true) : 0 };
+  const under = (from: readonly string[], divided: boolean): number =>
+    Math.max(0, ...[...main.nodes.values()].filter(n => from.includes(n.data.nodeType)).map(n => along(main, n.id, divided, [])));
+  return { step: under(roots, false), divided: kind === 'agents' ? under(['divisionEvent'], true) : 0 };
 }
 
 export const hasWhenDivided = (model: CAModel, attrId: string): boolean =>
@@ -85,18 +94,18 @@ export const hasWhenDivided = (model: CAModel, attrId: string): boolean =>
 // ---------------------------------------------------------------------------
 
 function warnings(model: CAModel, attr: Attribute): MachineProblem[] {
-  const d = attr.diagram!, agents = isAgentAttribute(model, attr.id), one = agents ? 'agent' : 'cell';
+  const d = attr.diagram!, one = subjectOf(model, attr.id);
   const out: MachineProblem[] = [];
   const warn = (text: string, at?: string): void => { out.push({ text, at, warning: true }); };
 
   const runs = runsOf(model, attr);
   if (runs.step === 0) warn('no node runs this diagram, so nothing happens yet.');
-  if (runs.step > 1) warn(`it can run more than once in the same step, so ${agents ? 'an agent' : 'a cell'} can pass through several states at once.`);
+  if (runs.step > 1) warn(`it can run more than once in the same step, so ${one === 'model' ? 'the model' : one === 'agent' ? 'an agent' : 'a cell'} can pass through several states at once.`);
   if (hasWhenDivided(model, attr.id) && runs.divided === 0) warn('no node under Division Event runs this diagram, so “when divided” never happens.');
 
   const reached = new Set(d.arrows.flatMap(a => a.exits.map(x => arrivalOption(d, x.to))));
   d.states.forEach((s, i) => {
-    if (!reached.has(i) && i !== (Number(attr.defaultValue) || 0)) warn(`no arrow leads here, and no new ${one} starts here.`, s.id);
+    if (!reached.has(i) && i !== (Number(attr.defaultValue) || 0)) warn(`no arrow leads here, and ${one === 'model' ? 'the model does not start here' : `no new ${one} starts here`}.`, s.id);
   });
 
   // Behind an arrow that always fires, in every state it leaves.
@@ -123,7 +132,7 @@ function warnings(model: CAModel, attr: Attribute): MachineProblem[] {
   }
 
   const skip = model.properties.skipIsolatedEmpty;
-  const empty = !agents && skip?.enabled && skip.emptyAttributeId === attr.id ? d.states[Number(skip.emptyValue)] : undefined;
+  const empty = one === 'cell' && skip?.enabled && skip.emptyAttributeId === attr.id ? d.states[Number(skip.emptyValue)] : undefined;
   if (empty) {
     const places = [empty.id, ...groupPath(d, empty.groupId).map(g => g.id)];
     const why = 'Cells in it are skipped while all cells around them are empty (“Skip Isolated Empty Cells”)';

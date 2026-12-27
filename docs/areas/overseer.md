@@ -22,6 +22,8 @@
 
 ## Overseer (Experiment Orchestration) — the THIRD graph (branch `sim_agent_fixes`)
 
+**Set Model Attribute is a change from outside**, like a slider: it wins until a rule sets the attribute again, and it is the value the next Reset starts from. So a sweep over an attribute that a state machine also changes sweeps its STARTING value ([`state-machines.md`](state-machines.md)).
+
 The **Overseer** is an opt-in third rule graph that authors experiment protocols AROUND the simulation — replicate statistics (N seeded runs → mean ± std), parameter sweeps, run-until-stop protocols, capture — implementing docs/PLAN_OVERSEER.md (PR0–PR2 scope + the PR1 sample). **The Cells/Agents graphs are the physics; the Overseer is the scientist.** Everything is gated by **`model.overseerConfig?.enabled`** (Properties → Execution → "Use Overseer") — with it OFF there is ZERO trace of the feature anywhere (no graph pill, no palette nodes, no right-panel tab strip — the panel is just the Controls, as before; verified: loading a normal model over an overseer model removes every trace). All schema additive; legacy files load unchanged.
 
 ### The core posture — a DRIVER, not a compile target

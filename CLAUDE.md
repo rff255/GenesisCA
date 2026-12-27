@@ -259,6 +259,10 @@ This project's regression net is its 75 Node harnesses in `scripts/` — they ru
 **values** (not "it compiled"), and are **negative-controlled** (a deliberate source mutation must make them
 fail). Full index + house style: `docs/areas/testing-harnesses.md`.
 
+**Every test case is there for a reason** (user rule, 2026-12-27). It covers something no other case covers, and
+you can say what. Never run hundreds of near-identical generated models, in Node or in the app, and never pick
+"every nth of thousands". → *Choosing cases* in `docs/areas/testing-harnesses.md`.
+
 The two that gate almost everything:
 
 - **`node scripts/check-compile-identity.mjs --compare <baseline>`** — hashes every shipped model's emitted
