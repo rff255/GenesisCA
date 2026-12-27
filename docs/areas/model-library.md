@@ -18,6 +18,7 @@
 - N-Dimensional Lookup Tables + Seeded Randomization (Accretor) — branch `sim_agent_fixes`
 - Particle Life (samples + matrix-play UX — branch `Improvements`)
 - Ant Necrophoresis — the discrete, mass-conserving rebuild (branch `improvements`, 2026-07-28)
+- Organism — the sample for state machines
 
 ---
 
@@ -102,3 +103,17 @@ The decision is therefore **BRANCH-FREE**: one roll, one probability (`valueSwit
 
 ---
 
+## Organism — the sample for state machines
+
+[scripts/gen-organism.mjs](scripts/gen-organism.mjs) → `public/models/Organism.gcaproj`. Agents only, 2D. Three machines run on every cell, in this order: **Life** (Alive { Young, Mature, Old }, Dying), **Type** (Stem, Red cell, Skin, Neuron { Quiet, Firing, Recovering }, Sperm line { Germ cell { Spermatogonium, Spermatocyte }, Sperm }) and **Metabolism** (Resting, Growing, Dividing). Type and Metabolism belong to Alive; Oxygen, Keratin, DNA, Charge, Committed and Energy belong to the state that uses them; Age and Lifespan are ordinary attributes. The generator describes the diagrams by names and [scripts/diagramLib.mjs](scripts/diagramLib.mjs) turns them into the file's data. Re-running it keeps the thumbnail and a saved start, and **overwrites every other change made to the file in the app**.
+
+What must stay true when it is changed:
+
+- **The number of stem cells is constant, and that is what keeps the body alive and bounded.** A dividing stem cell leaves one stem cell and one committed cell ("when divided": Committed = daughter 1, and a committed cell always leaves Stem in the next generation), and no arrow lets a stem cell age or die of crowding. All other cells have a limited life. A division in progress shows 15 for one generation.
+- **Metabolism runs last.** Growing asks for a larger size than the cell's Type does, and the last Set Target Radius of a generation counts.
+- **Sizes are said in "while here", in every generation, not once on entering.** On WebGPU a target size set by a rule lasts only for the generation that sets it, because the value is not read back from the graphics card (JS and WASM keep it).
+- **The neurons' connections pull through the macro "Hold the Net", not through the engine's bond springs** (Bonds is on Data): the WebGPU force pass has no springs, and the net would spread across the whole body there.
+- **`dice < 1`, never `dice == 1`**: a random input of a formula is a decimal number.
+- **Neurons are counted as "nearby agents with Charge > -1"**: agents without the attribute are left out, so the count needs no list of the three neuron states.
+- **The view "Cells" needs its own Agent Output Mapping root**, because a view without one is painted by the first view that has one.
+- Auto runs it on WASM: the model declares nothing, so it counts as Exact.

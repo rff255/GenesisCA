@@ -28,8 +28,10 @@ export function graph(prefix) {
       nodes.push({ id, type: 'caNode', position: { x: count * 40, y: count * 30 }, data: { nodeType, config, ...(label ? { label } : {}) } });
       return id;
     },
-    comment(text, x, y, width, height) {
-      nodes.push({ id: `${prefix}_c${count++}`, type: 'commentNode', position: { x, y }, width, height, style: { width, height }, data: { text, width, height, color: '#969696' } });
+    /** A comment to the right of a node, once `tidy` has placed that node. */
+    comment(text, besideNode) {
+      const width = 300, height = 24 + 19 * Math.ceil(text.length / 40);
+      nodes.push({ id: `${prefix}_c${count++}`, type: 'commentNode', position: besideNode, width, height, style: { width, height }, data: { text, width, height } });
     },
     value: (from, node, port) => wire('value', from, [node, port]),
     flow: (from, node, port) => wire('flow', from, [node, port]),
@@ -122,8 +124,7 @@ export async function tidy(model) {
     const { computeAutoLayout, STYLE_PADDING, portYOffsets, setActiveGraphKind } = await import(pathToFileURL(outfile).href);
     const agents = model.topologyMode?.agents === true;
     const place = (nodes, edges, kind) => {
-      const live = nodes.filter(n => n.type !== 'commentNode' && n.type !== 'groupNode');
-      if (live.length < 2) return;
+      const live = nodes.filter(n => n.type !== 'commentNode');
       setActiveGraphKind(kind);
       const boxes = live.map(n => {
         const wired = new Set(edges.flatMap(e => [...(e.source === n.id ? [e.sourceHandle] : []), ...(e.target === n.id ? [e.targetHandle] : [])]));
@@ -133,6 +134,7 @@ export async function tidy(model) {
       });
       const { positions } = computeAutoLayout(boxes, edges, { style: 'compact', ...STYLE_PADDING.compact, grid: 20, anchor: { x: 0, y: 0 }, groupPad: 24, commentPad: 16 });
       for (const n of live) n.position = positions[n.id];
+      for (const c of nodes) if (typeof c.position === 'string') c.position = { x: positions[c.position].x + 280, y: positions[c.position].y };
     };
     place(model.graphNodes, model.graphEdges, 'cells');
     place(model.agentGraphNodes ?? [], model.agentGraphEdges ?? [], 'agents');
