@@ -181,10 +181,10 @@ function byHand(list) {
 
 // --- program → graph --------------------------------------------------------
 const ROOTS = {
-  step: { kind: 'cells', entity: true, wasm: 'step' },
-  initEvent: { kind: 'cells', entity: true, wasm: 'init' },
+  step: { kind: 'cells', entity: true, wasm: 'step', gpu: e => e.step },
+  initEvent: { kind: 'cells', entity: true, wasm: 'init', gpu: e => e.init },
   inputColor: { kind: 'cells', entity: true, wasm: 'inputColor_map', config: { mappingId: 'map' } },
-  outputMapping: { kind: 'cells', entity: false, reads: true, wasm: 'outputMapping_map', config: { mappingId: 'map' } },
+  outputMapping: { kind: 'cells', entity: false, reads: true, wasm: 'outputMapping_map', gpu: e => e.outputMappings[0].entry, config: { mappingId: 'map' } },
   gridInit: { kind: 'cells', entity: false },
   gridPeriodic: { kind: 'cells', entity: false, config: { period: 1, phase: 0 } },
   behaviourStep: { kind: 'agents', entity: true, wasm: 'behaviour', abi: 'loop' },
@@ -196,12 +196,6 @@ const ROOTS = {
   agentOutputMapping: { kind: 'agents', entity: false, reads: true, abi: 'loop', config: { mappingId: 'map' } },
 };
 const INDICATORS = ['k', 'b', 'c'];
-// KNOWN FAULT, not of meeting points: under these three roots the JS engine never declares
-// the Local Variables, so one that is read before it is set throws. They are declared here
-// and every rule sets them first.
-for (const root of ['initEvent', 'inputColor', 'outputMapping']) ROOTS[root].undeclared = true;
-Object.assign(globalThis, { _var_v: 0, _var_w: 0, _var_arr: [0, 0, 0, 0] });
-const PROLOGUE = [['var', 'v', 7], ['var', 'w', 0], ...[0, 1, 2, 3].map(i => ['arr', i, 5])];
 
 function modelOf(program, { root, sync, d3, cells = sync }) {
   const spec = ROOTS[root], agents = spec.kind === 'agents';
@@ -332,7 +326,7 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
     return from;
   };
   const main = writer();
-  draw(main, [[main.node(root, { ...spec.config }), 'do']], [...(spec.undeclared ? PROLOGUE : []), ...program]);
+  draw(main, [[main.node(root, { ...spec.config }), 'do']], program);
   if (!agents && root !== 'step') main.node('step');
   if (agents && spec.wasm === undefined) main.node('behaviourStep');
   const attributes = ['a', 'b', 'c'].map(id => ({ id, name: id, type: 'integer', defaultValue: '0', description: '', isModelAttribute: false }));
@@ -449,13 +443,13 @@ async function runCells(M, model, opts) {
       out.push(['WASM', behind.some(b => b !== 171) ? 'wrote behind the room for lists' : stopped || { ...got, ind: INDICATORS.map(n => new Float64Array(mem.buffer, layout.indicatorOffset[n], 1)[0]) }]);
     }
   }
-  if (opts.root === 'step' && opts.sync) {
+  if (spec.gpu && opts.sync) {
     const gpu = M.compileGraphWebGPU(model.graphNodes, model.graphEdges, model);
     out.push(['WebGPU', gpu.error ?? attempt(gpu.shaderCode, () => {
       const first = fresh(), attrs = gpu.layout.attrs, words = Math.max(...attrs.map(a => a.wordOffset)) + N, at = id => attrs.find(a => a.id === id).wordOffset;
       const attrsRead = new Uint32Array(words), attrsWrite = new Uint32Array(words), indicators = new Uint32Array(3);
-      for (const n of NAMES) attrsRead.set(first[n], at(n));
-      const step = shaderOnCpu(gpu.shaderCode, gpu.entryPoints.step, { attrsRead, attrsWrite, indicators, rngState: new Uint32Array(N).fill(1), control: { activeViewer: 0 }, colors: new Uint32Array(N), modelAttrs: [], nbrOffsets: new Int32Array(8), varAux: [], glyphCodes: [], glyphColors: [] });
+      for (const n of NAMES) for (const buffer of spec.reads ? [attrsRead, attrsWrite] : [attrsRead]) buffer.set(first[n], at(n)); // an output mapping writes no attribute
+      const step = shaderOnCpu(gpu.shaderCode, spec.gpu(gpu.entryPoints), { attrsRead, attrsWrite, indicators, rngState: new Uint32Array(N).fill(1), control: { activeViewer: 0 }, colors: new Uint32Array(N), modelAttrs: [], nbrOffsets: new Int32Array(8), varAux: [], glyphCodes: [], glyphColors: [] });
       for (let i = 0; i < N; i++) step(i);
       return { ...Object.fromEntries(NAMES.map(n => [n, new Int32Array(attrsWrite.buffer, at(n) * 4, N)])), ind: [...new Int32Array(indicators.buffer)] };
     })]);
@@ -745,7 +739,7 @@ async function sections(M, report, only) {
     const name = nameOf(o), agents = ROOTS[o.root].kind === 'agents';
     const rules = [];
     if (wants('A')) {
-      const near = agents && ROOTS[o.root].entity ? { ...NEAR_RULES, ...ROOM_RULES } : o.root === 'step' || o.root === 'initEvent' ? { ...CELL_LIST_RULES, ...CELL_ROOM_RULES } : {};
+      const near = agents && ROOTS[o.root].entity ? { ...NEAR_RULES, ...ROOM_RULES } : !agents && (ROOTS[o.root].entity || ROOTS[o.root].reads) ? { ...CELL_LIST_RULES, ...CELL_ROOM_RULES } : {};
       for (const [rule, program] of Object.entries({ ...RULES, ...EACH_RULES, ...near, ...(seesWrites(o) ? ATTRIBUTE_RULES : {}) })) {
         if (!(mergesReads(o) && READS_TWICE.includes(rule))) rules.push([`A ${rule} [${name}]`, program]);
       }
@@ -862,6 +856,9 @@ const IN = 'unshareFlow.ts', WHEN = 'readWhenUsed.ts';
 const CONTROLS = [
   breaks('a wire from one macro to another is lost', 'A', 'macroExpand.ts', '? sourcesOf(e.source, portOf(e.sourceHandle), on)', '? []'),
   breaks('a wire straight through a macro is lost', 'A', 'macroExpand.ts', "typeOf(e.source) === 'macroInput' ? feedersOf(instance, portOf(e.sourceHandle), seen)", "typeOf(e.source) === 'macroInput' ? []"),
+  ...['Init Event', 'Output Mapping'].map((root, k) => breaks(`JS declares no variable under an ${root}`, `A only one branch sets it [${['initEvent', 'outputMapping'][k]}`, 'compile.ts',
+    ["      ...subAttrSyncCopyLines,\n      ...variableBlocks.inLoopReset,\n", "      ...decodeCoordLines(is3d, '    '),\n      ...variableBlocks.inLoopReset,\n"][k], ['      ...subAttrSyncCopyLines,\n', "      ...decodeCoordLines(is3d, '    '),\n"][k])),
+  breaks('JS declares no list under an Input Mapping', 'A', 'compile.ts', '      ...scratchNodes.map(s => buildScratchDecl(s, model)),\n      ...variableBlocks.preLoop,\n', '      ...variableBlocks.preLoop,\n'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
     ['compile.ts', 'unshareFlow(agentNodes, agentEdges, model)', '{ nodes: agentNodes, edges: agentEdges, origin: undefined }', 'JS agents'],

@@ -2433,6 +2433,11 @@ export function compileGraph(
     id => `  const _isV_${safeId(id)} = activeViewer === ${JSON.stringify(id)};`,
   );
 
+  // Local Variables: per-cell scratch storage, for every root. An array variable gets one
+  // typed-array buffer allocated outside the loop (reused per cell), reset to
+  // initialValue at cell-top. Scalar variables become per-cell `let`s.
+  const variableBlocks = buildVariableJS(model.variables || []);
+
   // --- Compile Step function (loop-wrapped) ---
   const stepNode = graphNodes.find(n => n.data.nodeType === 'step');
   let stepCode = '';
@@ -2443,11 +2448,6 @@ export function compileGraph(
 
     // Scratch array declarations (before the loop)
     const scratchDecls = scratchNodes.map(s => buildScratchDecl(s, model));
-
-    // Local Variables: per-cell scratch storage. Array variables get one
-    // typed-array buffer allocated outside the loop (reused per cell), reset
-    // to initialValue at cell-top. Scalar variables become per-cell `let`s.
-    const variableBlocks = buildVariableJS(model.variables || []);
 
     // Build linked indicator aggregation code (injected into the loop)
     const linked = buildLinkedIndicatorCode(model);
@@ -2596,7 +2596,7 @@ export function compileGraph(
     // `_r`/`_g`/`_b` — so the emitted header and alias line are character-for-
     // character what they always were. See src/model/inputMappingParams.ts.
     const icResolved = inputParamsForNode('inputColor', icNode.data.config, model);
-    const { valueLines, preLoopValueLines, flowLines } = compileRoot(
+    const { valueLines, preLoopValueLines, flowLines, scratchNodes } = compileRoot(
       icNode, 'do', nodeMap, inputToSource, inputToSources, flowOutputToTargets, loopInvariant, fusion, graphNodes, graphEdges, model, trace,
     );
     // InputColor is called per-cell (for painted cells only), keep per-cell signature.
@@ -2624,6 +2624,9 @@ export function compileGraph(
       // Wave A.6: per-cell (row, col) decoded from idx for NI access helpers.
       ...decodeCoordLines(is3d, '  '),
       ...icCopyLines,
+      ...scratchNodes.map(s => buildScratchDecl(s, model)),
+      ...variableBlocks.preLoop,
+      ...variableBlocks.inLoopReset,
       // One alias per channel, joined on ONE line — for the legacy trio this is
       // byte-for-byte the historical `const _vX_r = _r; const _vX_g = _g; …`.
       // Zero channels (`parameters: []`) emits no line at all.
@@ -2665,6 +2668,7 @@ export function compileGraph(
       '    const colorIdx = idx * 4;',
       // Wave A.6: per-cell (row, col) decoded from idx for NI access helpers.
       ...decodeCoordLines(is3d, '    '),
+      ...variableBlocks.inLoopReset,
       ...valueLines,
       '',
       ...flowLines,
@@ -2698,6 +2702,7 @@ export function compileGraph(
     const code = [
       `(function(${omParams}${trace ? ', _traceIdx, _tr' : ''}) {`,
       ...scratchDecls,
+      ...variableBlocks.preLoop,
       ...viewerHoistLines,
       ...preLoopValueLines,
       '  let _rs = _rngState[0] || 0x12345678;',
@@ -2737,6 +2742,7 @@ export function compileGraph(
     initCode = [
       `(function(${omParams}${trace ? ', _traceIdx, _tr' : ''}) {`,
       ...scratchDecls,
+      ...variableBlocks.preLoop,
       ...viewerHoistLines,
       ...preLoopValueLines,
       '  let _rs = _rngState[0] || 0x12345678;',
@@ -2759,6 +2765,7 @@ export function compileGraph(
       ] : []),
       ...initPortRecords,
       ...subAttrSyncCopyLines,
+      ...variableBlocks.inLoopReset,
       ...valueLines,
       '',
       ...flowLines,
@@ -2785,14 +2792,13 @@ export function compileGraph(
     // Local Variables (cell scope) are available as global scratch here (counters
     // / accumulators for "place N seeds", etc.). Not loop-wrapped, so the scalar
     // `let`s + array fills run ONCE.
-    const gv = buildVariableJS(model.variables || []);
     // TRACE BUILD - a GLOBAL root: no element index, so only `_tr` is appended.
     if (trace) traceParamNames[TRACE_ROOT_GRID_INIT] = [...splitParams(omParams), '_tr'];
     gridInitCode = [
       `(function(${omParams}${trace ? ', _tr' : ''}) {`,
       ...scratchDecls,
-      ...gv.preLoop,
-      ...gv.inLoopReset.map(l => '  ' + l.trimStart()),
+      ...variableBlocks.preLoop,
+      ...variableBlocks.inLoopReset.map(l => '  ' + l.trimStart()),
       // Grid-dimension value-outs — emitted BEFORE the (loop-invariant)
       // preLoopValueLines so a hoisted `width / 2` sees them defined.
       `  const _v${gId}_width = W;`,
@@ -2829,7 +2835,6 @@ export function compileGraph(
     const pId = gpNode.id;
     // Local Variables (cell scope) as global scratch — the Grid Init Event's rule.
     // Not loop-wrapped, so the scalar `let`s + array fills run ONCE per firing.
-    const pv = buildVariableJS(model.variables || []);
     if (trace) traceParamNames[traceGridPeriodicKey(pId)] = [...splitParams(omParams), '_tr'];
     gridPeriodicCodes.push({
       period, phase,
@@ -2837,8 +2842,8 @@ export function compileGraph(
         `(function(${omParams}${trace ? ', _tr' : ''}) {`,
         ...scratchDecls,
         ...viewerHoistLines,
-        ...pv.preLoop,
-        ...pv.inLoopReset.map(l => '  ' + l.trimStart()),
+        ...variableBlocks.preLoop,
+        ...variableBlocks.inLoopReset.map(l => '  ' + l.trimStart()),
         // Value-outs BEFORE the (loop-invariant) preLoopValueLines so a hoisted
         // `width / 2` sees them defined — the Grid Init Event's ordering rule.
         `  const _v${pId}_width = W;`,
