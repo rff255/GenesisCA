@@ -76,7 +76,7 @@ const RNG_TYPES = new Set<string>(['getRandom', 'pickRandomNeighbor', 'pickNRand
  *   - the JS compiler's agent-behaviour flow-order seeding: never hoist such a
  *     value ABOVE the flow node that consumes it, or the draw lands at a
  *     different point in the stream than the WASM/WebGPU agent compilers put it
- *     (they emit at the use site), breaking JS↔WASM bit-parity. */
+ *     (`drawsBefore` in volatileHoist.ts), breaking JS↔WASM bit-parity. */
 export function isRngNode(node: GraphNode): boolean {
   const t = node.data.nodeType;
   return RNG_TYPES.has(t)

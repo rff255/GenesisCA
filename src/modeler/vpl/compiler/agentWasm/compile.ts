@@ -95,7 +95,7 @@ import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { listOwner, walksCopy } from '../flowCopies';
 import { unshareFlow } from '../unshareFlow';
 import { ListSlots, TooManyLists } from '../listSlots';
-import { computeVolatileHoist } from '../volatileHoist';
+import { computeVolatileHoist, drawsBefore } from '../volatileHoist';
 import { getNodeDef } from '../../nodes/registry';
 
 /** `env.fmod = (a,b)=>a%b` — the 8th host import, ALWAYS present in the agent
@@ -409,6 +409,9 @@ interface AgentWasmCtx {
    *  — the SAME LCA position JS's volatileHoist uses, keeping bit-parity. */
   hazardPinned: Set<string>;
   hazardEmitBefore: Map<string, string[]>;
+  /** Random nodes to emit just before a flow node, and all of them. See `drawsBefore`. */
+  drawsBefore: Map<string, string[]>;
+  drawn: Set<string>;
   /** P4 - the STRUCTURAL REQUEST QUEUE cursor: an i32 local holding how many
    *  bond ops this agent has appended THIS step. Reset to 0 at the top of every
    *  alive agent iteration. `-1` when the graph uses no queue verb, in which case
@@ -3025,6 +3028,9 @@ function compileFlowNode(ctx: AgentWasmCtx, nodeId: string): void {
   // their uses — the same position JS's volatileHoist emits them). Compiled once
   // + cached; later uses read the cached local (dominates all uses, WASM locals
   // are function-scoped).
+  for (const id of ctx.drawsBefore.get(nodeId) ?? []) for (const p of usedOutPortsOf(ctx, id)) {
+    if (ctx.adj.nodeMap.get(id)!.data.nodeType === 'pickNRandomAgents') compileArrayNode(ctx, id, p); else compileValueNode(ctx, id, p);
+  }
   const pinned = ctx.hazardEmitBefore.get(nodeId);
   if (pinned) {
     for (const vid of pinned) {
@@ -4682,11 +4688,13 @@ function emitForEach(ctx: AgentWasmCtx, node: GraphNode): void {
 const forEachElemIsF64 = new Map<string, boolean>();
 
 /** Drop cached values + arrays for volatile nodes so they re-emit at the next use. Not of a
- *  list that is being walked: filling it again would change it under the loop. */
+ *  list that is being walked: filling it again would change it under the loop. And not of a
+ *  random number: that is drawn once, before all its uses (`drawsBefore`), and leaves the
+ *  cache with its block (`exitCacheScope`). */
 function clearVolatileCache(ctx: AgentWasmCtx): void {
   for (const cache of [ctx.valueCache, ctx.arrayCache]) for (const k of [...cache.keys()]) {
     const nid = k.slice(0, k.lastIndexOf(':'));
-    if (ctx.volatileNodes.has(nid) && !ctx.walked.includes(nid)) cache.delete(k);
+    if (ctx.volatileNodes.has(nid) && !ctx.walked.includes(nid) && !ctx.drawn.has(nid)) cache.delete(k);
   }
 }
 
@@ -5915,6 +5923,8 @@ export function compileAgentGraphWasm(
     usesAtan2,
     hazardPinned: new Set<string>(),
     hazardEmitBefore: new Map<string, string[]>(),
+    drawsBefore: new Map<string, string[]>(),
+    drawn: new Set<string>(),
     bondReqCursorLocal: -1,
   };
 
@@ -5948,6 +5958,8 @@ export function compileAgentGraphWasm(
       isAsync: model.centerBased?.agentUpdateMode !== 'sync',
       ownersOf: ownerIdsOf({ attributes: model.agentAttributes ?? [] }),
     });
+    ctx.drawsBefore = drawsBefore({ ...adj, rootNodeId: behaviourNode.id, rootFlowPortId: 'do' }, hazardSeeds);
+    ctx.drawn = new Set([...ctx.drawsBefore.values()].flat());
     if (hazardSeeds.size > 0) {
       // consumer closure of the seeds
       const consumers = new Map<string, string[]>();

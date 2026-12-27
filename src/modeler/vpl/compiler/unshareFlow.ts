@@ -136,10 +136,10 @@ function unshareRoot(graph: FlatGraph, root: GraphNode, attributes: boolean, own
     for (const x of order) if (out.has(split.get(x)!)) out.add(x);
     return out;
   };
-  /** What runs inside a loop. */
-  const inLoop = new Set<string>();
+  /** Loop → what runs inside it. */
+  const inLoop = new Map<string, Set<string>>();
   for (const id of order) for (const e of flowOut.get(id) ?? []) {
-    if (e.sourceHandle === 'output_flow_body' && position.has(e.target)) for (const x of following(e.target)) inLoop.add(x);
+    if (e.sourceHandle === 'output_flow_body' && position.has(e.target)) inLoop.set(id, new Set([...inLoop.get(id) ?? [], ...following(e.target)]));
   }
 
   /** Must every path that meets here have its own copy of this value? */
@@ -159,8 +159,9 @@ function unshareRoot(graph: FlatGraph, root: GraphNode, attributes: boolean, own
       ? at.after.has(e.source) && 'other' : changes(e.source, at)));
     const change = n.data.nodeType === 'getVariable' && read.length > 0 || inputs.includes('variable') ? 'variable'
       : read.length > 0 || inputs.some(Boolean)
-      // Shared, a random number would be drawn before the loop: one for all its passes.
-      || (isRngNode(n) && [...usedBy.get(id) ?? []].some(u => inLoop.has(u) && at.after.has(u))) ? 'other' : null;
+      // Shared, a random number used only in a loop after this would be drawn before the
+      // loop: one for all its passes. Used outside too, it is one number for all uses.
+      || (isRngNode(n) && [...inLoop].some(([loop, body]) => at.after.has(loop) && [...usedBy.get(id) ?? []].every(u => body.has(u)))) ? 'other' : null;
     at.changes.set(id, change);
     return change;
   };

@@ -31,7 +31,7 @@
 
 import type { GraphNode } from '../../../model/types';
 import { getNodeDef } from '../nodes/registry';
-import { forEachMeetingUse } from './sinkAnalysis';
+import { forEachMeetingUse, isRngNode } from './sinkAnalysis';
 import { wiresOf } from './wiresOf';
 
 type ScopeId = string;
@@ -155,40 +155,61 @@ export function computeVolatileValueClosure(
   return out;
 }
 
+/** A node's value-input sources in the order the JS compiler asks for them: the ports of its
+ *  definition, then those it gained by its settings (a Switch's `case_N_cond`). */
+function sourcesInOrder(nodeId: string, nodeMap: VolatileHoistInput['nodeMap'], inputToSource: VolatileHoistInput['inputToSource'], inputToSources: VolatileHoistInput['inputToSources']): string[] {
+  const def = getNodeDef(nodeMap.get(nodeId)?.data.nodeType ?? '');
+  if (!def) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const port of def.ports) {
+    if (port.kind !== 'input' || port.category !== 'value') continue;
+    seen.add(port.id);
+    if (port.isArray) {
+      const m = inputToSources.get(`${nodeId}:${port.id}`);
+      if (m) for (const s of m) out.push(s.nodeId);
+    } else {
+      const s = inputToSource.get(`${nodeId}:${port.id}`);
+      if (s) out.push(s.nodeId);
+    }
+  }
+  for (const [key, source] of wiresOf(inputToSource, nodeId)) if (!seen.has(key.slice(nodeId.length + 1))) out.push(source.nodeId);
+  return out;
+}
+
+/** AGENTS: where every random number is drawn — flow node → the random nodes to emit just
+ *  before it, in order. One node gives ONE number per run of the block that holds all its
+ *  uses, and the numbers come out of the stream in the order JS takes them: this asks the
+ *  same plan, with the same values in it. `hazards`: the reads kept behind a write. */
+export function drawsBefore(input: Omit<VolatileHoistInput, 'volatile'>, hazards: Iterable<string>): Map<string, string[]> {
+  const { nodeMap, inputToSource, inputToSources } = input;
+  const random = [...nodeMap.values()].filter(isRngNode).map(n => n.id);
+  const out = new Map<string, string[]>();
+  if (random.length === 0) return out;
+  const volatile = computeVolatileValueClosure(nodeMap, inputToSource, inputToSources, [...hazards, ...random]);
+  const plan = computeVolatileHoist({ ...input, volatile });
+  for (const [flowNode, values] of plan.emitBefore) {
+    const draws: string[] = [];
+    const left = new Set(values);
+    /** Its inputs first, as when JS compiles it; those with another place are there already. */
+    const visit = (id: string): void => {
+      if (!left.delete(id)) return;
+      for (const s of sourcesInOrder(id, nodeMap, inputToSource, inputToSources)) visit(s);
+      if (isRngNode(nodeMap.get(id)!)) draws.push(id);
+    };
+    values.forEach(visit);
+    if (draws.length) out.set(flowNode, draws);
+  }
+  return out;
+}
+
 export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistResult {
   const { nodeMap, inputToSource, inputToSources, flowOutputToTargets, rootNodeId, rootFlowPortId, volatile } = input;
   const emitBefore = new Map<string, string[]>();
   const emitScope = new Map<string, ScopeId>();
   if (volatile.size === 0) return { emitBefore, emitScope };
 
-  /** Enumerate a flow node's value-input sources (static def ports + dynamic
-   *  edge-map ports like switch `case_N_cond` / `case_N_val`). */
-  function valueInputSources(nodeId: string): string[] {
-    const node = nodeMap.get(nodeId);
-    if (!node) return [];
-    const def = getNodeDef(node.data.nodeType);
-    if (!def) return [];
-    const out: string[] = [];
-    const seen = new Set<string>();
-    for (const port of def.ports) {
-      if (port.kind !== 'input' || port.category !== 'value') continue;
-      seen.add(port.id);
-      if (port.isArray) {
-        const m = inputToSources.get(`${nodeId}:${port.id}`);
-        if (m) for (const s of m) out.push(s.nodeId);
-      } else {
-        const s = inputToSource.get(`${nodeId}:${port.id}`);
-        if (s) out.push(s.nodeId);
-      }
-    }
-    for (const [key, source] of wiresOf(inputToSource, nodeId)) {
-      
-      const portId = key.slice(nodeId.length + 1);
-      if (seen.has(portId)) continue;
-      out.push(source.nodeId);
-    }
-    return out;
-  }
+  const valueInputSources = (nodeId: string): string[] => sourcesInOrder(nodeId, nodeMap, inputToSource, inputToSources);
 
   // --- Flow walk: scope tree + ordered members per scope + use scopes. ---
   const scopeParent = new Map<ScopeId, ScopeId | null>([[CELL_TOP, null]]);
@@ -375,18 +396,14 @@ export function computeVolatileHoist(input: VolatileHoistInput): VolatileHoistRe
     return acc;
   }
 
-  // --- Assign each volatile to the first member of its LCA scope that uses it. ---
-  for (const [vId, scope] of emitScope) {
-    const chain = scopeChain.get(scope);
-    if (!chain) continue;
-    for (const fId of chain) {
-      if (usedVolatiles(fId, false).has(vId)) {
-        let a = emitBefore.get(fId);
-        if (!a) { a = []; emitBefore.set(fId, a); }
-        a.push(vId);
-        break;
-      }
-    }
+  // --- Assign each volatile to the first member of its LCA scope that uses it, in the order
+  // in which that member asks for them: the same whether equal values were merged before
+  // (accessorCSE.ts, which not every engine runs alike) or not. Random numbers depend on it.
+  const placed = new Set<string>();
+  for (const [scope, chain] of scopeChain) for (const fId of chain) {
+    const mine = [...usedVolatiles(fId, false)].filter(v => emitScope.get(v) === scope && !placed.has(v));
+    if (mine.length > 0) emitBefore.set(fId, mine);
+    for (const v of mine) placed.add(v);
   }
 
   return { emitBefore, emitScope };

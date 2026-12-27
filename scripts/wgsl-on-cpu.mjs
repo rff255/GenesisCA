@@ -29,6 +29,10 @@ export function shaderOnCpu(shader, entry, buffers) {
     return list ? `new Array(${list[2]}).fill(0)` : type === 'bool' ? 'false' : '0';
   };
   const js = shader.replace(/\/\/[^\n]*/g, '')
+    // The random numbers: whole numbers without a sign, from which every product keeps its
+    // lowest 32 bits. In JavaScript's own numbers they would be rounded.
+    .replace(/\bfn \w+\(\w+: u32\) -> u32 \{[^}]*\}/g, f => f.replace(/ >> /g, ' >>> ')
+      .replace(/= ([^;]*) \* (\d+)u([^;]*);/g, '= u32(Math.imul($1, $2)$3);').replace(/return ([^;]*);/g, 'return u32($1);'))
     .replace(/struct \w+ \{[^}]*\};?/g, '')
     .replace(/@group\(\d+\) @binding\(\d+\) var<[^;]*;/g, '')
     .replace(/@compute @workgroup_size\([^)]*\)/g, '')

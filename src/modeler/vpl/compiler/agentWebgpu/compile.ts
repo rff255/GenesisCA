@@ -70,7 +70,7 @@ import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { listOwner, walksCopy } from '../flowCopies';
 import { unshareFlow } from '../unshareFlow';
 import { ListSlots, TooManyLists } from '../listSlots';
-import { computeVolatileHoist } from '../volatileHoist';
+import { computeVolatileHoist, drawsBefore } from '../volatileHoist';
 import { getNodeDef } from '../../nodes/registry';
 import {
   randomDistribution, randomRefSource, RANDOM_DEG2RAD, RANDOM_TAU, RANDOM_LEN_EPS,
@@ -358,6 +358,9 @@ interface AgentWgpuCtx {
    *  (the JS volatileHoist's LCA position — cross-target emission lockstep). */
   hazardPinned: Set<string>;
   hazardEmitBefore: Map<string, string[]>;
+  /** Random nodes to emit just before a flow node, and all of them. See `drawsBefore`. */
+  drawsBefore: Map<string, string[]>;
+  drawn: Set<string>;
   /** Array-producing node id (`id:port` for Sense Hemifield) → who owns its list: the
    *  node, or the one it is a copy of. */
   arrayOwner: Map<string, { owner: string; elemType: 'i32' | 'f32' }>;
@@ -2475,6 +2478,9 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
   // of their uses — the same position JS's volatileHoist emits them). Emitted
   // once at this scope (which dominates every use, so the WGSL `let`s resolve
   // from all consuming branches) + cached.
+  for (const id of ctx.drawsBefore.get(nodeId) ?? []) for (const p of usedOutPortsOf(ctx, id)) {
+    if (ctx.adj.nodeMap.get(id)!.data.nodeType === 'pickNRandomAgents') compileArrayNode(ctx, id, p); else compileValueNode(ctx, id, p);
+  }
   const pinned = ctx.hazardEmitBefore.get(nodeId);
   if (pinned) {
     for (const vid of pinned) {
@@ -3691,11 +3697,13 @@ function emitForEach(ctx: AgentWgpuCtx, node: GraphNode): void {
 
 /** Drop cached values + array-refs for volatile nodes so they re-emit at the next
  *  use (re-fill the scratch slot per forEach iteration). Not of a list that is being
- *  walked: filling it again would change it under the loop. */
+ *  walked: filling it again would change it under the loop. And not of a random number:
+ *  that is drawn once, before all its uses (`drawsBefore`), and leaves the cache with its
+ *  block (`exitCacheScope`). */
 function clearVolatileCache(ctx: AgentWgpuCtx): void {
   for (const cache of [ctx.valueCache, ctx.arrayCache]) for (const k of [...cache.keys()]) {
     const nid = k.slice(0, k.lastIndexOf(':'));
-    if (ctx.volatileNodes.has(nid) && !ctx.walked.includes(nid)) cache.delete(k);
+    if (ctx.volatileNodes.has(nid) && !ctx.walked.includes(nid) && !ctx.drawn.has(nid)) cache.delete(k);
   }
 }
 
@@ -4445,6 +4453,8 @@ function emitAgentRootModule(
     volatileNodes: new Set<string>(),
     hazardPinned: new Set<string>(),
     hazardEmitBefore: new Map<string, string[]>(),
+    drawsBefore: new Map<string, string[]>(),
+    drawn: new Set<string>(),
     arrayOwner: new Map<string, { owner: string; elemType: 'i32' | 'f32' }>(),
     listSlots: { i32: new ListSlots(shareLists), f32: new ListSlots(shareLists) },
     forEachStack: [],
@@ -4499,6 +4509,8 @@ function emitAgentRootModule(
       isAsync: model.centerBased?.agentUpdateMode !== 'sync',
       ownersOf: ownerIdsOf({ attributes: model.agentAttributes ?? [] }),
     });
+    ctx.drawsBefore = drawsBefore({ ...adj, rootNodeId: rootNode.id, rootFlowPortId: rootPortId }, hazardSeeds);
+    ctx.drawn = new Set([...ctx.drawsBefore.values()].flat());
     if (hazardSeeds.size > 0) {
       const consumers = new Map<string, string[]>();
       const addC = (src: string, tgt: string) => { const a = consumers.get(src); if (a) a.push(tgt); else consumers.set(src, [tgt]); };

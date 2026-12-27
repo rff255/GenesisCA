@@ -26,6 +26,8 @@
 //       (so no engine is lost), and Rule Trace finds the user's node behind every copy.
 //   E — the room WebAssembly has for the lists of an agent: enough for a long array
 //       variable, and never written past (A has loops that fill a list with every pass).
+//   H — random numbers: one node gives one number per run of the block that holds all its
+//       uses. The interpreter has the two generators written again, and draws for itself.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
@@ -104,7 +106,7 @@ async function load(edits = []) {
 //              | { k: indicator } | { i: 1 } the loop's index | { x: 1 } the element walked | { sum: [E, E] }
 //              | { near: E } how many agents are that near | { len: LIST } | { count: FILTERED LIST }
 //              | { choose: [E, E, E] } a Value Switch
-//              | { chance: 1 } a whole number from 0 to 999
+//              | { chance: 1, from: E? } a whole number from 0 (or E) to 999 | { minus: [E, E] }
 //              | { one: name, of: E } the SAME node wherever the name is used, but read where it is used
 //   COND       [op, E, number]
 // Outputs `b`, `c` are attributes, or indicators under a root that has no entity of its own.
@@ -114,8 +116,9 @@ const COMPARE = { '==': (x, y) => x === y, '>': (x, y) => x > y, '<': (x, y) => 
 /** The largest number a rule has worked with: a graphics card counts exactly up to 2^24. */
 let largest = 0;
 /** `read`/`write`: name → value for this entity. The same object when a write is seen at once. */
-function interpret(program, read, write, indicators, near) {
+function interpret(program, read, write, indicators, near, draw) {
   const vars = { v: 7, w: 0 }, arr = [5, 5, 5, 5], loops = [];
+  const home = homesOf(program), drawn = new Map();
   /** Everything a statement needs is taken before it does anything. */
   const value = e => {
     if (typeof e === 'number') return e;
@@ -124,7 +127,9 @@ function interpret(program, read, write, indicators, near) {
     if (e.k) return indicators[e.k];
     if (e.i) return loops.at(-1).index;
     if (e.x) return loops.at(-1).element;
+    if (drawn.has(e.one)) return drawn.get(e.one);
     if (e.one) return value(e.of);
+    if (e.chance) { const from = value(e.from ?? 0); return Math.floor(draw() * (1000 - from)) + from; }
     if (e.arr) return [...arr];
     if (e.nearby !== undefined) return near(value(e.nearby));
     if (e.join) return [...new Set(e.join.flatMap(value))];
@@ -134,18 +139,24 @@ function interpret(program, read, write, indicators, near) {
     if (e.near !== undefined) return near(value(e.near)).length;
     if (e.len) return value(e.len).length;
     if (e.at !== undefined) return arr[value(e.at)];
+    if (e.minus) return value(e.minus[0]) - value(e.minus[1]);
     const sum = value(e.sum[0]) + value(e.sum[1]);
     largest = Math.max(largest, Math.abs(sum));
     return sum;
   };
+  /** Enter a block: what is drawn in it is drawn anew. */
+  const run = (block, then) => {
+    for (const [name, [at, e]] of home) if (at === block) drawn.set(name, value(e));
+    part(block, then);
+  };
   /** `then`: what the wires at the end of the list lead into. */
-  const run = (list, then = () => {}) => {
+  const part = (list, then = () => {}) => {
     if (list.length === 0) return then();
-    const [s, ...rest] = list, on = () => run(rest, then);
-    if (s[0] === 'meet') { run(COMPARE[s[1][0]](value(s[1][1]), s[1][2]) ? s[2] : s[3], on); if (s[4]) run(s[4]); return; }
+    const [s, ...rest] = list, on = () => part(rest, then);
+    if (s[0] === 'meet') { run(COMPARE[s[1][0]](value(s[1][1]), s[1][2]) ? s[2] : s[3], on); if (s[4]) part(s[4]); return; }
     if (s[0] === 'pick') return run(s[2][value(s[1])], on);
-    if (s[0] === 'twice') { run(s[1], on); return run(s[2], on); }
-    if (s[0] === 'macro') return run(s[1], on);
+    if (s[0] === 'twice') { part(s[1], on); return part(s[2], on); }
+    if (s[0] === 'macro') return part(s[1], on);
     if (s[0] === 'set') write[s[1]] = value(s[2]);
     else if (s[0] === 'var') vars[s[1]] = value(s[2]);
     else if (s[0] === 'arr') { const at = value(s[1]); arr[at] = value(s[2]); }
@@ -167,6 +178,38 @@ function interpret(program, read, write, indicators, near) {
   };
   run(program);
 }
+
+/** Random numbers with a name → the smallest block (a branch, the body of a loop, the whole
+ *  rule) that holds every use of it. */
+function homesOf(program) {
+  const paths = new Map();
+  const inE = (e, blocks) => {
+    if (!e || typeof e !== 'object') return;
+    if (Array.isArray(e)) { e.forEach(x => inE(x, blocks)); return; }
+    if (e.one && e.of.chance) { inE(e.of.from, blocks); paths.set(e.one, { of: e.of, all: [...(paths.get(e.one)?.all ?? []), blocks] }); }
+    else Object.values(e).forEach(x => inE(x, blocks));
+  };
+  const inList = (list, blocks) => {
+    for (const s of list) {
+      const own = { if: [2, 3], meet: [2, 3], loop: [2], range: [3], each: [2], bonds: [1] }[s[0]]?.map(k => s[k])
+        ?? (s[0] === 'pick' ? s[2] : s[0] === 'cases' || s[0] === 'casesOf' ? [...s.at(-2), s.at(-1)] : []);
+      const same = { meet: [s[4] ?? []], twice: [s[1], s[2]], macro: [s[1]] }[s[0]] ?? [];
+      const lists = [...own, ...same, ...(s[0] === 'pick' ? [s[2]] : s[0].startsWith('cases') ? [s.at(-2)] : [])];
+      for (const x of s.slice(1)) if (!lists.includes(x)) inE(x, blocks);
+      for (const b of own) inList(b, [...blocks, b]);
+      for (const p of same) inList(p, blocks);
+    }
+  };
+  inList(program, [program]);
+  return new Map([...paths].map(([name, { of, all }]) => [name, [all[0].findLast(block => all.every(p => p.includes(block))), of]]));
+}
+
+/** The two generators, from the seed 1: one stream for all (JS, WASM), or one for each (WebGPU). */
+const SHARED = () => { let s = 1; return () => () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 2 ** 32; }; };
+const ONE_EACH = () => () => {
+  let s = 1;
+  return () => { const x = (Math.imul(s + 1, 747796405) + 2891336453) >>> 0, w = Math.imul((x >>> ((x >>> 28) + 4)) ^ x, 277803737) >>> 0; s = ((w >>> 22) ^ w) >>> 0; return s / 2 ** 32; };
+};
 
 /** The same program without meeting points or macros: what follows them drawn once per path. */
 function byHand(list) {
@@ -247,7 +290,11 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
       ['condition', 'ifValue', 'elseValue'].forEach((port, k) => value(g, e.choose[k], id, port, config));
       return [id, 'result'];
     }
-    if (e.chance) return [g.node('getRandom', { randomType: 'integer', _port_min: '0', _port_max: '999' }), 'value'];
+    if (e.chance) {
+      const config = { randomType: 'integer', _port_max: '999' }, id = g.node('getRandom', config);
+      value(g, e.from ?? 0, id, 'min', config);
+      return [id, 'value'];
+    }
     if (e.near !== undefined || e.len) {
       const count = g.node('arrayLength');
       g.wire('value', output(g, e.len ?? { nearby: e.near }), [count, 'array']);
@@ -262,9 +309,9 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
       value(g, e.at, id, 'position', config);
       return [id, 'value'];
     }
-    const config = { operation: '+' }, id = g.node('arithmeticOperator', config);
-    value(g, e.sum[0], id, 'x', config);
-    value(g, e.sum[1], id, 'y', config);
+    const config = { operation: e.sum ? '+' : '-' }, id = g.node('arithmeticOperator', config), [x, y] = e.sum ?? e.minus;
+    value(g, x, id, 'x', config);
+    value(g, y, id, 'y', config);
     return [id, 'result'];
   };
   /** Draw `list` after `from`, a list of flow outputs; returns the open ends. */
@@ -370,7 +417,7 @@ const NAMES = Object.keys(START);
 const place = (i, D) => ({ x: 4 + (i % 5) * 1.1, y: 4 + Math.floor(i / 5) * 1.1, ...(D > 1 ? { z: D / 2 } : {}), radius: 0.5 });
 
 /** The program itself, over every entity. */
-function expected(program, opts, count) {
+function expected(program, opts, count, numbers = SHARED()) {
   const spec = ROOTS[opts.root], [W, H, D] = [20, 20, opts.d3 ? 8 : 1], at = i => place(i, D);
   const gap = (p, q, size) => { const d = Math.abs(p - q); return Math.min(d, size - d); };
   const now = Object.fromEntries(NAMES.map(n => [n, Array.from({ length: count }, (_, i) => START[n](i))]));
@@ -386,7 +433,7 @@ function expected(program, opts, count) {
     };
     /** Cells: which of the ring hold this value in `a`. The board is 4 × 3, layers above each other. */
     const around = v => RING.map(([y, x]) => Math.floor(i / 12) * 12 + ((Math.floor((i % 12) / 4) + y + 3) % 3) * 4 + ((i % 4) + x + 4) % 4).filter(j => (atOnce ? now.a[j] : START.a(j)) === v);
-    interpret(program, read, write, indicators, spec.kind === 'cells' ? around : near);
+    interpret(program, read, write, indicators, spec.kind === 'cells' ? around : near, numbers());
     if (spec.entity) for (const n of NAMES) now[n][i] = write[n];
   }
   return { ...now, ind: Object.values(indicators) };
@@ -481,8 +528,9 @@ async function runAgents(M, model, opts) {
   };
   const A = store({ wasmBacked: false }), hash = M.buildSpatialHash(A, 2, W, H, D, true, bins), indicators = new Float64Array(3);
   const shape = { is3d: D > 1, agentAttrs: A.attrSpecs, fieldAttrs: [], hasLookupTables: false, bondAttrs: A.bondAttrSpecs, usesGeneration: opts.root === 'periodicStep' || opts.root === 'agentPeriodic', findsNearby: M.findsNearby(code), gates: A.fieldGates };
+  const rngState = new Uint32Array([1]);
   const call = idx => (0, eval)(code)(...(spec.abi === 'input' ? [0, 0, 0] : []), ...M.buildAgentAbiArgs(spec.abi, shape, A, {
-    hash, emptyI32: new Int32Array(0), modelAttrs: {}, viewer: 'map', indicators, rngState: new Uint32Array([1]), stopFlag: new Uint32Array(1), glyphCodes: new Uint32Array(1), glyphColors: new Uint32Array(1),
+    hash, emptyI32: new Int32Array(0), modelAttrs: {}, viewer: 'map', indicators, rngState, stopFlag: new Uint32Array(1), glyphCodes: new Uint32Array(1), glyphColors: new Uint32Array(1),
     lookupTables: {}, width: W, height: H, total: W * H * D, torus: true, fieldArray: () => undefined, generation: 0, idx, daughterIndex: 0, axisX: 1, axisY: 0, agentCreate: () => -1, agentAddToWorld: () => {}, seedBase: 0,
   }));
   const single = spec.abi === 'division' || spec.abi === 'input';
@@ -529,8 +577,8 @@ const run = (M, program, opts) => (ROOTS[opts.root].kind === 'cells' ? runCells 
 const countOf = opts => (ROOTS[opts.root].kind === 'agents' ? N_AGENTS : N_CELLS(opts.d3));
 /** Every engine against the program itself (or against what it means); '' when all agree. */
 async function check(M, program, opts, meaning = program) {
-  const want = expected(meaning, opts, countOf(opts));
-  return (await run(M, program, opts)).map(([engine, got]) => { const d = differs(got, want); return d && `${engine}: ${d}`; }).filter(Boolean).join(' | ');
+  const wants = [SHARED(), ONE_EACH()].map(numbers => expected(meaning, opts, countOf(opts), numbers));
+  return (await run(M, program, opts)).map(([engine, got]) => { const d = differs(got, wants[+(engine === 'WebGPU')]); return d && `${engine}: ${d}`; }).filter(Boolean).join(' | ');
 }
 
 // ===========================================================================
@@ -709,7 +757,7 @@ function anyRule(seed, o) {
   const E = (depth, inLoop) => pickOne([
     () => int(9), () => ({ a: pickOne(attributes) }), () => ({ v: pickOne(['v', 'w']) }), () => ({ v: pickOne(['v', 'w']) }), () => ({ at: pickOne([int(4), A_]) }),
     () => (inLoop ? { i: 1 } : { v: 'v' }), () => pickOne(shared), () => (depth > 0 ? { sum: [E(depth - 1, inLoop), E(depth - 1, inLoop)] } : { v: 'w' }),
-    ...(ind ? [() => K, () => K] : []),
+    ...(ind ? [() => K, () => K] : []), ...(o.chance ? [() => R1, () => R1, () => plus(V, R1)] : []), ...(o.chance > 1 ? [() => R2, () => R, () => plus(R1, R2)] : []),
   ])();
   // One node each, wherever it is used. `a` is never written here: one node that reads an
   // attribute reads it once (compiler-core.md), which this file has no word for.
@@ -735,7 +783,7 @@ function anyRule(seed, o) {
     if (other === 1) return ['casesOf', E(0, inLoop), [E(0, inLoop), int(8)], [body(depth - 1, inLoop), branch()], branch()];
     if (other === 2) return ['each', one('list', ARR), body(depth - 1, true)];
     if (other === 3) return ['range', int(3), pickOne([A_, int(4)]), body(depth - 1, true)];
-    return int(2) ? ['loop', pickOne([1 + int(3), A_]), body(depth - 1, true)] : ['macro', [['var', 'v', E(1, false)], ...body(depth - 1, false)]];
+    return int(2) || o.chance /* a node is shared within one canvas */ ? ['loop', pickOne([1 + int(3), A_]), body(depth - 1, true)] : ['macro', [['var', 'v', E(1, false)], ...body(depth - 1, false)]];
   };
   return [...body(3, false, 3 + int(3)), ['set', 'b', plus(V, { at: int(4) })], ['set', 'c', W_]];
 }
@@ -749,6 +797,30 @@ const CHANCE = {
   'a number drawn in a loop after it': [['meet', ['>', A_, 1], [['var', 'v', 1000]], [['var', 'v', 2000]]], ['loop', 4, [['arr', { i: 1 }, R]]], ['set', 'b', { at: 0 }], ['set', 'c', { at: 3 }]],
   'a number drawn in a loop, added to the variable': [['meet', ['>', A_, 1], [['var', 'v', 1000]], [['var', 'v', 2000]]], ['loop', 4, [['arr', { i: 1 }, plus(V, R)]]], ['set', 'b', { at: 0 }], ['set', 'c', { at: 3 }]],
   'a number drawn in a loop, nothing set on the way': [['meet', ['>', A_, 1], [['set', 'c', 1]], []], ['loop', 4, [['set', 'b', R]]]],
+};
+
+// ===========================================================================
+// H. One random node, several uses
+// ===========================================================================
+const R1 = one('r1', R), R2 = one('r2', R);
+const minus = (x, y) => ({ minus: [x, y] });
+const FOR_ANY_NUMBER = 'in both branches and after them, compared';
+const DRAWN_ONCE = {
+  'in a branch and after it': [['if', ['>', A_, 1], [['set', 'b', R1]], []], ['set', 'c', R1]],
+  'in both branches': [['if', ['>', A_, 1], [['set', 'b', R1]], [['set', 'c', R1]]]],
+  'only in a branch': [['if', ['>', A_, 1], [['set', 'b', R1], ['set', 'c', plus(R1, 1)]], []]],
+  'after branches that meet': [['meet', ['>', A_, 1], [['var', 'v', 1]], []], ['set', 'b', plus(V, R1)], ['set', 'c', R1]],
+  'in a branch and after they meet': [['meet', ['>', A_, 1], [['var', 'v', R1]], []], ['set', 'b', V], ['set', 'c', R1]],
+  'computed with, before and after a variable is set': [['set', 'b', plus(V, R1)], ['var', 'v', 2], ['if', ['>', A_, 1], [['set', 'b', plus(V, R1)]], []], ['set', 'c', plus(V, R1)]],
+  'before a loop, in it and after it': [['set', 'b', R1], ['loop', 3, [['var', 'w', plus(W_, R1)]]], ['set', 'c', plus(W_, R1)]],
+  'anew with every pass, in a branch of the loop and after it': [['loop', 3, [['if', ['>', A_, 1], [['var', 'w', plus(W_, R1)]], []], ['var', 'v', plus(V, plus(R1, { i: 1 }))]]], ['set', 'b', V], ['set', 'c', W_]],
+  'in the cases of a Switch and after it': [['cases', [A_, 1], [[['var', 'v', plus(V, R1)]], [['var', 'w', R1]]], [['var', 'v', 0]]], ['set', 'b', V], ['set', 'c', plus(W_, R1)]],
+  'from a number the loop gives, in a branch and after it': [['arr', 1, 500], ['each', ARR, [['if', ['>', A_, 1], [['var', 'v', plus(V, one('r1', { chance: 1, from: { x: 1 } }))]], []], ['var', 'w', plus(W_, one('r1', { chance: 1, from: { x: 1 } }))]]], ['set', 'b', V], ['set', 'c', W_]],
+  'which another one starts from': [['if', ['>', A_, 1], [['set', 'b', one('r2', { chance: 1, from: R1 })]], []], ['set', 'c', plus(one('r2', { chance: 1, from: R1 }), R1)]],
+  'as the test of a branch, and in it': [['if', ['>', R1, 499], [['set', 'b', R1]], [['set', 'c', R1]]]],
+  'in a branch of a macro and in the macro after it': [['macro', [['if', ['>', A_, 1], [['set', 'b', R1]], []], ['set', 'c', R1]]]],
+  // Whatever the number is, the answer is known: also for a real card.
+  [FOR_ANY_NUMBER]: [['if', ['>', A_, 1], [['var', 'w', plus(R1, 3)]], [['var', 'w', plus(R1, 4)]]], ['set', 'b', minus(W_, R1)]],
 };
 
 // ===========================================================================
@@ -793,9 +865,44 @@ async function sections(M, report, only) {
     // The same rule that first puts it into a variable says what reading once gives.
     for (const [rule, program] of Object.entries(READ_ONCE)) report(`G one Get Indicator used ${rule} [${name}]`, await check(M, program(ONCE), o, [['var', 'w', K], ...program(W_)]));
   }
+  if (wants('H')) for (const o of cases()) {
+    const name = nameOf(o), rules = Object.entries(DRAWN_ONCE).map(([rule, program]) => [`one random node, ${rule}`, program]);
+    for (let seed = 1; seed <= SEEDS; seed++) rules.push([`random rule ${seed}`, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), { ...o, chance: true })]);
+    for (const [rule, program] of rules) report(`H ${rule} [${name}]`, await check(M, program, o));
+    // Several nodes: which draws first is not written down anywhere, but agents have it alike.
+    if (ROOTS[o.root].abi === 'loop' && ROOTS[o.root].entity) for (let seed = 1; seed <= SEEDS; seed++) {
+      const got = await run(M, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), { ...o, chance: 2 }), o), js = got[0][1], wasm = got.find(([engine]) => engine === 'WASM')?.[1];
+      report(`H random rule ${seed} with several random nodes [${name}]`, typeof js === 'string' ? js : wasm && differs(wasm, js));
+    }
+    keep(`H one random node, ${FOR_ANY_NUMBER} [${name}]`, DRAWN_ONCE[FOR_ANY_NUMBER], o);
+  }
+  if (wants('H')) await picks(M, report);
   if (wants('D')) await unchanged(M, report);
   if (wants('E')) await room(M, report);
   if (wants('F')) await others(M, report);
+}
+
+/** H, the other nodes that draw: a pick among the two bonded agents, stored in a branch and after it. */
+async function picks(M, report) {
+  for (const o of [{ root: 'behaviourStep', sync: true, d3: false }, { root: 'behaviourStep', sync: false, d3: true }]) for (const type of ['pickRandomAgent', 'pickNRandomAgents', 'groupOperator']) {
+    const model = modelOf([['if', ['>', A_, 1], [['set', 'b', 0]], []], ['set', 'c', 0]], o), nodes = model.agentGraphNodes, edges = model.agentGraphEdges;
+    const node = (nodeType, config = {}) => { const id = `x${nodes.length}`; nodes.push({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } }); return id; };
+    const wire = (a, out, b, into) => edges.push({ id: `w${edges.length}`, source: a, target: b, sourceHandle: `output_value_${out}`, targetHandle: `input_value_${into}` });
+    const bonded = node('getBondedAgents'), pick = node(type, { operation: 'random', _port_n: '1' });
+    let from = [pick, type.startsWith('pick') ? 'value' : 'result'];
+    if (type.startsWith('pick')) wire(bonded, 'agents', pick, 'agents');
+    else { const values = node('getAgentsAttribute', { attributeId: 'a' }); wire(bonded, 'agents', values, 'agents'); wire(values, 'values', pick, 'values'); }
+    if (type === 'pickNRandomAgents') { const first = node('arrayElement', { _port_position: '0' }); wire(pick, 'value', first, 'array'); from = [first, 'value']; }
+    for (const n of nodes) if (n.data.nodeType === 'setAttribute') wire(...from, n.id, 'value');
+    const got = await runAgents(M, model, o);
+    for (const [engine, values] of got) if (values !== 'not supported') {
+      const label = `H one ${type}, in a branch and after it [${nameOf(o)}] ${engine}`;
+      if (typeof values === 'string') { report(label, values); continue; }
+      const partners = i => [(i + 1) % N_AGENTS, (i + N_AGENTS - 1) % N_AGENTS].map(j => (type.startsWith('pick') ? j : START.a(j)));
+      const wrong = [...values.c].slice(0, N_AGENTS).findIndex((c, i) => !partners(i).includes(c) || values.b[i] !== (START.a(i) > 1 ? c : 0));
+      report(label, wrong >= 0 ? `agent ${wrong}: b = ${values.b[wrong]}, c = ${values.c[wrong]}` : engine === 'WASM' ? differs(values, got[0][1]) : '');
+    }
+  }
 }
 
 /** F. An agent changes another one, and asks the same Filter Agents before and after it. */
@@ -921,6 +1028,10 @@ const CONTROLS = [
   breaks('Update Indicator writes nothing', 'G', 'asyncWriteHazard.ts', "n.data.nodeType === 'setIndicator' || n.data.nodeType === 'updateIndicator'", "n.data.nodeType === 'setIndicator'"),
   breaks('WebGPU cells read an indicator before it is set', 'G', 'webgpu/compile.ts', "computeVolatileValueClosure(base.nodeMap, base.inputToSource, base.inputToSources, computeAsyncReadWriteHazards({", "computeVolatileValueClosure(base.nodeMap, base.inputToSource, base.inputToSources, true ? [] : computeAsyncReadWriteHazards({"),
   ...['agentWasm', 'agentWebgpu'].map(engine => breaks(`one Get Indicator reads twice: ${engine}`, 'G', `${engine}/compile.ts`, " && n.data.nodeType !== 'getIndicator')", ')')),
+  ...['agentWasm', 'agentWebgpu'].map(engine => breaks(`a random number is drawn at each use: ${engine}`, 'H', `${engine}/compile.ts`, 'for (const id of ctx.drawsBefore.get(nodeId) ?? [])', 'for (const id of [])')),
+  ...['agentWasm', 'agentWebgpu'].map(engine => breaks(`it is drawn again behind a branch: ${engine}`, 'H', `${engine}/compile.ts`, ' && !ctx.drawn.has(nid)', '')),
+  breaks('a value draws before the value that is computed from it asks', 'H', 'volatileHoist.ts', '      for (const s of sourcesInOrder(id, nodeMap, inputToSource, inputToSources)) visit(s);\n', ''),
+  breaks('a number used in a loop and after it is copied', 'H', IN, 'at.after.has(loop) && [...usedBy.get(id) ?? []].every(u => body.has(u))', 'at.after.has(loop) && [...usedBy.get(id) ?? []].some(u => body.has(u))'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
     ['compile.ts', 'unshareFlow(agentNodes, agentEdges, model)', '{ nodes: agentNodes, edges: agentEdges, origin: undefined }', 'JS agents'],

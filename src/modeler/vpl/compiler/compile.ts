@@ -629,9 +629,10 @@ function compileRoot(
   });
   // RNG DRAW ORDER — agent behaviour only. Evaluating an RNG node is a SIDE
   // EFFECT (it advances the shared `_rs` stream), so WHERE it is emitted decides
-  // where the draw lands in that stream. The agent WASM/WebGPU compilers emit a
-  // draw at its flow USE SITE; JS sink analysis would hoist one whose uses all
-  // sit at agent-loop top into the pre-flow value block, ordered topologically.
+  // where the draw lands in that stream. The agent WASM/WebGPU compilers take
+  // the places from the volatileHoist plan (`drawsBefore`); JS sink analysis would
+  // hoist one whose uses all sit at agent-loop top into the pre-flow value block,
+  // ordered topologically.
   // A graph with a draw inside a branch and another after it therefore advanced
   // the stream in a DIFFERENT ORDER per target and every downstream decision
   // diverged (each target individually correct — only JS↔WASM bit-parity broke).
