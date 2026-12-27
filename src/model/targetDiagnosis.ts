@@ -347,9 +347,6 @@ function webgpuAgentFundamentals(model: CAModel): Reason[] {
   }
   walkAgentBehaviourNodes(model, (t, cfg) => {
     const op = cfg.operation ?? cfg.op;
-    if ((t === 'aggregate' || t === 'groupOperator') && (op === 'median' || op === 'random')) {
-      out.push(R('semantics', `${t === 'aggregate' ? 'Aggregate' : 'Group Reduce'} with the “${op}” operation has no parallel form on the GPU (a sort / a shared-stream pick). ${PRINCIPLE_SEQUENTIAL}`));
-    }
     if (t === 'updateIndicator' && (op === 'toggle' || op === 'next' || op === 'previous')) {
       out.push(R('semantics', `Update Indicator “${op}” mutates one shared accumulator in an order-dependent way — undefined when parallel threads write it. ${PRINCIPLE_SEQUENTIAL}`));
     }
@@ -422,7 +419,7 @@ function diagnoseAgents(model: CAModel, saved: CAModel): LayerDiagnosis {
       const unsupported = unsupportedAgentTypes(model, AGENT_WEBGPU_SUPPORTED_TYPES);
       gpuBlockers.push(unsupported.length
         ? R('semantics', `The agent graph uses a node the WebGPU agent shader does not emit (${unsupported.slice(0, 4).join(', ')}).`)
-        : R('semantics', `This agent graph uses one of the parallel-execution fundamentals the GPU cannot express — an order-dependent aggregate (median / uniform random), an order-dependent indicator op (toggle / next / previous), or a cross-agent overwrite aimed at a wired agent id. ${PRINCIPLE_SEQUENTIAL}`));
+        : R('semantics', `This agent graph uses one of the parallel-execution fundamentals the GPU cannot express — an order-dependent indicator op (toggle / next / previous), or a cross-agent overwrite aimed at a wired agent id. ${PRINCIPLE_SEQUENTIAL}`));
     }
   }
 

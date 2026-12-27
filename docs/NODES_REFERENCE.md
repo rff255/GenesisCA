@@ -353,7 +353,7 @@ exists purely to keep graphs readable without Sequence nodes. See
 |---|---|---|---|---|---|
 | 44 | `groupCounting` | Count Matching | Count array values matching a comparison vs X, or falling inside/outside an interval (`Between` / `Not Between`). | `I: Values` (arr) `I: Compare` `I: Compare High` (between-family only) / `O: Count` (int) `O: Positions` (int arr) | "Positions" output: list-positions into the input array — NOT NeighborIndex coord-handles (see §7) |
 | 45 | `groupStatement` | Group Assert | Assertion across array (all/none/any, greater/lesser). | `I: Values` (arr) `I: X` (opt) / `O: Result` (bool) `O: Positions` (int arr) | "Positions" output: same caveat as `groupCounting` |
-| 46 | `groupOperator` | Group Reduce | `Sum Product Min Max Mean AND OR Median Random WeightedRandom` on an array. | `I: Values` (arr) / `O: Result` `O: Position` (int, for min/max/random/weightedRandom) | "Position" output: list-position into input array, NOT a NeighborIndex. `weightedRandom` treats the array as weights → `Result` = picked weight, `Position` = picked index (empty/zero-sum → index −1). Always advances the RNG. `random`/`median` run on ALL THREE GRID targets (the WebGPU grid uses a per-thread WGSL sort + the per-cell PCG; the picked random index differs cross-target by f32/PCG design). The WebGPU AGENT loop still rejects `random`/`median` |
+| 46 | `groupOperator` | Group Reduce | `Sum Product Min Max Mean AND OR Median Random WeightedRandom` on an array. | `I: Values` (arr) / `O: Result` `O: Position` (int, for min/max/random/weightedRandom) | "Position" output: list-position into input array, NOT a NeighborIndex. `weightedRandom` treats the array as weights → `Result` = picked weight, `Position` = picked index (empty/zero-sum → index −1). Always advances the RNG. `random` runs on all three targets, cells and agents (WebGPU draws from its per-cell or per-agent stream, so it picks another index by design) |
 | 47 | `aggregate` | Aggregate | Combine **multiple connections** into one value. | `I: Values` (arr, multi-connect) / `O: Result` | Unlike `groupOperator` which takes an array, this takes N scalar edges. Same ops incl. `Median` — now runs on all three GRID targets (WebGPU grid uses a per-thread WGSL insertion-sort) |
 | 48 | `filterNeighbors` | Filter Neighbors | Keep NeighborIndex entries where the attribute passes a comparison. | `I: INDEXES` (NI arr) `I: Compare` / `O: Result` (NI arr) `O: Count` (int) | Configurable neighborhood + attribute + op |
 | 48a | `filterNeighbors` (implicit-all) | — | When the `Indexes` input is unconnected, filterNeighbors iterates every slot of the configured neighborhood instead of an empty input. Saves the `getAllNeighborIndexes` bootstrap node in the common case. | (no port-shape change) | Wave A.5 enhancement |
@@ -406,8 +406,8 @@ exists purely to keep graphs readable without Sequence nodes. See
 > own **Compile Target radio (JS / WebAssembly / WebGPU)**, independent of the grid's: the
 > **WASM** agent target covers the FULL agent catalogue with JS bit-parity (the only clamp is
 > a getNearbyAgents scratch-slot budget); the **WebGPU** agent target covers the full catalogue
-> minus the genuine fundamentals (`aggregate`/`groupOperator` median + uniform random,
-> `updateIndicator` toggle/next/previous, and an array-producer slot budget). **3D agents
+> minus the genuine fundamentals (`updateIndicator` toggle/next/previous,
+> a write into another agent, and an array-producer slot budget). **3D agents
 > simulate on all three targets** (the `Z` ports appear in a 3D model); 3D agent RENDERING is
 > instanced spheres + bond tubes in the WebGL viewport.
 > The agent loop variable is `idx` (Decision D-IDX), so attribute reads/writes land

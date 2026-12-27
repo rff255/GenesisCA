@@ -28,8 +28,6 @@
 // agent attributes, indicators (atomics), the bond store reads (forEachBond /
 // getCurvature / getBondDegree), lookup tables / model attrs (auxF32), and
 // array Local Variables. The REJECT set is only:
-//   - aggregate/groupOperator `median` + uniform `random` (no sort / per-thread
-//     pick path — same as the lattice WebGPU grid; `weightedRandom` IS supported);
 //   - updateIndicator toggle/next/previous (order-dependent under parallel writers);
 //   - > the array-producer scratch-slot budget (a capacity gate, not a node ban).
 // Everything else runs on the GPU; a rejected graph FALLS BACK to JS via
@@ -1931,9 +1929,8 @@ function emitGetIndicator(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
 }
 
 /** Group Reduce (groupOperator) over a single agent-array source. sum / product /
- *  min / max / average / count / weightedRandom. median + uniform random reject at
- *  the gate (no sort / per-cell pick path — like the lattice WebGPU). Multi-output
- *  (result + index/position). */
+ *  min / max / average / count / random / weightedRandom. Multi-output (result +
+ *  index/position). */
 function emitGroupOperator(ctx: AgentWgpuCtx, node: GraphNode, portId: string): ValueRef {
   const cachedResult = ctx.valueCache.get(`${node.id}:result`);
   if (cachedResult !== undefined) {
@@ -1951,7 +1948,12 @@ function emitGroupOperator(ctx: AgentWgpuCtx, node: GraphNode, portId: string): 
       const k = fresh(ctx, 'goK'), ev = fresh(ctx, 'goV'), cnt = fresh(ctx, 'goCnt'), sum = fresh(ctx, 'goSum');
       const best = fresh(ctx, 'goBest');
       ctx.lines.push(`  { var ${cnt}: i32 = 0; var ${sum}: f32 = 0.0; var ${best}: f32 = 0.0;`);
-      if (op === 'weightedRandom') {
+      if (op === 'random') {
+        // One draw even from an empty list, as everywhere (position -1, result 0).
+        const u = fresh(ctx, 'goU');
+        ctx.lines.push(`    let ${u}: f32 = rand_f32(idx);`);
+        ctx.lines.push(`    if (${arr.lenName} > 0) { ${idxName} = min(i32(${u} * f32(${arr.lenName})), ${arr.lenName} - 1); ${resName} = f32(${arrLoad(arr, idxName)}); }`);
+      } else if (op === 'weightedRandom') {
         // cumulative-sum weighted pick (mirrors the lattice WGSL weightedRandom).
         const tot = fresh(ctx, 'goTot');
         ctx.lines.push(`    var ${tot}: f32 = 0.0;`);
@@ -2415,8 +2417,7 @@ function copyOfArray(ctx: AgentWgpuCtx, arr: AgentArrayRef): AgentArrayRef {
 }
 
 /** Aggregate over a single agent-array source → a reduced scalar. sum / product /
- *  min / max / average / and / or (median / random reject at the gate, like the
- *  lattice WebGPU aggregate). */
+ *  min / max / average / median / and / or. */
 function emitAggregate(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   let op = (node.data.config?.['operation'] as string) || 'sum';
   if (op === 'mul') op = 'product';
@@ -2435,6 +2436,8 @@ function emitAggregate(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
     ctx.lines.push(`  }`);
     return { expr: flag, type: 'f32' };
   }
+
+  if (op === 'median') return emitMedian(ctx, arr);
 
   const acc = fresh(ctx, 'aggAcc');
   let init: string;
@@ -2459,6 +2462,32 @@ function emitAggregate(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
     return { expr: out, type: 'f32' };
   }
   return { expr: acc, type: 'f32' };
+}
+
+/** The middle of the sorted list, or halfway between the two in the middle; 0 of an empty one.
+ *  Shell sort: a list of agents can be long, and comparing each with each would take the
+ *  card so long that the driver is reset. */
+function emitMedian(ctx: AgentWgpuCtx, arr: AgentArrayRef): ValueRef {
+  const s = fresh(ctx, 'med'), n = arr.lenName, res = `${s}Res`;
+  ctx.lines.push(
+    `  var ${s}: array<f32, ${arrCapOf(ctx)}>;`,
+    `  for (var ${s}K: i32 = 0; ${s}K < ${n}; ${s}K = ${s}K + 1) { ${s}[${s}K] = f32(${arrLoad(arr, `${s}K`)}); }`,
+    `  for (var ${s}Gap: i32 = ${n} >> 1u; ${s}Gap > 0; ${s}Gap = ${s}Gap >> 1u) {`,
+    `    for (var ${s}I: i32 = ${s}Gap; ${s}I < ${n}; ${s}I = ${s}I + 1) {`,
+    `      let ${s}X: f32 = ${s}[${s}I];`,
+    `      var ${s}J: i32 = ${s}I;`,
+    `      while (${s}J >= ${s}Gap) {`,
+    `        if (${s}[${s}J - ${s}Gap] <= ${s}X) { break; }`,
+    `        ${s}[${s}J] = ${s}[${s}J - ${s}Gap];`,
+    `        ${s}J = ${s}J - ${s}Gap;`,
+    `      }`,
+    `      ${s}[${s}J] = ${s}X;`,
+    `    }`,
+    `  }`,
+    `  var ${res}: f32 = 0.0;`,
+    `  if (${n} > 0) { ${res} = (${s}[(${n} - 1) >> 1u] + ${s}[${n} >> 1u]) * 0.5; }`,
+  );
+  return { expr: res, type: 'f32' };
 }
 
 /** Pick Random Agent — one id at random from an id-array (-1 when empty). Per-agent
@@ -4023,8 +4052,8 @@ function reachableFromRoot(nodes: GraphNode[], edges: GraphEdge[], rootId: strin
 /** TRUE iff the (flattened) agent graph is entirely emittable to WGSL. Mirrors
  *  `isAgentGraphWasmSupported`; 3D agents (worldDepth>1) DO run on WebGPU (the
  *  z fields + 3×3×3 hash + 3D force pass are emitted). The remaining WebGPU
- *  rejects are the genuine parallelism fundamentals (median / uniform-random,
- *  toggle/next/previous indicators) + the array-producer capacity gate. */
+ *  rejects are the genuine parallelism fundamentals (toggle/next/previous indicators,
+ *  a write into another agent) + the array-producer capacity gate. */
 export function isAgentGraphWebGPUSupported(model: CAModel | undefined | null): boolean {
   if (!model || !model.topologyMode?.agents) return false;
   // ── P3 (Graph-Rewriting Automata): BOND ATTRIBUTES run on the GPU ───────────
@@ -4087,21 +4116,7 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
     if (!AGENT_WEBGPU_SUPPORTED_TYPES.has(t)) return false;
     if (scope === 'om' && t === 'setAgentSprite') return false;
     const cfg = (n.data.config ?? {}) as Record<string, unknown>;
-    if (t === 'aggregate') {
-      // median / uniform-random need a sort / RNG-pick path the agent shader
-      // doesn't have (the lone genuinely-fundamental aggregate cases, same as the
-      // lattice WebGPU grid). sum/product/min/max/average/and/or ARE supported.
-      let op = (cfg['operation'] as string) || 'sum';
-      if (op === 'mul') op = 'product';
-      if (op === 'mean') op = 'average';
-      if (op === 'median' || op === 'random') return false;
-    }
-    if (t === 'groupOperator') {
-      // Same fundamentals as aggregate: median + uniform random reject (no sort /
-      // per-cell pick path). weightedRandom IS supported (cumulative-sum pick).
-      const op = (cfg['operation'] as string) || 'sum';
-      if (op === 'median' || op === 'random') return false;
-    }
+    if (t === 'groupOperator' && cfg['operation'] === 'median') return false; // not an operation of this node
     if (t === 'updateIndicator') {
       // toggle/next/previous are order-dependent under parallel writers (the lone
       // node-op-level fundamental, same as the lattice WebGPU grid). inc/dec/max/

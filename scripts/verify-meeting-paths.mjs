@@ -164,6 +164,7 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.join) return [...new Set(e.join.flatMap(value))].filter(x => x !== -1);
     if (e.around !== undefined) return near(value(e.around), e.by);
     if (e.count) return value(e.count).length;
+    if (e.placeOf) return value(e.placeOf.of.of).length ? 0 : -1; // any place is right; the first is the simplest
     if (e.choose) return value(e.choose[0]) !== 0 ? value(e.choose[1]) : value(e.choose[2]);
     if (e.near !== undefined) return near(value(e.near)).length;
     if (e.len) return value(e.len).length;
@@ -243,6 +244,7 @@ const ONE_EACH = () => () => {
 };
 
 const FOLDS = {
+  random: l => l[0] ?? 0,
   sum: l => l.reduce((x, y) => x + y, 0), product: l => l.reduce((x, y) => x * y, 1), min: l => Math.min(...l), max: l => Math.max(...l), and: l => +l.every(Boolean), or: l => +l.some(Boolean),
   median: l => { const s = [...l].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; }, average: l => l.reduce((x, y) => x + y, 0) / l.length,
 };
@@ -350,6 +352,7 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
       return [id, 'result'];
     }
     if (e.count) return [output(g, e.count)[0], 'count'];
+    if (e.placeOf) return [output(g, e.placeOf)[0], 'index'];
     if (e.choose) {
       const config = {}, id = g.node('valueSwitch', config);
       ['condition', 'ifValue', 'elseValue'].forEach((port, k) => value(g, e.choose[k], id, port, config));
@@ -959,7 +962,6 @@ const BEHIND = agents => ({
   'the length of a list as the second of two numbers': [['set', 'b', { fold: 'aggregate', op: 'sum', of: { these: [A_, { len: agents ? { nearby: 2 } : { around: 1 } }] } }]],
   "a loop's index as the second of two numbers": [['loop', 3, [['var', 'w', plus(W_, { fold: 'aggregate', op: 'sum', of: { these: [A_, { i: 1 }] } })]]], ['set', 'b', W_]],
 });
-const NOT_YET = /( \| )?WebGPU: not supported$/; // the median on agents: it says that it cannot, and another engine runs
 const LONG = {
   'median of 31 numbers': { fold: 'aggregate', op: 'median', of: NUMBERS },
   'a union of three neighbourhoods': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { hood: 'next' }] } }, 'a union of four, with one twice': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { join: [{ join: [{ hood: 'next' }, { hood: 'ring' }] }, { hood: 'last' }] }] } },
@@ -975,6 +977,11 @@ const HELD_BY_CELLS = { 'what neighbours hold': { held: 'ring' }, 'the same, by 
 const HELD_BY_AGENTS = { 'what agents hold': { attr: NEAR2 }, 'what only some agents have': { attr: NEAR2, of: 'd' } };
 /** [compared with, the high end of a range] */
 const FOLDED = [['aggregate', ['sum', 'product', 'min', 'max', 'and', 'or', 'average', 'median']], ['groupOperator', ['sum', 'product', 'min', 'max', 'and', 'or', 'average']]].flatMap(([fold, ops]) => ops.map(op => ({ fold, op })));
+/** A number picked at random is the one at the Position given; of nothing it is 0, at -1. */
+const PICKED = none => {
+  const pick = of => one('pick', { fold: 'groupOperator', op: 'random', of }), off = of => plus(pick(of), { times: [{ get: of, place: { placeOf: pick(of) } }, -1] });
+  return { 'one picked of an array': off(ARR), 'one picked of one': plus(pick({ these: [plus(A_, 1)] }), { placeOf: pick({ these: [plus(A_, 1)] }) }), ...(none && { 'one picked of nothing': plus(pick(none), { placeOf: pick(none) }) }) };
+};
 const WITH = { 'a decimal': [1.5, 2.5], 'a computed decimal': [half(A_), plus(half(A_), 1)], 'a whole number': [plus(A_, 1), 3] };
 
 // ===========================================================================
@@ -1061,19 +1068,21 @@ async function sections(M, report, only) {
     for (const [list, l] of Object.entries({ ...HOLDING, ...(there && (agents ? HELD_BY_AGENTS : HELD_BY_CELLS)) })) for (const [other, [is, to]] of Object.entries(WITH)) for (const op of Object.keys(PASSES)) {
       if (!['step', 'behaviourStep'].includes(o.root) && k++ % 7) continue;
       const label = `J ${op}: ${list}, with ${other} [${nameOf(o)}]`, where = one('where', { matching: l, is, to, by: op });
-      const program = [['set', 'b', { fold: ASSERTS.includes(op) ? 'groupStatement' : 'groupCounting', op, of: l, is, to }], ['set', 'c', l.attr ? { len: where } : plus({ fold: 'aggregate', op: 'sum', of: where }, { len: where })]]; // agents nearby come in no order
+      const program = [...FILL, ['set', 'b', { fold: ASSERTS.includes(op) ? 'groupStatement' : 'groupCounting', op, of: l, is, to }], ['set', 'c', l.attr ? { len: where } : plus({ fold: 'aggregate', op: 'sum', of: where }, { len: where })]]; // agents nearby come in no order
       report(label, await check(M, program, o));
       keep(label, program, o);
     }
   }
   if (wants('J')) for (const o of cases()) {
     const spec = ROOTS[o.root], agents = spec.kind === 'agents', there = spec.entity || spec.reads, rules = {};
+    Object.assign(rules, PICKED(there && agents && { filter: NEAR2, holds: 99 }));
     // Sixteen times the result is whole for these lists.
     for (const { fold, op } of FOLDED) for (const list of ['an array of whole numbers', 'several decimals', 'one decimal']) rules[`${fold} ${op}: ${list}`] = { times: [{ fold, op, of: HOLDING[list] }, 16] };
     if (there) for (const by of Object.keys(KEEPS)) for (const [other, [is]] of Object.entries(WITH)) rules[`${by}: those who hold it, with ${other}`] = { len: agents ? { filter: NEAR2, holds: is, by } : { around: is, by } };
     for (const [rule, e] of Object.entries(rules)) {
-      report(`J ${rule} [${nameOf(o)}]`, (await check(M, [['set', 'b', e]], o)).replace(rule.includes('median') ? NOT_YET : '', ''));
-      keep(`J ${rule} [${nameOf(o)}]`, [['set', 'b', e]], o);
+      const program = [...FILL, ['set', 'b', e]];
+      report(`J ${rule} [${nameOf(o)}]`, await check(M, program, o));
+      keep(`J ${rule} [${nameOf(o)}]`, program, o);
     }
   }
   if (wants('H')) await picks(M, report);
@@ -1256,6 +1265,8 @@ const CONTROLS = [
   breaks('the same: WebGPU cells', 'J', 'webgpu/compile.ts', 'emitMatch(place, elemF);', 'emitMatch(n, elemF);'),
   breaks('a list of single numbers loses its first one: WASM cells', 'J', 'wasm/compile.ts', 'em.f64Store(i * 8, 3);', 'em.f64Store((i || 1) * 8, 3);'),
   breaks('a list is as long as there are agents, however many numbers are wired in: WebGPU agents', 'I', 'agentWebgpu/compile.ts', 'return Math.max(cap, ...[...ctx.adj.inputToSources.values()].map(numbers => numbers.length));', 'return cap;'),
+  breaks('the median is not of the sorted list: WebGPU agents', 'J', 'agentWebgpu/compile.ts', '${s}Gap > 0;', '${s}Gap > 99;'),
+  breaks('a random pick leaves its position: WebGPU agents', 'J', 'agentWebgpu/compile.ts', '${resName} = f32(${arrLoad(arr, idxName)});', '${resName} = f32(${arrLoad(arr, `0`)});'),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
