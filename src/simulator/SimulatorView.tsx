@@ -7983,6 +7983,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // it, and the `traceBreak` handler right behind this one owns the visible
       // pause.
       if (msg.traceBreakPending) playingRef.current = false;
+      // A Stop Event ended this batch: the same race, and at unlimited speed the
+      // next batch would leave from this very handler. (An experiment steps by itself.)
+      if (msg.stopped && !overseerRunningRef.current) playingRef.current = false;
       if (msg.modelAttrs) showRuleValues(msg.modelAttrs, msg.modelAttrsSeq);
       // `colors` may be ABSENT: WebGPU direct render skips it, and agents-only
       // models ship the (static) buffer only when it changed — keep the last one.
@@ -8109,8 +8112,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       } else {
         // Normal: throttle the React state update to ~10 Hz so the indicator
         // panel + transport-bar gen counter don't reconcile every step. Ref
-        // is always current; visible UI ticks at a human-readable rate.
-        if (now - lastGenSetTime.current >= 100) {
+        // is always current; visible UI ticks at a human-readable rate. The
+        // last one of a run is always shown.
+        if (now - lastGenSetTime.current >= 100 || !playingRef.current) {
           setGeneration(gen);
           lastGenSetTime.current = now;
         }
@@ -14122,6 +14126,12 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // no frames are captured.)
       losslessWaitStartRef.current = null;
       setRecordThrottledIfChanged(false);
+      // The counter ticks at 10 Hz while playing: show where the run ended.
+      setGeneration(generationRef.current);
+      // At unlimited speed no batch paints the board, the last one neither.
+      if (unlimitedGensRef.current && generationRef.current > 0) {
+        workerRef.current?.postMessage({ type: 'colorPass', activeViewer: activeViewerRef.current, activeAgentViewer: activeAgentViewerRef.current });
+      }
     }
   }, [playing, sendNextStep]);
 

@@ -403,6 +403,16 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
     else duplicateAttribute(selAttrId);
   };
 
+  /** What a row shows and does for a tag with a state diagram: the same for cells, agents and the model. */
+  const diagramRow = (attr: Attribute) => ({
+    onDoubleClick: () => { if (attr.diagram) openDiagram(model, attr.id); },
+    title: `${attr.diagram ? 'Double-click to open its diagram. ' : ''}Drag to canvas to add a node that uses '${attr.name}'`,
+  });
+  const diagramMark = (attr: Attribute) => (<>
+    {attr.diagram && <span title="has a diagram" style={{ color: 'var(--color-accent)' }}>◉</span>}
+    <span className={styles.listItemBadge}>{typeBadgeLabel(attr.type, attr.vectorDims)}{attr.diagram ? `, ${attr.diagram.states.length} state${attr.diagram.states.length === 1 ? '' : 's'}` : ''}</span>
+  </>);
+
   return (
     <>
       {asked.dialog}
@@ -426,15 +436,13 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
                   data-reorder-row
                   className={`${styles.listItem} ${styles.listItemDraggable} ${sel === `attr:${attr.id}` ? styles.listItemSelected : ''} ${isDragging ? styles.draggingRow : ''} ${showBefore ? styles.dropIndicatorBefore : ''} ${showAfter ? styles.dropIndicatorAfter : ''}`}
                   onClick={() => selectAttr(attr.id)}
-                  onDoubleClick={() => { if (attr.diagram) openDiagram(model, attr.id); }}
+                  {...diagramRow(attr)}
                   draggable
                   onDragStart={handleRowDragStart(buildAttrDragPayload(attr))}
                   onDragEnd={handleRowDragEnd}
-                  title={`${attr.diagram ? 'Double-click to open its diagram. ' : ''}Drag to canvas to add a node that uses '${attr.name}'`}
                 >
                   <span className={styles.listItemName}>{attr.name}</span>
-                  {attr.diagram && <span title="has a diagram" style={{ color: 'var(--color-accent)' }}>◉</span>}
-                  <span className={styles.listItemBadge}>{typeBadgeLabel(attr.type, attr.vectorDims)}{attr.diagram ? `, ${attr.diagram.states.length} state${attr.diagram.states.length === 1 ? '' : 's'}` : ''}</span>
+                  {diagramMark(attr)}
                   <button
                     className={styles.dragHandle}
                     title="Drag to reorder"
@@ -489,13 +497,13 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
                 data-reorder-row
                 className={`${styles.listItem} ${styles.listItemDraggable} ${sel === `attr:${attr.id}` ? styles.listItemSelected : ''} ${isDragging ? styles.draggingRow : ''} ${showBefore ? styles.dropIndicatorBefore : ''} ${showAfter ? styles.dropIndicatorAfter : ''}`}
                 onClick={() => selectAttr(attr.id)}
+                {...diagramRow(attr)}
                 draggable
                 onDragStart={handleRowDragStart(buildAttrDragPayload(attr))}
                 onDragEnd={handleRowDragEnd}
-                title={`Drag to canvas to add a node that uses '${attr.name}'`}
               >
                 <span className={styles.listItemName}>{attr.name}</span>
-                <span className={styles.listItemBadge}>{typeBadgeLabel(attr.type, attr.vectorDims)}</span>
+                {diagramMark(attr)}
                 <button
                   className={styles.dragHandle}
                   title="Drag to reorder"

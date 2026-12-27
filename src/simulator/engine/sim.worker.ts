@@ -7250,13 +7250,21 @@ let stepAckId: number | undefined;
 function traceBreakPendingField(): { traceBreakPending?: true } {
   return tracePendingBreak !== null ? { traceBreakPending: true } : {};
 }
+/** The batch that ends now was ended by a Stop Event. Said on its `stepped` already, because the
+ *  main thread sends the next batch from there: the `stopEvent` message behind it is too late. */
+let batchStopped = false;
+function sendStoppable(stoppedByEvent: string | null): void {
+  batchStopped = stoppedByEvent !== null;
+  try { sendColors(); } finally { batchStopped = false; }
+}
 
 /** What every `stepped` carries besides the board: also the model attributes that rules set,
  *  for the sliders, and which change from the sliders they were computed with. */
-function steppedExtras(): { traceBreakPending?: true; modelAttrs?: Record<string, number>; modelAttrsSeq?: number } {
-  if (ruleUse.sets.length === 0) return traceBreakPendingField();
+function steppedExtras(): { traceBreakPending?: true; stopped?: true; modelAttrs?: Record<string, number>; modelAttrsSeq?: number } {
+  const ended = { ...traceBreakPendingField(), ...(batchStopped ? { stopped: true as const } : {}) };
+  if (ruleUse.sets.length === 0) return ended;
   const modelAttrs = Object.fromEntries(ruleUse.sets.map(key => [key, Number(cachedModelAttrs[key])]));
-  return { ...traceBreakPendingField(), modelAttrs, modelAttrsSeq };
+  return { ...ended, modelAttrs, modelAttrsSeq };
 }
 
 function sendColors(): void {
@@ -8686,7 +8694,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           // readback (the CPU win). sendColors ships no `colors` + does the composite
           // present (grid + agents). Else the two-canvas / readback path (unchanged).
           await finalizeStepWebGPU({ needColors: recordingNeedsColors || (!agentCompositeActive && !msg.skipColorPass) });
-          sendColors();
+          sendStoppable(stoppedByEvent);
           if (stoppedByEvent !== null) {
             self.postMessage({ type: 'stopEvent', message: stoppedByEvent, reqId: msg.reqId });
           }
@@ -8830,7 +8838,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           // only steps ran since the last pass, so inactive cells' colours are
           // provably unchanged. Every other runColorPass call site stays FULL.
           if (stepFn && gridCellsEnabled && !msg.skipColorPass) runColorPass(true);
-          sendColors();
+          sendStoppable(stoppedByEvent);
           if (stoppedByEvent !== null) self.postMessage({ type: 'stopEvent', message: stoppedByEvent, reqId: msg.reqId });
           // RULE TRACE — sampled cadence + the deferred break (see the grid loop).
           await traceAfterBatch(traceable);
@@ -8898,7 +8906,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         // only steps ran since the last pass, so inactive cells' colours are
         // provably unchanged. Every other runColorPass call site stays FULL.
         if (stepFn && gridCellsEnabled && !msg.skipColorPass) runColorPass(true);
-        sendColors();
+        sendStoppable(stoppedByEvent);
         if (stoppedByEvent !== null) {
           self.postMessage({ type: 'stopEvent', message: stoppedByEvent, reqId: msg.reqId });
         }
