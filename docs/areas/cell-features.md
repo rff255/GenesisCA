@@ -171,17 +171,22 @@ A **sub-attribute** is a cell attribute that's "only well-defined" on cells whos
 
 ### Schema
 
-Three optional fields on `Attribute` (`src/model/types.ts`):
+**Agent attributes can be sub-attributes too**, with the same fields and the same reading rules. Only the clean-up differs, see *Agents* below. The attribute panel offers it for cells only until the state diagram editor exists.
+
+Optional fields on `Attribute` (`src/model/types.ts`):
 - `parentAttributeId?: string` — presence marks the attribute as a sub-attribute; references the parent cell attribute.
 - `parentValues?: string[]` — encoded same as `defaultValue` (tag indices as `"0"`/`"1"`/..., bools as `"true"`/`"false"`).
+- `parentGroups?: string[]` — ids of groups in the parent tag's state diagram. A group stands for every state inside it, at the time of compiling: a state added to the group later counts. Ids, not positions, so an edit of the tag's options does not touch them.
 - `undefinedValue?: string` — the value reads see when parent doesn't match.
 
-The existing `defaultValue` plays a double role: init/reset value AND the value the copy-line / pre-scrub uses for non-matching cells between steps. Three fields total, all optional, all additive — old `.gcaproj` files load unchanged.
+The existing `defaultValue` plays a double role: init/reset value AND the value the copy-line / pre-scrub uses for non-matching cells between steps. All optional, all additive — old `.gcaproj` files load unchanged.
+
+**Parents nest.** `subAttrInfo(attr, model).owners` is the whole CHAIN, nearest first, and an entity has the attribute only when EVERY link matches. Every reader of the feature must use `owners`, never `parentAttributeId` alone: testing the nearest parent only finds a leftover value of a parent that is itself absent. A chain that closes on itself is a compile error on every engine; a parent that is missing or has the wrong type ends the chain, and a sub-attribute with no values and no groups is an ordinary attribute.
 
 ### Read semantics — context-dependent
 
 - **Scalar reads** (`GetCellAttribute`, `GetNeighborAttributeByIndex` with a fixed index, `GetNeighborAttributeByTag`): the read emit wraps with `parent_matches(r_parent[idx]) ? raw_read : undefinedValue`. The user explicitly asked for ONE specific cell's value; they get a value either way.
-- **Iteration contexts** (per-neighbor reads inside `GetNeighborsAttribute`, predicates inside `FilterNeighbors`, the per-element loop in `Aggregate`/`GroupOperator`/`GroupCounting` when fed from sub-attribute sources, and the worker's `computeLinkedIndicators` aggregation): non-matching cells are EXCLUDED from the iteration entirely. They don't appear in result arrays, predicates never evaluate them, aggregations skip them. The user's mental model is "a sub-attribute doesn't exist on cells where the parent doesn't match" — iteration treats those cells as if they weren't there.
+- **Iteration contexts** (per-neighbor reads inside `GetNeighborsAttribute`, predicates inside `FilterNeighbors`, the per-element loop in `Aggregate`/`GroupOperator`/`GroupCounting` when fed from sub-attribute sources, and the worker's `computeLinkedIndicators` aggregation; for agents `Get Agents Attribute` and `Filter Agents`): non-matching cells are EXCLUDED from the iteration entirely. They don't appear in result arrays, predicates never evaluate them, aggregations skip them. The user's mental model is "a sub-attribute doesn't exist on cells where the parent doesn't match" — iteration treats those cells as if they weren't there.
 
 ### Write semantics
 
@@ -195,9 +200,24 @@ Both JS and WASM compilers emit a per-cell conditional copy at the top of the st
 - JS: in `compile.ts`, the bulk `cellAttrs.map(a => 'w_${a.id}.set(r_${a.id});')` skips sub-attrs; `subAttrSyncCopyLines` are injected at the top of the loop body instead. InputColor (per-cell, non-loop) uses the same conditional shape inline.
 - WASM: `emitBulkCopyLines` skips sub-attrs (no bulk `memory.copy`); `emitBody` emits a `select`-based conditional copy at the top of each cell iteration for sub-attrs.
 
+### Agents
+
+An agent's step may start in a state that something else gave it (another agent, the brush, the Division Event). So `Lowering.clearAtStart` ([stateMachines.ts](src/modeler/vpl/compiler/stateMachines.ts)) puts ordinary nodes at the very start of the Behaviour Step: every attribute the agent does not have gets its default. All three engines follow from that. An agent that runs only a Periodic Step gets a Behaviour Step for it.
+
+- A named agent (`Get Agent Attribute`) without the attribute gives `undefinedValue`, else the default, also before that agent has cleaned up: the guard looks at its state, not at the stored value. An invalid id still gives 0.
+- **Known limits**: a value written where it does not belong, followed by an outside change of state before the agent's (or cell's) next step, can show that value. An agent that reads a cell attribute through the field reads what is stored.
+
+### "When divided"
+
+A state or a group can say what each daughter does right after a division. The Division Event is a function of its own, outside the agents' step, without a neighbour search, forces or requests. A node that needs one of those is refused there with a message that names the state (`NOT_WHEN_DIVIDED` in stateMachines.ts); reading and writing cells works. [verify-state-machines.mjs](scripts/verify-state-machines.mjs) runs every agent node under a real Division Event and fails when the list has one too few or one too many.
+
+### Attributes that belong to states
+
+When the parent tag has a diagram and the change comes from an ARROW, the arrow does the clean-up: what only the new state has goes to its default, then the leave action, then the arrow's action, then what only the old state had goes to its default, then the new state is stored, then the enter action. What both own is kept. So an action can prepare what the new state owns and still read what the old one had. [verify-state-machines.mjs](scripts/verify-state-machines.mjs) compares all of it with an interpreter, sections A, B and G.
+
 ### Async-mode pre-scrub (worker)
 
-Async mode shares a single buffer (`r_` and `w_` point at the same typed array), so the per-cell copy doesn't fit. Instead, `sim.worker.ts` runs `applySubAttributeAsyncScrub()` once per step before the cell loop: for each sub-attribute, set storage to `defaultValue` at indices where the parent's value isn't in `parentValues`. O(N) per sub-attribute per step.
+Async mode shares a single buffer (`r_` and `w_` point at the same typed array), so the per-cell copy doesn't fit. Instead, `sim.worker.ts` runs `applySubAttributeAsyncScrub()` once per step before the cell loop: for each sub-attribute, set storage to `defaultValue` at the cells that do not have it (`cellHasAttr`, the whole chain). O(N) per sub-attribute per step.
 
 ### CompileContext (JS-target)
 
@@ -222,9 +242,10 @@ In `ModelContext` (`UPDATE_ATTRIBUTE` / `REMOVE_ATTRIBUTE` reducers):
 
 ### Gotchas
 
-- The worker's `AttrDef` must carry the three sub-attribute fields (`parentAttributeId`, `parentValues`, `undefinedValue`). SimulatorView's `init` message construction must include them or the async pre-scrub silently no-ops because `cellAttrs[i].parentAttributeId` is `undefined`.
+- The worker's `AttrDef` must carry the sub-attribute fields (`parentAttributeId`, `parentValues`, `undefinedValue`). Groups are resolved to values on the way (`toAttrDefMsg`), since the worker has no diagrams. EVERY message with attributes must go through it, `init` and `updateIndicators` alike, or the async pre-scrub silently no-ops because `cellAttrs[i].parentAttributeId` is `undefined`.
 - `scratchCtorForAttr` (JS compile.ts) returns `''` for sub-attributes — the scratch array must be a plain `Array` (not typed) so `GetNeighborsAttribute`'s filter-with-push pattern can call `.length = 0` and `.push()`. Typed arrays don't permit those operations.
 - **Update Attribute is a read too**: it counts on from what a rule would READ, so from `undefinedValue` where the cell does not have the attribute. WASM counted on from the stored value until 2026-12, unlike JS and WebGPU.
+- An indicator of a sub-attribute needs EVERY owner read back from the graphics card, not only the attribute (`watchedAttrIds`), or it counts with an old parent.
 - WASM `select` (opcode `0x1b`) pops `[a, b, cond]` and pushes `a` when `cond != 0`, else `b`. The emit pushes value-first, then undefined, then condition — so `cond=match`, `a=value`, `b=undefined`. Easy to flip if you're not careful.
 - WGSL `select(falseValue, trueValue, cond)` is the OPPOSITE order from WASM `select`. Both targets emit conditional copy + scalar-read guards, but the literal argument order differs — `readAttrGuarded` emits `select(undefined, raw, match)` and the per-cell copy emits `select(defaultWord, attrsRead[..], match)`.
 - WebGPU's `LinkedDef.isSubAttribute` must be set when building `linkedDefs` from the model. `buildReductionPlan` uses it to skip sub-attr indicators (CPU readback path applies the parent-match guard); without the flag, the reduction shader would aggregate over every cell and double-count the defaultValue bucket (sub-attr storage is scrubbed to defaultValue on non-matching cells by the sync copy line).

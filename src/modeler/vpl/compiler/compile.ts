@@ -60,6 +60,9 @@ import { computeVolatileHoist, sharedPlainInputs } from './volatileHoist';
 import {
   isSubAttribute,
   subAttrInfo,
+  AGENT_ROOT_TYPES,
+  attrsUnderRoot,
+  ownerIdsOf,
   attrValueLiteralJS,
   parentMatchExprJS,
 } from './subAttribute';
@@ -166,7 +169,6 @@ const MULTI_OUTPUT_TYPES = new Set(['inputColor', 'initEvent', 'getColorConstant
  *  per-AGENT function (the agent ABI — `_agentX`, `_fieldW`, …); anything else is
  *  a per-CELL function (`W`/`H`/`D`, `r_<attr>`, …). Drives `CompileContext.agentGraph`
  *  so a UNIVERSAL node (one available on both graphs) can emit against the right ABI. */
-const AGENT_ROOT_TYPES = new Set(['behaviourStep', 'divisionEvent', 'agentInit', 'agentPeriodic', 'agentOutputMapping', 'agentInputMapping']);
 
 /** Check if a node's data uses multi-output variable naming */
 function isMultiOutput(data: { nodeType: string; config: Record<string, string | number | boolean> }): boolean {
@@ -500,24 +502,25 @@ function compileRoot(
   // Nodes call `ctx.readAttrExpr(attrId, idxExpr)` instead of inlining
   // `r_<id>[idx]`, so reads of sub-attributes get wrapped with a parent-check
   // guard returning `undefinedValue` on mismatch. Regular attributes pass through.
+  const own = model ? attrsUnderRoot(model, rootNode.data.nodeType) : { attributes: [] };
   const ctx: CompileContext = {
     readAttrExpr(attrId, idxExpr, opts) {
       const buf: 'r' | 'w' = opts?.fromWriteBuffer ? 'w' : 'r';
       if (!model) return `${buf}_${attrId}[${idxExpr}]`;
-      const attr = model.attributes.find(a => a.id === attrId);
-      const info = subAttrInfo(attr, model);
+      const attr = own.attributes.find(a => a.id === attrId);
+      const info = subAttrInfo(attr, own);
       if (!info || !attr) return `${buf}_${attrId}[${idxExpr}]`;
       const undefLit = attrValueLiteralJS(attr, info.undefinedValue);
-      const guard = parentMatchExprJS(info.parent, info.parentValues, idxExpr, buf);
+      const guard = parentMatchExprJS(info.owners, idxExpr, buf);
       return `((${guard}) ? ${buf}_${attrId}[${idxExpr}] : ${undefLit})`;
     },
     parentMatchesExpr(attrId, idxExpr, opts) {
       const buf: 'r' | 'w' = opts?.fromWriteBuffer ? 'w' : 'r';
       if (!model) return null;
-      const attr = model.attributes.find(a => a.id === attrId);
-      const info = subAttrInfo(attr, model);
+      const attr = own.attributes.find(a => a.id === attrId);
+      const info = subAttrInfo(attr, own);
       if (!info) return null;
-      return parentMatchExprJS(info.parent, info.parentValues, idxExpr, buf);
+      return parentMatchExprJS(info.owners, idxExpr, buf);
     },
     defaultValueLiteral(attrId) {
       if (!model) return '0';
@@ -628,7 +631,7 @@ function compileRoot(
     || rootNode.data.nodeType === 'agentInputMapping';
   const hazardReads = computeAsyncReadWriteHazards({
     nodeMap, inputToSource, inputToSources, flowOutputToTargets,
-    rootNodeId: rootNode.id, rootFlowPortId: rootFlowPort, isAsync: hazardEligible,
+    rootNodeId: rootNode.id, rootFlowPortId: rootFlowPort, isAsync: hazardEligible, ownersOf: ownerIdsOf(own),
   });
   // RNG DRAW ORDER — agent behaviour only. Evaluating an RNG node is a SIDE
   // EFFECT (it advances the shared `_rs` stream), so WHERE it is emitted decides
@@ -1795,10 +1798,8 @@ function buildLinkedIndicatorCode(model: CAModel): {
     const key = JSON.stringify(ind.id);
     const subInf = subAttrInfo(attr, model);
     const guard = subInf
-      ? `(${parentMatchExprJS(subInf.parent, subInf.parentValues, '_i', 'w')})`
+      ? `(${parentMatchExprJS(subInf.owners, '_i', 'w')})`
       : null;
-    // Empty parentValues on a sub-attr → guard is `false`, so all cells skipped.
-    // (parentMatchExprJS returns 'false' when parentValues array is empty.)
     const skip = guard ? `if (!${guard}) continue; ` : '';
 
     if (ind.linkedAggregation === 'total') {
@@ -2322,7 +2323,7 @@ export function compileGraph(
   const fusionHazards = stepNodeForFusion
     ? computeAsyncReadWriteHazards({
         nodeMap, inputToSource, inputToSources, flowOutputToTargets,
-        rootNodeId: stepNodeForFusion.id, rootFlowPortId: 'do', isAsync,
+        rootNodeId: stepNodeForFusion.id, rootFlowPortId: 'do', isAsync, ownersOf: ownerIdsOf(model),
       })
     : new Set<string>();
   // "Skip Isolated Empty Cells" (inline-neighbour mode): disable aggregate
@@ -2390,7 +2391,7 @@ export function compileGraph(
         .map(a => {
           const info = subAttrInfoById.get(a.id)!;
           const full = model.attributes.find(x => x.id === a.id)!;
-          const guard = parentMatchExprJS(info!.parent, info!.parentValues, 'idx', 'r');
+          const guard = parentMatchExprJS(info!.owners, 'idx', 'r');
           const defaultLit = attrValueLiteralJS(full, full.defaultValue);
           return `    w_${a.id}[idx] = (${guard}) ? r_${a.id}[idx] : ${defaultLit};`;
         });
@@ -2603,7 +2604,7 @@ export function compileGraph(
       const info = subAttrInfoById.get(a.id);
       if (!info) return `  w_${a.id}[idx] = r_${a.id}[idx];`;
       const full = model.attributes.find(x => x.id === a.id)!;
-      const guard = parentMatchExprJS(info.parent, info.parentValues, 'idx', 'r');
+      const guard = parentMatchExprJS(info.owners, 'idx', 'r');
       const defaultLit = attrValueLiteralJS(full, full.defaultValue);
       return `  w_${a.id}[idx] = (${guard}) ? r_${a.id}[idx] : ${defaultLit};`;
     });

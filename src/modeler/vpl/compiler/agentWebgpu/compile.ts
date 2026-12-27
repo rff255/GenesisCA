@@ -40,7 +40,7 @@
 // roots stay JS-on-CPU (target-independent).
 // ===========================================================================
 
-import type { GraphNode, GraphEdge, CAModel } from '../../../../model/types';
+import type { Attribute, GraphNode, GraphEdge, CAModel } from '../../../../model/types';
 import type { ValueRef, WgslType } from '../webgpu/compile';
 import { castTo, WGSL_F32_MAX } from '../webgpu/compile';
 import { emitWgsl, wgslFloatLit } from '../expression/emitWgsl';
@@ -65,8 +65,10 @@ import { injectAgentLinkedOutputMappings } from '../agentLinkedOutputMappings';
 import { lowerVectorAttrs, expandVectorAttributes } from '../vectorAttr';
 import { lowerFacingSource } from '../facingSource';
 import { canonicalizeAccessorEdges } from '../accessorCSE';
+import { ownerIdsOf, subAttrInfo, undefinedNumber } from '../subAttribute';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { originalId, unshareFlow } from '../unshareFlow';
+import { ListSlots, TooManyLists } from '../listSlots';
 import { computeVolatileHoist } from '../volatileHoist';
 import { getNodeDef } from '../../nodes/registry';
 import {
@@ -222,6 +224,9 @@ export interface AgentWebGPUResult {
    *  the model keeps the CPU overlay render (the A1 exclusion, unchanged). */
   omSupported?: boolean;
   error?: string;
+  /** Set when that is the error: how many lists of agents the rule needs at the same time
+   *  (listSlots.ts). Diagnostics shows it. */
+  listsNeeded?: number;
 }
 
 /** One agent Output-Mapping GPU colour pass — its WGSL module + the
@@ -325,6 +330,8 @@ interface AgentWgpuCtx {
   /** Agent-attr id → its data type (bool/integer/float/tag), for int-rounding on
    *  a Set Attribute write (the GPU SoA is f32). */
   agentAttrType: Map<string, string>;
+  /** The agents' own attributes, vectors already split: asked who has a sub-attribute. */
+  agentAttrs: Attribute[];
   /** Agent-attr id → its numeric default value (initAgentSlot parity — a GPU
    *  Create Agent resets the newborn's attrs to these, then setters override). */
   agentAttrDefault: Map<string, number>;
@@ -348,9 +355,11 @@ interface AgentWgpuCtx {
    *  (the JS volatileHoist's LCA position — cross-target emission lockstep). */
   hazardPinned: Set<string>;
   hazardEmitBefore: Map<string, string[]>;
-  /** Array-producing node id → its assigned `var<function>` scratch slot index.
-   *  Each `i32` (id arrays) or `f32` (value arrays) producer gets its own slot. */
-  arrayScratchSlot: Map<string, { slot: number; elemType: WgslType }>;
+  /** Array-producing node id (`id:port` for Sense Hemifield) → who owns its list: the
+   *  node, or the one it is a copy of. */
+  arrayOwner: Map<string, { owner: string; elemType: 'i32' | 'f32' }>;
+  /** Which `var<function>` array an owner has, per element type. */
+  listSlots: { i32: ListSlots; f32: ListSlots };
   /** Active forEach iteration locals (innermost last). `elemType` is the source
    *  array's element type (i32 for id arrays, f32 for value arrays). */
   forEachStack: Array<{ nodeId: string; elemName: string; idxName: string; elemType: WgslType }>;
@@ -464,6 +473,21 @@ function reqAt(ctx: AgentWgpuCtx, field: string, entryExpr: string): string {
 function attrAt(ctx: AgentWgpuCtx, attr: string, idxExpr: string, mode: 'read' | 'write'): string {
   const base = (mode === 'write' ? ctx.layout.agentAttrWriteBase[attr] : ctx.layout.agentAttrBase[attr]) ?? 0;
   return base === 0 ? `agentF32[${idxExpr}]` : `agentF32[${base}u + ${idxExpr}]`;
+}
+
+/** For a sub-attribute: does agent `idxExpr` have it? '' when every agent has it. */
+function hasAttr(ctx: AgentWgpuCtx, attrId: string, idxExpr: string, mode: 'read' | 'write' = 'read'): string {
+  const list = { attributes: ctx.agentAttrs };
+  const owners = subAttrInfo(list.attributes.find(a => a.id === attrId), list)?.owners ?? [];
+  return owners.map(({ parent, values }) =>
+    `(${[...new Set(values)].map(v => `${attrAt(ctx, parent.id, idxExpr, mode)} == ${wgslFloatLit(v)}`).join(' || ') || 'false'})`).join(' && ');
+}
+
+/** What a RULE reads: a sub-attribute the agent does not have gives its "undefined"
+ *  value (`readAttrExpr` on JS). */
+function attrRead(ctx: AgentWgpuCtx, attrId: string, idxExpr: string, mode: 'read' | 'write' = 'read'): string {
+  const stored = attrAt(ctx, attrId, idxExpr, mode), has = hasAttr(ctx, attrId, idxExpr, mode);
+  return has ? `select(${wgslFloatLit(undefinedNumber(ctx.agentAttrs.find(a => a.id === attrId)!))}, ${stored}, ${has})` : stored;
 }
 
 /** `agentI32[base + <idxExpr>]` for the named i32 field. */
@@ -641,7 +665,7 @@ function compileValueNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Va
       const base = ctx.layout.agentAttrBase[attr];
       result = base === undefined
         ? { expr: '0.0', type: 'f32' }
-        : emitLet(ctx, 'f32', attrAt(ctx, attr, 'idx', 'read'), 'ga');
+        : emitLet(ctx, 'f32', attrRead(ctx, attr, 'idx'), 'ga');
       break;
     }
     case 'categoricalColor': {
@@ -806,11 +830,11 @@ function compileValueNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Va
       if (base === undefined) { result = { expr: '0.0', type: 'f32' }; break; }
       const srcA = ctx.adj.inputToSource.get(`${node.id}:agentId`);
       if (!srcA) {
-        result = emitLet(ctx, 'f32', attrAt(ctx, attr, 'idx', 'read'), 'gaa1');
+        result = emitLet(ctx, 'f32', attrRead(ctx, attr, 'idx'), 'gaa1');
         break;
       }
       const g = emitAgentIdGuarded(ctx, node, 'agentId');
-      result = emitLet(ctx, 'f32', `select(0.0, ${attrAt(ctx, attr, g.name, 'read')}, ${g.ok})`, 'gaa1');
+      result = emitLet(ctx, 'f32', `select(0.0, ${attrRead(ctx, attr, g.name)}, ${g.ok})`, 'gaa1');
       break;
     }
     case 'aggregate': {
@@ -2107,6 +2131,10 @@ function arraySlotsOf(n: GraphNode, edges: GraphEdge[]): Array<[key: string, own
     .map(port => [`${n.id}:${port}`, `${originalId(n)}:${port}`]);
 }
 
+function listOwners(nodes: GraphNode[], edges: GraphEdge[]): Set<string> {
+  return new Set(nodes.flatMap(n => arraySlotsOf(n, edges).map(([, owner]) => owner)));
+}
+
 /** TRUE iff `(nodeType, portId)` is an ARRAY-valued OUTPUT. Guards the array
  *  routing for a node with BOTH array and scalar outputs (Sense Hemifield). */
 function isAgentArrayPort(nodeType: string, portId: string): boolean {
@@ -2134,9 +2162,9 @@ function arrCapOf(ctx: AgentWgpuCtx): number { return Math.min(ctx.layout.maxAge
 
 /** The `var<function>` array name for a producer's assigned scratch slot. */
 function arraySlotName(ctx: AgentWgpuCtx, nodeId: string): { arrName: string; elemType: WgslType } {
-  const s = ctx.arrayScratchSlot.get(nodeId);
+  const s = ctx.arrayOwner.get(nodeId);
   if (!s) throw new Error(`agentWebgpu: no array scratch slot for ${nodeId}`);
-  return { arrName: `arr${s.elemType}${s.slot}`, elemType: s.elemType };
+  return { arrName: `arr${s.elemType}${ctx.listSlots[s.elemType].take(s.owner)}`, elemType: s.elemType };
 }
 
 /** Compile an agent-array-producing node → its `AgentArrayRef` (memoised in the
@@ -2197,7 +2225,8 @@ function emitGetAgentsAttribute(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayR
     const k = fresh(ctx, 'gaaK'), id = fresh(ctx, 'gaaId');
     ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${inArr.lenName}; ${k} = ${k} + 1) {`);
     ctx.lines.push(`    let ${id}: i32 = ${arrLoad(inArr, k)};`);
-    ctx.lines.push(`    if (${id} >= 0 && ${id} < i32(control.highWater) && agentAlive[${id}] != 0u) {`);
+    const has = base === undefined ? '' : hasAttr(ctx, attr, `u32(${id})`);
+    ctx.lines.push(`    if (${id} >= 0 && ${id} < i32(control.highWater) && agentAlive[${id}] != 0u${has && ` && ${has}`}) {`);
     // Unknown attr → push 0.0 (parity with the value-node fallback).
     const val = base === undefined ? '0.0' : attrAt(ctx, attr, `u32(${id})`, 'read');
     ctx.lines.push(`      ${arrName}[${lenName}] = ${val}; ${lenName} = ${lenName} + 1;`);
@@ -2242,7 +2271,8 @@ function emitFilterAgents(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRef {
     const k = fresh(ctx, 'faK'), id = fresh(ctx, 'faId');
     ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${inArr.lenName}; ${k} = ${k} + 1) {`);
     ctx.lines.push(`    let ${id}: i32 = ${arrLoad(inArr, k)};`);
-    ctx.lines.push(`    if (${id} >= 0 && ${id} < i32(control.highWater) && agentAlive[${id}] != 0u) {`);
+    const has = base === undefined ? '' : hasAttr(ctx, attr, `u32(${id})`);
+    ctx.lines.push(`    if (${id} >= 0 && ${id} < i32(control.highWater) && agentAlive[${id}] != 0u${has && ` && ${has}`}) {`);
     const elem = base === undefined ? '0.0' : attrAt(ctx, attr, `u32(${id})`, 'read');
     const ev = fresh(ctx, 'faV');
     ctx.lines.push(`      let ${ev}: f32 = ${elem};`);
@@ -2583,7 +2613,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
         // Read-modify-write on the WRITE run (`w_<attr>[idx]` on JS, the
         // syncAttrs write region on WASM) — so a preceding Set Attribute in the
         // same step is what an Update reads. Aliased ⇒ identical in async.
-        const cur = attrAt(ctx, attr, 'idx', 'write');
+        const cur = attrRead(ctx, attr, 'idx', 'write');
         const tagLen = Number(node.data.config?.['_tagLen']) || 1;
         let expr: string;
         switch (op) {
@@ -3668,15 +3698,17 @@ function clearVolatileCache(ctx: AgentWgpuCtx): void {
 // the NON-volatile branch-local entries clearVolatileCache misses.
 // ---------------------------------------------------------------------------
 
-interface AgentCacheScope { v: Set<string>; a: Set<string>; }
+interface AgentCacheScope { v: Set<string>; a: Set<string>; closeLists: () => void; }
 
 function enterCacheScope(ctx: AgentWgpuCtx): AgentCacheScope {
-  return { v: new Set(ctx.valueCache.keys()), a: new Set(ctx.arrayCache.keys()) };
+  const i32 = ctx.listSlots.i32.open(), f32 = ctx.listSlots.f32.open();
+  return { v: new Set(ctx.valueCache.keys()), a: new Set(ctx.arrayCache.keys()), closeLists: () => { i32(); f32(); } };
 }
 
 function exitCacheScope(ctx: AgentWgpuCtx, snap: AgentCacheScope): void {
   for (const k of [...ctx.valueCache.keys()]) if (!snap.v.has(k)) ctx.valueCache.delete(k);
   for (const k of [...ctx.arrayCache.keys()]) if (!snap.a.has(k)) ctx.arrayCache.delete(k);
+  snap.closeLists();
 }
 
 // ---------------------------------------------------------------------------
@@ -3976,7 +4008,10 @@ export function isAgentGraphWebGPUSupported(model: CAModel | undefined | null): 
   // already flattened, so a leftover macro boundary node is a structural error.
   const reachable = behaviourReachableNodeIds(flat.nodes, flat.edges);
   const reachNodes = flat.nodes.filter(n => reachable.has(n.id));
-  return agentSubsetSupported(reachNodes, flat.edges, flat.nodes, model);
+  if (!agentSubsetSupported(reachNodes, flat.edges, flat.nodes, model)) return false;
+  // With more producers than arrays they share, and only compiling tells whether that is
+  // enough.
+  return listOwners(reachNodes, flat.edges).size <= AGENT_WEBGPU_NEARBY_SLOTS || !compileAgentGraphWebGPUForModel(model).error;
 }
 
 /** TRUE iff a scoped set of reachable agent nodes is entirely emittable to WGSL
@@ -4000,14 +4035,12 @@ export function isAgentGraphWebGPUSupported(model: CAModel | undefined | null): 
  *  costs nothing user-visible: an OM-only usage never clamped the WebGPU agent
  *  TARGET in the first place — only the behaviour gate ever did. */
 function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatNodes: GraphNode[], model: CAModel, scope: 'behaviour' | 'om' = 'behaviour'): boolean {
-  const arraySlots = new Set<string>();
   for (const n of reachNodes) {
     const t = n.data.nodeType;
     if (t === 'macroInput' || t === 'macroOutput' || t === 'macro') return false;
     if (!AGENT_WEBGPU_SUPPORTED_TYPES.has(t)) return false;
     if (scope === 'om' && t === 'setAgentSprite') return false;
     const cfg = (n.data.config ?? {}) as Record<string, unknown>;
-    for (const [, owner] of arraySlotsOf(n, edges)) arraySlots.add(owner);
     if (t === 'aggregate') {
       // median / uniform-random need a sort / RNG-pick path the agent shader
       // doesn't have (the lone genuinely-fundamental aggregate cases, same as the
@@ -4052,7 +4085,6 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
     // r-sphere path when gridDepth>1 (gap C), so a 3D field model runs on WebGPU
     // too — no field-in-3D clamp remains.
   }
-  if (arraySlots.size > AGENT_WEBGPU_NEARBY_SLOTS) return false;
   // Cross-agent OVERWRITE writes (a by-id setter targeting ANOTHER agent) are a
   // genuine parallel fundamental: on the GPU every agent is a thread, so a write
   // into another thread's slot has NO defined order vs that agent's own reads/
@@ -4295,20 +4327,17 @@ export function compileAgentGraphWebGPU(
   // roots are compiled separately on CPU/JS (G4), so they're excluded here.
   const reachable = behaviourReachableNodeIds(nodes, edges);
   const seen = new Set<string>();
-  const arraySlots = new Set<string>();
   for (const n of nodes) {
     if (!reachable.has(n.id)) continue;
     seen.add(n.data.nodeType);
     if (!AGENT_WEBGPU_SUPPORTED_TYPES.has(n.data.nodeType)) return empty(`agentWebgpu: unsupported node '${n.data.nodeType}' (falls back to JS).`);
-    for (const [, owner] of arraySlotsOf(n, edges)) arraySlots.add(owner);
   }
-  if (arraySlots.size > AGENT_WEBGPU_NEARBY_SLOTS) return empty(`agentWebgpu: too many agent-array producers (${arraySlots.size} > ${AGENT_WEBGPU_NEARBY_SLOTS} slots).`);
 
   let emit: AgentRootModuleEmit;
   try {
     emit = emitAgentRootModule(behaviourNode, 'do', nodes, edges, model, layout, reachable, 'behaviour');
   } catch (e) {
-    return empty(String((e as Error)?.message || e));
+    return { ...empty(String((e as Error)?.message || e)), ...(e instanceof TooManyLists && { listsNeeded: e.needed }) };
   }
   // A1.5 — the per-mapping GPU Agent Output-Mapping colour passes (a SEPARATE flag
   // from the behaviour verdict). A model whose behaviour compiles on the GPU but
@@ -4377,10 +4406,11 @@ function emitAgentRootModule(
   // P3 — bond-attribute defaults (the SAME `bondAttrsOf` order the layout used).
   const bondAttrDefault = new Map<string, number>();
   for (const a of bondAttrsOf(model)) bondAttrDefault.set(a.id, encodeAttrValue(a));
+  const shareLists = listOwners(nodes.filter(n => reachable.has(n.id)), edges).size > AGENT_WEBGPU_NEARBY_SLOTS;
   const ctx: AgentWgpuCtx = {
     adj, flatEdges: edges, layout, is3d: layout.gridDepth > 1,
     lines: [], uid: 0,
-    agentAttrType, agentAttrDefault, bondAttrDefault,
+    agentAttrType, agentAttrDefault, bondAttrDefault, agentAttrs: agentAttrsOf(model),
     varNames: new Map<string, string>(),
     arrayVarNames: new Map<string, { name: string; len: number }>(),
     valueCache: new Map<string, ValueRef>(),
@@ -4388,7 +4418,8 @@ function emitAgentRootModule(
     volatileNodes: new Set<string>(),
     hazardPinned: new Set<string>(),
     hazardEmitBefore: new Map<string, string[]>(),
-    arrayScratchSlot: new Map<string, { slot: number; elemType: WgslType }>(),
+    arrayOwner: new Map<string, { owner: string; elemType: 'i32' | 'f32' }>(),
+    listSlots: { i32: new ListSlots(shareLists), f32: new ListSlots(shareLists) },
     forEachStack: [],
     loopStack: [],
     forEachBondStack: [],
@@ -4405,15 +4436,15 @@ function emitAgentRootModule(
   // Assign array-producer scratch slots (separate i32 + f32 `var<function>` pools)
   // + name the variables. The agent graph's Local Variables live on
   // `agentVariables` (the separate agent-variable id-space), NOT the cell `variables`.
-  const pools = { i32: new Map<string, number>(), f32: new Map<string, number>() };
+  // Too few arrays for one each: `take` shares them while the code is written.
+  const pools = ctx.listSlots;
   for (const n of nodes) {
     if (!reachable.has(n.id)) continue;
     // getAgentsAttribute → f32 (gathered attr values); all others → i32 (id arrays).
     const elemType = n.data.nodeType === 'getAgentsAttribute' ? 'f32' : 'i32';
     for (const [key, owner] of arraySlotsOf(n, edges)) {
-      const slot = pools[elemType].get(owner) ?? pools[elemType].size;
-      pools[elemType].set(owner, slot);
-      ctx.arrayScratchSlot.set(key, { slot, elemType });
+      ctx.arrayOwner.set(key, { owner, elemType });
+      if (!shareLists) pools[elemType].take(owner);
     }
   }
   for (const v of (model.agentVariables ?? [])) {
@@ -4439,6 +4470,7 @@ function emitAgentRootModule(
       rootNodeId: rootNode.id,
       rootFlowPortId: rootPortId,
       isAsync: model.centerBased?.agentUpdateMode !== 'sync',
+      ownersOf: ownerIdsOf({ attributes: model.agentAttributes ?? [] }),
     });
     if (hazardSeeds.size > 0) {
       const consumers = new Map<string, string[]>();
@@ -4498,6 +4530,9 @@ function emitAgentRootModule(
     compileFlowChain(ctx, rootNode.id, rootPortId);
   }
 
+  const lists = pools.i32.used + pools.f32.used;
+  if (lists > AGENT_WEBGPU_NEARBY_SLOTS) throw new TooManyLists('agentWebgpu', lists, AGENT_WEBGPU_NEARBY_SLOTS);
+
   // --- assemble the WGSL module ---
   // Array-producer scratch pools: one `var<function>` array per assigned slot
   // (`arri32<n>` for id arrays, `arrf32<n>` for gathered value arrays). Sized at
@@ -4506,10 +4541,10 @@ function emitAgentRootModule(
   // slot at 50k agents cost 200 KB/thread (occupancy collapse; see the cap doc).
   const arrCap = Math.min(layout.maxAgents, AGENT_GPU_ARRAY_CAP);
   const nearbyDecls: string[] = [];
-  for (let i = 0; i < pools.i32.size; i++) {
+  for (let i = 0; i < pools.i32.used; i++) {
     nearbyDecls.push(`  var<function> arri32${i}: array<i32, ${arrCap}>;`);
   }
-  for (let i = 0; i < pools.f32.size; i++) {
+  for (let i = 0; i < pools.f32.used; i++) {
     nearbyDecls.push(`  var<function> arrf32${i}: array<f32, ${arrCap}>;`);
   }
   const varDecls: string[] = [];

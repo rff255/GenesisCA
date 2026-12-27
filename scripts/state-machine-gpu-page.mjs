@@ -16,9 +16,10 @@
 //
 // The models of `verify-meeting-paths.mjs --write <dir>` (meeting-paths-0.json, …) run here
 // too: they carry the values expected after ONE generation instead of a rule to interpret.
-import { RADIUS, interpret } from './state-machine-interpreter.mjs';
+import { RADIUS, born, interpret } from './state-machine-interpreter.mjs';
 
-const TYPES = { integer: Int32Array, tag: Int32Array, float: Float64Array };
+const TYPES = { integer: Int32Array, tag: Int32Array, float: Float64Array, bool: Uint8Array };
+const STORED = { float64: Float64Array, int32: Int32Array, uint8: Uint8Array };
 // A page in the background has its timers slowed to one a second or less; a worker's are not.
 const clock = new Worker(URL.createObjectURL(new Blob(['onmessage = e => setTimeout(() => postMessage(e.data[0]), e.data[1])'])));
 const sleep = ms => new Promise(done => {
@@ -55,7 +56,8 @@ export async function load(model, agents, want) {
   for (let t = 0; ; t++) {
     const { engine } = await ask(worker, { type: 'getDiagnostics' }, 'diagnostics');
     if ((agents ? engine.agentEngineActive : engine.grid) === want) return worker;
-    if (t > 100) throw new Error(`engine is ${JSON.stringify(engine)}`);
+    // The first build of a very long shader takes the card's driver some 15 seconds.
+    if (t > 1000) throw new Error(`engine is ${JSON.stringify(engine)}`);
     await sleep(50);
   }
 }
@@ -65,7 +67,7 @@ const step = async (worker, count) => { const reqId = ++req; await ask(worker, {
 const getState = worker => ask(worker, { type: 'getState' }, 'state');
 
 async function check(entry, engine) {
-  const { opts, attrs, start, rule, machines, want } = entry;
+  const { opts, attrs, start, spec, want } = entry;
   const agents = opts.agents;
   const model = structuredClone(entry.model);
   model.properties.name = `sm ${++req}`;
@@ -93,7 +95,7 @@ async function check(entry, engine) {
       const message = { type: 'loadState', reqId, width: W, height: H, modelAttrs: base.modelAttrs, colors: base.colors.slice(0), activeViewer: 'look', attributes: agents ? {} : values };
       if (agents) {
         message.agents = structuredClone(base.agents);
-        attrs.forEach(([id], k) => { const a = message.agents.attrs[id]; a.buffer = (a.kind === 'float64' ? Float64Array : Int32Array).from(start[k]).buffer; });
+        attrs.forEach(([id], k) => { const a = message.agents.attrs[id]; a.buffer = STORED[a.kind].from(start[k]).buffer; });
       }
       await ask(worker, message, 'stateLoaded', reqId);
     };
@@ -102,17 +104,17 @@ async function check(entry, engine) {
       if (!agents) return { values: Object.fromEntries(attrs.map(([id, type]) => [id, Array.from(new TYPES[type](s.attributes[id].buffer))])) };
       const a = s.agents, f = k => new Float64Array(a[k]);
       return {
-        values: Object.fromEntries(attrs.map(([id]) => [id, Array.from(new (a.attrs[id].kind === 'float64' ? Float64Array : Int32Array)(a.attrs[id].buffer))])),
+        values: Object.fromEntries(attrs.map(([id]) => [id, Array.from(new STORED[a.attrs[id].kind](a.attrs[id].buffer))])),
         x: f('x'), y: f('y'), z: a.z ? f('z') : null, count: new Int32Array(a.bondCount), partner: new Int32Array(a.bondPartner), stride: a.maxBonds,
       };
     };
-    const hood = model.neighborhoods[0], coords = hood.coords3d ?? hood.coords.map(c => [0, ...c]);
+    const hood = model.neighborhoods[0], coords = hood.coords3d ?? hood.coords.map(c => [...c, 0]); // row, column, layer
     const worldOf = s => {
-      if (!agents) return { nbr: i => { const l = Math.floor(i / (W * H)), r = Math.floor((i % (W * H)) / W), c = i % W; return coords.map(([dl, dr, dc]) => ((l + dl + D) % D) * W * H + ((r + dr + H) % H) * W + ((c + dc + W) % W)); } };
+      if (!agents) return { together: true, nbr: i => { const l = Math.floor(i / (W * H)), r = Math.floor((i % (W * H)) / W), c = i % W; return coords.map(([dr, dc, dl]) => ((l + dl + D) % D) * W * H + ((r + dr + H) % H) * W + ((c + dc + W) % W)); } };
       const gap = (p, q, size) => { const d = Math.abs(p - q); return Math.min(d, size - d); };
       const ids = Array.from(s.x.keys());
       return {
-        near: i => ids.filter(j => j !== i && Math.hypot(gap(s.x[i], s.x[j], W), gap(s.y[i], s.y[j], H), D > 1 ? gap(s.z[i], s.z[j], D) : 0) <= RADIUS),
+        near: (i, radius = RADIUS) => ids.filter(j => j !== i && Math.hypot(gap(s.x[i], s.x[j], W), gap(s.y[i], s.y[j], H), D > 1 ? gap(s.z[i], s.z[j], D) : 0) <= radius),
         bonded: i => Array.from({ length: s.count[i] }, (_, k) => s.partner[i * s.stride + k]),
       };
     };
@@ -139,7 +141,6 @@ async function check(entry, engine) {
       const before = state.values, n = before[attrs[0][0]].length;
       if (n > 450) break; // near the model's limit of agents
       const expected = opts.sync ? structuredClone(before) : before;
-      if (!agents) for (const m of machines) if (m.sub) for (let i = 0; i < n; i++) if (!m.sub[1].includes(before[m.sub[0]][i])) expected[m.id][i] = 0;
       // The card runs all agents at once. An asynchronous rule sees its OWN writes at once,
       // but whether it sees one that ANOTHER agent makes in the same generation is undefined;
       // mostly it does not. (The other engines go one by one.) So: expect the values from the
@@ -154,10 +155,17 @@ async function check(entry, engine) {
         world.others = spied(start, id => ({ get: (v, k) => { seen.add(`${id}:${String(k)}`); return v[k]; } }));
         read = write = spied(before, id => ({ set: (v, k, x) => { if (v[k] !== x) changed.add(`${id}:${k}`); v[k] = x; return true; } }));
       }
-      const out = interpret(rule, machines, read, write, n, world);
-      for (const i of out.divided) { for (const [id] of attrs) expected[id].push(expected[id][i]); births++; }
+      const out = interpret(spec, read, write, n, world);
+      const daughters = [];
+      for (const i of out.divided) {
+        daughters.push([i, 0], [expected[attrs[0][0]].length, 1]);
+        for (const [id] of attrs) expected[id].push(expected[id][i]);
+        births++;
+      }
       await step(worker, 1);
       state = await getValues();
+      // The Division Event comes after the step, when the agents have moved and divided.
+      if (spec.born) { const after = worldOf(state); for (const [i, daughter] of daughters) born(spec, expected, i, daughter, after); }
       const bad = compareAll(state.values, expected, `generation ${g}`);
       if (bad && racing && [...seen].some(x => changed.has(x))) { unsettled = bad; break; }
       if (bad) return bad;
@@ -165,7 +173,7 @@ async function check(entry, engine) {
     }
     // One batch, where the answer cannot depend on how agents moved.
     let batch = false;
-    if (!unsettled && !/"near"|"divide"/.test(JSON.stringify([rule, machines]))) {
+    if (!unsettled && !/"near"|"divide"/.test(JSON.stringify(spec))) {
       await put();
       await step(worker, compared);
       const bad = compareAll((await getValues()).values, state.values, `a batch of ${compared}`);
@@ -186,7 +194,7 @@ export function run(url, files, keep = () => true, engine = 'webgpu') {
     for (const file of files) {
       for (const entry of await (await fetch(`${url}/${file}`)).json()) {
         // WebGPU has no asynchronous cells.
-        if ((!entry.opts.agents && !entry.opts.sync) || !keep(entry)) continue;
+        if ((!entry.opts.agents && !entry.opts.sync) || (engine === 'webgpu' && entry.spec?.cpuOnly) || !keep(entry)) continue;
         const kind = `${entry.opts.agents ? 'agents' : 'cells'} ${entry.opts.sync ? 'sync' : 'async'} ${entry.opts.d3 ? '3D' : '2D'}`;
         let r;
         try { r = await check(entry, engine); } catch (e) { r = `threw: ${e?.message ?? e}`; }

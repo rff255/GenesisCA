@@ -21,12 +21,14 @@ export const GetAgentsAttributeNode: NodeTypeDef = {
     { id: 'values', label: 'Values', kind: 'output', category: 'value', dataType: 'any', isArray: true },
   ],
   defaultConfig: { attributeId: '' },
-  compile: (nodeId, config, inputs) => {
+  compile: (nodeId, config, inputs, _boundary, ctx) => {
     const attr = config.attributeId as string || '_undef';
     const agents = inputs['agents'] || '[]';
     const i = `_gi${nodeId}`;
     const id = `_ga${nodeId}`;
     const vl = `_v${nodeId}_valsLen`;
+    // A sub-attribute: agents that do not have it are left out too.
+    const has = ctx?.parentMatchesExpr(attr, id);
     return [
       `_v${nodeId}_vals.length = 0; let ${vl} = 0;`,
       `for (let ${i} = 0; ${i} < ${agents}.length; ${i}++) {`,
@@ -35,7 +37,7 @@ export const GetAgentsAttributeNode: NodeTypeDef = {
       // exist" so it's excluded from the gather (iteration-context semantics),
       // matching Set Agents Attribute's guard. Without it a -1 / dead id from a
       // hand-built array would push undefined and poison a downstream Aggregate.
-      `  if (${id} >= 0 && ${id} < highWater && _alive[${id}]) _v${nodeId}_vals[${vl}++] = r_${attr}[${id}];`,
+      `  if (${id} >= 0 && ${id} < highWater && _alive[${id}]${has ? ` && (${has})` : ''}) _v${nodeId}_vals[${vl}++] = r_${attr}[${id}];`,
       `}`,
     ].join(' ') + '\n';
   },

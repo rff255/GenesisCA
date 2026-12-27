@@ -122,7 +122,7 @@ export function decodeVectorFromValues(
  *  component attributes (`<id>_vx/_vy`[/`_vz`]), preserving list order + the fields
  *  the storage / compiler layers read: `isModelAttribute`, `agentAccess` (a vector
  *  cell FIELD's components inherit the field access), and a per-component
- *  `boundaryValue` split. Each attr uses its OWN `vectorDims` (2 or 3). Non-vector
+ *  `boundaryValue` / `undefinedValue` split (each component belongs where its vector does). Each attr uses its OWN `vectorDims` (2 or 3). Non-vector
  *  attributes pass through untouched. Returns the SAME array (identity) when there
  *  are no vector attributes — the hot-path no-op. */
 export function expandVectorAttributes(attrs: Attribute[]): Attribute[] {
@@ -146,6 +146,12 @@ export function expandVectorAttributes(attrs: Attribute[]): Attribute[] {
       };
       if (bounds) comp.boundaryValue = String(bounds[i]);
       if (a.agentAccess) comp.agentAccess = a.agentAccess;
+      if (a.parentAttributeId) {
+        comp.parentAttributeId = a.parentAttributeId;
+        comp.parentValues = a.parentValues;
+        comp.parentGroups = a.parentGroups;
+        if (a.undefinedValue) comp.undefinedValue = String(parseVectorDefault(a.undefinedValue, dims)[i]);
+      }
       out.push(comp);
     }
   }

@@ -4,6 +4,9 @@ import type {
 import { arrivalOption, arrowName, elementName, groupPath, optionsIn, ownedDef } from '../../../model/stateMachine';
 import { expandMacros } from './macroExpand';
 import { collapseReroutes } from './rerouteCollapse';
+import { attrValueLiteralJS, isSubAttribute, subAttrInfo, type AttrOwner } from './subAttribute';
+import { expandVectorAttributes } from './vectorAttr';
+import { densityRadiusActive } from './densityExpand';
 import { buildLogicVarMap, MAX_VISIBLE, parseLogicExpression, VISIBLE_PORT_IDS } from './expression/logicParser';
 
 /**
@@ -23,6 +26,13 @@ import { buildLogicVarMap, MAX_VISIBLE, parseLogicExpression, VISIBLE_PORT_IDS }
  *      `choice` (the number of an exit) and `to`.
  *   3. None: run "while here", outer groups first. One: leave, the exit's action,
  *      set the state, enter.
+ * Attributes that belong to states (sub-attributes of the tag): those only the NEW state
+ * owns get their default before "leave", so whatever the arrow gives them stays; those
+ * only the OLD state owned get theirs before the state changes.
+ *
+ * Under the Division Event a run is something else (`buildDivided`): no arrow is tested,
+ * the "when divided" actions run, outer groups first, once per daughter.
+ *
  * A stored number that is no state (deleting a state converts no board) matches nothing in
  * 2 or 3, so the machine does nothing for that entity. Every state is therefore matched by
  * its number: never give a Switch here a default, or a group a test shorter than its list.
@@ -41,7 +51,11 @@ export interface StateMachineResult {
 }
 
 const RUN = 'runStateMachine';
+/** Holds the daughter number for "when divided", wherever the machine is run from. */
+const DAUGHTER = 'sm_agents_daughter';
 const IS_IN = 'isInState';
+/** The ids of the nodes that clear, at the start of an agent's step, what it does not have. */
+const OWN_START = 'sm_own';
 
 const KEYS = {
   cells: { nodes: 'graphNodes', edges: 'graphEdges', variables: 'variables' },
@@ -56,7 +70,7 @@ const RUN_ROOTS: Record<MachineGraphKind, readonly string[]> = {
 const OTHER_ROOTS: Readonly<Record<string, string>> = {
   initEvent: 'Init Event', gridInit: 'Grid Init Event', gridPeriodic: 'Grid Periodic Event',
   inputColor: 'an Input Mapping', outputMapping: 'an Output Mapping',
-  agentInit: 'Agent Init Event', agentPeriodic: 'Population Periodic Event', divisionEvent: 'Division Event',
+  agentInit: 'Agent Init Event', agentPeriodic: 'Population Periodic Event',
   agentInputMapping: 'an Input Mapping', agentOutputMapping: 'an Output Mapping',
 };
 
@@ -91,6 +105,16 @@ export const ALLOWED_IN_CHECK: ReadonlySet<string> = new Set<string>([
   'groupOperator', 'aggregate', 'makeVector', 'breakVector', 'vectorOp', 'getColorConstant', 'colorScale',
   'categoricalColor', 'makeColor', 'breakColor',
 ]);
+/** What a "when divided" action cannot contain. The Division Event runs outside the
+ *  agents' step: the generated function has no neighbour search, no forces and
+ *  no requests, and would stop with "… is not defined" (`agentAbi.ts`, kind `division`).
+ *  `scripts/verify-state-machines.mjs` runs every agent node there and fails when this
+ *  list has one too few or one too many. */
+const NOT_WHEN_DIVIDED: ReadonlySet<string> = new Set<string>([
+  'getNearbyAgents', 'getAgentsInView', 'senseHemifield', 'neighbourDensity', // the last only with a Radius
+  'applyForce', 'applyForceToAgent', 'applyForceToAgents',
+  'createAgent', 'addAgentToWorld', 'divideAgent', 'killAgent',
+]);
 /** Drawn in the editor, never compiled. */
 const EDITOR_ONLY: ReadonlySet<string> = new Set(['commentNode', 'groupNode', 'rerouteNode']);
 
@@ -104,14 +128,16 @@ const isMachineNode = (n: GraphNode): boolean => n.data?.nodeType === RUN || n.d
 const anyMachineNode = (nodes: readonly GraphNode[] | undefined): boolean => !!nodes?.some(isMachineNode);
 const macroIdOf = (n: GraphNode): string => (n.data?.nodeType === 'macro' ? String(n.data.config?.macroDefId ?? '') : '');
 
-/** Visit `nodes` and the nodes of every macro they use, each macro once. */
-function walkNodes(model: CAModel, nodes: readonly GraphNode[], visit: (n: GraphNode) => void, seen = new Set<string>()): void {
+/** Visit `nodes` and the nodes of every macro they use, each macro once. `edges`: the
+ *  wires of the graph a node is in. */
+function walkNodes(model: CAModel, nodes: readonly GraphNode[], visit: (n: GraphNode, edges: readonly GraphEdge[]) => void, edges: readonly GraphEdge[] = [], seen = new Set<string>()): void {
   for (const n of nodes) {
-    visit(n);
+    visit(n, edges);
     const id = macroIdOf(n);
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    walkNodes(model, model.macroDefs?.find(d => d.id === id)?.nodes ?? [], visit, seen);
+    const def = model.macroDefs?.find(d => d.id === id);
+    walkNodes(model, def?.nodes ?? [], visit, def?.edges, seen);
   }
 }
 
@@ -230,8 +256,9 @@ class Lowering {
     const k = KEYS[this.kind];
     const nodes = this.model[k.nodes] ?? [], edges = this.model[k.edges] ?? [];
     this.rejectSelfRuns(nodes);
-    this.rejectOtherRoots(nodes, edges);
-    const graph = this.graph(nodes, edges);
+    const divided = this.runsUnderDivision(nodes, edges);
+    let graph = this.graph(divided.size > 0 ? nodes.map(n => (divided.has(n.id) ? this.dividedNode(n) : n)) : nodes, edges);
+    if (this.kind === 'agents') graph = this.clearAtStart(this.passDaughter(graph));
     if (graph.nodes === nodes && this.machines.size === 0
         && (this.model.macroDefs ?? []).every(d => this.defs.get(d.id) === d)) return this.model;
     return {
@@ -282,12 +309,15 @@ class Lowering {
     for (const attr of this.runsIn(nodes)) visit(attr, []);
   }
 
-  /** A machine needs one current entity whose step it is. */
-  private rejectOtherRoots(nodes: GraphNode[], edges: GraphEdge[]): void {
-    const roots = nodes.filter(n => OTHER_ROOTS[n.data?.nodeType] !== undefined);
-    if (roots.length === 0 || this.runsIn(nodes).length === 0) return;
+  /** A machine needs one current entity whose step it is, or a daughter of a division.
+   *  Returns the nodes of `nodes` (machine nodes, or macros that hold them) that run
+   *  under the Division Event. */
+  private runsUnderDivision(nodes: GraphNode[], edges: GraphEdge[]): Set<string> {
+    const divided = new Set<string>(), stepped = new Set<string>();
+    const isRoot = (t: string): boolean => t === 'divisionEvent' || OTHER_ROOTS[t] !== undefined;
+    if (!nodes.some(n => isRoot(n.data?.nodeType)) || this.runsIn(nodes).length === 0) return divided;
     const expanded = expandMacros(nodes, edges, this.model);
-    if (expanded.error) return; // the compiler reports it
+    if (expanded.error) return divided; // the compiler reports it
     const flat = collapseReroutes(expanded.nodes, expanded.edges);
     const byId = new Map(flat.nodes.map(n => [n.id, n]));
     const next = new Map<string, string[]>();
@@ -295,18 +325,26 @@ class Lowering {
       if (!e.sourceHandle?.startsWith('output_flow_')) continue;
       next.set(e.source, [...(next.get(e.source) ?? []), e.target]);
     }
-    for (const root of roots) {
+    const allowed = RUN_ROOTS[this.kind].map(t => (t === 'step' ? 'Generation Step' : t === 'periodicStep' ? 'Agent Periodic Step' : spelled(t))).join(' or ');
+    for (const root of flat.nodes) {
+      const type = root.data?.nodeType;
+      if (!isRoot(type) && !RUN_ROOTS[this.kind].includes(type)) continue;
       const seen = new Set([root.id]);
       for (const id of seen) {
         const n = byId.get(id);
         const attr = n?.data.nodeType === RUN ? this.tagOf(n) : undefined;
         if (attr) {
-          const allowed = RUN_ROOTS[this.kind].map(t => (t === 'step' ? 'Generation Step' : t === 'periodicStep' ? 'Agent Periodic Step' : spelled(t))).join(' or ');
-          fail(`"${attr.name}" runs under ${OTHER_ROOTS[root.data.nodeType]}. Run it under ${allowed}.`);
+          if (OTHER_ROOTS[type]) fail(`"${attr.name}" runs under ${OTHER_ROOTS[type]}. Run it under ${allowed}.`);
+          const placed = expanded.origin?.get(id)?.macroPath?.[0] ?? id;
+          (type === 'divisionEvent' ? divided : stepped).add(placed);
+          if (divided.has(placed) && stepped.has(placed)) {
+            fail(`"${attr.name}" runs under Division Event and under ${allowed} from the same place. Give each event its own Run State Machine.`);
+          }
         }
         for (const t of next.get(id) ?? []) seen.add(t);
       }
     }
+    return divided;
   }
 
   private rejectWritesInCheck(attr: Attribute, arrow: DiagramArrow, def: MacroDef): void {
@@ -315,6 +353,17 @@ class Lowering {
       fail(`"${attr.name}", arrow ${arrowName(attr, arrow)}: its check contains ${spelled(n.data.nodeType)}. `
         + 'A check can only read, decide, and set local variables.');
     });
+  }
+
+  private rejectWhenDivided(attr: Attribute, elementId: string, def: MacroDef): void {
+    walkNodes(this.model, def.nodes, (n, edges) => {
+      const type = n.data?.nodeType;
+      if (!NOT_WHEN_DIVIDED.has(type)) return;
+      if (type === 'neighbourDensity' && !densityRadiusActive(n.id, n.data.config, edges)) return;
+      fail(`"${attr.name}", ${attr.diagram!.groups.some(g => g.id === elementId) ? 'group' : 'state'} "${elementName(attr, elementId)}": `
+        + `its "when divided" action contains ${spelled(type)}${type === 'neighbourDensity' ? ' with a Radius' : ''}, which does not work right after a division. `
+        + 'Use it in another action.');
+    }, def.edges);
   }
 
   // --- rewriting graphs ------------------------------------------------------
@@ -344,6 +393,71 @@ class Lowering {
     if (g.nodes !== def.nodes) this.defs.set(id, { ...def, ...g });
   }
 
+  /** The same node, marked: its machine runs "when divided". A macro gets a copy of its
+   *  own, for the step may use the same one. */
+  private dividedNode(n: GraphNode): GraphNode {
+    const config = n.data.nodeType === RUN ? { ...n.data.config, _divided: true }
+      : { ...n.data.config, macroDefId: this.dividedDef(macroIdOf(n)) };
+    return { ...n, data: { ...n.data, config } };
+  }
+  private dividedDef(id: string): string {
+    const def = this.defs.get(id);
+    if (!def || this.runsIn(def.nodes).length === 0) return id;
+    const copy = `${id}_divided`;
+    if (!this.defs.has(copy)) {
+      this.defs.set(copy, def); // its own place first: a macro may hold itself, which the compiler reports
+      this.defs.set(copy, { ...def, id: copy, nodes: def.nodes.map(n => (n.data.nodeType === RUN || macroIdOf(n) ? this.dividedNode(n) : n)) });
+    }
+    return copy;
+  }
+
+  /** Run `first` when the event `rootId` starts, before what the user wired to it. */
+  private atStart(graph: { nodes: GraphNode[]; edges: GraphEdge[] }, rootId: string, b: Builder, first: Flow): { nodes: GraphNode[]; edges: GraphEdge[] } {
+    const isDo = (e: GraphEdge): boolean => e.source === rootId && e.sourceHandle === 'output_flow_do';
+    const seq = b.node('sequence', { extraCount: 0 });
+    b.flow(seq, 'first', first);
+    const edges = graph.edges.map(e => (isDo(e) ? { ...e, source: seq, sourceHandle: 'output_flow_then' } : e));
+    b.flow(rootId, 'do', { node: seq, port: 'do' });
+    return { nodes: [...graph.nodes, ...b.nodes], edges: [...edges, ...b.edges] };
+  }
+
+  private passDaughter(graph: { nodes: GraphNode[]; edges: GraphEdge[] }): { nodes: GraphNode[]; edges: GraphEdge[] } {
+    const root = graph.nodes.find(n => n.data?.nodeType === 'divisionEvent');
+    if (!root || !this.variables.some(v => v.id === DAUGHTER)) return graph;
+    const b = new Builder('sm_daughter');
+    return this.atStart(graph, root.id, b, b.store(DAUGHTER, { node: root.id, port: 'daughterIndex' }));
+  }
+
+  /** An agent can be put into another state from outside its own arrows: by another agent,
+   *  the brush, the Division Event. So its step starts by giving the attributes it does
+   *  not have their default. The cells' engine does the same for a cell: in its copy from
+   *  one generation to the next, or before an asynchronous step. */
+  private clearAtStart(graph: { nodes: GraphNode[]; edges: GraphEdge[] }): { nodes: GraphNode[]; edges: GraphEdge[] } {
+    const byOwners = new Map<string, Attribute[]>();
+    for (const a of this.attributes) {
+      if (this.ownersOf(a).length === 0) continue;
+      const key = JSON.stringify(this.ownersOf(a).map(o => [o.parent.id, o.values]));
+      byOwners.set(key, [...(byOwners.get(key) ?? []), a]);
+    }
+    // Already there: this graph was lowered before. Scans hand on what they got from
+    // `stateMachineView`, and a second start under the same ids would ruin the graph.
+    if (graph.nodes.some(n => n.id === `${OWN_START}0`)) return graph;
+    let { nodes } = graph;
+    let root = nodes.find(n => n.data?.nodeType === 'behaviourStep');
+    if (byOwners.size === 0 || (!root && !nodes.some(n => n.data?.nodeType === 'periodicStep'))) return graph;
+    if (!root) {
+      // Without one, `expandPeriodicSteps` would add it, after this.
+      root = { id: 'sm_own_step', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'behaviourStep', config: {} } };
+      nodes = [...nodes, root];
+    }
+    const b = new Builder(OWN_START);
+    const clear = b.all([...byOwners.values()].map(list => b.when(() => {
+      const has = this.presence(b, list[0]!, 0);
+      return b.formula(has.text, has.inputs);
+    }, null, b.all(list.map(a => this.toDefault(b, a))))));
+    return this.atStart({ nodes, edges: graph.edges }, root.id, b, clear);
+  }
+
   /** The node keeps its id and becomes a Sequence: run the machine, then go on. */
   private runNode(b: Builder, n: GraphNode, edges: GraphEdge[]): GraphEdge[] {
     const attr = this.tagOf(n);
@@ -351,7 +465,9 @@ class Lowering {
     const changed = (e: GraphEdge): boolean => e.source === n.id && e.sourceHandle === 'output_value_justChanged';
     const parts: Flow[] = [];
     const changedId = `sm_${this.kind}_changed_${this.variables.length}`;
-    if (attr) {
+    const divided = n.data.config._divided === true;
+    if (attr && divided) parts.push({ node: b.macro(this.machine(attr, true)), port: 'do' });
+    else if (attr) {
       parts.push({ node: b.macro(this.machine(attr)), port: 'do' });
       if (edges.some(changed)) {
         this.variable(changedId, 'bool');
@@ -364,7 +480,7 @@ class Lowering {
     return edges.map(e => {
       if (next(e)) return { ...e, sourceHandle: `output_flow_${port(parts.length)}` };
       if (!changed(e)) return e;
-      const from = attr ? b.read(changedId) : b.formula('false', []);
+      const from = attr && !divided ? b.read(changedId) : b.formula('false', []);
       return { ...e, source: from.node, sourceHandle: `output_value_${from.port}` };
     });
   }
@@ -376,6 +492,7 @@ class Lowering {
   }
 
   private variable(id: string, dataType: 'integer' | 'bool'): void {
+    if (this.variables.some(v => v.id === id)) return;
     this.variables.push({ id, name: id, kind: 'scalar', dataType, initialValue: dataType === 'bool' ? 'false' : '0' });
   }
 
@@ -389,22 +506,45 @@ class Lowering {
     return { node: b.node('getCellAttribute', { attributeId }), port: 'value' };
   }
 
+  private ownersOf(attr: Attribute): AttrOwner[] {
+    return subAttrInfo(attr, { attributes: this.attributes })?.owners ?? [];
+  }
+
   /** The parents that must have the right value for the entity to HAVE `attr` (a
    *  sub-attribute). An entity without the tag is in no state: its machine does not run.
    *  The formula's inputs are named from the `first`-th letter on. */
   private presence(b: Builder, attr: Attribute, first: number): { text: string; inputs: Port[] } {
-    const inputs: Port[] = [], parts: string[] = [];
-    const seen = new Set<Attribute>();
-    for (let a: Attribute | undefined = attr; a?.parentAttributeId && !seen.has(a);) {
-      seen.add(a);
-      const parent: Attribute | undefined = this.attributes.find(x => x.id === a!.parentAttributeId);
-      if (!parent) break;
-      const values = (a.parentValues ?? []).map(v => (v === 'true' ? 1 : v === 'false' ? 0 : Number(v)));
-      parts.push(oneOf(VISIBLE_PORT_IDS[first + inputs.length]!, values));
-      inputs.push(this.own(b, parent.id));
-      a = parent;
+    const owners = this.ownersOf(attr);
+    if (first + owners.length > MAX_VISIBLE) fail(`"${attr.name}": it belongs to states of states more than ${MAX_VISIBLE - 1} levels deep.`);
+    return {
+      text: owners.map((o, i) => oneOf(VISIBLE_PORT_IDS[first + i]!, o.values)).join(' AND '),
+      inputs: owners.map(o => this.own(b, o.parent.id)),
+    };
+  }
+
+  /** Give the current entity's `attr` its default value. */
+  private toDefault(b: Builder, attr: Attribute): Flow {
+    const set = b.node('setAttribute', { attributeId: attr.id, _port_value: attrValueLiteralJS(attr, attr.defaultValue) });
+    if (attr.type === 'vector') {
+      const parts = expandVectorAttributes([attr]).map((a, i) => [`_port_${'xyz'[i]!}`, a.defaultValue]);
+      b.value({ node: b.node('makeVector', Object.fromEntries(parts)), port: 'vector' }, set, 'value');
     }
-    return { text: parts.join(' AND '), inputs };
+    return { node: set, port: 'do' };
+  }
+
+  /** The attributes that belong to states of `tag`, directly or through one that does, as
+   *  lists that the same states own. */
+  private ownedBy(tag: Attribute): Array<{ options: number[]; attributes: Attribute[] }> {
+    const lists = new Map<string, { options: number[]; attributes: Attribute[] }>();
+    for (const a of this.attributes) {
+      const link = this.ownersOf(a).find(o => o.parent === tag);
+      if (!link) continue;
+      const key = [...link.values].sort((x, y) => x - y).join();
+      const list = lists.get(key) ?? { options: link.values, attributes: [] };
+      list.attributes.push(a);
+      lists.set(key, list);
+    }
+    return [...lists.values()];
   }
 
   private membership(b: Builder, attr: Attribute | undefined, elementId: string, id?: string): Port {
@@ -513,15 +653,17 @@ class Lowering {
 
   // --- the machine -----------------------------------------------------------
 
-  private machine(attr: Attribute): MacroDef {
-    const built = this.machines.get(attr.id);
+  /** `divided`: what runs under the Division Event instead. */
+  private machine(attr: Attribute, divided = false): MacroDef {
+    const id = `sm_${attr.id}${divided ? '_divided' : ''}`;
+    const built = this.machines.get(id);
     if (built) return built;
-    const { nodes, edges } = this.buildMachine(attr);
+    const { nodes, edges } = divided ? this.buildDivided(attr, id) : this.buildMachine(attr, id);
     const def: MacroDef = {
-      id: `sm_${attr.id}`, name: attr.name, nodes, edges, exposedOutputs: [],
+      id, name: attr.name, nodes, edges, exposedOutputs: [],
       exposedInputs: [{ portId: 'do', label: 'DO', dataType: 'any', category: 'flow', internalNodeId: '', internalPortId: '' }],
     };
-    this.machines.set(attr.id, def);
+    this.machines.set(id, def);
     this.defs.set(def.id, def);
     return def;
   }
@@ -532,8 +674,19 @@ class Lowering {
     const def = ownedDef(this.model, attr.id, role, elementId);
     const inputs = new Set(def?.nodes.filter(n => n.data.nodeType === 'macroInput').map(n => n.id));
     if (!def?.edges.some(e => inputs.has(e.source) && e.sourceHandle.startsWith('output_flow_'))) return null;
-    this.macro(def.id);
-    return { node: b.macro(def), port: 'do' };
+    if (role !== 'divided') {
+      this.macro(def.id);
+      return { node: b.macro(def), port: 'do' };
+    }
+    this.rejectWhenDivided(attr, elementId, def);
+    const id = this.dividedDef(def.id);
+    this.macro(id);
+    const at = b.macro(this.defs.get(id)!);
+    if (def.exposedInputs.some(p => p.portId === 'daughterIndex')) {
+      this.variable(DAUGHTER, 'integer');
+      b.value(b.read(DAUGHTER), at, 'daughterIndex');
+    }
+    return { node: at, port: 'do' };
   }
 
   /** A check whose exit is wired straight to its start: put a node in between, for the
@@ -559,16 +712,45 @@ class Lowering {
     return fixed;
   }
 
-  private buildMachine(attr: Attribute): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  /** States with their number, and groups in reading order: an outer one before the ones
+   *  inside it. */
+  private places(attr: Attribute): { states: Array<{ id: string; option: number }>; groups: Array<{ id: string; options: number[] }> } {
+    const d = attr.diagram!;
+    const count = Math.min(d.states.length, attr.tagOptions?.length ?? 0);
+    const depth = (id: string): number => groupPath(d, id).length;
+    return {
+      states: d.states.slice(0, count).map((s, option) => ({ id: s.id, option })),
+      groups: [...d.groups].sort((x, y) => depth(x.id) - depth(y.id)).map(g => ({ id: g.id, options: optionsIn(d, g.id)! })),
+    };
+  }
+
+  /** The body of a generated macro: `turn`, for an entity that has the tag. */
+  private onlyWithTag(b: Builder, attr: Attribute, id: string, before: Flow, turn: Flow): { nodes: GraphNode[]; edges: GraphEdge[] } {
+    const has = this.presence(b, attr, 0);
+    const body = b.all([before, has.text ? b.when(() => b.formula(has.text, has.inputs), turn) : turn]);
+    const input = b.node('macroInput', { macroDefId: id });
+    b.flow(input, 'do', body);
+    return { nodes: b.nodes, edges: b.edges };
+  }
+
+  private buildDivided(attr: Attribute, id: string): { nodes: GraphNode[]; edges: GraphEdge[] } {
+    const { from } = this.names(attr);
+    this.variable(from, 'integer');
+    const b = new Builder('k');
+    const { states, groups } = this.places(attr);
+    return this.onlyWithTag(b, attr, id, null, b.all([
+      b.store(from, this.own(b, attr.id)),
+      ...groups.map(g => b.when(() => b.formula(oneOf('a', g.options), [b.read(from)]), this.action(b, attr, 'divided', g.id))),
+      b.pick(from, states.map(s => [s.option, this.action(b, attr, 'divided', s.id)])),
+    ]));
+  }
+
+  private buildMachine(attr: Attribute, id: string): { nodes: GraphNode[]; edges: GraphEdge[] } {
     const d = attr.diagram!;
     const v = this.names(attr);
-    for (const id of [v.from, v.to, v.choice]) this.variable(id, 'integer');
+    for (const name of [v.from, v.to, v.choice]) this.variable(name, 'integer');
     const b = new Builder('k');
-    const count = Math.min(d.states.length, attr.tagOptions?.length ?? 0);
-    const states = d.states.slice(0, count).map((s, option) => ({ ...s, option }));
-    // Groups in reading order: an outer one before the ones inside it.
-    const groups = d.groups.map(g => ({ id: g.id, depth: groupPath(d, g.id).length, options: optionsIn(d, g.id)! }))
-      .sort((x, y) => x.depth - y.depth);
+    const { states, groups } = this.places(attr);
     const undecided = (): Port => b.formula('a == 0', [b.read(v.choice)]);
     const isIn = (options: readonly number[]) => (): Port => b.formula(oneOf('a', options), [b.read(v.from)]);
 
@@ -631,13 +813,18 @@ class Lowering {
     // --- an arrow: leave inside out, act, set the state, enter outside in ---
     const crossing = (options: readonly number[], outOf: string, into: string) => (): Port =>
       b.formula(`${oneOf('a', options)} AND NOT ${oneOf('b', options)}`, [b.read(outOf), b.read(into)]);
+    const owned = this.ownedBy(attr);
+    const cleared = (outOf: string, into: string): Flow[] => owned.map(x =>
+      b.when(crossing(x.options, outOf, into), b.all(x.attributes.map(a => this.toDefault(b, a)))));
     const go = (): Flow => {
       const set = b.node('setAttribute', { attributeId: attr.id });
       b.value(b.read(v.to), set, 'value');
       return b.all([
+        ...cleared(v.to, v.from), // what only the new state has
         b.pick(v.from, states.map(s => [s.option, this.action(b, attr, 'leave', s.id)])),
         ...[...groups].reverse().map(g => b.when(crossing(g.options, v.from, v.to), this.action(b, attr, 'leave', g.id))),
         b.pick(v.choice, exits.map((x, i) => [i + 1, this.action(b, attr, 'action', x.id)])),
+        ...cleared(v.from, v.to), // what only the old state had
         { node: set, port: 'do' },
         ...groups.map(g => b.when(crossing(g.options, v.to, v.from), this.action(b, attr, 'enter', g.id))),
         b.pick(v.to, states.map(s => [s.option, this.action(b, attr, 'enter', s.id)])),
@@ -649,14 +836,7 @@ class Lowering {
       decide,
       exits.length > 0 ? b.when(undecided, stay, go()) : stay,
     ]);
-    const has = this.presence(b, attr, 0);
-    const body = b.all([
-      b.store(v.choice, 0),
-      has.text ? b.when(() => b.formula(has.text, has.inputs), turn) : turn,
-    ]);
-    const input = b.node('macroInput', { macroDefId: `sm_${attr.id}` });
-    b.flow(input, 'do', body);
-    return { nodes: b.nodes, edges: b.edges };
+    return this.onlyWithTag(b, attr, id, b.store(v.choice, 0), turn);
   }
 }
 
@@ -664,8 +844,27 @@ class Lowering {
 // The two ways in
 // ---------------------------------------------------------------------------
 
+/** "A" only where "B" has a value, and "B" only where "A" has one: nothing has either. */
+function ownershipLoop(attributes: readonly Attribute[]): string | undefined {
+  for (const start of attributes) {
+    const path: Attribute[] = [];
+    for (let a: Attribute | undefined = start; isSubAttribute(a);) {
+      path.push(a);
+      const id: string = a.parentAttributeId;
+      a = attributes.find(x => x.id === id);
+      if (a === start) return `The attribute ${[...path, start].map(x => `"${x.name}"`).join(' belongs to ')}. Remove one of these.`;
+      if (a && path.includes(a)) break; // found when `start` is one of the loop
+    }
+  }
+  return undefined;
+}
+
 function lower(model: CAModel, kind: MachineGraphKind): { model: CAModel; error?: string } {
-  if (!anyMachineNode(model[KEYS[kind].nodes]) && !model.macroDefs?.some(d => anyMachineNode(d.nodes))) return { model };
+  const attributes = (kind === 'agents' ? model.agentAttributes : model.attributes) ?? [];
+  const loop = ownershipLoop(attributes);
+  if (loop) return { model, error: loop };
+  if (!anyMachineNode(model[KEYS[kind].nodes]) && !model.macroDefs?.some(d => anyMachineNode(d.nodes))
+      && !(kind === 'agents' && attributes.some(isSubAttribute))) return { model };
   try {
     return { model: new Lowering(model, kind).run() };
   } catch (e) {
@@ -675,7 +874,8 @@ function lower(model: CAModel, kind: MachineGraphKind): { model: CAModel; error?
 }
 
 /** For a compile front-end: the graph to compile, BEFORE `expandMacros`, and the model
- *  to compile it with. The inputs themselves when there is no state machine. */
+ *  to compile it with. The inputs themselves when there is no state machine, or when they
+ *  are lowered already. */
 export function withStateMachines(
   nodes: GraphNode[], edges: GraphEdge[], model: CAModel, kind: MachineGraphKind,
 ): StateMachineResult {

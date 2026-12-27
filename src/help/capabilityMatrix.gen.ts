@@ -838,13 +838,13 @@ export const CAPACITY_LIMITS: CapacityLimit[] = [
     "key": "AGENT_NEARBY_SCRATCH_SLOTS",
     "label": "Proximity-query scratch slots (WebAssembly agents)",
     "value": 4,
-    "note": "Simultaneous Get Nearby Agents / Get Agents In View producers in one agent graph. Above this the agent loop runs on JavaScript — a capacity clamp, never a wrong result."
+    "note": "Get Nearby Agents / Get Agents In View results that one agent needs at the same time: those in different branches share a slot. Above this the agent loop runs on JavaScript — a capacity clamp, never a wrong result."
   },
   {
     "key": "AGENT_WEBGPU_NEARBY_SLOTS",
     "label": "Array-producer slots (WebGPU agents)",
     "value": 6,
-    "note": "Every array-producing node counts. A Neighbour Census emits two, so roughly three census nodes fit. Above this the agent loop falls back to a CPU engine."
+    "note": "Arrays that one agent needs at the same time: those in different branches share a slot. A Neighbour Census emits two, so roughly three census nodes fit side by side. Above this the agent loop falls back to a CPU engine."
   },
   {
     "key": "AGENT_GPU_ARRAY_CAP",
@@ -898,9 +898,9 @@ export const CAPACITY_LIMITS: CapacityLimit[] = [
 
 /** Node counts, so prose never hard-codes a number that can rot. */
 export const NODE_COUNTS = {
-  "registry": 156,
+  "registry": 158,
   "hiddenMacro": 3,
-  "selectable": 153,
+  "selectable": 155,
   "agent": 53,
   "overseer": 20,
   "agentOnWasm": 45,

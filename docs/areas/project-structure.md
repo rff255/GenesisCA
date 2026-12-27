@@ -94,6 +94,7 @@ genesis-ca/
 │   │           ├── traceOrigin.ts    # Rule Trace: the ORIGIN table (lowered id → user node / port / composite component / macro path) folded from the ADDITIVE `origin` map each lowering pass returns (no id is ever renamed) + `resolveTraceOrigin` + THE ONE definition of the trace ROOT KEYS (re-exported by traceProtocol.ts) + `CompileOptions`
 │   │           ├── macroExpand.ts    # Shared expandMacros — flattens macro instances (all 3 targets)
 │   │           ├── danglingRefs.ts   # Pre-compile gate: a NON-EMPTY config id naming a model element the model lacks (a cross-model paste / macro import) returns a NAMED compile error instead of emitting `_undef` (cell + agent graphs)
+│   │           ├── listSlots.ts      # Which of an agent engine's few lists of agents a node writes to, shared between code blocks when a rule has more
 │   │           ├── stateMachines.ts  # Run State Machine / Is In State → ordinary nodes, before expandMacros (withStateMachines, and stateMachineView for passes that scan a graph uncompiled)
 │   │           ├── unshareFlow.ts    # Where flow wires meet: a copy of the nodes per path, so each path reads what it stored itself (every model, all engines)
 │   │           ├── wiresOf.ts        # A node's entries in the compilers' edge maps, indexed (never scan a whole map per node)

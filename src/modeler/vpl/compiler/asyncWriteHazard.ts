@@ -199,6 +199,9 @@ export interface AsyncHazardInput {
   rootFlowPortId: string;
   /** Only async-mode step/init roots have the single-buffer hazard. */
   isAsync: boolean;
+  /** `ownerIdsOf` (subAttribute.ts): reading a sub-attribute also reads the parents
+   *  that decide whether it is there. */
+  ownersOf: (attrId: string) => string[];
 }
 
 /** Returns the ids of DIRECT-READER nodes that have a may-write-before hazard.
@@ -206,7 +209,7 @@ export interface AsyncHazardInput {
 export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<string> {
   const hazards = new Set<string>();
   if (!input.isAsync) return hazards;
-  const { nodeMap, inputToSource, inputToSources, flowOutputToTargets, rootNodeId, rootFlowPortId } = input;
+  const { nodeMap, inputToSource, inputToSources, flowOutputToTargets, rootNodeId, rootFlowPortId, ownersOf } = input;
 
   /** Value-input source node ids of `nodeId` — static def ports + dynamic
    *  edge-map ports (switch `case_N_cond/val`). Mirrors sinkAnalysis /
@@ -284,7 +287,7 @@ export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<strin
       const node = nodeMap.get(id);
       if (!node) continue;
       if (DIRECT_READER_TYPES.has(node.data.nodeType)) {
-        const keys = attrKeysRead(node);
+        const keys = attrKeysRead(node).flatMap(k => [k, ...ownersOf(k)]);
         if (keys.length) result.push({ id, keys });
       }
       // Keep walking inputs: a reader's own inputs (e.g. an index source) may

@@ -619,8 +619,9 @@ async function unchanged(M, report) {
   report('D a wire left over from a removed output is not a path', /_path\d/.test(M.compileGraph(stale.graphNodes, stale.graphEdges, stale).stepCode) ? 'copied' : '');
   // The engines' few lists: 4 on WASM, 6 on WebGPU. Met four ways, a rule still needs only its own.
   const lists = n => [['pick', A_, [0, 1, 2, 3].map(k => [['var', 'v', 1 + (k % 2)]])], ...Array.from({ length: n }, () => ['set', 'b', { near: V }])];
-  for (const [engine, limit, supported] of [['WASM', 4, M.isAgentGraphWasmSupported], ['WebGPU', 6, M.isAgentGraphWebGPUSupported]]) {
-    report(`D ${limit} lists met four ways still run on ${engine}`, supported(modelOf(lists(limit), agent)) ? '' : 'refused');
+  for (const [engine, limit, supported, compile] of [['WASM', 4, M.isAgentGraphWasmSupported, M.compileAgentGraphWasmForModel], ['WebGPU', 6, M.isAgentGraphWebGPUSupported, M.compileAgentGraphWebGPUForModel]]) {
+    const model = modelOf(lists(limit), agent);
+    report(`D ${limit} lists met four ways still run on ${engine}`, supported(model) ? compile(model).error ?? '' : 'refused');
     report(`D and ${limit + 1} do not`, supported(modelOf(lists(limit + 1), agent)) ? 'accepted' : '');
   }
 }
@@ -657,8 +658,9 @@ const CONTROLS = [
   breaks('a wire left over from a removed output counts', 'D', IN, 'if (isFlow(e) && !isFollowed(e, byId.get(e.source))) continue;', ''),
   breaks('everything is copied, needed or not', 'D', IN, 'const written = new Set<string>();\n    for (const x of following(split.get(id)!))', 'const written = new Set<string>();\n    for (const x of order)'),
   breaks('a value read elsewhere too is copied', 'D', IN, '!!users && [...users].every(u => at.after.has(u)) && changes(id, at)', '!!users && changes(id, at)'),
-  breaks('every copy takes a list of its own: WASM', 'D', 'agentWasm/compile.ts', 'nearbyArrayProducers.add(originalId(n));', 'nearbyArrayProducers.add(n.id);'),
-  breaks('every copy takes a list of its own: WebGPU', 'D', 'agentWebgpu/compile.ts', "return [[n.id, originalId(n)]];", 'return [[n.id, n.id]];'),
+  // Not on WebGPU: there, counting and emitting ask one table, and a rule counted too high
+  // only shares its lists (listSlots.ts), which changes no result.
+  breaks('every copy takes a list of its own: WASM', 'D', 'agentWasm/compile.ts', 'ctx.nearbySlots.take(originalId(naNode))', 'ctx.nearbySlots.take(naNode.id)'),
   breaks('Rule Trace is not told about the copies', 'D', IN, 'origin.set(copy, { nodeId: id });', ''),
 ];
 

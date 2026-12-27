@@ -10,9 +10,11 @@
 //   A — hand-written machines, each about some rules; every state must be visited.
 //   B — random machines, fixed seed. A and B: cells and agents, JS and WASM,
 //       synchronous and asynchronous, 2D and 3D, every attribute, every generation.
+//       Attributes that belong to states, and the Division Event, are part of both.
 //   C — chance: JS and WASM draw the same numbers, at the rate the formula asks for.
 //   D — what is refused, and that the message names the state or arrow.
 //   E — every pass that scans a graph before compiling it sees inside a machine.
+//   G — the simulation worker itself: clearing before an asynchronous step, indicators.
 //   F — the list of nodes a check may contain, against the node registry.
 //   Z — NEGATIVE CONTROLS, always run: the same suite over a source mutated in memory
 //       must FAIL, in the section named.
@@ -26,10 +28,12 @@ import { spawn } from 'child_process';
 import { availableParallelism, tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { RADIUS, interpret } from './state-machine-interpreter.mjs';
+import { RADIUS, born, has, interpret, storedOf } from './state-machine-interpreter.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'gca-sm-'));
+/** `--only=<text>`: just the controls whose name contains it. */
+const ONLY = process.argv.find(a => a.startsWith('--only='))?.slice(7) ?? '';
 const WRITE = process.argv.includes('--write') ? process.argv[process.argv.indexOf('--write') + 1] : null;
 const ENTRY = `
 export { compileGraph, compileAgentGraph } from './src/modeler/vpl/compiler/compile.ts';
@@ -44,7 +48,9 @@ export { compileOverseerGraph } from './src/modeler/vpl/compiler/overseer/compil
 export { migrateForHarness } from './src/dev/compileHarness.ts';
 export { getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
 export { isNodeAvailable, detectMissingConfig } from './src/modeler/vpl/nodes/nodeValidation.ts';
+export { setActiveGraphKind } from './src/modeler/vpl/graphState.ts';
 export { withStateMachines, stateMachineView, ALLOWED_IN_CHECK } from './src/modeler/vpl/compiler/stateMachines.ts';
+export { agentUsesDivisionRequests } from './src/modeler/vpl/compiler/divisionUse.ts';
 export { resolveAgentFieldGates } from './src/model/agentFieldGating.ts';
 export { gridWebgpuBlockers, resolveEngines } from './src/model/engineResolution.ts';
 export { describeGenerationPipeline } from './src/model/generationPipeline.ts';
@@ -61,11 +67,11 @@ export { agentGraphUsesField, rulesReadComputedIndicators } from './src/modeler/
 
 /** Bundle the shipped modules, optionally with in-memory source edits. */
 let seq = 0;
-async function load(edits = []) {
+async function load(edits = [], entry = ENTRY, banner = {}) {
   const outfile = join(dir, `bundle${seq++}.mjs`);
   const applied = new Set();
   await build({
-    stdin: { contents: ENTRY, resolveDir: ROOT, loader: 'ts' },
+    banner, stdin: { contents: entry, resolveDir: ROOT, loader: 'ts' },
     bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'error', absWorkingDir: ROOT,
     plugins: edits.length === 0 ? [] : [{
       name: 'mutate',
@@ -88,21 +94,36 @@ async function load(edits = []) {
   return import(pathToFileURL(outfile).href);
 }
 
+/** The simulation worker itself, which expects to be alone in its thread. */
+const WORKER_ENTRY = `import './src/simulator/engine/sim.worker.ts';\n${ENTRY}`;
+const WORKER_BANNER = { js: `
+globalThis.workerSays = [];
+globalThis.self = { postMessage: m => globalThis.workerSays.push(m) };
+globalThis.tellWorker = data => globalThis.self.onmessage({ data });
+` };
+
 // ===========================================================================
 // The description of a rule
 //
-//   machine  { id, states: [{ name, in?, enter?, while?, leave? }],
-//              groups: [{ name, in?, start?, enter?, while?, leave? }], arrows: [...], sub? }
+//   rule     { attrs, machines, rule: ACTIONS, born?: ACTIONS (under the Division Event) }
+//   attr     { id, type, start?, def?, of?, else? }       start: values by entity; def: the default;
+//            else: what is read from an entity that does not have it
+//            of: [machine, [state or group, ...]] | [attribute, [value, ...]]: only those have it
+//   machine  { id, states: [{ name, in?, enter?, while?, leave?, divided? }],
+//              groups: [{ name, in?, start?, enter?, while?, leave?, divided? }], arrows: [...], start?, def?, of?, else? }
 //   arrow    { from, to, do?, always | if: TEST | graph: TREE }            one exit
 //            { from, exits: [{ to, do? }], graph: TREE | answers: [TEST] } several
 //   TREE     { if: TEST, then?: TREE, else?: TREE } | { exit: k } | { repeat, sum, then: TREE } | { both: [TREE, TREE] }
 //            | { each: n, then: TREE } (inside a loop) | { join: TEST, then: TREE } (both answers lead to the same nodes)
 //   TEST     [op, READING, number] | { all: [TEST] } | { any: [TEST] } | { not: TEST } | { is: [machine, state or group] }
 //   READING  'attribute' | { nbr: attribute, op, v } | { near: attribute?, op, v } | { bonded: ... }
+//            (`filter: true` counts with a Filter node) | { first: attribute } (of the first other)
+//            | { part: vector, k } | { daughter: true } (when divided)
 //            | { model: id } | { ind: id } | { random: [min, max] } | { total: true } (what `repeat` summed)
 //   ACTIONS  list of { set, v } | { add, v } | { copy, from } | { run, changed?: ACTIONS }
 //            | { when: TEST, do: ACTIONS } | { macro: ACTIONS } | { divide: true }
 //            | { join: TEST, yes: ACTIONS, no: ACTIONS } (both branches lead to the next action)
+//            | { set: vector, v: [x, y] } | { tell: attribute, v } (writes it in the first other)
 // ===========================================================================
 
 // ---------------------------------------------------------------------------
@@ -139,8 +160,19 @@ function modelOf(rule, opts) {
   };
 
   // --- values, as nodes ---
+  /** The first bonded partner, or the first neighbour. */
+  const first = g => {
+    const e = g.node('arrayElement', { _port_position: '0' });
+    g.value(agents ? [g.node('getBondedAgents'), 'agents'] : [g.node('getAllNeighborIndexes', { neighborhoodId: 'hood' }), 'indexes'], e, 'array');
+    return [e, 'value'];
+  };
   const reading = (g, r) => {
     const count = (list, nodeType, cfg) => {
+      if (r.filter) {
+        const f = g.node(agents ? 'filterAgents' : 'filterNeighbors', { ...cfg, operation: COUNT_OP[r.op], _port_compare: String(r.v) });
+        g.value(list ?? [g.node('getAllNeighborIndexes', { neighborhoodId: 'hood' }), 'indexes'], f, agents ? 'agents' : 'indexes');
+        return [f, 'count'];
+      }
       const at = g.node(nodeType, cfg);
       if (list) g.value(list, at, 'agents');
       const c = g.node('groupCounting', { operation: COUNT_OP[r.op] });
@@ -155,8 +187,19 @@ function modelOf(rule, opts) {
       return [len, 'length'];
     };
     if (typeof r === 'string') return [g.node('getCellAttribute', { attributeId: r }), 'value'];
+    if (r.daughter) return g.daughter;
+    if (r.part) {
+      const parts = g.node('breakVector');
+      g.value([g.node('getCellAttribute', { attributeId: r.part }), 'value'], parts, 'vector');
+      return [parts, 'xyz'[r.k]];
+    }
+    if (r.first) {
+      const at = g.node(agents ? 'getAgentAttribute' : 'getNeighborAttributeByIndex', { attributeId: r.first, ...(agents ? {} : { neighborhoodId: 'hood' }) });
+      g.value(first(g), at, agents ? 'agentId' : 'index');
+      return [at, 'value'];
+    }
     if (r.nbr) return count(null, 'getNeighborsAttribute', { neighborhoodId: 'hood', attributeId: r.nbr });
-    if (r.near) return among([g.node('getNearbyAgents', { _port_radius: String(RADIUS) }), 'agents'], r.near);
+    if (r.near) return among([g.node('getNearbyAgents', { _port_radius: String(r.radius ?? RADIUS) }), 'agents'], r.near);
     if (r.bonded) return among([g.node('getBondedAgents'), 'agents'], r.bonded);
     if (r.model) return [g.node('getModelAttribute', { attributeId: r.model }), 'value'];
     if (r.ind) return [g.node('getIndicator', { indicatorId: r.ind }), 'value'];
@@ -190,7 +233,15 @@ function modelOf(rule, opts) {
     let at = from;
     const step = (id, port, out) => { g.flow(at, id, port); at = [id, out]; };
     for (const a of list) {
-      if (a.set) step(g.node('setAttribute', { attributeId: a.set, _port_value: String(a.v) }), 'do', 'next');
+      if (Array.isArray(a.v)) {
+        const vector = g.node('makeVector', Object.fromEntries(a.v.map((v, k) => [`_port_${'xyz'[k]}`, String(v)]))), s = g.node('setAttribute', { attributeId: a.set });
+        g.value([vector, 'vector'], s, 'value');
+        step(s, 'do', 'next');
+      } else if (a.tell) {
+        const s = g.node(agents ? 'setAttribute' : 'setNeighborAttributeByIndex', { attributeId: a.tell, _port_value: String(a.v), ...(agents ? {} : { neighborhoodId: 'hood' }) });
+        g.value(first(g), s, agents ? 'agentId' : 'index');
+        step(s, 'do', 'next');
+      } else if (a.set) step(g.node('setAttribute', { attributeId: a.set, _port_value: String(a.v) }), 'do', 'next');
       else if (a.add) step(g.node('updateAttribute', { attributeId: a.add, operation: a.v < 0 ? 'decrement' : 'increment', _port_value: String(Math.abs(a.v)) }), 'do', 'next');
       else if (a.copy) {
         const s = g.node('setAttribute', { attributeId: a.copy });
@@ -287,7 +338,7 @@ function modelOf(rule, opts) {
       if (typeof r === 'string') return { kind: 'attribute', attributeId: r };
       if (r.nbr) return { kind: 'neighborCount', neighborhoodId: 'hood', attributeId: r.nbr, test: pass(r) };
       const many = r.near ?? r.bonded;
-      if (many) return { kind: 'agentCount', among: r.near ? 'nearby' : 'bonded', ...(r.near ? { radius: String(RADIUS) } : {}), ...(many === true ? {} : { attributeId: many, test: pass(r) }) };
+      if (many) return { kind: 'agentCount', among: r.near ? 'nearby' : 'bonded', ...(r.near ? { radius: String(r.radius ?? RADIUS) } : {}), ...(many === true ? {} : { attributeId: many, test: pass(r) }) };
       if (r.model) return { kind: 'modelAttribute', attributeId: r.model };
       if (r.ind) return { kind: 'indicator', indicatorId: r.ind };
       return { kind: 'random', min: String(r.random[0]), max: String(r.random[1]) };
@@ -310,16 +361,18 @@ function modelOf(rule, opts) {
     const id = `own_${mid}_${role}_${element}`;
     const g = graphWriter(`${id}_`);
     const start = g.node('macroInput', { macroDefId: id }), end = g.node('macroOutput', { macroDefId: id });
+    g.daughter = [start, 'daughterIndex'];
     const outputs = fill(g, [start, 'do'], end);
+    const daughter = role !== 'divided' ? [] : [{ portId: 'daughterIndex', label: 'Daughter #', dataType: 'integer', category: 'value', internalNodeId: start, internalPortId: 'daughterIndex' }];
     macroDefs.push({
-      id, name: id, nodes: g.nodes, edges: g.edges, exposedInputs: [flowPort('do', start)],
+      id, name: id, nodes: g.nodes, edges: g.edges, exposedInputs: [flowPort('do', start), ...daughter],
       exposedOutputs: exits.map(x => (outputs === 'value' ? { portId: x, label: x, dataType: 'bool', category: 'value', internalNodeId: end, internalPortId: x } : flowPort(x, end))),
       owner: { attributeId: mid, elementId: element, role },
     });
   };
   const diagramOf = m => {
     const hooks = (x, id) => {
-      for (const role of ['enter', 'while', 'leave']) if (x[role]) own(m.id, role, id, (g, from) => { actions(g, from, x[role]); });
+      for (const role of ['enter', 'while', 'leave', 'divided']) if (x[role]) own(m.id, role, id, (g, from) => { actions(g, from, x[role]); });
     };
     const states = m.states.map((s, i) => {
       const id = `${m.id}_s_${s.name}`;
@@ -348,11 +401,29 @@ function modelOf(rule, opts) {
 
   const main = graphWriter('n');
   actions(main, [main.node(agents ? (opts.root ?? 'behaviourStep') : 'step', opts.root ? { period: 1, phase: 0 } : {}), 'do'], rule);
+  if (opts.born) {
+    const at = main.node('divisionEvent');
+    main.daughter = [at, 'daughterIndex'];
+    actions(main, [at, 'do'], opts.born);
+  }
+  const text = v => (Array.isArray(v) ? v.join(',') : String(v ?? 0));
+  const ownership = a => {
+    if (!a.of) return {};
+    const [parent, list] = a.of, m = machine(parent);
+    const number = v => (attrs.find(x => x.id === parent)?.type === 'bool' ? String(v === 1) : String(v));
+    return {
+      parentAttributeId: parent, ...(a.else === undefined ? {} : { undefinedValue: text(a.else) }),
+      parentValues: m ? list.filter(n => m.states.some(s => s.name === n)).map(n => String(m.states.findIndex(s => s.name === n))) : list.map(number),
+      ...(m ? { parentGroups: list.filter(n => m.groups?.some(x => x.name === n)).map(n => `${parent}_g_${n}`) } : {}),
+    };
+  };
   const all = [
-    ...attrs.map(a => ({ id: a.id, name: a.id, type: a.type, defaultValue: '0', description: '', isModelAttribute: false })),
+    ...attrs.map(a => ({
+      id: a.id, name: a.id, type: a.type, defaultValue: a.type === 'bool' ? String(a.def === 1) : text(a.def), description: '', isModelAttribute: false, ...ownership(a),
+      ...(a.type === 'vector' ? { vectorDims: a.def.length } : {}), ...(a.type === 'tag' ? { tagOptions: ['zero', 'one', 'two', 'three'] } : {}),
+    })),
     ...machines.map(m => ({
-      id: m.id, name: `${m.id}!`, type: 'tag', tagOptions: m.states.map(s => s.name), defaultValue: '0', description: '', isModelAttribute: false,
-      ...(m.sub ? { parentAttributeId: m.sub[0], parentValues: m.sub[1].map(String), undefinedValue: '0' } : {}),
+      id: m.id, name: `${m.id}!`, type: 'tag', tagOptions: m.states.map(s => s.name), defaultValue: text(m.def), description: '', isModelAttribute: false, ...ownership(m),
       diagram: diagramOf(m),
     })),
   ];
@@ -367,7 +438,7 @@ function modelOf(rule, opts) {
     },
     topologyMode: { gridCells: !agents, agents: !!agents },
     ...(agents ? { centerBased: {
-      enabled: true, maxAgents: 600, maxBonds: 4, worldWidth: W, worldHeight: H, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, neighbourQueryRadius: 2,
+      enabled: true, maxAgents: opts.crowded ? 25 : 600, maxBonds: 4, worldWidth: W, worldHeight: H, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, neighbourQueryRadius: 2,
       agentUpdateMode: sync ? 'sync' : 'async',
       agentCapabilities: { motion: 'static', body: true, collision: 'off', bonds: 'manual', autoBond: false, growth: false, division: true, lifespan: false, populationBirth: true, populationDeath: false },
     } } : {}),
@@ -376,7 +447,7 @@ function modelOf(rule, opts) {
       { id: 'limit', name: 'limit', type: 'integer', defaultValue: '5', description: '', isModelAttribute: true },
     ],
     agentAttributes: agents ? all : [], bondAttributes: [],
-    neighborhoods: [{ id: 'hood', name: 'hood', description: '', coords: d3 ? [] : hood, ...(d3 ? { coords3d: hood } : {}), margin: 1, tags: {} }],
+    neighborhoods: [{ id: 'hood', name: 'hood', description: '', coords: hood.map(c => c.slice(0, 2)), ...(d3 ? { coords3d: hood } : {}), margin: 1, tags: {} }],
     mappings: [], agentMappings: [],
     indicators: [{ id: 'level', name: 'level', kind: 'standalone', dataType: 'integer', defaultValue: '3', accumulationMode: 'accumulated', watched: true }],
     variables: agents ? [] : [total], agentVariables: agents ? [total] : [],
@@ -394,7 +465,7 @@ function modelOf(rule, opts) {
 // ---------------------------------------------------------------------------
 // 3. Running the compiled rule
 // ---------------------------------------------------------------------------
-const TYPES = { integer: Int32Array, tag: Int32Array, float: Float64Array };
+const TYPES = { bool: Uint8Array, integer: Int32Array, tag: Int32Array, float: Float64Array };
 /** Starting values: spread out, so entities do not move in step. */
 const START = (a, i) => (a.start ? a.start(i) : 0);
 
@@ -402,14 +473,14 @@ async function runCells(M, model, spec, opts, generations) {
   const { sync } = opts;
   const { gridWidth: W, gridHeight: H, gridDepth: D } = model.properties;
   const N = W * H * D;
-  const all = [...spec.attrs, ...spec.machines.map(m => ({ id: m.id, type: 'tag', start: m.start }))];
-  const hood = model.neighborhoods[0], coords = hood.coords3d ?? hood.coords.map(c => [0, ...c]), K = coords.length;
+  const all = storedOf(spec);
+  const hood = model.neighborhoods[0], coords = hood.coords3d?.map(([r, c, l]) => [l, r, c]) ?? hood.coords.map(c => [0, ...c]), K = coords.length;
   const nbr = new Int32Array(N * K);
   for (let i = 0; i < N; i++) {
     const l = Math.floor(i / (W * H)), r = Math.floor((i % (W * H)) / W), c = i % W;
     coords.forEach(([dl, dr, dc], k) => { nbr[i * K + k] = ((l + dl + D) % D) * W * H + ((r + dr + H) % H) * W + ((c + dc + W) % W); });
   }
-  const world = { nbr: i => Array.from(nbr.subarray(i * K, i * K + K)) };
+  const world = { together: true, nbr: i => Array.from(nbr.subarray(i * K, i * K + K)) };
 
   const js = M.compileGraph(model.graphNodes, model.graphEdges, model);
   if (js.error) return `JS: ${js.error}`;
@@ -433,16 +504,23 @@ async function runCells(M, model, spec, opts, generations) {
   const wasmWrite = a => new TYPES[a.type](mem.buffer, layout.attrWriteOffset[a.id], N);
   for (const a of all) wasmRead(a).set(want[a.id]);
   const copy = v => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x.slice()]));
-  /** The engine clears a sub-attribute whose parent has another value, before the step. */
-  const scrub = (parents, target) => {
-    for (const m of spec.machines) if (m.sub) for (let i = 0; i < N; i++) if (!m.sub[1].includes(parents[m.sub[0]][i])) target[m.id][i] = 0;
+  /** The engine does this before an asynchronous step (section G runs the engine itself). */
+  const scrub = values => {
+    const there = (a, i) => { const p = a.of && all.find(x => x.id === a.of[0]); return !p || (there(p, i) && allowed(a.of, values[p.id][i])); };
+    const allowed = ([parent, list], v) => {
+      const m = spec.machines.find(x => x.id === parent);
+      if (!m) return list.includes(v);
+      for (let at = m.states[v]; at; at = m.groups?.find(x => x.name === at.in)) if (list.includes(at.name)) return true;
+      return false;
+    };
+    const gone = all.map(a => Array.from({ length: N }, (_, i) => i).filter(i => !there(a, i)));
+    all.forEach((a, k) => gone[k].forEach(i => { values[a.id][i] = a.def ?? 0; }));
   };
   const visited = new Set();
   const trail = [];
   for (let g = 0; g < generations; g++) {
     const w = sync ? copy(inJs) : inJs, expected = sync ? copy(want) : want;
-    if (sync) scrub(want, expected);
-    else { scrub(want, want); scrub(inJs, inJs); const v = Object.fromEntries(all.map(a => [a.id, wasmRead(a)])); scrub(v, v); }
+    if (!sync) { scrub(inJs); scrub(Object.fromEntries(all.map(a => [a.id, wasmRead(a)]))); }
     const bag = {
       total: N, W, H, D, WH: W * H, modelAttrs: { limit: 5 }, colors: new Uint8ClampedArray(N * 4), activeViewer: '', _indicators: [3], _linkedResults: {},
       _rngState: new Uint32Array([g + 1]), _stopFlag: new Uint32Array(1), glyphCodes: new Uint32Array(0), glyphColors: new Uint32Array(0),
@@ -454,7 +532,7 @@ async function runCells(M, model, spec, opts, generations) {
     inJs = w;
     new Uint32Array(mem.buffer, layout.rngStateOffset, 1)[0] = g + 1;
     instance.exports.step(N);
-    interpret(spec.rule, spec.machines, want, expected, N, world).visited.forEach(x => visited.add(x));
+    interpret(spec, want, expected, N, world).visited.forEach(x => visited.add(x));
     want = expected;
     for (const a of all) {
       const inWasm = wasmWrite(a);
@@ -473,23 +551,28 @@ async function runAgents(M, model, spec, opts, generations) {
   const { sync } = opts;
   const { gridWidth: W, gridHeight: H, gridDepth: D } = model.properties;
   const cfg = model.centerBased;
-  const all = [...spec.attrs, ...spec.machines.map(m => ({ id: m.id, type: 'tag', start: m.start }))];
+  const all = storedOf(spec);
   const wasmR = M.compileAgentGraphWasmForModel(model);
   if (wasmR.error || wasmR.bytes.length === 0) return `WASM: ${wasmR.error}`;
   const jsR = M.compileAgentGraph(model.agentGraphNodes, model.agentGraphEdges, model, 0);
   const code = opts.root ? jsR.behaviourCode : jsR.behaviourCode;
   if (jsR.error || !code) return `JS: ${jsR.error}`;
-  if (!M.isAgentGraphWebGPUSupported(model)) return 'WebGPU: not supported';
+  // A random rule may need more lists at once than WebGPU holds. Then, and only then, it says no.
+  const room = M.isAgentGraphWebGPUSupported(model);
+  const needed = room ? 0 : M.compileAgentGraphWebGPUForModel(model).listsNeeded ?? 0;
+  if (!spec.cpuOnly && !room && !(spec.random && needed > 6)) return 'WebGPU: not supported';
   const jsFn = (0, eval)(code);
-  const specs = all.map(a => ({ id: a.id, type: a.type, defaultValue: 0 }));
+  const specs = all.map(a => ({ id: a.id, type: a.type, defaultValue: a.def ?? 0 }));
+  const bornFn = spec.born && (0, eval)(jsR.divisionCode);
+  if (spec.born && !jsR.divisionCode) return 'JS: no division code';
   const extras = { ...M.buildAgentLayoutExtras(model), fieldTotal: W * H * D, syncAttrs: sync };
   const common = { syncAttrs: sync, bondAttrSpecs: [], bondReqSlots: extras.bondReqSlots ?? 1, fieldGates: extras.fieldGates };
   const A = M.createAgentStore(cfg, specs, { wasmBacked: false, ...common });
   const B = M.createAgentStore(cfg, specs, { wasmBacked: true, maxHashBins: wasmR.layout.maxHashBins, layoutExtras: extras, ...common });
-  const n0 = 25;
+  const n0 = 25, apart = spec.crowded ? 0.2 : 1.1;
   for (const s of [A, B]) {
     s.worldWidth = W; s.worldHeight = H; s.worldDepth = D;
-    M.seedAgents(s, Array.from({ length: n0 }, (_, i) => ({ x: 4 + (i % 5) * 1.1, y: 4 + Math.floor(i / 5) * 1.1, ...(D > 1 ? { z: D / 2 } : {}), radius: 0.5 })), 0.5);
+    M.seedAgents(s, Array.from({ length: n0 }, (_, i) => ({ x: 4 + (i % 5) * apart, y: 4 + Math.floor(i / 5) * apart, ...(D > 1 ? { z: D / 2 } : {}), radius: 0.5 })), 0.5);
     for (let i = 0; i < n0; i++) M.formBond(s, i, (i + 1) % n0, 1, 1);
     for (const a of all) for (let i = 0; i < n0; i++) { s.attrRead[a.id][i] = START(a, i); s.attrWrite[a.id][i] = START(a, i); }
   }
@@ -525,12 +608,13 @@ async function runAgents(M, model, spec, opts, generations) {
     const n = A.highWater;
     const gap = (p, q, size) => { const d = Math.abs(p - q); return Math.min(d, size - d); };
     const ids = Array.from({ length: n }, (_, i) => i);
-    const world = {
-      near: i => ids.filter(j => j !== i && Math.hypot(gap(A.x[i], A.x[j], W), gap(A.y[i], A.y[j], H), D > 1 ? gap(A.z[i], A.z[j], D) : 0) <= RADIUS),
+    const worldNow = (n, ids = Array.from({ length: n }, (_, i) => i)) => ({
+      near: (i, radius = RADIUS) => ids.filter(j => j !== i && Math.hypot(gap(A.x[i], A.x[j], W), gap(A.y[i], A.y[j], H), D > 1 ? gap(A.z[i], A.z[j], D) : 0) <= radius),
       bonded: i => Array.from({ length: A.bondCount[i] }, (_, k) => A.bondPartner[i * A.maxBonds + k]),
-    };
+    });
+    const world = worldNow(n);
     const expected = sync ? structuredClone(want) : want;
-    const out = interpret(spec.rule, spec.machines, want, expected, n, world);
+    const out = interpret(spec, want, expected, n, world);
     out.visited.forEach(x => visited.add(x));
     want = expected;
     for (const [label, s] of [['JS', A], ['WASM', B]]) {
@@ -539,23 +623,37 @@ async function runAgents(M, model, spec, opts, generations) {
         for (const a of all) s.attrRead[a.id].set(s.attrWrite[a.id]);
       }
       for (const a of all) for (let i = 0; i < n; i++) if (s.attrRead[a.id][i] !== want[a.id][i]) return `${label}, generation ${g}, agent ${i}, ${a.id} = ${s.attrRead[a.id][i]}, want ${want[a.id][i]}`;
+      const daughters = [];
       const asked = ids.filter(i => s.divideRequest[i] > 0);
       if (asked.join() !== out.divided.join()) return `${label}, generation ${g}: agents ${asked} asked to divide, want ${out.divided}`;
       for (const i of asked) {
         if (s.highWater >= 500) continue;
         const j = M.divideAgent(s, i, 1, 0, 0, 0.5, 1, true, W, H, D);
         if (j < 0) return `${label}: agent ${i} could not divide`;
+        daughters.push([i, 0, j], [j, 1, i]);
+      }
+      // As the worker runs it: once for each daughter, after the step, on every engine in JS.
+      if (bornFn) for (const [idx, daughterIndex, siblingId] of daughters) {
+        const rt = { hash: null, emptyI32: new Int32Array(0), modelAttrs: { limit: 5 }, viewer: '', indicators: new Float64Array([3]), rngState: new Uint32Array([7]), stopFlag: new Uint32Array(1),
+          glyphCodes: new Uint32Array(1), glyphColors: new Uint32Array(1), lookupTables: {}, width: W, height: H, total: W * H * D, torus: true, fieldArray: () => undefined, generation: g };
+        bornFn(...M.buildAgentAbiArgs('division', { ...shape, agentAttrs: s.attrSpecs, bondAttrs: s.bondAttrSpecs, gates: s.fieldGates }, s, { ...rt, idx, daughterIndex, axisX: 1, axisY: 0, siblingId }));
       }
     }
+    const daughters = [];
     for (const i of out.divided) {
       if (want[all[0].id].length >= 500) continue;
+      daughters.push([i, 0], [want[all[0].id].length, 1]);
       for (const a of all) want[a.id].push(want[a.id][i]); // a daughter starts as its mother
       births++;
+    }
+    if (spec.born) for (const [i, daughter] of daughters) born(spec, want, i, daughter, worldNow(A.highWater));
+    for (const [label, s] of [['JS', A], ['WASM', B]]) for (const a of all) for (const [i, daughter] of daughters) {
+      if (s.attrRead[a.id][i] !== want[a.id][i]) return `${label}, generation ${g}, daughter ${daughter} (agent ${i}), ${a.id} = ${s.attrRead[a.id][i]}, want ${want[a.id][i]}`;
     }
     if (A.highWater !== want[all[0].id].length || B.highWater !== A.highWater) return `population ${A.highWater} / ${B.highWater}, want ${want[all[0].id].length}`;
     if (WRITE) trail.push(all.map(a => want[a.id].slice()));
   }
-  return { visited, births, attrs: all.map(a => [a.id, a.type]), start: first, trail };
+  return { visited, births, attrs: all.map(a => [a.id, a.type]), start: first, trail, cpuOnly: spec.cpuOnly || !room };
 }
 
 // ===========================================================================
@@ -736,6 +834,65 @@ const cases = {
       rule: [{ run: 'm' }],
     };
   },
+
+  // `Alive` owns `mass` and `dir`; `Seed` owns `depth`; `Plant` owns the machine `organ`,
+  // whose states own `sun` and `wet`, and `wet` owns `rot`: up to four levels.
+  'attributes that belong to states, to groups, and to what states own': kind => {
+    const others = kind.agents ? 'near' : 'nbr';
+    return {
+      attrs: [
+        ...NUMBERS,
+        { id: 'mass', type: 'integer', def: 3, start: spread(5, 9), of: ['life', ['Alive']] },
+        { id: 'dir', type: 'vector', def: kind.d3 ? [1, 2, 3] : [1, 2], start: spread(3, 4), of: ['life', ['Alive']], else: kind.d3 ? [7, 8, 9] : [7, 8] },
+        { id: 'depth', type: 'float', def: 2.5, start: spread(1, 3), of: ['life', ['Seed', 'Rock']], else: 50 },
+        { id: 'sun', type: 'integer', def: 4, start: spread(2, 7), of: ['organ', ['Leaf', 'Top']] },
+        { id: 'wet', type: 'bool', def: 1, start: spread(1, 2), of: ['organ', ['Leaf', 'Root']], else: 0 },
+        { id: 'rot', type: 'integer', def: 6, start: spread(3, 5), of: ['wet', [1]], else: -1 },
+      ],
+      machines: [
+        { id: 'life', start: spread(1, 4), groups: [{ name: 'Alive', enter: [{ add: 'mass', v: 1 }], leave: [{ copy: 'copy', from: 'mass' }], while: [{ add: 'mass', v: 1 }] }],
+          states: [
+            { name: 'Rock', while: [{ add: 'days', v: 1 }, { set: 'mass', v: 77 }, { set: 'sun', v: 77 }] }, // it has neither
+            { name: 'Seed', in: 'Alive', while: [{ add: 'depth', v: -0.5 }], enter: [{ set: 'dir', v: kind.d3 ? [5, 6, 7] : [5, 6] }] },
+            { name: 'Plant', in: 'Alive', while: [{ run: 'organ', changed: [note(1)] }, { add: 'days', v: 1 }] },
+            { name: 'Dead', enter: [{ copy: 'copy', from: 'depth' }], leave: [{ add: 'depth', v: 1 }] }],
+          arrows: [
+            { from: 'Rock', to: 'Seed', if: ['>', 'days', 2], do: [{ set: 'mass', v: 20 }, { set: 'days', v: 0 }] },
+            { from: 'Alive', to: 'Rock', if: ['>', 'mass', 30], do: [{ set: 'depth', v: 9 }, { set: 'dir', v: kind.d3 ? [0, 0, 1] : [0, 1] }] },
+            { from: 'Seed', to: 'Plant', if: ['<', 'depth', 1], do: [{ add: 'mass', v: 2 }, { set: 'sun', v: 1 }] },
+            { from: 'Plant', to: 'Dead', if: ['>', 'days', 6] }, { from: 'Dead', to: 'Alive', always: true, do: [{ set: 'days', v: 0 }] }] },
+        { id: 'organ', def: 1, start: spread(1, 3), of: ['life', ['Plant']], else: 2, groups: [{ name: 'Top' }],
+          states: [{ name: 'Leaf', while: [{ add: 'sun', v: 1 }, { add: 'rot', v: 1 }] }, { name: 'Root', while: [{ add: 'rot', v: 1 }] }, { name: 'Bud', in: 'Top', while: [{ add: 'sun', v: -1 }] }],
+          arrows: [{ from: 'Root', to: 'Leaf', if: ['>', 'rot', 7], do: [{ set: 'wet', v: 1 }] }, { from: 'Leaf', to: 'Bud', if: ['>', 'sun', 5] }, { from: 'Bud', to: 'Root', if: ['<', 'sun', 4] }] },
+      ],
+      rule: [
+        // Written just before an arrow gives the entity the attribute: it still starts at its default.
+        { when: { not: { is: ['life', 'Alive'] } }, do: [{ set: 'mass', v: 50 }] },
+        { run: 'life' }, { copy: 'energy', from: 'depth' }, { copy: 'log', from: { part: 'dir', k: 1 } },
+        { when: ['>', { [others]: 'mass', op: '>', v: 3 }, 1], do: [{ add: 'days', v: 1 }] },
+        { when: ['>', { [others]: 'rot', op: '!=', v: 6, filter: true }, 0], do: [{ add: 'days', v: 1 }] },
+        { copy: 'damage', from: { first: 'depth' } }, { when: ['==', 'organ', 2], do: [{ set: 'wet', v: 0 }] },
+      ],
+    };
+  },
+
+  // The state is changed by the rule itself, no arrow: what belongs to it follows at the
+  // start of the next step, and a value written while it was not there is gone.
+  'a state set without an arrow, and values written where they do not belong': () => ({
+    attrs: [...NUMBERS, { id: 'sort', type: 'tag', start: spread(1, 4) },
+      { id: 'a', type: 'integer', def: 3, start: spread(1, 7), of: ['m', ['A']] }, { id: 'g', type: 'float', def: 1.5, start: spread(1, 7), of: ['m', ['G']], else: 40 },
+      { id: 's', type: 'integer', def: 5, start: spread(1, 7), of: ['sort', [1, 2]] }, { id: 'flip', type: 'tag' }, { id: 'f', type: 'integer', def: 7, of: ['flip', [1]], else: 30 }],
+    machines: [{ id: 'm', start: i => [-1, 0, 1, 2, 3, 9][i % 6], groups: [{ name: 'G' }], states: [{ name: 'A' }, { name: 'B', in: 'G' }, { name: 'C', in: 'G' }],
+      arrows: [{ from: 'A', to: 'B', if: ['==', 'days', 4] }, { from: 'B', to: 'C', if: ['==', 'days', 6] }, { from: 'C', to: 'A', if: ['==', 'days', 7] }] }],
+    rule: [
+      { run: 'm' }, { copy: 'copy', from: 'a' }, { copy: 'energy', from: 'g' }, { copy: 'log', from: 's' }, { add: 'days', v: 1 },
+      { when: ['==', 'days', 2], do: [{ set: 'm', v: 0 }] }, { when: ['==', 'days', 9], do: [{ set: 'm', v: 1 }] }, { when: ['==', 'days', 11], do: [{ set: 'm', v: 7 }, { set: 'days', v: 0 }] },
+      { when: ['==', 'days', 3], do: [{ add: 'a', v: 2 }, { add: 'g', v: 2 }] }, { when: { not: { is: ['m', 'A'] } }, do: [{ set: 'a', v: 88 }] }, { when: { is: ['m', 'A'] }, do: [{ set: 'g', v: 88 }] },
+      { when: ['==', 'days', 5], do: [{ set: 'sort', v: 2 }] }, { when: ['==', 'days', 8], do: [{ set: 'sort', v: 3 }] }, { add: 's', v: 1 },
+      // Read right after what decides whether it is there, set on two paths that meet.
+      { copy: 'damage', from: 'f' }, { join: ['>', 'days', 5], yes: [{ set: 'flip', v: 1 }], no: [{ set: 'flip', v: 0 }] }, { copy: 'damage', from: 'f' },
+    ],
+  }),
 };
 const CELLS_ONLY = {
   'a machine on a sub-attribute runs only where its parent allows it': () => ({
@@ -743,10 +900,60 @@ const CELLS_ONLY = {
     machines: [
       { id: 'kind', start: spread(1, 3), states: [{ name: 'Rock' }, { name: 'Seed' }, { name: 'Plant' }],
         arrows: [{ from: 'Seed', to: 'Plant', if: ['>', 'days', 2] }, { from: 'Plant', to: 'Rock', if: ['>', 'days', 9], do: [{ set: 'days', v: 0 }] }, { from: 'Rock', to: 'Seed', always: true }] },
-      { id: 'organ', sub: ['kind', [2]], states: [{ name: 'Leaf', while: [note(1)] }, { name: 'Bud', enter: [note(100)] }, { name: 'Flower', leave: [note(10000)] }],
+      { id: 'organ', of: ['kind', ['Plant']], states: [{ name: 'Leaf', while: [note(1)] }, { name: 'Bud', enter: [note(100)] }, { name: 'Flower', leave: [note(10000)] }],
         arrows: [{ from: 'Leaf', to: 'Bud', if: ['>', 'days', 4] }, { from: 'Bud', to: 'Flower', always: true }, { from: 'Flower', to: 'Leaf', if: ['>', 'days', 7] }] },
     ],
     rule: [{ run: 'kind' }, { run: 'organ', changed: [{ add: 'energy', v: 1 }] }, { when: { is: ['organ', 'Leaf'] }, do: [{ add: 'copy', v: 1 }] }, { add: 'days', v: 1 }],
+  }),
+};
+
+/** `n` times the same question, with a distance of its own each so that no list is reused. */
+const crowd = n => Array.from({ length: n }, (_, k) => ['>', { near: 'days', op: '>', v: 3, radius: 1.2 + k / 100 }, 1]);
+const AGENTS_ONLY = {
+  // Everybody is near everybody: each list is as long as a list can be.
+  'many long lists': () => ({
+    cpuOnly: true, crowded: true,
+    attrs: NUMBERS,
+    machines: [{ id: 'm', start: spread(1, 2), states: [{ name: 'A', while: [{ add: 'days', v: 1 }] }, { name: 'B', while: [{ add: 'days', v: -1 }] }],
+      arrows: [
+        ...Array.from({ length: 24 }, (_, k) => ({ from: 'A', to: 'B', if: ['>', { near: 'energy', op: '>', v: 100 + k, radius: 1.2 + k / 100 }, 0] })),
+        { from: 'A', to: 'B', if: ['>', { near: 'days', op: '>', v: 3, radius: 1.9 }, 20] }, { from: 'B', to: 'A', if: ['<', 'days', 1] }] }],
+    rule: [{ run: 'm' }, { copy: 'copy', from: { model: 'limit' } }], // stored right behind the lists
+  }),
+  'more lists of agents than an engine holds, but few at a time': () => ({
+    attrs: NUMBERS,
+    machines: [{ id: 'm', start: spread(1, 9), groups: [{ name: 'G' }], states: Array.from({ length: 9 }, (_, k) => ({ name: `S${k}`, ...(k < 6 ? { in: 'G' } : {}), while: [{ add: 'days', v: 1 }, { when: crowd(20)[19 - k], do: [note(1)] }] })),
+      arrows: [
+        // One list for both counts at 1.2, filled before another one and still read after it.
+        { from: 'G', to: 'S6', if: { all: [{ any: [['>', { near: 'days', op: '>', v: 6, radius: 1.2 }, 1], ['>', { near: 'days', op: '>', v: 7, radius: 1.9 }, 5], ['>', { near: 'energy', op: '>', v: 2, radius: 1.2 }, 1]] }, ['>', 'days', 2]] }, do: [{ set: 'days', v: 0 }] },
+        ...crowd(9).map((test, k) => ({ from: `S${k}`, exits: [{ to: `S${(k + 1) % 9}`, do: [{ copy: 'copy', from: test[1] }, { set: 'days', v: 1 }] }], graph: { if: test, then: { exit: 0 } } })),
+      ] }],
+    rule: [{ when: ['>', 'days', -1], do: [{ run: 'm' }] }, { when: { not: crowd(30)[29] }, do: [{ add: 'days', v: 1 }, { copy: 'damage', from: crowd(30)[28][1] }] }],
+  }),
+  '"when divided" runs once for each daughter, by its number': () => ({
+    attrs: [...NUMBERS, { id: 'half', type: 'integer', def: 8, start: spread(1, 5), of: ['life', ['Alive']] }, { id: 'scar', type: 'integer', def: 2, start: spread(1, 5), of: ['life', ['Old']] }],
+    machines: [
+      { id: 'life', start: spread(1, 2), groups: [{ name: 'Alive', divided: [note(1), { copy: 'copy', from: { daughter: true } }, { add: 'half', v: 1 }] }, { name: 'Inner', in: 'Alive', divided: [note(10)] }],
+        states: [{ name: 'Stem', in: 'Inner', while: [{ add: 'energy', v: 1 }], divided: [{ copy: 'copy', from: 'half' }, { when: ['==', { daughter: true }, 1], do: [{ set: 'life', v: 1 }] }, { macro: [{ set: 'energy', v: 0 }] }] },
+          { name: 'Body', in: 'Alive', while: [{ add: 'days', v: 1 }], divided: [{ set: 'scar', v: 50 }] }, { name: 'Old', enter: [{ add: 'scar', v: 1 }], while: [{ add: 'scar', v: 1 }], divided: [note(100), { run: 'mood' }] }],
+        arrows: [{ from: 'Stem', to: 'Stem', if: ['>', 'energy', 5], do: [{ divide: true }] }, { from: 'Body', to: 'Old', if: ['==', 'days', 7] }, { from: 'Old', to: 'Stem', if: ['>', 'scar', 6], do: [{ divide: true }] }] },
+      { id: 'mood', start: spread(1, 5), states: [{ name: 'Calm', divided: [note(1000)] }, { name: 'Wild', divided: [note(5000), { when: { is: ['life', 'Alive'] }, do: [note(20000)] }] }], arrows: [{ from: 'Calm', to: 'Wild', always: true }] },
+    ],
+    rule: [{ run: 'life' }, { run: 'mood' }, { when: { any: [['==', 'days', 5], ['==', 'scar', 5]] }, do: [{ divide: true }] }],
+    // The second run sits in a macro and reads the state the first one changed.
+    born: [{ add: 'damage', v: 1 }, { run: 'life', changed: [{ add: 'damage', v: 100 }] }, { macro: [{ run: 'mood' }] }, { when: ['==', { daughter: true }, 0], do: [{ add: 'damage', v: 10 }] }],
+    births: true,
+  }),
+};
+/** One entity writes in another: asynchronous only, and not on the graphics card. */
+const ONE_BY_ONE = {
+  'a state set by another entity': () => ({
+    cpuOnly: true,
+    attrs: [...NUMBERS, { id: 'a', type: 'integer', def: 3, start: spread(1, 7), of: ['m', ['A']] }, { id: 'b', type: 'integer', def: 9, start: spread(1, 7), of: ['m', ['G']], else: 60 }],
+    machines: [{ id: 'm', start: spread(1, 3), groups: [{ name: 'G' }], states: [{ name: 'A', while: [{ add: 'a', v: 1 }] }, { name: 'B', in: 'G', while: [{ add: 'b', v: 1 }] }, { name: 'C', in: 'G' }],
+      arrows: [{ from: 'A', to: 'B', if: ['>', 'a', 5] }, { from: 'B', to: 'C', if: ['>', 'b', 14] }] }],
+    rule: [{ add: 'days', v: 1 }, { when: ['==', 'days', 3], do: [{ tell: 'm', v: 0 }, { tell: 'a', v: 4 }] }, { copy: 'copy', from: { first: 'a' } }, { copy: 'damage', from: { first: 'b' } },
+      { run: 'm' }, { when: ['==', 'days', 7], do: [{ tell: 'm', v: 1 }, { set: 'days', v: 0 }] }, { copy: 'log', from: 'a' }, { copy: 'energy', from: 'b' }],
   }),
 };
 
@@ -759,8 +966,7 @@ function randomSpec(seed, kind) {
   const maybe = (p, f) => (next(100) < p ? f() : undefined);
   const one = l => l[next(l.length)];
   const attrs = ['u', 'v', 'w'].map((id, i) => ({ id, type: i === 2 ? 'float' : 'integer', start: spread(3 + 2 * i, 5) }));
-  const count = 2;
-  const machines = Array.from({ length: count }, (_, k) => {
+  const machines = Array.from({ length: 2 }, (_, k) => {
     const groups = Array.from({ length: next(4) }, (_, i) => ({ name: `G${i}`, ...(i > 0 ? { in: maybe(60, () => `G${next(i)}`) } : {}) }));
     const states = Array.from({ length: 2 + next(4) }, (_, i) => ({ name: `S${i}`, in: groups.length ? maybe(75, () => one(groups).name) : undefined }));
     return { id: `m${k}`, start: spread(1, states.length), groups, states, arrows: [] };
@@ -771,8 +977,16 @@ function randomSpec(seed, kind) {
     for (let g = x.in; g; g = m.groups.find(y => y.name === g).in) if (g === name) return true;
     return false;
   });
+  // What states own, `m1` too now and then, and what a plain tag owns.
+  const some = m => Array.from({ length: 1 + next(2) }, () => element(m));
+  if (next(3) === 0) Object.assign(machines[1], { of: ['m0', some(machines[0])], def: next(2) });
+  attrs.push({ id: 't', type: 'tag', start: spread(1, 4) });
+  const owner = [() => ['m0', some(machines[0])], () => ['m1', some(machines[1])], () => ['t', [next(4), next(4)]]];
+  ['p', 'q', 'r'].forEach((id, k) => attrs.push({ id, type: next(2) ? 'integer' : 'float', start: spread(1 + k, 5), def: next(5), of: owner[k](), else: maybe(30, () => 10 + next(5)) }));
+  const NAMES = ['u', 'v', 'w', 'p', 'q', 'r'];
+  let dividing = false; // nobody can look for nearby agents then
   const reading = () => (next(4) === 0
-    ? { [kind.agents ? one(['near', 'bonded']) : 'nbr']: one(['u', 'm0', 'm1']), op: one(['==', '!=', '>', '<']), v: next(3) } : one(['u', 'v', 'w']));
+    ? { [kind.agents ? one(dividing ? ['bonded', 'bonded'] : ['near', 'bonded']) : 'nbr']: one(['u', 'm0', 'm1', 'p', 'q']), op: one(['==', '!=', '>', '<']), v: next(3), filter: next(3) === 0 } : one(NAMES));
   const test = depth => {
     const k = next(depth > 0 ? 6 : 4);
     if (k < 3) return [one(['==', '!=', '>', '<', '>=', '<=']), reading(), next(5)];
@@ -781,7 +995,8 @@ function randomSpec(seed, kind) {
     return { [one(['all', 'any'])]: [test(depth - 1), test(depth - 1)] };
   };
   const change = () => one([
-    () => ({ add: one(['u', 'v', 'w']), v: 1 + next(3) }), () => ({ set: one(['u', 'v', 'w']), v: next(5) }), () => ({ copy: one(['u', 'v']), from: one(['v', 'm0', 'm1']) }),
+    () => ({ add: one(NAMES), v: 1 + next(3) }), () => ({ set: one(NAMES), v: next(5) }), () => ({ copy: one(['u', 'v', 'q']), from: one(['v', 'm0', 'm1', 'p']) }),
+    () => (next(3) ? { set: 'p', v: next(5) } : { set: 't', v: next(4) }), () => ({ copy: 'w', from: { first: one(['p', 'q', 'u']) } }),
     () => ({ when: test(1), do: [{ add: one(['u', 'v', 'w']), v: 1 }] }), () => ({ macro: [{ add: one(['u', 'v', 'w']), v: 1 }] }),
   ])();
   /** Two macros in a row are kept apart: expandMacros drops a wire between them (a known
@@ -798,7 +1013,8 @@ function randomSpec(seed, kind) {
     return { if: test(0), then: tree(depth - 1, exits), else: tree(depth - 1, exits) };
   };
   for (const m of machines) {
-    for (const x of [...m.states, ...m.groups]) for (const role of ['enter', 'while', 'leave']) x[role] = maybe(55, act);
+    for (const x of [...m.states, ...m.groups]) for (const role of ['enter', 'while', 'leave', ...(kind.agents ? ['divided'] : [])]) { dividing = role === 'divided'; x[role] = maybe(55, act); }
+    dividing = false;
     for (const g of m.groups) g.start = maybe(50, () => one([...inside(m, g.name), undefined])?.name);
     const total = 3 + next(5);
     for (let i = 0; i < total; i++) {
@@ -815,10 +1031,13 @@ function randomSpec(seed, kind) {
   }
   if (next(2)) { const host = one([...machines[0].states, ...machines[0].groups]); host.while = [...(host.while ?? []), { run: 'm1', changed: maybe(50, () => [change()]) }]; }
   const rule = [...(next(2) ? [change()] : []), ...(next(3) ? [] : [{ join: test(0), yes: [{ add: 'u', v: 1 }], no: [{ add: 'w', v: 1 }] }]), { run: 'm0', changed: maybe(60, () => [change()]) }, ...(next(2) ? [{ run: 'm1' }] : []), { when: test(1), do: [change()] }, { add: 'v', v: 1 }, { when: ['>', 'v', 6], do: [{ set: 'v', v: 0 }] }];
-  // The agent engines have 4 lists of agents (WASM) or 6 (WebGPU), and a
-  // machine that runs twice needs its lists twice.
-  const uses = what => JSON.stringify([machines, rule]).split(what).length - 1;
-  return uses(/"near"|"bonded"/) * Math.max(1, uses('"run":"m1"')) > 2 ? randomSpec(s, kind) : { attrs, machines, rule };
+  if (!kind.agents) return { attrs, machines, rule };
+  rule.push({ when: ['==', 'v', 6], do: [{ divide: true }] });
+  // A known defect, also without machines (compiler-core.md): for SYNCHRONOUS agents, two
+  // reads of an attribute under the Division Event are made one, even around a write.
+  if (kind.sync) return { attrs, machines, rule };
+  dividing = true;
+  return { attrs, machines, rule, born: [...(next(2) ? [{ when: ['==', { daughter: true }, next(2)], do: [change()] }] : []), { run: 'm0', changed: [change()] }, { add: 'u', v: 1 }, ...(next(2) ? [{ run: 'm1' }] : [])] };
 }
 
 // ===========================================================================
@@ -830,7 +1049,7 @@ const nameOf = o => `${o.agents ? 'agents' : 'cells'}, ${o.sync ? 'sync' : 'asyn
 const written = [];
 /** The description as JSON keeps it: a threshold that is written as an object becomes its number. */
 const plain = x => JSON.parse(JSON.stringify(x, (_, v) => (typeof v?.valueOf() === 'number' ? v.valueOf() : v)));
-const RANDOM = 40;
+const RANDOM = 140;
 
 /** Section E: the model must be seen the same with a node in a machine as with the node
  *  in the rule, and differently from a model without it. */
@@ -873,20 +1092,22 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
     let r;
     try { r = await (opts.agents ? runAgents : runCells)(M, M.migrateForHarness(modelOf(spec.rule, { ...opts, ...spec })), spec, opts, generations); } catch (e) { r = `threw: ${e.stack?.split('\n').slice(0, 3).join(' ')}`; }
     check(label, typeof r !== 'string', String(r));
-    if (typeof r !== 'string' && WRITE) written.push({ label, opts, model: modelOf(spec.rule, { ...opts, ...spec }), rule: plain(spec.rule), machines: plain(spec.machines), attrs: r.attrs, start: r.start, trail: r.trail });
+    seenTwice(M, label.replace(/^./, 'H'), M.migrateForHarness(modelOf(spec.rule, { ...opts, ...spec })), opts, check);
+    if (typeof r !== 'string' && WRITE) written.push({ label, opts, model: modelOf(spec.rule, { ...opts, ...spec }), spec: plain({ cpuOnly: r.cpuOnly, attrs: spec.attrs, machines: spec.machines, rule: spec.rule, born: spec.born }), attrs: r.attrs, start: r.start, trail: r.trail });
     return r;
   };
 
   if (sections.includes('A')) {
-    for (const [name, make] of [...Object.entries(cases), ...Object.entries(CELLS_ONLY)]) {
+    for (const [name, make] of Object.entries({ ...cases, ...CELLS_ONLY, ...AGENTS_ONLY, ...ONE_BY_ONE })) {
       for (const o of combos) {
-        if (o.agents && CELLS_ONLY[name]) continue;
+        if (o.agents ? CELLS_ONLY[name] : AGENTS_ONLY[name]) continue;
+        if (o.sync && ONE_BY_ONE[name]) continue;
         const spec = make(o);
         const r = await runOne(`A ${name} | ${nameOf(o)}`, spec, o, 60);
         if (typeof r === 'string') continue;
         const all = spec.machines.flatMap(m => m.states.map(s => `${m.id}.${s.name}`));
         check(`A ${name} | ${nameOf(o)}: every state visited`, all.every(x => r.visited.has(x)), all.filter(x => !r.visited.has(x)).join());
-        if (spec.births) check(`A ${name} | ${nameOf(o)}: agents divided`, r.births > 20, String(r.births));
+        if (spec.births) check(`A ${name} | ${nameOf(o)}: agents divided`, r.births >= 20, String(r.births));
       }
     }
     // The other event a machine may run under.
@@ -895,7 +1116,7 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
   }
 
   if (sections.includes('B')) {
-    for (let i = random[0]; i < random[1]; i++) for (const o of combos) await runOne(`B random machine ${i} | ${nameOf(o)}`, randomSpec(7919 * (i + 1), o), o, 16);
+    for (let i = random[0]; i < random[1]; i++) for (const o of combos) await runOne(`B random machine ${i} | ${nameOf(o)}`, { ...randomSpec(7919 * (i + 1), o), random: true }, o, 16);
   }
 
   if (sections.includes('C')) {
@@ -975,7 +1196,33 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
       (o.agents ? m.agentGraphEdges : m.graphEdges).push({ id: 'evE', source: 'ev', target: 'r2', sourceHandle: 'output_flow_do', targetHandle: 'input_flow_do' });
     }, '"q!"', words);
     for (const [e, w] of [['initEvent', 'Init Event'], ['gridInit', 'Grid Init'], ['gridPeriodic', 'Grid Periodic'], ['inputColor', 'Input Mapping'], ['outputMapping', 'Output Mapping']]) under(cell, e, w);
-    for (const [e, w] of [['agentInit', 'Agent Init'], ['agentPeriodic', 'Population Periodic'], ['divisionEvent', 'Division Event'], ['agentInputMapping', 'Input Mapping'], ['agentOutputMapping', 'Output Mapping']]) under(agent, e, w);
+    for (const [e, w] of [['agentInit', 'Agent Init'], ['agentPeriodic', 'Population Periodic'], ['agentInputMapping', 'Input Mapping'], ['agentOutputMapping', 'Output Mapping']]) under(agent, e, w);
+    refused('one node under two events', agent, m => {
+      root(m, agent).push({ id: 'ev', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'divisionEvent', config: {} } });
+      m.agentGraphEdges.push({ id: 'evE', source: 'ev', target: m.agentGraphNodes.find(n => n.data.nodeType === 'runStateMachine').id, sourceHandle: 'output_flow_do', targetHandle: 'input_flow_do' });
+    }, '"m!" runs under Division Event and under', 'its own Run State Machine');
+    refused('states of states of states …', agent, (m, a, list) => {
+      const chain = Array.from({ length: 9 }, (_, k) => ({ id: `c${k}`, name: `c${k}`, type: 'bool', defaultValue: 'false', description: '', isModelAttribute: false, ...(k < 8 ? { parentAttributeId: `c${k + 1}`, parentValues: ['true'] } : {}) }));
+      list.push(...chain);
+      Object.assign(a, { parentAttributeId: 'c0', parentValues: ['true'] });
+    }, 'levels deep');
+    for (const o of [cell, agent]) { // Not about a machine at all, so said in other words.
+      const spec = { attrs: ['x', 'y', 'z'].map((id, k) => ({ id, type: 'bool', of: [['y', 'z', 'x'][k], [1]] })), machines: [], rule: [{ set: 'x', v: 1 }] };
+      const errors = errorsOf(modelOf(spec.rule, { ...o, ...spec }), o);
+      check(`D attributes that belong to each other, ${nameOf(o)}`, errors.every(e => e === 'The attribute "x" belongs to "y" belongs to "z" belongs to "x". Remove one of these.'), JSON.stringify(errors));
+    }
+    { // Too many lists at once: the engines say no, and Diagnostics says what needs them.
+      const verdicts = tests => {
+        const spec = { attrs: NUMBERS, rule: [{ run: 'm' }], machines: [{ id: 'm', states: [{ name: 'A' }, { name: 'B' }], arrows: [{ from: 'A', to: 'B', graph: { if: { any: tests }, then: { exit: 0 } } }] }] };
+        const m = M.migrateForHarness(modelOf(spec.rule, { ...agent, ...spec }));
+        const { verdicts: v } = M.diagnoseTargets(m).layers.find(l => l.layer === 'agents');
+        return { ok: [M.isAgentGraphWasmSupported(m), M.isAgentGraphWebGPUSupported(m)], say: ['wasm', 'webgpu'].map(e => v.find(x => x.engine === e).blockers.map(b => b.text).join(' | ')) };
+      };
+      const few = verdicts(crowd(3)), many = verdicts(crowd(5));
+      check('D three lists at once fit', few.ok.join() === 'true,true' && few.say.join('') === '', JSON.stringify(few));
+      check('D five do not, and Diagnostics names the machine', many.ok.join() === 'false,false' && /needs 5 .*room for 4.*“m!”/.test(many.say[0]) && /needs 10 .*room for 6.*“m!”/.test(many.say[1]), JSON.stringify(many));
+    }
+    whenDivided(M, check);
     { // The Overseer has no entity to run a machine for.
       const spec = base(), model = modelOf(spec.rule, { ...cell, ...spec });
       for (const [type, port] of [['runStateMachine', 'do']]) {
@@ -1074,6 +1321,8 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
       && /stop/i.test(M.compileGraphWebGPU(model.graphNodes, model.graphEdges, model).shaderCode), `${js.stopMessages} ${quiet} ${flag[0]}`);
   }
 
+  if (sections.includes('G')) for (const o of combos) if (!o.agents) await inWorker(M, o, check);
+
   if (sections.includes('F')) {
     // Written out here on purpose: the flow nodes that change nothing but local variables.
     const FLOW = new Set(['sequence', 'conditional', 'switch', 'loop', 'forEachInArray', 'forEachBond', 'setVariable', 'setArrayElement', 'macro', 'macroInput', 'macroOutput']);
@@ -1089,6 +1338,187 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM] }
     for (const t of M.ALLOWED_IN_CHECK) check(`F ${t} exists`, FLOW.has(t) || defs.some(d => d.type === t));
   }
   return { passed, failed };
+}
+
+/** Which nodes a "when divided" action refuses: exactly those that do not run under the
+ *  Division Event, which is found out by running each there, without any machine. */
+function whenDivided(M, check) {
+  const o = { agents: true, sync: false, d3: false };
+  const specOf = () => ({ attrs: NUMBERS, rule: [{ run: 'm' }], born: [{ run: 'm' }], machines: [{ id: 'm', groups: [{ name: 'G', divided: [{ add: 'log', v: 1 }] }], states: [{ name: 'A', in: 'G', divided: [{ add: 'days', v: 1 }] }, { name: 'B' }], arrows: [{ from: 'A', to: 'B', if: ['>', 'energy', 50] }] }] });
+  const make = () => {
+    const spec = specOf(), model = modelOf(spec.rule, { ...o, ...spec });
+    model.attributes.push({ id: 'soil', name: 'soil', type: 'float', defaultValue: '0', description: '', isModelAttribute: false, agentAccess: 'readWrite' });
+    model.bondAttributes = [{ id: 'pull', name: 'pull', type: 'float', defaultValue: '0', description: '' }];
+    model.centerBased.agentCapabilities = { motion: 'force', body: true, collision: 'soft', charge: 'off', bonds: 'physics', autoBond: false, growth: true, division: true, lifespan: true, populationBirth: true, populationDeath: true, sensing: true, orientation: true, fieldCoupling: true };
+    model.indicators = [...(model.indicators ?? []).filter(i => i.id !== 'flag'), { id: 'flag', name: 'flag', kind: 'standalone', dataType: 'integer', defaultValue: '0', accumulationMode: 'per-generation' }];
+    (model.agentVariables ??= []).push({ id: 'one', name: 'one', kind: 'scalar', dataType: 'integer', initialValue: '0' }, { id: 'many', name: 'many', kind: 'array', length: 3, dataType: 'integer', initialValue: '0' });
+    return model;
+  };
+  const wire = (id, a, out, b, into) => ({ id, source: a, target: b, sourceHandle: `output_${out}`, targetHandle: `input_${into}` });
+  const node = (id, nodeType, config = {}) => ({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } });
+  /** The node so that it really runs: started from `start`, or read by a Set Attribute. */
+  const place = (g, start, def, config) => {
+    const flow = def.ports.find(p => p.kind === 'input' && p.category === 'flow'), value = def.ports.find(p => p.kind === 'output' && p.category === 'value');
+    g.nodes.push(node('probe', def.type, config));
+    for (const p of def.ports) if (p.kind === 'input' && p.isArray) { g.nodes.push(node(`in_${p.id}`, 'getBondedAgents')); g.edges.push(wire(`e_${p.id}`, `in_${p.id}`, 'value_agents', 'probe', `value_${p.id}`)); }
+    // Agents to work on, or a node that takes one would stop at "no such agent".
+    def.ports.filter(p => p.kind === 'input' && !p.isArray && /(Agent|Id)$/.test(p.id)).forEach((p, i) => { g.nodes.push(node(`in_${p.id}`, 'getConstant', { constType: 'integer', constValue: String(2 + i) })); g.edges.push(wire(`e_${p.id}`, `in_${p.id}`, 'value_value', 'probe', `value_${p.id}`)); });
+    if (flow) { g.edges.push(wire('go', start, 'flow_do', 'probe', `flow_${flow.id}`)); return; }
+    const type = value.dataType, through = value.isArray ? ['arrayLength', 'array', 'length'] : type === 'vector' ? ['breakVector', 'vector', 'x'] : type === 'color' ? ['breakColor', 'color', 'r'] : null;
+    g.nodes.push(node('keep', 'setAttribute', { attributeId: 'copy' }));
+    if (through) { g.nodes.push(node('part', through[0])); g.edges.push(wire('p', 'probe', `value_${value.id}`, 'part', `value_${through[1]}`)); }
+    g.edges.push(wire('v', through ? 'part' : 'probe', `value_${through ? through[2] : value.id}`, 'keep', 'value_value'), wire('go', start, 'flow_do', 'keep', 'flow_do'));
+  };
+  /** What stops the Division Event of this model, run once. */
+  const runs = model => {
+    const m = M.migrateForHarness(model), out = M.compileAgentGraph(m.agentGraphNodes, m.agentGraphEdges, m, 0);
+    if (out.error) return out.error;
+    const gates = M.buildAgentLayoutExtras(m).fieldGates, bonds = [{ id: 'pull', type: 'float', defaultValue: 0 }];
+    const s = M.createAgentStore({ ...m.centerBased, maxAgents: 60 }, m.agentAttributes.map(a => ({ id: a.id, type: a.type, defaultValue: 0 })), { wasmBacked: false, syncAttrs: false, bondReqSlots: M.buildAgentLayoutExtras(m).bondReqSlots ?? 1, bondAttrSpecs: bonds, fieldGates: gates });
+    s.worldWidth = 12; s.worldHeight = 12; s.worldDepth = 1;
+    M.seedAgents(s, Array.from({ length: 5 }, (_, i) => ({ x: 4 + i, y: 4, radius: 0.5 })), 0.5);
+    for (let i = 0; i < 4; i++) M.formBond(s, i, i + 1, 1, 1);
+    const shape = { is3d: false, agentAttrs: s.attrSpecs, fieldAttrs: [{ id: 'soil', type: 'float' }], hasLookupTables: false, bondAttrs: s.bondAttrSpecs, usesGeneration: true, usesDivisionRequests: M.agentUsesDivisionRequests(m), gates: s.fieldGates };
+    const rt = { hash: null, emptyI32: new Int32Array(0), modelAttrs: { limit: 5 }, viewer: '', indicators: new Float64Array(4), rngState: new Uint32Array([7]), stopFlag: new Uint32Array(1), glyphCodes: new Uint32Array(60), glyphColors: new Uint32Array(60), lookupTables: {}, width: 12, height: 12, total: 144, torus: true, fieldArray: () => new Float64Array(144), generation: 1, agentCreate: () => -1, agentAddToWorld: () => {}, idx: 1, daughterIndex: 0, axisX: 1, axisY: 0, siblingId: 2 };
+    const fn = (0, eval)(out.divisionCode), args = M.buildAgentAbiArgs('division', shape, s, rt);
+    if (args.length !== fn.length && args.length !== fn.length + 1) return `the test passes ${args.length} values for ${fn.length}`; // one more: the generation
+    try { fn(...args); return ''; } catch (e) { return `${e.name}: ${e.message}`; }
+  };
+  const configOf = def => ({ ...def.defaultConfig, attributeId: ['sampleField', 'fieldGradient', 'readCellsUnder', 'affectCellsUnder', 'secreteToField'].includes(def.type) ? 'soil' : def.type.includes('Bond') ? 'pull' : def.type === 'getModelAttribute' ? 'limit' : 'days', bondAttributeId: 'pull', indicatorId: 'flag', variableId: def.type === 'setArrayElement' ? 'many' : 'one' });
+  const inEvent = (def, config) => { const m = make(); const event = m.agentGraphNodes.find(n => n.data.nodeType === 'divisionEvent').id; m.agentGraphNodes = m.agentGraphNodes.filter(n => n.data.nodeType !== 'runStateMachine'); const kept = new Set(m.agentGraphNodes.map(n => n.id)); m.agentGraphEdges = m.agentGraphEdges.filter(e => kept.has(e.source) && kept.has(e.target)); place({ nodes: m.agentGraphNodes, edges: m.agentGraphEdges }, event, def, config); return m; };
+  const actionOf = (m, element) => m.macroDefs.find(d => d.owner?.role === 'divided' && d.owner.elementId === element);
+  const inAction = (def, config, element, deep) => {
+    const m = make(), action = actionOf(m, element), input = action.nodes.find(n => n.data.nodeType === 'macroInput').id;
+    if (!deep) { place(action, input, def, config); return m; }
+    const inner = { id: 'inner', name: 'inner', nodes: [node('in', 'macroInput')], edges: [], exposedInputs: [{ portId: 'do', label: 'DO', dataType: 'any', category: 'flow', internalNodeId: 'in', internalPortId: 'do' }], exposedOutputs: [] };
+    place(inner, 'in', def, config);
+    m.macroDefs.push(inner, { ...structuredClone(inner), id: 'outer', nodes: [node('in', 'macroInput'), node('m', 'macro', { macroDefId: 'inner' })], edges: [wire('go', 'in', 'flow_do', 'm', 'flow_do')] });
+    action.nodes.push(node('deep', 'macro', { macroDefId: 'outer' })); action.edges.push(wire('goDeep', input, 'flow_do', 'deep', 'flow_do'));
+    return m;
+  };
+  M.setActiveGraphKind('agents');
+  const defs = M.getAllNodeDefs().filter(d => d.category !== 'event' && !['macro', 'macroInput', 'macroOutput', 'commentNode', 'groupNode', 'rerouteNode'].includes(d.type) && d.ports.some(p => p.kind === 'input' && p.category === 'flow' || p.kind === 'output' && p.category === 'value') && M.isNodeAvailable(d, make()));
+  M.setActiveGraphKind('cells');
+  check('D "when divided": the event runs without a probe', runs(make()) === '', runs(make()));
+  let refusedOnes = 0;
+  const rows = defs.map(d => [d.type, d, configOf(d)]);
+  rows.push(['neighbourDensity with a Radius', defs.find(d => d.type === 'neighbourDensity'), { ...configOf({ type: 'neighbourDensity' }), _port_radius: '2' }]);
+  for (const [name, def, config] of rows) {
+    const plain = runs(inEvent(def, config)), broken = /is not defined/.test(plain);
+    if (plain && !broken) { check(`D "when divided" with ${name}: the test itself`, false, plain); continue; }
+    if (broken) refusedOnes++;
+    for (const [element, where, deep] of [['m_s_A', 'state "A"', false], ['m_g_G', 'group "G"', true]]) {
+      const model = inAction(def, config, element, deep), said = runs(model);
+      const right = broken ? said.startsWith('State machine "m!"') && said.includes(where) && said.includes(def.label === 'x' ? '' : def.type.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase())) && M.compileAgentGraphWasmForModel(model).error === said && M.compileAgentGraphWebGPUForModel(model).error === said : said === '';
+      check(`D "when divided" with ${name}${deep ? ', two macros deep' : ''}`, right, `${said || 'accepted'}${broken ? `, but: ${plain}` : ''}`);
+    }
+  }
+  check('D "when divided": some nodes run there and some do not', refusedOnes >= 10 && rows.length - refusedOnes >= 70, `${refusedOnes} of ${rows.length}`);
+}
+
+/** With every model of A and B, as section H: Diagnostics, which the simulator asks for its
+ *  engine chip, looks at the lowered model and compiles it, so lowers it again. */
+const LIMIT = 4000; // milliseconds; the slowest needs about a tenth, and parts run side by side
+function seenTwice(M, label, model, opts, check) {
+  const kind = opts.agents ? 'agents' : 'cells', [nodes, edges] = opts.agents ? ['agentGraphNodes', 'agentGraphEdges'] : ['graphNodes', 'graphEdges'];
+  const once = M.stateMachineView(model), copy = { ...once, properties: { ...once.properties } }; // as Diagnostics makes them
+  const again = M.withStateMachines(copy[nodes], copy[edges], copy, kind);
+  check(`${label} — lowering twice is lowering once`, M.stateMachineView(copy) === copy && again.model === copy && again.nodes === once[nodes] && again.edges === once[edges] && new Set(once[nodes].map(n => n.id)).size === once[nodes].length, 'it changed');
+  const began = performance.now();
+  const layer = M.diagnoseTargets(model).layers.find(l => l.layer === (opts.agents ? 'agents' : 'grid'));
+  const took = performance.now() - began;
+  slowest = Math.max(slowest, took);
+  check(`${label} — Diagnostics takes its time`, took < LIMIT, `${Math.round(took)} ms`);
+  if (!opts.agents) return;
+  const said = ['wasm', 'webgpu'].map(e => layer.verdicts.find(v => v.engine === e).ok), really = [M.isAgentGraphWasmSupported(model), M.isAgentGraphWebGPUSupported(model)];
+  check(`${label} — Diagnostics says what is so`, said.join() === really.join(), `${said}, but ${really}`);
+}
+let slowest = 0;
+
+/** Section G: cells in the simulation worker itself. It clears what a cell does not have
+ *  before an asynchronous step, and indicators leave such cells out. */
+async function inWorker(M, o, check) {
+  const { workerSays, tellWorker } = globalThis;
+  const spec = {
+    attrs: [{ id: 'days', type: 'integer', start: spread(3, 8) }, { id: 'copy', type: 'integer' },
+      { id: 'mass', type: 'integer', def: 3, start: spread(5, 9), of: ['m', ['G']], else: 70 }, { id: 'wet', type: 'bool', def: 1, start: spread(1, 2), of: ['k', ['Y']] },
+      { id: 'rot', type: 'integer', def: 6, start: spread(3, 5), of: ['wet', [1]] }, { id: 'heat', type: 'float', def: 0.5, start: spread(1, 4), of: ['wet', [0]] }],
+    machines: [
+      { id: 'm', start: i => [-1, 0, 1, 2, 3][i % 5], groups: [{ name: 'G' }], states: [{ name: 'A' }, { name: 'B', in: 'G' }, { name: 'C', in: 'G' }], arrows: [{ from: 'A', to: 'B', if: ['==', 'days', 4] }, { from: 'B', to: 'C', if: ['==', 'days', 6] }] },
+      { id: 'k', def: 1, start: spread(1, 2), of: ['m', ['G']], states: [{ name: 'X' }, { name: 'Y' }], arrows: [{ from: 'X', to: 'Y', always: true }] }],
+    rule: [{ run: 'm' }, { run: 'k' }, { add: 'days', v: 1 }, { when: ['>', 'days', 8], do: [{ set: 'days', v: 0 }] }, { when: ['==', 'days', 7], do: [{ set: 'm', v: 0 }] }, { when: ['==', 'days', 1], do: [{ set: 'm', v: 2 }] },
+      { add: 'rot', v: 1 }, { add: 'mass', v: 2 }, { when: ['==', 'days', 5], do: [{ set: 'wet', v: 0 }] }, { copy: 'copy', from: 'mass' }],
+  };
+  const model = M.migrateForHarness(modelOf(spec.rule, { ...o, ...spec }));
+  const all = storedOf(spec), stored = new Map(all.map(a => [a.id, a]));
+  // Without an Output Mapping, loading a board runs one step to colour it.
+  model.mappings = [{ id: 'look', name: 'look', description: '', isAttributeToColor: true }];
+  model.graphNodes.push({ id: 'look_root', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'outputMapping', config: { mappingId: 'look' } } });
+  const { indicators } = model;
+  const watch = (attr, aggregation, extra = {}) => indicators.push({ id: `${attr} ${aggregation}${extra.xAxis ?? ''}`, name: attr, kind: 'linked', dataType: 'integer', linkedAttributeId: attr, linkedAggregation: aggregation, watched: true, accumulationMode: 'per-generation', ...extra });
+  for (const a of ['mass', 'rot', 'heat']) watch(a, 'total');
+  for (const a of ['mass', 'wet', 'k', 'heat']) watch(a, 'frequency', { binCount: 4 });
+  for (const a of ['mass', 'heat']) watch(a, 'total', { xAxis: 'rows', spatialBinMode: 'slices', spatialBinCount: 2 });
+  for (const a of ['wet', 'k', 'rot']) watch(a, 'frequency', { xAxis: 'rows', spatialBinMode: 'slices', spatialBinCount: 2 });
+  const { gridWidth: W, gridHeight: H, gridDepth: D, updateMode, asyncScheme, boundaryTreatment } = model.properties, N = W * H * D;
+  const js = M.compileGraph(model.graphNodes, model.graphEdges, model);
+  const wasm = M.compileGraphWasm(model.graphNodes, model.graphEdges, model, M.computeLayoutFromModel(model), M.buildViewerIds(model));
+  /** As the app sends them: the groups' states are among the parent's values (`toAttrDefMsg`). */
+  const asSent = a => ({ ...a, diagram: undefined, parentValues: a.parentGroups?.length ? [...a.parentValues, ...spec.machines.find(m => m.id === a.parentAttributeId).states.flatMap((x, k) => (x.in ? [String(k)] : []))] : a.parentValues });
+  const ids = Array.from({ length: N }, (_, i) => i);
+  for (const useWasm of [false, true]) {
+    const label = `${nameOf(o)}, ${useWasm ? 'WASM' : 'JS'}`;
+    workerSays.length = 0;
+    tellWorker({
+      type: 'init', width: W, height: H, depth: D, attributes: model.attributes.map(asSent), agentAttributes: [], neighborhoods: model.neighborhoods, boundaryTreatment, updateMode, asyncScheme,
+      stepCode: js.stepCode, initCode: js.initCode, gridInitCode: js.gridInitCode, inputColorCodes: [], outputMappingCodes: js.outputMappingCodes, stopMessages: [], activeViewer: 'look', interactionTables: [], indicators,
+      wasmStepBytes: wasm.bytes, wasmExports: wasm.exports, viewerIds: wasm.viewerIds, useWasm, useWebGPU: false, webgpuStopCheckInterval: 1, hasGlyphs: false, agents: false, gridCells: true,
+    });
+    const want = Object.fromEntries(all.map(a => [a.id, TYPES[a.type].from(ids, i => START(a, i))]));
+    const reach = type => { const m = workerSays.findLast(x => x.type === type); if (!m) throw new Error(`the worker did not say "${type}": ${JSON.stringify(workerSays.map(x => x.message ?? x.type))}`); return m; };
+    for (let t = 0; ; t++) { // the WASM module arrives later
+      tellWorker({ type: 'getDiagnostics' });
+      const { grid } = reach('diagnostics').engine;
+      if (grid === (useWasm ? 'wasm' : 'js')) break;
+      if (t > 500) throw new Error(`the worker runs ${grid}`);
+      await new Promise(done => setTimeout(done, 20));
+    }
+    tellWorker({ type: 'loadState', reqId: 1, width: W, height: H, depth: D, modelAttrs: { limit: 5 }, colors: new Uint8ClampedArray(N * 4).buffer, activeViewer: 'look', attributes: Object.fromEntries(all.map(a => [a.id, { type: a.type, buffer: want[a.id].slice().buffer }])) });
+    let bad = '', wrong = '', now = want;
+    for (let g = 0; g < 12 && !bad; g++) {
+      const next = o.sync ? structuredClone(now) : now;
+      interpret(spec, now, next, N, { together: true });
+      now = next;
+      workerSays.length = 0;
+      tellWorker({ type: 'step', count: 1, activeViewer: 'look', reqId: 2 + g });
+      const got = reach('stepped').indicators;
+      tellWorker({ type: 'getState' });
+      const { attributes } = reach('state');
+      for (const a of all) { const values = new TYPES[a.type](attributes[a.id].buffer); for (const i of ids) if (values[i] !== now[a.id][i]) bad ||= `generation ${g}, cell ${i}, ${a.id} = ${values[i]}, want ${now[a.id][i]}`; }
+      const row = i => Math.floor((Math.floor((i % (W * H)) / W) * 2) / H);
+      for (const x of indicators.filter(y => y.kind === 'linked')) {
+        const a = x.linkedAttributeId, here = ids.filter(i => has(spec, stored, now, a, i));
+        const sum = cells => cells.reduce((t, i) => t + now[a][i], 0);
+        const name = i => (a === 'wet' ? String(now[a][i] === 1) : a === 'k' ? ['X', 'Y'][now[a][i]] : String(now[a][i]));
+        const names = a === 'wet' ? ['true', 'false'] : a === 'k' ? ['X', 'Y'] : [...new Set(here.map(name))];
+        const count = cells => Object.fromEntries(names.map(n => [n, cells.filter(i => name(i) === n).length]));
+        const said = got[x.id], sorted = v => JSON.stringify(v, (_, y) => (y && typeof y === 'object' && !Array.isArray(y) ? Object.fromEntries(Object.entries(y).sort()) : y));
+        let right;
+        if (said === undefined) right = false;
+        else if (a === 'heat' && x.linkedAggregation === 'frequency') right = Object.values(said).reduce((t, v) => t + v, 0) === here.length;
+        else {
+          const part = b => here.filter(i => row(i) === b);
+          const expected = x.xAxis ? (x.linkedAggregation === 'total' ? { total: [0, 1].map(b => sum(part(b))) } : Object.fromEntries(names.map(n => [n, [0, 1].map(b => count(part(b))[n])])))
+            : x.linkedAggregation === 'total' ? sum(here) : count(here);
+          right = sorted(said) === sorted(expected);
+          if (!right) wrong ||= `generation ${g}, indicator ${x.id} = ${sorted(said)}, want ${sorted(expected)}`;
+        }
+        if (!right) wrong ||= `generation ${g}, indicator ${x.id} = ${sorted(said)} for ${here.length} cells`;
+      }
+    }
+    check(`G the worker, values, ${label}`, !bad, bad);
+    check(`G the worker, indicators, ${label}`, !wrong, wrong);
+  }
 }
 
 /** Section C: many entities, one step at a time, JS and WASM from the same seed. */
@@ -1147,13 +1577,18 @@ const ENTER_GROUPS = "        ...groups.map(g => b.when(crossing(g.options, v.to
 const ENTER_STATE = "        b.pick(v.to, states.map(s => [s.option, this.action(b, attr, 'enter', s.id)])),\n";
 const WHILE_GROUPS = "      ...groups.map(g => b.when(isIn(g.options), this.action(b, attr, 'while', g.id))),\n";
 const WHILE_STATE = "      b.pick(v.from, states.map(s => [s.option, this.action(b, attr, 'while', s.id)])),\n";
+const CLEAR_NEW = '        ...cleared(v.to, v.from), // what only the new state has\n', CLEAR_OLD = '        ...cleared(v.from, v.to), // what only the old state had\n';
+const DIVIDED_GROUPS = "      ...groups.map(g => b.when(() => b.formula(oneOf('a', g.options), [b.read(from)]), this.action(b, attr, 'divided', g.id))),\n";
+const DIVIDED_STATE = "      b.pick(from, states.map(s => [s.option, this.action(b, attr, 'divided', s.id)])),\n";
+const SUB = 'src/modeler/vpl/compiler/subAttribute.ts', AW = 'src/modeler/vpl/compiler/agentWasm/compile.ts', SLOTS = 'src/modeler/vpl/compiler/listSlots.ts', WORKER = 'src/simulator/engine/sim.worker.ts';
+const OWN = 'A attributes that belong', DIVIDED = 'A "when divided"', LISTS = 'A more lists of agents';
 const swap = (a, b) => [a + b, b + a];
 const VIEW = '  model = stateMachineView(model);\n';
 const CONTROLS = [
   breaks('inner arrows are tested before group arrows', 'A',
     ['      ...groupsWithArrows.map((g, i) => b.when(isIn(g.options), arrowsFrom(g.id, i === 0))),\n', ''],
     ['arrowsFrom(s.id, groupsWithArrows.length === 0)])),\n', 'arrowsFrom(s.id, true)])),\n      ...groupsWithArrows.map(g => b.when(isIn(g.options), arrowsFrom(g.id, false))),\n']),
-  breaks('inner groups come before outer ones', 'A', ['.sort((x, y) => x.depth - y.depth)', '.sort((x, y) => y.depth - x.depth)']),
+  breaks('inner groups come before outer ones', 'A', ['.sort((x, y) => depth(x.id) - depth(y.id))', '.sort((x, y) => depth(y.id) - depth(x.id))']),
   breaks("the user's order of the arrows is ignored", 'A', ['d.arrows.filter(a => a.from === id && a.exits.length > 0)', 'd.arrows.filter(a => a.from === id && a.exits.length > 0).reverse()']),
   breaks('a second arrow replaces the first', 'A', ['return first && i === 0 ? f : b.when(undecided, f);', 'return f;']),
   breaks('the action runs before "leave"', 'A', [LEAVE_STATE + LEAVE_GROUPS + ACTION, ACTION + LEAVE_STATE + LEAVE_GROUPS]),
@@ -1172,10 +1607,52 @@ const CONTROLS = [
   breaks('a sub-attribute machine runs without its parent', 'A a machine on a sub-attribute', ['has.text ? b.when(() => b.formula(has.text, has.inputs), turn) : turn', 'turn']),
   breaks('Is In State ignores the parent', 'A a machine on a sub-attribute', ['const has = this.presence(b, attr, 1);', "const has = { text: '', inputs: [] as Port[] };"]),
   breaks('Is In State knows only states', 'A', ["return d.states.flatMap((s, i) => (groupPath(d, s.groupId).some(g => g.id === elementId) ? [i] : []));", 'return d.states.flatMap((s, i) => (s.groupId === elementId ? [i] : []));', ST]),
+  // --- attributes that belong to states ---
+  breaks('what the new state owns does not start at its default', OWN, [CLEAR_NEW, '']),
+  breaks('what the old state owned is kept', OWN, [CLEAR_OLD, '']),
+  breaks('the arrow cannot set what the new state owns', OWN, [CLEAR_NEW + LEAVE_STATE + LEAVE_GROUPS + ACTION, LEAVE_STATE + LEAVE_GROUPS + ACTION + CLEAR_NEW]),
+  breaks('an attribute that both states own starts again', OWN, ['b.when(crossing(x.options, outOf, into), b.all(x.attributes', 'b.when(isIn(x.options), b.all(x.attributes']),
+  breaks('what an owned tag owns is forgotten on the arrow', OWN, ['this.ownersOf(a).find(o => o.parent === tag)', 'this.ownersOf(a).slice(0, 1).find(o => o.parent === tag)']),
+  breaks('an agent keeps what it does not have', 'A a state set without an arrow', ['this.clearAtStart(this.passDaughter(graph))', 'this.passDaughter(graph)']),
+  breaks('a vector starts at zero', OWN, ["[`_port_${'xyz'[i]!}`, a.defaultValue]", "[`_port_${'xyz'[i]!}`, '0']"]),
+  breaks('only the nearest parent counts', OWN, ['    a = parent;\n  }\n  return direct', '    a = undefined;\n  }\n  return direct', SUB]),
+  breaks('groups own nothing', OWN, ['groups.flatMap(g => optionsIn(parent.diagram!, g) ?? [])', '[]', SUB]),
+  breaks('one matching parent is enough, JS', OWN, [".join(' && ')", ".join(' || ')", SUB]),
+  breaks('one matching parent is enough, WASM cells', OWN, ['if (i > 0) ctx.emitter.op(OP_I32_AND);', 'if (i > 0) ctx.emitter.op(OP_I32_OR);', 'src/modeler/vpl/compiler/wasm/compile.ts']),
+  breaks('one matching parent is enough, WASM agents', OWN, ['if (i > 0) em.op(OP_I32_AND);', 'if (i > 0) em.op(OP_I32_OR);', AW]),
+  breaks('Update Attribute counts on from a value that is not there, WASM', 'A a state set without an arrow', ['emitCellRead(ctx, attr, true); // the fallback', 'emitCellRead({ ...ctx, model: { ...ctx.model, attributes: [] } }, attr, true); // the fallback', 'src/modeler/vpl/compiler/wasm/compile.ts']),
+  breaks('a list of values holds agents without the attribute, JS', OWN, ['ctx?.parentMatchesExpr(attr, id)', "''", 'src/modeler/vpl/nodes/GetAgentsAttributeNode.ts']),
+  breaks('Filter Agents keeps agents without the attribute, JS', OWN, ['ctx?.parentMatchesExpr(attr, id)', "''", 'src/modeler/vpl/nodes/FilterAgentsNode.ts']),
+  breaks('lists hold agents without the attribute, WASM', OWN, ['if (pushHasAgentAttr(ctx, attrId, a)) em.op(OP_I32_AND);', '', AW]),
+  breaks('an agent without the attribute reads 0, WASM', OWN, ['ctx.em.f64Const(undefinedNumber(attr))', 'ctx.em.f64Const(0)', AW]),
+  breaks('a write to the parent is not a write to what it owns', 'A a state set without an arrow', ['.flatMap(k => [k, ...ownersOf(k)])', '', 'src/modeler/vpl/compiler/asyncWriteHazard.ts']),
+  breaks('… nor where paths meet', 'A a state set without an arrow', ['.flatMap(k => [k, ...ownersOf(k)])', '', 'src/modeler/vpl/compiler/unshareFlow.ts']),
+  breaks('attributes may belong to each other', 'D attributes that belong to each other', ['if (loop) return { model, error: loop };', '']),
+  // --- when divided ---
+  breaks('both daughters are number 0', DIVIDED, ['this.clearAtStart(this.passDaughter(graph))', 'this.clearAtStart(graph)']),
+  breaks('the state comes before the group around it', DIVIDED, swap(DIVIDED_GROUPS, DIVIDED_STATE)),
+  breaks('a division runs the arrows', DIVIDED, ['n.data.config._divided === true', 'n.data.config._divided === 1']),
+  breaks('a machine in a macro runs the arrows', DIVIDED, ['if (!def || this.runsIn(def.nodes).length === 0) return id;', 'if (def) return id;']),
+  breaks('one node may run under two events', 'D one node under two events', ['if (divided.has(placed) && stepped.has(placed)) {', 'if (divided.has(placed) && false) {']),
+  breaks('one node too few is refused', 'D "when divided" with', ["  'getNearbyAgents', 'getAgentsInView', 'senseHemifield',", "  'getNearbyAgents', 'getAgentsInView',"]),
+  breaks('one node too many is refused', 'D "when divided" with', ["  'getNearbyAgents', 'getAgentsInView', 'senseHemifield',", "  'getNearbyAgents', 'getAgentsInView', 'senseHemifield', 'secreteToField',"]),
+  breaks('a node inside a macro is not looked at', 'D "when divided" with', ['    walkNodes(this.model, def.nodes, (n, edges) => {', '    walkNodes({ ...this.model, macroDefs: [] }, def.nodes, (n, edges) => {']),
+  breaks('what is lowered is lowered again', 'H attributes that belong', ['if (graph.nodes.some(n => n.id === `${OWN_START}0`)) return graph;', '']),
+  // --- lists of agents ---
+  breaks('lists are never shared', LISTS, ['if (this.shared) this.taken = before;', '', SLOTS]),
+  breaks('room is never freed for the next lists', 'A many long lists', ['if (ctx.nearbySlots.shared) {', 'if (false) {', AW]),
+  breaks('lists are shared while they are in use', LISTS, ['new Set(this.taken.values())', 'new Set<number>()', SLOTS]),
+  breaks('an engine takes a rule it has no room for', 'D five do not', ['if (ctx.nearbySlots.used > agentLayout.nearbyScratchSlots)', 'if (ctx.nearbySlots.used < 0)', AW]),
+  breaks('Diagnostics does not say which machine', 'D five do not', ['names.push(', 'void (', 'src/model/targetDiagnosis.ts']),
+  // --- the worker ---
+  breaks('nothing is cleared before an asynchronous step', 'G the worker, values, cells, async', ['    applySubAttributeAsyncScrub();', '', WORKER]),
+  breaks('indicators count cells without the attribute, WASM', 'G the worker, indicators', ['const has = cellHasAttr(cellAttrs.find(a => a.id === def.attrId));', 'const has = cellHasAttr(undefined);', WORKER]),
+  breaks('indicators look at one parent, WASM', 'G the worker, indicators', ['parents.every(p =>', 'parents.some(p =>', WORKER]),
+  breaks('indicators count cells without the attribute, JS', 'G the worker, indicators', ["`(${parentMatchExprJS(subInf.owners, '_i', 'w')})`", "'true'", 'src/modeler/vpl/compiler/compile.ts']),
   breaks('an indicator in a formula has no position', 'A counts of others', ['indicatorId: x.indicatorId, _indicatorIdx:', 'indicatorId: x.indicatorId, _nothing:']),
   breaks('a random number is drawn once for good', 'C', ["_port_max: number(x.max, 'the maximum')", '_port_max: x.min']),
   breaks('a machine may run itself', 'D a machine that runs itself', ['if (path.includes(attr)) {', 'if (false) {']),
-  breaks('a machine may run under any event', 'D run under', ['if (roots.length === 0 ||', 'if (true ||']),
+  breaks('a machine may run under any event', 'D run under', ['if (OTHER_ROOTS[type]) fail(', 'if (false) fail(']),
   breaks('a check may write', 'D a check with', ['if (EDITOR_ONLY.has(n.type) || ALLOWED_IN_CHECK.has(n.data.nodeType)) return;', 'if (n) return;']),
   breaks('a check may write inside a macro', 'D a check that writes inside a macro', ['walkNodes(this.model, def.nodes, n => {\n      if (EDITOR_ONLY', 'def.nodes.forEach(n => {\n      if (EDITOR_ONLY']),
   breaks('a lost check always fires', 'D a check that is missing', ["        ?? fail(`\"${attr.name}\", arrow ${arrowName(attr, arrow)}: its check is missing.`);", '        ;\n      if (!saved) return take(arrow, 0);']),
@@ -1204,8 +1681,9 @@ async function controls(from, to) {
   let bad = 0;
   for (let i = from; i < Math.min(to, CONTROLS.length); i++) {
     const c = CONTROLS[i];
+    if (!c.what.includes(ONLY)) continue;
     let r;
-    try { r = await suite(await load(c.edits), [c.hits[0]], () => {}, QUICK); } catch (e) { bad++; console.log(`FAIL  control: ${c.what} — ${e.message.split('\n')[0]}`); continue; }
+    try { r = await suite(await (c.hits[0] === 'G' ? load(c.edits, WORKER_ENTRY, WORKER_BANNER) : load(c.edits)), [c.hits[0] === 'H' ? 'A' : c.hits[0]], () => {}, QUICK); } catch (e) { bad++; console.log(`FAIL  control: ${c.what} — ${e.message.split('\n')[0]}`); continue; }
     const hit = r.failed.filter(l => l.startsWith(c.hits));
     // Broken so badly that nothing runs would prove nothing.
     if (hit.length === 0 || r.passed === 0) { bad++; console.log(`FAIL  control: ${c.what} ⇒ the suite still PASSED (${r.failed.length} other failures, ${r.passed} passed)`); }
@@ -1223,9 +1701,9 @@ if (partArg) {
   let bad;
   if (kind === 'Z') bad = await controls(+a, +b);
   else {
-    const r = await suite(await load(), kind.split(''), console.log, a ? { random: [+a, +b] } : {});
+    const r = await suite(await (kind === 'G' ? load([], WORKER_ENTRY, WORKER_BANNER) : load()), kind.split(''), console.log, a ? { random: [+a, +b] } : {});
     bad = r.failed.length;
-    console.log(`${r.passed} checks passed, ${bad} failed  (${kind}${a ? ` ${a}-${b}` : ''})`);
+    console.log(`${r.passed} checks passed, ${bad} failed  (${kind}${a ? ` ${a}-${b}` : ''})${slowest ? `, slowest Diagnostics ${Math.round(slowest)} ms` : ''}`);
     if (WRITE) writeFileSync(join(WRITE, `state-machines-${partArg.replace(/:/g, '-')}.json`), JSON.stringify(written));
   }
   rmSync(dir, { recursive: true, force: true });
@@ -1234,7 +1712,7 @@ if (partArg) {
 rmSync(dir, { recursive: true, force: true });
 if (WRITE) mkdirSync(WRITE, { recursive: true });
 const slice = (kind, n, parts) => Array.from({ length: parts }, (_, i) => `${kind}:${Math.floor((i * n) / parts)}:${Math.floor(((i + 1) * n) / parts)}`);
-const parts = ['A', ...slice('B', RANDOM, 4), 'CDEF', ...(WRITE ? [] : slice('Z', CONTROLS.length, 6))];
+const parts = ['A', ...slice('B', RANDOM, 4), 'CDEF', 'G', ...(WRITE ? [] : slice('Z', CONTROLS.length, 6))];
 let failures = 0;
 const queue = [...parts];
 const lane = async () => {

@@ -51,7 +51,7 @@ import { withStateMachines } from '../stateMachines';
 import { cellUsesGeneration } from '../generationUse';
 import { computeVolatileHoist, computeVolatileValueClosure, sharedPlainInputs } from '../volatileHoist';
 import { makeProducesArray } from '../arrayRelay';
-import { subAttrInfo, subAttributesOf } from '../subAttribute';
+import { subAttrInfo, subAttributesOf, type AttrOwner } from '../subAttribute';
 import { emitWgsl } from '../expression/emitWgsl';
 import { buildVarMap, parseExpression, clampVisibleCount } from '../expression/parser';
 import { emitLogicWgsl } from '../expression/emitLogic';
@@ -450,30 +450,20 @@ function encodeAttrWord(attrType: string, srcExpr: string, srcType: WgslType): s
 // effective neighbourhood from the user's perspective).
 // ---------------------------------------------------------------------------
 
-/** WGSL boolean expression: true when the parent attribute at `idxExpr` holds
- *  one of `parentValues`. `parent` must be a Tag or Boolean cell attribute. */
-function parentMatchExprWgsl(
-  ctx: CompileCtx,
-  parent: Attribute,
-  parentValues: string[],
-  idxExpr: string,
-  useWriteBuf: boolean,
-): string {
-  if (parentValues.length === 0) return 'false';
-  const parentLayout = getAttr(ctx.layout, parent.id);
-  if (!parentLayout) return 'false';
-  const buf = useWriteBuf ? 'attrsWrite' : 'attrsRead';
-  const slot = parentLayout.wordOffset === 0
-    ? `${buf}[${idxExpr}]`
-    : `${buf}[${parentLayout.wordOffset}u + ${idxExpr}]`;
-  const literals = parentValues.map(v => {
-    if (parent.type === 'bool') return v === 'true' || v === '1' ? '1u' : '0u';
-    const n = parseInt(v, 10);
-    return Number.isFinite(n) && n >= 0 ? `${n}u` : `bitcast<u32>(${Number.isFinite(n) ? n : 0})`;
-  });
-  const uniq = Array.from(new Set(literals));
-  if (uniq.length === 1) return `(${slot} == ${uniq[0]})`;
-  return `(` + uniq.map(l => `${slot} == ${l}`).join(' || ') + `)`;
+/** WGSL boolean expression: true when the cell at `idxExpr` has the sub-attribute, i.e.
+ *  every parent of its chain (Tag or Boolean cell attributes) holds one of its values. */
+function parentMatchExprWgsl(ctx: CompileCtx, owners: readonly AttrOwner[], idxExpr: string, useWriteBuf: boolean): string {
+  const one = ({ parent, values }: AttrOwner): string => {
+    const parentLayout = getAttr(ctx.layout, parent.id);
+    if (!parentLayout) return 'false';
+    const buf = useWriteBuf ? 'attrsWrite' : 'attrsRead';
+    const slot = parentLayout.wordOffset === 0
+      ? `${buf}[${idxExpr}]`
+      : `${buf}[${parentLayout.wordOffset}u + ${idxExpr}]`;
+    const uniq = [...new Set(values)].map(n => (n >= 0 ? `${n}u` : `bitcast<u32>(${n})`));
+    return uniq.length === 0 ? 'false' : `(${uniq.map(l => `${slot} == ${l}`).join(' || ')})`;
+  };
+  return owners.length === 1 ? one(owners[0]!) : `(${owners.map(one).join(' && ')})`;
 }
 
 /** WGSL typed literal matching the attribute's logical type (i32 for tag /
@@ -514,7 +504,7 @@ function readAttrGuarded(
   const modelAttr = ctx.model.attributes.find(a => a.id === attr.id);
   const sub = subAttrInfo(modelAttr, ctx.model);
   if (!sub) return raw;
-  const matchExpr = parentMatchExprWgsl(ctx, sub.parent, sub.parentValues, idxExpr, useWriteBuf);
+  const matchExpr = parentMatchExprWgsl(ctx, sub.owners, idxExpr, useWriteBuf);
   const undef = attrValueLiteralWgsl(modelAttr!, sub.undefinedValue);
   // WGSL select(falseValue, trueValue, cond): cond==true returns trueValue.
   return { expr: `select(${undef.expr}, ${raw.expr}, ${matchExpr})`, type: raw.type };
@@ -532,7 +522,7 @@ function subAttrIterMatchExpr(
   const modelAttr = ctx.model.attributes.find(a => a.id === attrId);
   const sub = subAttrInfo(modelAttr, ctx.model);
   if (!sub) return null;
-  return parentMatchExprWgsl(ctx, sub.parent, sub.parentValues, idxExpr, useWriteBuf);
+  return parentMatchExprWgsl(ctx, sub.owners, idxExpr, useWriteBuf);
 }
 
 /** Emit per-cell conditional copy lines for every sub-attribute in the model.
@@ -557,7 +547,7 @@ function emitSubAttrConditionalCopy(ctx: CompileCtx): string[] {
     const slotW = layoutAttr.wordOffset === 0
       ? `attrsWrite[idx]`
       : `attrsWrite[${layoutAttr.wordOffset}u + idx]`;
-    const matchExpr = parentMatchExprWgsl(ctx, info.parent, info.parentValues, 'idx', false);
+    const matchExpr = parentMatchExprWgsl(ctx, info.owners, 'idx', false);
     const defaultLit = attrValueLiteralWgsl(subAttr, subAttr.defaultValue);
     const defaultWord = encodeAttrWord(subAttr.type, defaultLit.expr, defaultLit.type);
     lines.push(`  ${slotW} = select(${defaultWord}, ${slotR}, ${matchExpr});`);

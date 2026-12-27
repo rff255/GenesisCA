@@ -37,8 +37,8 @@ import { contractViolationFor, reproducibilityOf } from './reproducibility';
 import { cellFieldAttrsOf } from './attributeScope';
 import { residencyModelBlockers, type ResidencyGraphFacts } from './agentResidency';
 import { detectWasmIncompatibilities } from '../modeler/vpl/nodes/nodeValidation';
-import { isAgentGraphWasmSupported, AGENT_WASM_SUPPORTED_TYPES } from '../modeler/vpl/compiler/agentWasm/compile';
-import { isAgentGraphWebGPUSupported, AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS } from '../modeler/vpl/compiler/agentWebgpu/compile';
+import { isAgentGraphWasmSupported, compileAgentGraphWasmForModel, AGENT_WASM_SUPPORTED_TYPES } from '../modeler/vpl/compiler/agentWasm/compile';
+import { isAgentGraphWebGPUSupported, compileAgentGraphWebGPUForModel, AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS } from '../modeler/vpl/compiler/agentWebgpu/compile';
 import { AGENT_NEARBY_SCRATCH_SLOTS } from '../simulator/engine/agentEngine';
 import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 
@@ -266,22 +266,35 @@ function diagnoseGrid(model: CAModel): LayerDiagnosis {
 // Agents layer
 // ---------------------------------------------------------------------------
 
-/** Count the agent-array producers the two capacity gates budget for. The gates
- *  count them on the FLATTENED graph, so this walk is macro-aware for the same
- *  reason. Used ONLY to put a number on a capacity blocker — never to decide it. */
-function countAgentArrayProducers(model: CAModel): { nearby: number; allProducers: number } {
-  let nearby = 0, allProducers = 0;
-  // The WebGPU budget counts EVERY array producer; the WASM one counts only the
-  // two neighbour-query producers (the rest use the bump-pointer scratch).
-  const WEBGPU_PRODUCERS = new Set([
-    'getNearbyAgents', 'getAgentsInView', 'getBondedAgents', 'getAgentsAttribute',
-    'filterAgents', 'joinAgents', 'pickNRandomAgents', 'neighbourCensus',
-  ]);
-  walkNodes(model.agentGraphNodes, model, (t) => {
-    if (t === 'getNearbyAgents' || t === 'getAgentsInView') nearby++;
-    if (WEBGPU_PRODUCERS.has(t)) allProducers += t === 'neighbourCensus' ? 2 : 1;
-  });
-  return { nearby, allProducers };
+/** Which state machines of the agents' rule ask for other agents, by name. They are the
+ *  usual reason for running out of lists, and nothing on the canvas shows it. */
+function machinesWithLists(model: CAModel): string[] {
+  const LISTS = new Set(['getNearbyAgents', 'getAgentsInView', 'getBondedAgents', 'getAgentsAttribute', 'filterAgents', 'joinAgents', 'pickNRandomAgents', 'neighbourCensus', 'senseHemifield']);
+  const run = new Set<string>();
+  const names: string[] = [];
+  const visit = (roots: ReadonlyArray<GraphNode> | undefined): boolean => {
+    let lists = false;
+    walkNodes(roots, model, (t, cfg) => {
+      lists ||= LISTS.has(t);
+      if (t !== 'runStateMachine' || run.has(cfg.attributeId as string)) return;
+      run.add(cfg.attributeId as string);
+      const attr = model.agentAttributes?.find(a => a.id === cfg.attributeId);
+      const counts = attr?.diagram?.arrows.some(a => a.check.kind === 'formula' && a.check.inputs.some(i => i.kind === 'agentCount'));
+      const graphs = (model.macroDefs ?? []).filter(d => d.owner?.attributeId === cfg.attributeId).map(d => visit(d.nodes));
+      if (attr?.diagram && (counts || graphs.includes(true))) names.push(`“${attr.name}”`);
+    });
+    return lists;
+  };
+  visit(model.agentGraphNodes);
+  return names;
+}
+
+/** `needed`: from the compiler itself, which shares lists as far as it can (listSlots.ts). */
+function tooManyLists(model: CAModel, needed: number, limit: number, what: string): Reason {
+  const machines = machinesWithLists(model);
+  return R('capacity', `The rule needs ${needed} ${what} at the same time, and there is room for ${limit}. `
+    + (machines.length > 0 ? `Some come from the state machine${machines.length > 1 ? 's' : ''} ${machines.join(', ')}. ` : '')
+    + 'Reuse one list instead of asking again, or ask only inside the branch that needs it.');
 }
 
 /** Best-effort: which agent node types are outside an engine's supported set.
@@ -344,7 +357,8 @@ function webgpuAgentFundamentals(model: CAModel): Reason[] {
   return out;
 }
 
-function diagnoseAgents(model: CAModel): LayerDiagnosis {
+/** `saved`: the model with its state machines, not yet turned into nodes. */
+function diagnoseAgents(model: CAModel, saved: CAModel): LayerDiagnosis {
   const cfg: CenterBasedConfig | undefined = model.centerBased;
   // C4 — selected / requested / resolved all come from the one resolver.
   const res = resolveEngines(model).agents!;
@@ -353,7 +367,6 @@ function diagnoseAgents(model: CAModel): LayerDiagnosis {
   const wasmSupported = isAgentGraphWasmSupported(model);
   const webgpuSupported = isAgentGraphWebGPUSupported(model);
 
-  const producers = countAgentArrayProducers(model);
 
   // C7: an agent graph with NO behaviour root yet — the state EVERY freshly
   // created agent model (archetype or a hand-enabled Agents topology) is in.
@@ -375,15 +388,16 @@ function diagnoseAgents(model: CAModel): LayerDiagnosis {
   // --- WASM: full catalogue; the ONLY clamp is the scratch-slot budget. -----
   const wasmBlockers: Reason[] = [];
   if (!wasmSupported) {
+    const wasmLists = noBehaviourRoot ? undefined : compileAgentGraphWasmForModel(model).listsNeeded;
     if (noBehaviourRoot) {
       wasmBlockers.push(emptyGraphReason());
-    } else if (producers.nearby > AGENT_NEARBY_SCRATCH_SLOTS) {
-      wasmBlockers.push(R('capacity', `${producers.nearby} simultaneous neighbour-query producers (Get Nearby Agents / Get Agents In View) — the WASM agent scratch budget is ${AGENT_NEARBY_SCRATCH_SLOTS}. Reuse one query result instead of repeating the query.`));
+    } else if (wasmLists) {
+      wasmBlockers.push(tooManyLists(saved, wasmLists, AGENT_NEARBY_SCRATCH_SLOTS, 'lists from Get Nearby Agents or Get Agents In View'));
     } else {
       const unsupported = unsupportedAgentTypes(model, AGENT_WASM_SUPPORTED_TYPES);
       wasmBlockers.push(unsupported.length
         ? R('capacity', `The agent graph uses a node the WASM agent loop does not emit (${unsupported.slice(0, 4).join(', ')}). It falls back to the JS engine.`)
-        : R('capacity', `This agent graph exceeds a WASM agent capacity budget (the array-producer scratch slots) and falls back to the JS engine.`));
+        : R('capacity', 'The WASM agent loop cannot be built for this graph. It falls back to the JS engine.'));
     }
   }
   const wasm: EngineVerdict = {
@@ -399,8 +413,9 @@ function diagnoseAgents(model: CAModel): LayerDiagnosis {
     gpuBlockers.push(emptyGraphReason());
   } else if (!webgpuSupported) {
     const fundamentals = webgpuAgentFundamentals(model);
-    if (producers.allProducers > AGENT_WEBGPU_NEARBY_SLOTS) {
-      gpuBlockers.push(R('capacity', `${producers.allProducers} agent-array producers — the WebGPU agent register budget is ${AGENT_WEBGPU_NEARBY_SLOTS}. (A Neighbour Census counts as two.)`));
+    const gpuLists = compileAgentGraphWebGPUForModel(model).listsNeeded;
+    if (gpuLists) {
+      gpuBlockers.push(tooManyLists(saved, gpuLists, AGENT_WEBGPU_NEARBY_SLOTS, 'lists of agents'));
     }
     gpuBlockers.push(...fundamentals);
     if (gpuBlockers.length === 0) {
@@ -503,9 +518,10 @@ function residencyFactsFromModel(model: CAModel): ResidencyGraphFacts {
  *  REAL gates. Pure — safe to call from a `useMemo` (it flattens the agent graph
  *  twice via the two agent gates, so memoise on `model`). */
 export function diagnoseTargets(model: CAModel): TargetDiagnosis {
+  const saved = model;
   model = stateMachineView(model);
   const layers: LayerDiagnosis[] = [];
   if (model.topologyMode?.gridCells !== false) layers.push(diagnoseGrid(model));
-  if (model.topologyMode?.agents) layers.push(diagnoseAgents(model));
+  if (model.topologyMode?.agents) layers.push(diagnoseAgents(model, saved));
   return { layers, contract: reproducibilityOf(model) };
 }

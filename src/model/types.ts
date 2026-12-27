@@ -81,9 +81,10 @@ export interface Attribute {
   /** Sub-attribute marker — when set, this cell attribute is "only well-defined"
    *  on cells whose parent attribute is in `parentValues`. Reads on non-matching
    *  cells return `undefinedValue`; writes always proceed (storage at non-matching
-   *  indices is invisible to reads). Parent must be a Tag or Boolean cell
-   *  attribute that is itself not a sub-attribute. Model attributes can't be
-   *  sub-attributes. */
+   *  indices is invisible to reads). Parent must be a Tag or Boolean attribute of
+   *  the same list (cell or agent). It may be a sub-attribute itself: an entity has
+   *  this attribute only when the WHOLE chain matches. Model attributes can't be
+   *  sub-attributes. Read it through `subAttrInfo` (compiler/subAttribute.ts). */
   parentAttributeId?: string;
   /** Parent attribute values that "enable" this sub-attribute. Each entry uses
    *  the same string encoding as `defaultValue` — tag indices like "0"/"1"/"2"
@@ -91,6 +92,9 @@ export interface Attribute {
    *  sub-attribute is meaningful on more than one parent value (e.g. charge on
    *  Wire AND Capacitor). */
   parentValues?: string[];
+  /** Tag parents with a diagram: ids of diagram GROUPS that enable it too, beside
+   *  `parentValues`. Kept as groups, so a state added to one later counts. */
+  parentGroups?: string[];
   /** Sub-attributes only: the value returned by a read when the parent's value
    *  is NOT in `parentValues`. Same string encoding as `defaultValue`. */
   undefinedValue?: string;
@@ -920,7 +924,8 @@ export type DiagramInput = { name: string } & (
 export interface MacroOwner {
   attributeId: string;
   elementId: string;
-  role: 'check' | 'action' | 'enter' | 'while' | 'leave';
+  /** `divided` runs under Division Event, once per daughter; the others under a step. */
+  role: 'check' | 'action' | 'enter' | 'while' | 'leave' | 'divided';
 }
 
 /** A reusable macro (subgraph) definition */

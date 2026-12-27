@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Attribute } from '../model/types';
 import type { AgentCapabilities } from '../model/types';
 import { decodeVectorFromValues } from '../modeler/vpl/compiler/vectorAttr';
+import { ownersMatch, subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import { TraceChip } from './InspectCellPopover';
 import styles from './InspectCellPopover.module.css';
 
@@ -233,7 +234,14 @@ export function InspectAgentPopover({
                   .map(a => (
                     <div className={styles.attrRow} key={a.id}>
                       <span className={styles.attrName} title={a.description || undefined}>{a.name}</span>
-                      <span className={styles.attrValue}>{decodeAgentAttr(a, attrs)}</span>
+                      {ownersMatch(subAttrInfo(a, { attributes: agentAttributes })?.owners ?? [], id => attrs[id])
+                        ? <span className={styles.attrValue}>{decodeAgentAttr(a, attrs)}</span>
+                        : (
+                          <span className={styles.attrValue}>
+                            <span className={styles.undefinedValue}>(undefined)</span>
+                            <span className={styles.rawValue}>raw: {decodeAgentAttr(a, attrs)}</span>
+                          </span>
+                        )}
                     </div>
                   ))}
               </>

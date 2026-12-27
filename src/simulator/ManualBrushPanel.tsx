@@ -20,20 +20,11 @@ interface ManualBrushPanelProps {
   dense?: boolean;
 }
 
-/** Format a parentValues entry for the sub-attribute hint. Tag parents map
- *  the stored integer-index strings back to their tagOption labels; bool
- *  parents display "true"/"false" literally. */
-function formatParentValue(parent: Attribute, raw: string): string {
-  if (parent.type === 'tag') {
-    const idx = parseInt(raw, 10);
-    if (Number.isFinite(idx)) {
-      const opt = parent.tagOptions?.[idx];
-      if (opt) return opt;
-    }
-    return raw;
-  }
-  if (parent.type === 'bool') return raw === 'true' || raw === '1' ? 'true' : 'false';
-  return raw;
+/** Name an enabling parent value for the sub-attribute hint: the option of a tag,
+ *  true / false of a bool. */
+function formatParentValue(parent: Attribute, value: number): string {
+  if (parent.type === 'bool') return value ? 'true' : 'false';
+  return parent.tagOptions?.[value] ?? String(value);
 }
 
 /** Renders one row per cell attribute: [Set checkbox] [name + sub-attr hint] [value widget].
@@ -72,9 +63,8 @@ export function ManualBrushPanel({ cellAttributes, neighborhoods, state, onChang
               <div className={styles.manualBrushName} title={attr.description ? `${attr.name} — ${attr.description}` : attr.name}>{attr.name}</div>
               {info && (
                 <div className={styles.manualBrushHint}>
-                  writes only when {info.parent.name} ∈ {'{'}
-                  {info.parentValues.map(v => formatParentValue(info.parent, v)).join(', ')}
-                  {'}'}
+                  writes only when{' '}
+                  {info.owners.map(o => `${o.parent.name} ∈ {${o.values.map(v => formatParentValue(o.parent, v)).join(', ')}}`).join(' and ')}
                 </div>
               )}
             </div>

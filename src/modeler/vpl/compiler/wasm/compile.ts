@@ -19,7 +19,7 @@
  * returns an error and the worker falls back to the JS step function.
  */
 
-import type { Attribute, CAModel, GraphNode, GraphEdge } from '../../../../model/types';
+import type { CAModel, GraphNode, GraphEdge } from '../../../../model/types';
 import { getNodeDef } from '../../nodes/registry';
 import { readColorScaleStops, colorScaleHasAlpha, type ColorScaleStop } from '../../nodes/ColorScaleNode';
 import { readCategoricalEntries, readCategoricalDefault, categoricalHasAlpha, type CategoricalEntry } from '../../nodes/CategoricalColorNode';
@@ -59,7 +59,7 @@ import { computeVolatileHoist } from '../volatileHoist';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { unshareFlow } from '../unshareFlow';
 import { makeProducesArray } from '../arrayRelay';
-import { subAttrInfo } from '../subAttribute';
+import { ownerIdsOf, subAttrInfo } from '../subAttribute';
 import { emitWasm } from '../expression/emitWasm';
 import { buildVarMap, parseExpression, clampVisibleCount } from '../expression/parser';
 import { emitLogicWasm } from '../expression/emitLogic';
@@ -549,8 +549,8 @@ function initByteOffsetLocals(ctx: WasmCompileCtx, itemBytesSet: ReadonlySet<num
 /** Sub-attribute info resolved against the WASM layout. Used by the read wrap
  *  helpers below to emit the parent-match guard. */
 interface WasmSubAttrInfo {
-  parent: AttrInfo;
-  parentValuesInt: number[];
+  /** The whole chain of parents; the cell has the attribute when all match. */
+  owners: Array<{ parent: AttrInfo; values: number[] }>;
   undefinedValueStr: string;
 }
 
@@ -559,23 +559,13 @@ function getSubAttrWasm(ctx: WasmCompileCtx, attrId: string): WasmSubAttrInfo | 
   const attr = ctx.model.attributes.find(a => a.id === attrId);
   const info = subAttrInfo(attr, ctx.model);
   if (!info || !attr) return null;
-  const parentLayout = getAttr(ctx.layout, info.parent.id);
-  if (!parentLayout) return null;
-  const parentValuesInt = info.parentValues.map(v => parentValueToInt(info.parent, v));
-  return {
-    parent: parentLayout,
-    parentValuesInt,
-    undefinedValueStr: info.undefinedValue ?? attr.defaultValue ?? '',
-  };
-}
-
-function parentValueToInt(parent: Attribute, raw: string): number {
-  if (parent.type === 'bool') return raw === 'true' || raw === '1' ? 1 : 0;
-  if (parent.type === 'tag') {
-    const n = parseInt(raw, 10);
-    return Number.isFinite(n) ? n : 0;
+  const owners: WasmSubAttrInfo['owners'] = [];
+  for (const o of info.owners) {
+    const parent = getAttr(ctx.layout, o.parent.id);
+    if (!parent) return null;
+    owners.push({ parent, values: o.values });
   }
-  return 0;
+  return { owners, undefinedValueStr: info.undefinedValue ?? attr.defaultValue ?? '' };
 }
 
 /** Push an attribute-typed constant onto the stack from a string-encoded value
@@ -617,43 +607,34 @@ function emitMatchOR(ctx: WasmCompileCtx, valueLocal: number, parentValuesInt: n
   }
 }
 
-/** Push an i32 boolean (1/0) indicating whether the parent's stored value at
- *  the CURRENT cell index matches any value in `parentValuesInt`. */
-function emitParentMatchAtCellWasm(
-  ctx: WasmCompileCtx,
-  parent: AttrInfo,
-  parentValuesInt: number[],
-  useWriteBuffer: boolean,
-): void {
-  // Load parent[idx]
-  pushCellByteOffset(ctx, parent.itemBytes);
-  const offset = useWriteBuffer ? parent.writeOffset : parent.readOffset;
-  if (parent.type === 'bool') ctx.emitter.i32Load8U(offset, 0);
-  else ctx.emitter.i32Load(offset, 2);
-  // Cache, then OR-chain compare
-  const local = ctx.emitter.allocLocal(I32);
-  ctx.emitter.localSet(local);
-  emitMatchOR(ctx, local, parentValuesInt);
+/** Push an i32 boolean (1/0): does the cell have the sub-attribute? `pushOffset`
+ *  pushes the byte offset of that cell in an array of the given item size. */
+function emitHasAttrWasm(ctx: WasmCompileCtx, sub: WasmSubAttrInfo, useWriteBuffer: boolean, pushOffset: (itemBytes: number) => void): void {
+  sub.owners.forEach(({ parent, values }, i) => {
+    pushOffset(parent.itemBytes);
+    const offset = useWriteBuffer ? parent.writeOffset : parent.readOffset;
+    if (parent.type === 'bool') ctx.emitter.i32Load8U(offset, 0);
+    else ctx.emitter.i32Load(offset, 2);
+    // Cache, then OR-chain compare
+    const local = ctx.emitter.allocLocal(I32);
+    ctx.emitter.localSet(local);
+    emitMatchOR(ctx, local, values);
+    if (i > 0) ctx.emitter.op(OP_I32_AND);
+  });
 }
 
-/** Push an i32 boolean indicating parent-match at an arbitrary cell index
- *  (held in `cellIdxLocal`). Used for neighbor-cell sub-attribute reads. */
-function emitParentMatchAtIdxWasm(
-  ctx: WasmCompileCtx,
-  parent: AttrInfo,
-  parentValuesInt: number[],
-  cellIdxLocal: number,
-  useWriteBuffer: boolean,
-): void {
-  ctx.emitter.localGet(cellIdxLocal);
-  ctx.emitter.i32Const(parent.itemBytes);
-  ctx.emitter.op(OP_I32_MUL);
-  const offset = useWriteBuffer ? parent.writeOffset : parent.readOffset;
-  if (parent.type === 'bool') ctx.emitter.i32Load8U(offset, 0);
-  else ctx.emitter.i32Load(offset, 2);
-  const local = ctx.emitter.allocLocal(I32);
-  ctx.emitter.localSet(local);
-  emitMatchOR(ctx, local, parentValuesInt);
+/** `emitHasAttrWasm` for the CURRENT cell. */
+function emitParentMatchAtCellWasm(ctx: WasmCompileCtx, sub: WasmSubAttrInfo, useWriteBuffer: boolean): void {
+  emitHasAttrWasm(ctx, sub, useWriteBuffer, itemBytes => pushCellByteOffset(ctx, itemBytes));
+}
+
+/** `emitHasAttrWasm` for the cell whose index `cellIdxLocal` holds (neighbours). */
+function emitParentMatchAtIdxWasm(ctx: WasmCompileCtx, sub: WasmSubAttrInfo, cellIdxLocal: number, useWriteBuffer: boolean): void {
+  emitHasAttrWasm(ctx, sub, useWriteBuffer, itemBytes => {
+    ctx.emitter.localGet(cellIdxLocal);
+    ctx.emitter.i32Const(itemBytes);
+    ctx.emitter.op(OP_I32_MUL);
+  });
 }
 
 /** Emit a load from cell attribute `attr.id` at the current cell index, pushes the value.
@@ -670,7 +651,7 @@ function emitCellRead(ctx: WasmCompileCtx, attr: AttrInfo, useWriteBuffer: boole
   if (!sub) return;
   // Push the undefined-case literal, then the i32 condition, then select.
   emitAttrLiteralWasm(ctx, attr, sub.undefinedValueStr);
-  emitParentMatchAtCellWasm(ctx, sub.parent, sub.parentValuesInt, useWriteBuffer);
+  emitParentMatchAtCellWasm(ctx, sub, useWriteBuffer);
   ctx.emitter.op(OP_SELECT);
 }
 
@@ -2019,7 +2000,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
       if (subN) {
         // [value, undefined, match] → select → wrapped read
         emitAttrLiteralWasm(ctx, attr, subN.undefinedValueStr);
-        emitParentMatchAtIdxWasm(ctx, subN.parent, subN.parentValuesInt, cellIdxLocal, false);
+        emitParentMatchAtIdxWasm(ctx, subN, cellIdxLocal, false);
         ctx.emitter.op(OP_SELECT);
       }
       ctx.emitter.localSet(result);
@@ -2063,7 +2044,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
     const subT = getSubAttrWasm(ctx, attrId);
     if (subT) {
       emitAttrLiteralWasm(ctx, attr, subT.undefinedValueStr);
-      emitParentMatchAtIdxWasm(ctx, subT.parent, subT.parentValuesInt, cellIdxLocal, false);
+      emitParentMatchAtIdxWasm(ctx, subT, cellIdxLocal, false);
       ctx.emitter.op(OP_SELECT);
     }
     return storeResult(ctx.emitter, attrValType(attr.type));
@@ -2924,7 +2905,7 @@ function emitGroupStatement(
         };
 
         if (sub) {
-          emitParentMatchAtIdxWasm(ctx, sub.parent, sub.parentValuesInt, cellIdxLocal, false);
+          emitParentMatchAtIdxWasm(ctx, sub, cellIdxLocal, false);
           ctx.emitter.ifThen(() => emitCmp(loadElem, elemValtype));
         } else {
           emitCmp(loadElem, elemValtype);
@@ -3349,7 +3330,7 @@ function emitAggregateOrCount(
       };
 
       if (sub) {
-        emitParentMatchAtIdxWasm(ctx, sub.parent, sub.parentValuesInt, cellIdxLocal, false);
+        emitParentMatchAtIdxWasm(ctx, sub, cellIdxLocal, false);
         ctx.emitter.ifThen(innerWork);
       } else {
         innerWork();
@@ -3510,7 +3491,7 @@ function emitMedianViaScratchFromNbr(
       };
 
       if (sub) {
-        emitParentMatchAtIdxWasm(ctx, sub.parent, sub.parentValuesInt, cellIdxLocal, false);
+        emitParentMatchAtIdxWasm(ctx, sub, cellIdxLocal, false);
         em.ifThen(writeSlot);
       } else {
         writeSlot();
@@ -3626,7 +3607,7 @@ function emitRandomViaScratchFromSubAttrNbr(
       const cellIdxLocal = em.allocLocal(I32);
       em.localSet(cellIdxLocal);
 
-      emitParentMatchAtIdxWasm(ctx, sub.parent, sub.parentValuesInt, cellIdxLocal, false);
+      emitParentMatchAtIdxWasm(ctx, sub, cellIdxLocal, false);
       em.ifThen(() => {
         // arr[filledLocal] = value at cellIdxLocal — store typed by attr.
         em.localGet(filledLocal);
@@ -4621,7 +4602,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         // Sub-attribute: AND with parent_match. Skipped cells short-circuit
         // before the comparison's outcome can include them.
         if (subF) {
-          emitParentMatchAtIdxWasm(ctx, subF.parent, subF.parentValuesInt, cellIdxLocal, false);
+          emitParentMatchAtIdxWasm(ctx, subF, cellIdxLocal, false);
           ctx.emitter.op(OP_I32_AND);
         }
 
@@ -4926,7 +4907,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         // Sub-attribute: AND with parent_match so non-matching cells are
         // excluded from the output indexes.
         if (subGC) {
-          emitParentMatchAtIdxWasm(ctx, subGC.parent, subGC.parentValuesInt, cellIdxLocal, false);
+          emitParentMatchAtIdxWasm(ctx, subGC, cellIdxLocal, false);
           em.op(OP_I32_AND);
         }
         em.ifThen(() => {
@@ -5005,7 +4986,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
           ctx.emitter.localSet(outLen);
         };
         if (subG) {
-          emitParentMatchAtIdxWasm(ctx, subG.parent, subG.parentValuesInt, cellIdxLocal, false);
+          emitParentMatchAtIdxWasm(ctx, subG, cellIdxLocal, false);
           ctx.emitter.ifThen(emitStoreElem);
         } else {
           emitStoreElem();
@@ -7004,7 +6985,7 @@ function compileEntry(
     && (opts.entry.data.nodeType === 'step' || opts.entry.data.nodeType === 'initEvent');
   const wasmHazardReads = computeAsyncReadWriteHazards({
     nodeMap, inputToSource, inputToSources, flowOutputToTargets,
-    rootNodeId: opts.entry.id, rootFlowPortId: 'do', isAsync: wasmHazardEligible,
+    rootNodeId: opts.entry.id, rootFlowPortId: 'do', isAsync: wasmHazardEligible, ownersOf: ownerIdsOf(model),
   });
   const volatileValuesSet = computeVolatileValueClosureWasm(Array.from(nodeMap.values()), inputToSource, inputToSources, wasmHazardReads);
 
@@ -7247,7 +7228,7 @@ function compileEntry(
           // Push default literal
           emitAttrLiteralWasm(ctx, a, attr.defaultValue || '');
           // Push parent_match condition (reads from r_ buffer)
-          emitParentMatchAtCellWasm(ctx, sub.parent, sub.parentValuesInt, false);
+          emitParentMatchAtCellWasm(ctx, sub, false);
           emitter.op(OP_SELECT);
           // Store result
           if (a.type === 'bool') emitter.i32Store8(a.writeOffset, 0);

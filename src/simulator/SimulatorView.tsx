@@ -6,6 +6,7 @@ import { hexToRgba, rgbaToHex, OPAQUE } from '../model/colorHex';
 import { ColorField } from '../modeler/vpl/widgets/ColorField';
 import { compileGraph, compileAgentGraph, type CompileResult, type PeriodicEventCode } from '../modeler/vpl/compiler/compile';
 import { expandVectorAttributes, encodeAttrSets, decodeVectorFromValues } from '../modeler/vpl/compiler/vectorAttr';
+import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import { hasGlyphsInModel } from '../modeler/vpl/compiler/glyphsUsage';
 import { agentGraphUsesField, rulesReadComputedIndicators } from '../modeler/vpl/compiler/graphScans';
 import { agentGraphReadsEngineDensity } from '../modeler/vpl/compiler/densityExpand';
@@ -2052,18 +2053,25 @@ function referenceSourceFor(
  *  while letting live-tunable updates flow through without disturbing the grid. */
 /** Serialize an Attribute to the worker's AttrDef shape (init + recompile). Shared
  *  by the cell-attribute and agent-attribute payloads so they never diverge.
- *  `agentAccess` rides cell attributes (drives the worker's fieldSpecs). */
-function toAttrDefMsg(a: Attribute) {
+ *  `agentAccess` rides cell attributes (drives the worker's fieldSpecs). `list` holds the
+ *  parents: groups that enable `a` are sent as the states now in them. */
+function toAttrDefMsg(a: Attribute, _i: number, list: Attribute[]) {
   return {
     id: a.id, type: a.type,
     isModelAttribute: a.isModelAttribute, defaultValue: a.defaultValue,
     boundaryValue: a.boundaryValue,
     tagOptions: a.tagOptions,
     parentAttributeId: a.parentAttributeId,
-    parentValues: a.parentValues,
+    parentValues: enablingValues(a, list),
+    parentGroups: a.parentGroups,
     undefinedValue: a.undefinedValue,
     agentAccess: a.agentAccess,
   };
+}
+
+/** `parentValues` plus the states of `parentGroups`. */
+function enablingValues(a: Attribute, list: Attribute[]): string[] | undefined {
+  return a.parentGroups?.length ? subAttrInfo(a, { attributes: list })?.parentValues : a.parentValues;
 }
 
 function attrsStructurallyEqual(prev: Attribute[], curr: Attribute[]): boolean {
@@ -2095,7 +2103,8 @@ function attrsStructurallyEqual(prev: Attribute[], curr: Attribute[]): boolean {
     if (al !== bl) return false;
     for (let j = 0; j < al; j++) if (at![j] !== bt![j]) return false;
     // parentValues order matters (sub-attribute parent-check)
-    const ap = a.parentValues, bp = b.parentValues;
+    if (!a.parentGroups?.length !== !b.parentGroups?.length) return false;
+    const ap = enablingValues(a, prev), bp = enablingValues(b, curr);
     const apl = ap?.length ?? 0, bpl = bp?.length ?? 0;
     if (apl !== bpl) return false;
     for (let j = 0; j < apl; j++) if (ap![j] !== bp![j]) return false;
@@ -10193,11 +10202,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             graphMetric: i.graphMetric,
             watched: i.watched,
           })),
-          attributes: expandVectorAttributes(model.attributes).map(a => ({
-            id: a.id, type: a.type,
-            isModelAttribute: a.isModelAttribute, defaultValue: a.defaultValue,
-            tagOptions: a.tagOptions,
-          })),
+          attributes: expandVectorAttributes(model.attributes).map(toAttrDefMsg),
         });
       }
     }

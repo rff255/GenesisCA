@@ -40,9 +40,8 @@
  *    larger radius silently UNDER-counts;
  *  - the lowering consumes ONE agent-array-producer slot of the per-target budget
  *    (WASM `AGENT_NEARBY_SCRATCH_SLOTS` = 4, WebGPU `AGENT_WEBGPU_NEARBY_SLOTS` = 6).
- *    Both gates count the FLATTENED graph, so they see it automatically — no gate
- *    edit is needed and a graph over budget clamps to JS exactly as it would with
- *    a hand-wired Get Nearby Agents.
+ *    Both gates see the FLATTENED graph, so it counts exactly like a hand-wired Get
+ *    Nearby Agents. Lists in different branches share a slot (listSlots.ts).
  *
  * Three rules the implementation keeps (the `censusExpand` discipline):
  *  - **Deterministic synthetic ids** (`${densityId}__dn…`) so WASM bytes / WGSL

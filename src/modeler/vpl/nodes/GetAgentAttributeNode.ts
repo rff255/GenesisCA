@@ -34,12 +34,13 @@ export const GetAgentAttributeNode: NodeTypeDef = {
     // badges the placement). A READ still has to DECLARE its output var.
     if (!inputs['agentId']) {
       if (!agentRootHasSelf(ctx?.agentRoot)) return `const _v${nodeId} = 0;\n`;
-      return `const _v${nodeId} = r_${attr}[idx];\n`;
+      return `const _v${nodeId} = ${ctx ? ctx.readAttrExpr(attr, 'idx') : `r_${attr}[idx]`};\n`;
     }
     // A WIRED id is range-guarded: -1 (the empty sentinel — Pick Random Agent on
     // an empty set) / out-of-range → 0 instead of `r_attr[-1]` = undefined → NaN
     // silently poisoning downstream math (WASM would read adjacent memory).
     const a = `((${inputs['agentId']}) | 0)`;
-    return `const __gaa${nodeId} = ${a}; const _v${nodeId} = (__gaa${nodeId} >= 0 && __gaa${nodeId} < highWater) ? r_${attr}[__gaa${nodeId}] : 0;\n`;
+    const read = ctx ? ctx.readAttrExpr(attr, `__gaa${nodeId}`) : `r_${attr}[__gaa${nodeId}]`;
+    return `const __gaa${nodeId} = ${a}; const _v${nodeId} = (__gaa${nodeId} >= 0 && __gaa${nodeId} < highWater) ? ${read} : 0;\n`;
   },
 };

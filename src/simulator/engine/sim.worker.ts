@@ -25,7 +25,7 @@ import {
 import { decodeReductions, gpuHandledIds, gpuHandledAttrIds } from './webgpuReduce';
 import { encodeAttrValue } from '../../model/attrValueEncoding';
 import { resolveImageChannelValues, type ImageChannelSource } from '../../model/inputMappingParams';
-import { subAttrInfo, parentValueToInt } from '../../modeler/vpl/compiler/subAttribute';
+import { subAttrInfo, ownersMatch } from '../../modeler/vpl/compiler/subAttribute';
 import { buildActiveOffsets, createActiveSet, rebuildActiveSet, applyTransition, compactActiveSet, type ActiveSet } from './activeSet';
 import { packNI, packNI3 } from '../../modeler/vpl/compiler/niCodec';
 import type { Attribute, CenterBasedConfig, SkipIsolatedEmptyConfig } from '../../model/types';
@@ -105,9 +105,12 @@ interface AttrDef {
   tagOptions?: string[];
   /** Sub-attribute schema fields. When `parentAttributeId` is set, this attribute
    *  is "only well-defined" on cells whose parent's value is in `parentValues`.
-   *  Used by the async pre-scrub and the indicator aggregation guard. */
+   *  Used by the async pre-scrub and the indicator aggregation guard. The parent may be
+   *  a sub-attribute too, so read them through `subAttrInfo` / `cellHasAttr`. */
   parentAttributeId?: string;
+  /** Includes the states of `parentGroups`, resolved by the main thread. */
   parentValues?: string[];
+  parentGroups?: string[];
   undefinedValue?: string;
   /** Generic Agent Platform: cell attributes only ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the agent field-access
    *  permission. Drives `fieldSpecs` (which cell attrs are threaded as
@@ -5219,41 +5222,37 @@ function parseAttrValue(attr: AttrDef, valueStr: string | undefined): number {
   }
 }
 
-/** Build a Set<number> of parent values (as integers) for matching. */
-function buildParentMatchSet(parent: AttrDef, parentValues: string[]): Set<number> {
-  return new Set(parentValues.map(v => {
-    if (parent.type === 'bool') return v === 'true' || v === '1' ? 1 : 0;
-    if (parent.type === 'tag') {
-      const n = parseInt(v, 10);
-      return Number.isFinite(n) ? n : 0;
-    }
-    return 0;
-  }));
+/** `subAttrInfo` over the worker's own list: an AttrDef has every field it reads. */
+function subInfoOf(attr: AttrDef | undefined): ReturnType<typeof subAttrInfo> {
+  return subAttrInfo(attr as unknown as Attribute | undefined, { attributes: cellAttrs as unknown as Attribute[] });
+}
+
+/** Tests whether cell `i` has the sub-attribute (every parent of its chain matches).
+ *  Null when every cell has it. */
+function cellHasAttr(attr: AttrDef | undefined): ((i: number) => boolean) | null {
+  const parents = subInfoOf(attr)?.owners.flatMap(o => {
+    const values = readAttrs[o.parent.id] as unknown as { [k: number]: number } | undefined;
+    return values ? [{ values, allowed: new Set(o.values) }] : [];
+  });
+  if (!parents?.length) return null;
+  const { values, allowed } = parents[0]!;
+  if (parents.length === 1) return i => allowed.has(values[i]!);
+  return i => parents.every(p => p.allowed.has(p.values[i]!));
 }
 
 /** Async-mode pre-scrub: for every sub-attribute, set storage to `defaultValue`
- *  at indices where the parent's value is NOT in `parentValues`. Runs once per
+ *  at cells that do not have it. Runs once per
  *  step before the cell loop; matches the sync-mode per-cell conditional copy
  *  semantics for non-matching cells. No-op when no sub-attributes exist. */
 function applySubAttributeAsyncScrub(): void {
+  // Any order of the attributes will do: `cellHasAttr` tests the whole chain, so what an
+  // absent parent holds, before or after its own reset, makes no difference.
   for (const attr of cellAttrs) {
-    const parentId = attr.parentAttributeId;
-    if (!parentId) continue;
-    const parentValues = attr.parentValues;
-    if (!parentValues || parentValues.length === 0) continue;
-    const parent = cellAttrs.find(p => p.id === parentId);
-    if (!parent) continue;
-    const parentArr = readAttrs[parentId];
-    const subArr = readAttrs[attr.id];
-    if (!parentArr || !subArr) continue;
-    const matchSet = buildParentMatchSet(parent, parentValues);
+    const has = cellHasAttr(attr);
+    const values = readAttrs[attr.id] as unknown as { [k: number]: number } | undefined;
+    if (!has || !values) continue;
     const defaultV = parseAttrValue(attr, attr.defaultValue);
-    for (let i = 0; i < total; i++) {
-      const pv = (parentArr as unknown as { [k: number]: number })[i];
-      if (!matchSet.has(pv as number)) {
-        (subArr as unknown as { [k: number]: number })[i] = defaultV;
-      }
-    }
+    for (let i = 0; i < total; i++) if (!has(i)) values[i] = defaultV;
   }
 }
 
@@ -5807,6 +5806,10 @@ async function finalizeStepWebGPU(opts: { needAttrs?: boolean; needColors?: bool
   // attrs region. Build a deduped list of source attr ids ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â minus the ones
   // O5 covers on GPU.
   const watchedAttrIds = new Set<string>();
+  // The count of a sub-attribute reads the parents too: they say which cells have it.
+  const addParents = (attrId: string): void => {
+    for (const o of subInfoOf(cellAttrs.find(a => a.id === attrId))?.owners ?? []) watchedAttrIds.add(o.parent.id);
+  };
   if (!fullAttrs) {
     for (const d of linkedDefs) {
       if (!d.watched || !d.attrId) continue;
@@ -5817,13 +5820,13 @@ async function finalizeStepWebGPU(opts: { needAttrs?: boolean; needColors?: bool
       // GPU-reduced (which would otherwise short-circuit via gpuAttrIds below).
       if (isSpatial) {
         watchedAttrIds.add(d.attrId);
-        const la = cellAttrs.find(a => a.id === d.attrId);
-        if (la?.parentAttributeId) watchedAttrIds.add(la.parentAttributeId);
+        addParents(d.attrId);
         continue;
       }
       if (gpuIds.has(d.id)) continue; // GPU-reduction handles this one
       if (gpuAttrIds.has(d.attrId)) continue; // attr already in GPU plan
       watchedAttrIds.add(d.attrId);
+      addParents(d.attrId);
     }
   }
   // P7 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â direct render owns the canvas; we never need to readback colors for
@@ -6679,7 +6682,7 @@ function initIndicators(defs: IndicatorDef[]): void {
         // the GPU and the reduction shader would aggregate over every cell
         // (including non-matching cells whose storage is scrubbed to
         // defaultValue, double-counting that bucket).
-        isSubAttribute: !!linkedAttr?.parentAttributeId,
+        isSubAttribute: !!subInfoOf(linkedAttr),
         xAxis: ind.xAxis,
         spatialBinMode: ind.spatialBinMode,
         spatialBinCount: ind.spatialBinCount,
@@ -6808,27 +6811,13 @@ function computeLinkedIndicatorsFromBuffer(): void {
     if (!def.watched) continue;
     const arr = readAttrs[def.attrId ?? ''];
     if (!arr || !def.attrType || !def.aggregation) continue;
-    // Sub-attribute guard: when the linked attribute is a sub-attribute, skip
-    // cells whose parent's value isn't in the configured parentValues. Empty
-    // parentValues \u2192 matchSet is an empty Set \u2192 ALL cells are skipped (semantics:
-    // "the sub-attribute is defined on no cells"). This is the iteration
-    // semantics \u2014 non-matching cells don't contribute to any bucket.
-    const linkedAttr = cellAttrs.find(a => a.id === def.attrId);
-    const isSubAttr = !!linkedAttr?.parentAttributeId;
-    const parent = isSubAttr
-      ? cellAttrs.find(p => p.id === linkedAttr!.parentAttributeId)
-      : null;
-    const parentArr = (parent && readAttrs[parent.id]) || null;
-    const matchSet = isSubAttr && parent
-      ? buildParentMatchSet(parent, linkedAttr!.parentValues ?? [])
-      : null;
-    const skipUnmatched = parentArr && matchSet ? matchSet : null;
-    const pa = parentArr as unknown as { [k: number]: number } | null;
+    // Sub-attribute guard: cells that do not have the attribute count in no bucket.
+    const has = cellHasAttr(cellAttrs.find(a => a.id === def.attrId));
 
     if (def.aggregation === 'total') {
       let sum = 0;
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         sum += arr[i] ?? 0;
       }
       linkedResults[def.id] = sum;
@@ -6839,7 +6828,7 @@ function computeLinkedIndicatorsFromBuffer(): void {
       let t = 0;
       let counted = 0;
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         counted++;
         if (arr[i]) t++;
       }
@@ -6849,7 +6838,7 @@ function computeLinkedIndicatorsFromBuffer(): void {
       const freq: Record<string, number> = {};
       for (const name of opts) freq[name] = 0;
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         const idx = arr[i] ?? 0;
         const name = opts[idx];
         if (name !== undefined) freq[name] = (freq[name] ?? 0) + 1;
@@ -6858,7 +6847,7 @@ function computeLinkedIndicatorsFromBuffer(): void {
     } else if (def.attrType === 'integer') {
       const freq: Record<string, number> = {};
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         const k = String(arr[i] ?? 0);
         freq[k] = (freq[k] ?? 0) + 1;
       }
@@ -6868,7 +6857,7 @@ function computeLinkedIndicatorsFromBuffer(): void {
       let mn = Infinity, mx = -Infinity;
       let counted = 0;
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         const v = arr[i] ?? 0;
         if (v < mn) mn = v;
         if (v > mx) mx = v;
@@ -6887,7 +6876,7 @@ function computeLinkedIndicatorsFromBuffer(): void {
       const step = range / bins;
       const counts: number[] = new Array(bins).fill(0);
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         const v = arr[i] ?? 0;
         let b = Math.floor(((v - mn) / range) * bins);
         if (b >= bins) b = bins - 1;
@@ -6958,23 +6947,13 @@ function computeSpatialIndicators(): void {
     };
 
     // --- Sub-attribute guard (identical to the linked path). ---
-    const linkedAttr = cellAttrs.find(a => a.id === def.attrId);
-    const isSubAttr = !!linkedAttr?.parentAttributeId;
-    const parent = isSubAttr
-      ? cellAttrs.find(p => p.id === linkedAttr!.parentAttributeId)
-      : null;
-    const parentArr = (parent && readAttrs[parent.id]) || null;
-    const matchSet = isSubAttr && parent
-      ? buildParentMatchSet(parent, linkedAttr!.parentValues ?? [])
-      : null;
-    const skipUnmatched = parentArr && matchSet ? matchSet : null;
-    const pa = parentArr as unknown as { [k: number]: number } | null;
+    const has = cellHasAttr(cellAttrs.find(a => a.id === def.attrId));
     const newSeries = (): number[] => new Array(B).fill(0) as number[];
 
     if (def.aggregation === 'total') {
       const series = newSeries();
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         series[posBin(i)]! += arr[i] ?? 0;
       }
       linkedResults[def.id] = { total: series };
@@ -6985,7 +6964,7 @@ function computeSpatialIndicators(): void {
       const t = newSeries();
       const f = newSeries();
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         const b = posBin(i);
         if (arr[i]) t[b]! += 1; else f[b]! += 1;
       }
@@ -6995,7 +6974,7 @@ function computeSpatialIndicators(): void {
       const result: Record<string, number[]> = {};
       for (const name of opts) result[name] = newSeries();
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         const name = opts[arr[i] ?? 0];
         if (name !== undefined) result[name]![posBin(i)]! += 1;
       }
@@ -7003,7 +6982,7 @@ function computeSpatialIndicators(): void {
     } else if (def.attrType === 'integer') {
       const result: Record<string, number[]> = {};
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         const k = String(arr[i] ?? 0);
         (result[k] ?? (result[k] = newSeries()))[posBin(i)]! += 1;
       }
@@ -7014,7 +6993,7 @@ function computeSpatialIndicators(): void {
       const vbins = Math.max(1, def.binCount ?? 10);
       let mn = Infinity, mx = -Infinity;
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         const v = arr[i] ?? 0;
         if (v < mn) mn = v;
         if (v > mx) mx = v;
@@ -7036,7 +7015,7 @@ function computeSpatialIndicators(): void {
         result[lab] = newSeries();
       }
       for (let i = 0; i < total; i++) {
-        if (skipUnmatched && pa && !skipUnmatched.has(pa[i] as number)) continue;
+        if (has && !has(i)) continue;
         const v = arr[i] ?? 0;
         let vb = Math.floor(((v - mn) / range) * vbins);
         if (vb >= vbins) vb = vbins - 1;
@@ -8944,23 +8923,10 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       activeViewer = msg.activeViewer; syncActiveViewerToMemory();
 
       // Pre-compute per-set sub-attribute metadata once (not per cell).
-      // subAttrInfo / parentValueToInt are typed against `Attribute`; our
-      // AttrDef is a structural subset that carries the same relevant
-      // fields (type, parentAttributeId, parentValues, tagOptions), so a
-      // shape cast is safe here.
-      const setEntries = msg.sets.map(s => {
+      const setEntries = msg.sets.flatMap(s => {
         const attr = cellAttrs.find(a => a.id === s.attrId);
-        if (!attr) return { s, info: null as null | { parentId: string; values: number[] } };
-        const info = subAttrInfo(attr as unknown as Attribute, { attributes: cellAttrs as unknown as Attribute[] });
-        if (!info) return { s, info: null };
-        return {
-          s,
-          info: {
-            parentId: info.parent.id,
-            values: info.parentValues.map(v => parentValueToInt(info.parent, v)),
-          },
-        };
-      }).filter(e => cellAttrs.some(a => a.id === e.s.attrId));
+        return attr ? [{ s, owners: subInfoOf(attr)?.owners ?? [] }] : [];
+      });
       // Brush-parent override: if a parent attribute is itself in `sets`, the
       // brush's value takes precedence over the cell's stored parent value
       // when deciding sub-attribute writability.
@@ -8980,14 +8946,9 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           const lyr = c.layer ?? 0;
           if (!inBounds3d(lyr, c.row, c.col)) continue;
           const idx = cellIndexOf(lyr, c.row, c.col);
-          for (const { s, info } of setEntries) {
-            if (info) {
-              const pv = brushParentOverride.has(info.parentId)
-                ? brushParentOverride.get(info.parentId)!
-                : (readAttrs[info.parentId]?.[idx] as number | undefined);
-              if (pv === undefined) continue;
-              if (!info.values.includes(pv)) continue; // SKIP this cell for this sub-attr
-            }
+          const parentAt = (id: string): number | undefined => brushParentOverride.get(id) ?? (readAttrs[id]?.[idx] as number | undefined);
+          for (const { s, owners } of setEntries) {
+            if (!ownersMatch(owners, parentAt)) continue; // SKIP this cell for this sub-attr
             const buf = readAttrs[s.attrId];
             if (!buf) continue;
             buf[idx] = s.value;
@@ -9026,7 +8987,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       // iterating cells. Only needed when at least one sub-attr is being set
       // AND the parent isn't being overridden by the brush itself.
       const needsReadback = useWebGPU && webgpuRuntime?.stepReady && gpuOwnsAttrs
-        && setEntries.some(e => e.info && !brushParentOverride.has(e.info.parentId));
+        && setEntries.some(e => e.owners.some(o => !brushParentOverride.has(o.parent.id)));
       if (needsReadback && webgpuRuntime) {
         const rt = webgpuRuntime;
         readbackAttrs(rt, readAttrs).then(() => {

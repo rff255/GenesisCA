@@ -190,10 +190,10 @@ gridRejects.sort((a, b) => a.type.localeCompare(b.type) || a.condition.localeCom
 const limits = [
   { key: 'AGENT_NEARBY_SCRATCH_SLOTS', label: 'Proximity-query scratch slots (WebAssembly agents)',
     value: AGENT_NEARBY_SCRATCH_SLOTS,
-    note: 'Simultaneous Get Nearby Agents / Get Agents In View producers in one agent graph. Above this the agent loop runs on JavaScript — a capacity clamp, never a wrong result.' },
+    note: 'Get Nearby Agents / Get Agents In View results that one agent needs at the same time: those in different branches share a slot. Above this the agent loop runs on JavaScript — a capacity clamp, never a wrong result.' },
   { key: 'AGENT_WEBGPU_NEARBY_SLOTS', label: 'Array-producer slots (WebGPU agents)',
     value: AGENT_WEBGPU_NEARBY_SLOTS,
-    note: 'Every array-producing node counts. A Neighbour Census emits two, so roughly three census nodes fit. Above this the agent loop falls back to a CPU engine.' },
+    note: 'Arrays that one agent needs at the same time: those in different branches share a slot. A Neighbour Census emits two, so roughly three census nodes fit side by side. Above this the agent loop falls back to a CPU engine.' },
   { key: 'AGENT_GPU_ARRAY_CAP', label: 'Members per array (WebGPU agents)',
     value: 2048,
     note: 'WGSL zero-initialises per-thread arrays, so these scratch buffers are capped rather than sized by Max Agents. A query returning more members is truncated.' },

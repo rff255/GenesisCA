@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Attribute } from '../model/types';
 import { unpackNI, unpackNI3, INVALID_NI } from '../modeler/vpl/compiler/niCodec';
 import { vectorComponentIds, vectorDimsOf } from '../modeler/vpl/compiler/vectorAttr';
+import { ownersMatch, subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import styles from './InspectCellPopover.module.css';
 
 export type InspectPopoverState = {
@@ -135,21 +136,6 @@ function decodeVector(values: Record<string, number> | null, attr: Attribute): s
   return `(${parts.join(', ')})`;
 }
 
-function parentMatches(parent: Attribute, parentValue: number | undefined, parentValues: string[] | undefined): boolean {
-  if (parentValue === undefined || !parentValues || parentValues.length === 0) return false;
-  if (parent.type === 'bool') {
-    const want = parentValues.includes('true');
-    const wantFalse = parentValues.includes('false');
-    if (parentValue) return want;
-    return wantFalse;
-  }
-  if (parent.type === 'tag') {
-    const idx = String(parentValue | 0);
-    return parentValues.includes(idx);
-  }
-  return false;
-}
-
 export function InspectCellPopover({
   popover, cellAttrs, values, color, orientation, is3d = false,
   traceable = false, tracing = false, onToggleTrace,
@@ -232,8 +218,6 @@ export function InspectCellPopover({
   // (where the full colors buffer is never transferred to the main thread).
   const colorRow = color;
 
-  const attrById: Record<string, Attribute> = {};
-  for (const a of cellAttrs) attrById[a.id] = a;
 
   return (
     <div
@@ -297,14 +281,8 @@ export function InspectCellPopover({
           const rawText = attr.type === 'vector'
             ? decodeVector(values, attr)
             : decodeAttrValue(rawValue, attr, is3d);
-          let undefinedOverlay = false;
-          if (attr.parentAttributeId) {
-            const parent = attrById[attr.parentAttributeId];
-            if (parent && values) {
-              const ok = parentMatches(parent, values[attr.parentAttributeId], attr.parentValues);
-              if (!ok) undefinedOverlay = true;
-            }
-          }
+          const owners = subAttrInfo(attr, { attributes: cellAttrs })?.owners;
+          const undefinedOverlay = !!owners && !!values && !ownersMatch(owners, id => values[id]);
           return (
             <div key={attr.id} className={styles.attrRow}>
               <span className={styles.attrName} title={attr.name}>{attr.name}</span>

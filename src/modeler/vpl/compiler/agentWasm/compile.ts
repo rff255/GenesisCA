@@ -93,6 +93,7 @@ import {
 } from '../../nodes/GetRandomNode';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { originalId, unshareFlow } from '../unshareFlow';
+import { ListSlots, TooManyLists } from '../listSlots';
 import { computeVolatileHoist } from '../volatileHoist';
 import { getNodeDef } from '../../nodes/registry';
 
@@ -131,6 +132,7 @@ import { expandComposites } from '../expandComposites';
 import { lowerVectorAttrs, expandVectorAttributes } from '../vectorAttr';
 import { lowerFacingSource } from '../facingSource';
 import { canonicalizeAccessorEdges } from '../accessorCSE';
+import { isSubAttribute, ownerIdsOf, subAttrInfo, undefinedNumber } from '../subAttribute';
 import { resolveKeyLabels, resolveAxes, isMultiAxisTable } from '../variegation';
 import { colorScaleHasAlpha, readColorScaleStops, type ColorScaleStop } from '../../nodes/ColorScaleNode';
 import { categoricalHasAlpha, readCategoricalEntries, readCategoricalDefault, type CategoricalEntry } from '../../nodes/CategoricalColorNode';
@@ -247,6 +249,9 @@ export interface AgentWasmResult {
    *  exactly when JS's `_isV_` guard would (bit-parity for multi-viewer models). */
   viewerGuardIds: string[];
   error?: string;
+  /** Set when that is the error: how many lists of agents the rule needs at the same time
+   *  (listSlots.ts). Diagnostics shows it. */
+  listsNeeded?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -349,8 +354,8 @@ interface AgentWasmCtx {
   /** Node ids whose cached value MUST NOT persist across a forEach iteration
    *  (they transitively depend on a forEach element/index or a getVariable). */
   volatileNodes: Set<string>;
-  /** getNearbyAgents node id → its assigned scratch slot index (0..slots-1). */
-  nearbyScratchSlot: Map<string, number>;
+  /** The scratch slots (0..slots-1) of getNearbyAgents / getAgentsInView. */
+  nearbySlots: ListSlots;
   /** Per-agent bump-pointer scratch top (i32 byte offset). Reset to scratchBase at
    *  loop top; advanced past each array alloc. */
   scratchTopLocal: number;
@@ -552,16 +557,45 @@ function agentAttrKindOf(ctx: AgentWasmCtx, attrId: string): 'uint8' | 'int32' |
   return a ? agentAttrKind(a.type) : 'float64';
 }
 
-/** Push the f64 value of agent attribute `attrId` at agent `agentLocal` (READ
- *  buffer). Bool→u8, int/tag→i32, float→f64 (matching the JS typed array read). */
-function pushAgentAttrReadF64(ctx: AgentWasmCtx, attrId: string, agentLocal: number): void {
+/** Push what agent `agentLocal` stores in `attrId` (READ buffer, or the write one).
+ *  Bool→u8, int/tag→i32, float→f64 (matching the JS typed array read). */
+function pushStoredAttrF64(ctx: AgentWasmCtx, attrId: string, agentLocal: number, useWriteBuffer: boolean): void {
   const em = ctx.em;
   const kind = agentAttrKindOf(ctx, attrId);
-  const off = ctx.layout.attrOffset[attrId];
+  const off = (useWriteBuffer && ctx.layout.syncAttrs ? ctx.layout.attrWriteOffset : ctx.layout.attrOffset)[attrId];
   if (off === undefined) { em.f64Const(0); return; }
   if (kind === 'uint8') { em.localGet(agentLocal); em.i32Const(off); em.op(OP_I32_ADD); em.i32Load8U(); em.i32ToF64(); }
   else if (kind === 'int32') { pushI32Elem(em, off, agentLocal); em.i32ToF64(); }
   else pushF64Elem(em, off, agentLocal);
+}
+
+/** For a sub-attribute: push an i32 (1/0), does the agent have it? Pushes nothing and
+ *  returns false when every agent has the attribute. */
+function pushHasAgentAttr(ctx: AgentWasmCtx, attrId: string, agentLocal: number, useWriteBuffer = false): boolean {
+  const em = ctx.em;
+  const list = { attributes: agentAttrsOf(ctx.model) };
+  const owners = subAttrInfo(list.attributes.find(a => a.id === attrId), list)?.owners;
+  owners?.forEach(({ parent, values }, i) => {
+    const stored = em.allocLocal(F64);
+    pushStoredAttrF64(ctx, parent.id, agentLocal, useWriteBuffer); em.localSet(stored);
+    em.i32Const(0);
+    for (const v of new Set(values)) { em.localGet(stored); em.f64Const(v); em.op(OP_F64_EQ); em.op(OP_I32_OR); }
+    if (i > 0) em.op(OP_I32_AND);
+  });
+  return !!owners;
+}
+
+/** Push the f64 value a RULE reads: a sub-attribute the agent does not have gives its
+ *  "undefined" value (`readAttrExpr` on JS). */
+function pushAgentAttrReadF64(ctx: AgentWasmCtx, attrId: string, agentLocal: number, useWriteBuffer = false): void {
+  pushStoredAttrF64(ctx, attrId, agentLocal, useWriteBuffer);
+  const attr = agentAttrsOf(ctx.model).find(a => a.id === attrId);
+  if (!attr || !isSubAttribute(attr)) return;
+  const stored = ctx.em.allocLocal(F64);
+  ctx.em.localSet(stored);
+  ctx.em.localGet(stored);
+  ctx.em.f64Const(undefinedNumber(attr));
+  if (pushHasAgentAttr(ctx, attrId, agentLocal, useWriteBuffer)) ctx.em.op(OP_SELECT);
 }
 
 /** Store the f64 stack value (already pushed by the caller) into agent attr
@@ -2364,9 +2398,10 @@ function emitAgentsAttribute(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef 
       em.localGet(a); em.localGet(ctx.highWaterLocal); em.op(OP_I32_LT_S); em.op(OP_I32_AND);
       em.ifThen(() => {
         em.localGet(a); em.i32Const(ctx.layout.u8['alive']!); em.op(OP_I32_ADD); em.i32Load8U();
+        if (pushHasAgentAttr(ctx, attrId, a)) em.op(OP_I32_AND);
         em.ifThen(() => {
           storeArrayElemAddr(em, out, outLen);
-          pushAgentAttrReadF64(ctx, attrId, a);
+          pushStoredAttrF64(ctx, attrId, a, false);
           em.f64Store();
           em.localGet(outLen); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(outLen);
         });
@@ -2399,9 +2434,10 @@ function emitFilterAgents(ctx: AgentWasmCtx, node: GraphNode): AgentArrayRef {
       em.localGet(a); em.localGet(ctx.highWaterLocal); em.op(OP_I32_LT_S); em.op(OP_I32_AND);
       em.ifThen(() => {
         em.localGet(a); em.i32Const(ctx.layout.u8['alive']!); em.op(OP_I32_ADD); em.i32Load8U();
+        if (pushHasAgentAttr(ctx, attrId, a)) em.op(OP_I32_AND);
         em.ifThen(() => {
           // attr OP cmp ?
-          pushAgentAttrReadF64(ctx, attrId, a); em.localGet(cmp); emitCompareOp(em, op);
+          pushStoredAttrF64(ctx, attrId, a, false); em.localGet(cmp); emitCompareOp(em, op);
           em.ifThen(() => {
             storeArrayElemAddr(em, out, outLen); em.localGet(a); em.i32Store();
             em.localGet(outLen); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(outLen);
@@ -3423,15 +3459,8 @@ function emitUpdateAttribute(ctx: AgentWasmCtx, node: GraphNode): void {
   const cfg = node.data.config as Record<string, unknown>;
   const attrId = (cfg['attributeId'] as string) || '';
   const op = (cfg['operation'] as string) || 'increment';
-  const kind = agentAttrKindOf(ctx, attrId);
   // current value (read from the WRITE buffer = the just-written value, matching JS w_<attr>[idx])
-  const readCur = (): void => {
-    const off = (ctx.layout.syncAttrs ? ctx.layout.attrWriteOffset[attrId] : ctx.layout.attrOffset[attrId]) ?? 0;
-    if (kind === 'uint8') { em.localGet(ctx.idxLocal); em.i32Const(off); em.op(OP_I32_ADD); em.i32Load8U(); em.i32ToF64(); }
-    else if (kind === 'int32') { pushI32Elem(em, off, ctx.idxLocal); em.i32ToF64(); }
-    else pushF64Elem(em, off, ctx.idxLocal);
-  };
-  const cur = em.allocLocal(F64); readCur(); em.localSet(cur);
+  const cur = em.allocLocal(F64); pushAgentAttrReadF64(ctx, attrId, ctx.idxLocal, true); em.localSet(cur);
   const next = em.allocLocal(F64);
   const tagLen = Number(cfg['_tagLen']) || 1;
   switch (op) {
@@ -4114,7 +4143,7 @@ function forceAddAt(ctx: AgentWasmCtx, regionOffset: number, aLocal: number, pus
 function emitNearbyFill(ctx: AgentWasmCtx, naNode: GraphNode): { baseLocal: number; lenLocal: number } {
   const em = ctx.em;
   const L = ctx.layout;
-  const slot = ctx.nearbyScratchSlot.get(naNode.id)!;
+  const slot = ctx.nearbySlots.take(originalId(naNode));
   const baseConst = L.nearbyScratchOffset + slot * L.maxAgents * 4;   // byte offset
   const baseLocal = em.allocLocal(I32); em.i32Const(baseConst); em.localSet(baseLocal);
   const lenLocal = em.allocLocal(I32); em.i32Const(0); em.localSet(lenLocal);
@@ -4611,15 +4640,26 @@ function clearVolatileCache(ctx: AgentWasmCtx): void {
 // taken BEFORE the entry clearVolatileCache, so volatile handling is unchanged.
 // ---------------------------------------------------------------------------
 
-interface AgentCacheScope { v: Set<string>; a: Set<string>; }
+interface AgentCacheScope { v: Set<string>; a: Set<string>; closeLists: () => void; }
 
 function enterCacheScope(ctx: AgentWasmCtx): AgentCacheScope {
-  return { v: new Set(ctx.valueCache.keys()), a: new Set(ctx.arrayCache.keys()) };
+  const { em } = ctx;
+  let closeLists = ctx.nearbySlots.open();
+  if (ctx.nearbySlots.shared) {
+    // A rule with so many lists would also fill the array scratch, which has a fixed size.
+    // The arrays this block fills are forgotten at its end, so their room is free again.
+    const top = em.allocLocal(I32);
+    em.localGet(ctx.scratchTopLocal); em.localSet(top);
+    const close = closeLists;
+    closeLists = () => { close(); em.localGet(top); em.localSet(ctx.scratchTopLocal); };
+  }
+  return { v: new Set(ctx.valueCache.keys()), a: new Set(ctx.arrayCache.keys()), closeLists };
 }
 
 function exitCacheScope(ctx: AgentWasmCtx, snap: AgentCacheScope): void {
   for (const k of [...ctx.valueCache.keys()]) if (!snap.v.has(k)) ctx.valueCache.delete(k);
   for (const k of [...ctx.arrayCache.keys()]) if (!snap.a.has(k)) ctx.arrayCache.delete(k);
+  snap.closeLists();
 }
 
 // ---------------------------------------------------------------------------
@@ -5683,9 +5723,9 @@ export function isAgentGraphWasmSupported(model: CAModel | undefined | null): bo
     if (!AGENT_WASM_SUPPORTED_TYPES.has(t)) return false;
     if (t === 'getNearbyAgents' || t === 'getAgentsInView') nearbyArrayProducers.add(originalId(n));
   }
-  // The per-node scratch-slot budget (getNearbyAgents + getAgentsInView share it).
-  if (nearbyArrayProducers.size > AGENT_NEARBY_SCRATCH_SLOTS) return false;
-  return true;
+  // The scratch-slot budget (getNearbyAgents + getAgentsInView share it). With more of
+  // them than slots they share, and only compiling tells whether that is enough.
+  return nearbyArrayProducers.size <= AGENT_NEARBY_SCRATCH_SLOTS || !compileAgentGraphWasmForModel(model).error;
 }
 
 /** Compile the agent behaviour graph to a self-contained WASM module. Returns
@@ -5733,14 +5773,13 @@ export function compileAgentGraphWasm(
 
   // Gate (defensive — the caller already checked isAgentGraphWasmSupported).
   const seen = new Set<string>();
-  const nearby = new Map<string, number>(); // the node → its slot; copies share one (originalId)
+  const nearby = new Set<string>(); // copies count once (originalId)
   for (const id of reachable) {
     const n = adj.nodeMap.get(id); if (!n) continue;
     seen.add(n.data.nodeType);
     if (!AGENT_WASM_SUPPORTED_TYPES.has(n.data.nodeType)) return empty(`agentWasm: unsupported node '${n.data.nodeType}' (falls back to JS).`);
-    if (n.data.nodeType === 'getNearbyAgents' || n.data.nodeType === 'getAgentsInView') nearby.set(originalId(n), nearby.get(originalId(n)) ?? nearby.size);
+    if (n.data.nodeType === 'getNearbyAgents' || n.data.nodeType === 'getAgentsInView') nearby.add(originalId(n));
   }
-  if (nearby.size > agentLayout.nearbyScratchSlots) return empty(`agentWasm: too many nearby/FOV gathers (${nearby.size} > ${agentLayout.nearbyScratchSlots} reserved slots).`);
 
   // Viewer-guard table: the ordered non-sentinel setCellLooks mappingIds the
   // behaviour references. JS guards each such write with `_isV_` (activeViewer ===
@@ -5788,7 +5827,7 @@ export function compileAgentGraphWasm(
     valueCache: new Map<string, ValueRef>(),
     arrayCache: new Map<string, AgentArrayRef>(),
     volatileNodes: new Set<string>(),
-    nearbyScratchSlot: new Map<string, number>(),
+    nearbySlots: new ListSlots(nearby.size > agentLayout.nearbyScratchSlots),
     scratchTopLocal: -1,
     forEachStack: [],
     loopStack: [],
@@ -5807,9 +5846,9 @@ export function compileAgentGraphWasm(
     bondReqCursorLocal: -1,
   };
 
-  // Assign getNearbyAgents + getAgentsInView scratch slots (reachable only) — both
-  // fill a per-node scratch id-array via emitNearbyFill.
-  for (const id of reachable) { const n = adj.nodeMap.get(id); const slot = n && nearby.get(originalId(n)); if (slot !== undefined) ctx.nearbyScratchSlot.set(id, slot); }
+  // One scratch slot per getNearbyAgents / getAgentsInView (reachable only), in order —
+  // unless there are too few: then `take` shares them while the code is written.
+  if (nearby.size <= agentLayout.nearbyScratchSlots) for (const owner of nearby) ctx.nearbySlots.take(owner);
 
   // Volatility analysis (don't cache element/index/getVariable-derived values).
   computeVolatile(ctx);
@@ -5835,6 +5874,7 @@ export function compileAgentGraphWasm(
       rootNodeId: behaviourNode.id,
       rootFlowPortId: 'do',
       isAsync: model.centerBased?.agentUpdateMode !== 'sync',
+      ownersOf: ownerIdsOf({ attributes: model.agentAttributes ?? [] }),
     });
     if (hazardSeeds.size > 0) {
       // consumer closure of the seeds
@@ -5961,10 +6001,11 @@ export function compileAgentGraphWasm(
         em.br(0);
       });
     });
+    if (ctx.nearbySlots.used > agentLayout.nearbyScratchSlots) throw new TooManyLists('agentWasm', ctx.nearbySlots.used, agentLayout.nearbyScratchSlots);
     // store _rs back to memory (AW-RNG)
     em.i32Const(0); em.localGet(rsLocal); em.i32Store(agentLayout.rngStateOffset, 2);
   } catch (e) {
-    return empty(String((e as Error)?.message || e));
+    return { ...empty(String((e as Error)?.message || e)), ...(e instanceof TooManyLists && { listsNeeded: e.needed }) };
   }
 
   const body = em.buildBody();

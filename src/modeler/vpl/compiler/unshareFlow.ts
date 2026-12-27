@@ -1,6 +1,7 @@
 import type { CAModel, GraphEdge, GraphNode } from '../../../model/types';
 import { attrKeysRead, attrKeysWritten } from './asyncWriteHazard';
 import { isRngNode } from './sinkAnalysis';
+import { attrsUnderRoot, ownerIdsOf } from './subAttribute';
 import type { TraceOriginMap } from './traceOrigin';
 
 /**
@@ -58,9 +59,10 @@ function writesAreSeen(rootType: string, model: CAModel): boolean {
 
 const variableKey = (n: GraphNode): string => `variable ${String(n.data.config.variableId ?? '')}`;
 
-/** What `n` reads / writes that can change while the rule runs. */
-function keysRead(n: GraphNode, attributes: boolean): string[] {
-  return n.data.nodeType === 'getVariable' ? [variableKey(n)] : attributes ? attrKeysRead(n) : [];
+/** What `n` reads / writes that can change while the rule runs. Reading a sub-attribute
+ *  also reads the parents that decide whether it is there. */
+function keysRead(n: GraphNode, attributes: boolean, ownersOf: (attrId: string) => string[]): string[] {
+  return n.data.nodeType === 'getVariable' ? [variableKey(n)] : attributes ? attrKeysRead(n).flatMap(k => [k, ...ownersOf(k)]) : [];
 }
 function keysWritten(n: GraphNode, attributes: boolean): string[] {
   const t = n.data.nodeType;
@@ -79,7 +81,9 @@ export function unshareFlow(nodes: GraphNode[], edges: GraphEdge[], model: CAMod
   let graph: FlatGraph = { nodes, edges };
   const origin: TraceOriginMap = new Map();
   // Each root is compiled on its own, so only wires that meet under ONE root matter.
-  for (const n of nodes) if (left.has(n.id) && !into.has(n.id)) graph = unshareRoot(graph, n, writesAreSeen(n.data.nodeType, model), origin);
+  for (const n of nodes) if (left.has(n.id) && !into.has(n.id)) {
+    graph = unshareRoot(graph, n, writesAreSeen(n.data.nodeType, model), ownerIdsOf(attrsUnderRoot(model, n.data.nodeType)), origin);
+  }
   return graph.nodes === nodes ? { nodes, edges } : { ...graph, origin };
 }
 
@@ -88,7 +92,7 @@ interface MeetingPoint { after: Set<string>; written: Set<string>; changes: Map<
 /** One arrival at the meeting point `at`: its own copy of `at.after` and of their values. */
 interface Copies { at: MeetingPoint; flow: Map<string, string>; values: Map<string, string>; outer?: Copies }
 
-function unshareRoot(graph: FlatGraph, root: GraphNode, attributes: boolean, origin: TraceOriginMap): FlatGraph {
+function unshareRoot(graph: FlatGraph, root: GraphNode, attributes: boolean, ownersOf: (attrId: string) => string[], origin: TraceOriginMap): FlatGraph {
   const { nodes, edges } = graph;
   const byId = new Map(nodes.map(n => [n.id, n]));
   const flowOut = new Map<string, GraphEdge[]>();
@@ -169,7 +173,7 @@ function unshareRoot(graph: FlatGraph, root: GraphNode, attributes: boolean, ori
     if (known !== undefined) return known;
     at.changes.set(id, false); // a circle of value wires is reported elsewhere
     const n = byId.get(id);
-    const yes = !!n && (keysRead(n, attributes).some(k => at.written.has(k))
+    const yes = !!n && (keysRead(n, attributes, ownersOf).some(k => at.written.has(k))
       // Shared, a random number would be drawn before the loop: one for all its passes.
       || (isRngNode(n) && [...usedBy.get(id) ?? []].some(u => inLoop.has(u) && at.after.has(u)))
       // A loop's own index or element, or what another node after the meeting point gives.

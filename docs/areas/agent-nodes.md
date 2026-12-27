@@ -131,11 +131,10 @@ input. **UNWIRED / 0 ⇒ nothing changes** and every existing model is byte-iden
   whose density nodes all carry a Radius would keep running the full O(N·k) neighbour scan every
   generation for a number nobody reads — exactly the dead scan P1 removed.
 - **The array-producer budgets need no edit**: the lowering costs ONE slot (WASM
-  `AGENT_NEARBY_SCRATCH_SLOTS` = 4 / WebGPU `AGENT_WEBGPU_NEARBY_SLOTS` = 6) and both gates count
-  the flattened graph, so an over-budget graph clamps to JS exactly as a hand-wired Get Nearby
-  Agents would. `targetDiagnosis.countAgentArrayProducers` is left alone — it walks by TYPE with
-  no edges and is already self-declared *"best-effort … never to decide it"*, so a radius-wired
-  density can understate that explanatory number by one; the real gates are exact.
+  `AGENT_NEARBY_SCRATCH_SLOTS` = 4 / WebGPU `AGENT_WEBGPU_NEARBY_SLOTS` = 6) and both gates see
+  the flattened graph, so it counts exactly like a hand-wired Get Nearby Agents. Only lists that
+  are needed at the same time count: see *Lists of agents* in
+  [`agent-compilers.md`](agent-compilers.md).
 - **`AGENT_NODE_REQUIREMENT` is unchanged** (`neighbourDensity: 'sensingOrCollision'`, whose
   closure widens to `sensing`): the table is TYPE-keyed and cannot see a per-node radius (the
   `neighbourCensus` precedent), and nothing gates the lowering at runtime — **the spatial hash is

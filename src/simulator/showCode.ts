@@ -33,6 +33,7 @@ import { buildLoopParams, buildCellParams, buildOutputMappingParams, is3dModel, 
 import type { CompileResult } from '../modeler/vpl/compiler/compile';
 import { buildAgentAbiParams } from '../modeler/vpl/compiler/agentAbi';
 import { sparseSteppingEnabled } from '../modeler/vpl/compiler/sparseStepping';
+import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import { resolveAxes, buildLookupTablePayload, normalizeLookupTablePayload } from '../modeler/vpl/compiler/variegation';
 import { encodeAttrValue } from '../model/attrValueEncoding';
 import { computeDefaultModelAttrs } from '../model/modelAttrDefaults';
@@ -328,13 +329,13 @@ function sectionCellAttributes(model: CAModel): string {
     );
   }
   // Sub-attributes.
-  const subs = attrs.filter(a => a.parentAttributeId);
+  const subs = attrs.filter(a => subAttrInfo(a, { attributes: attrs }));
   if (subs.length > 0) {
     lines.push('', 'SUB-ATTRIBUTES — "only defined when the parent holds one of these values":', '');
     for (const s of subs) {
-      const parent = attrs.find(a => a.id === s.parentAttributeId);
-      const vals = (s.parentValues ?? []).map(v => (parent ? `${v}${parent.type === 'tag' ? ` (${parent.tagOptions?.[Number(v)] ?? '?'})` : ''}` : v));
-      lines.push(`  ${s.name}: defined where ${parent?.name ?? s.parentAttributeId} in {${vals.join(', ')}}`);
+      const where = subAttrInfo(s, { attributes: attrs })!.owners.map(({ parent, values }) =>
+        `${parent.name} in {${values.map(v => `${v}${parent.type === 'tag' ? ` (${parent.tagOptions?.[v] ?? '?'})` : ''}`).join(', ')}}`);
+      lines.push(`  ${s.name}: defined where ${where.join(' and ')}`);
       lines.push(`    reads on a non-matching cell yield ${num(encodeAttrValue(s, s.undefinedValue ?? s.defaultValue))} (its "undefined" value)`);
     }
     lines.push(
@@ -828,7 +829,7 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
         L.push('  // cyclic: `order` keeps the permutation shuffled once at init — no per-step work.');
       }
       L.push('  _skipped.fill(0);                       // Mark Cell Updated flags are per-step');
-      const subs = cellAttrsOf(model).filter(a => a.parentAttributeId);
+      const subs = cellAttrsOf(model).filter(a => subAttrInfo(a, model));
       if (subs.length) L.push('  scrubSubAttributesOnNonMatchingCells();  // see CELL ATTRIBUTES');
     }
     L.push('');

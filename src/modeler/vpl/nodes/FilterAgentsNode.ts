@@ -20,7 +20,7 @@ export const FilterAgentsNode: NodeTypeDef = {
     { id: 'count', label: 'Count', kind: 'output', category: 'value', dataType: 'integer' },
   ],
   defaultConfig: { attributeId: '', operation: 'equals' },
-  compile: (nodeId, config, inputs) => {
+  compile: (nodeId, config, inputs, _boundary, ctx) => {
     const attr = config.attributeId as string || '_undef';
     const compare = inputs['compare'] || '0';
     const op = config.operation as string;
@@ -29,6 +29,8 @@ export const FilterAgentsNode: NodeTypeDef = {
     const id = `_fa${nodeId}`;
     const cnt = `_v${nodeId}_count`;
     const elem = `r_${attr}[${id}]`;
+    // A sub-attribute: agents that do not have it never pass.
+    const has = ctx?.parentMatchesExpr(attr, id);
     let cond: string;
     switch (op) {
       case 'notEquals':    cond = `${elem} !== ${compare}`; break;
@@ -45,7 +47,7 @@ export const FilterAgentsNode: NodeTypeDef = {
       // Skip empty (-1) / out-of-range / dead ids BEFORE the comparison —
       // r_attr[-1] is undefined and (e.g.) `undefined !== compare` would KEEP a
       // dead id, poisoning a downstream gather. Mirrors Get Agents Attribute.
-      `  if (${id} >= 0 && ${id} < highWater && _alive[${id}] && (${cond})) _v${nodeId}_result[${cnt}++] = ${id};`,
+      `  if (${id} >= 0 && ${id} < highWater && _alive[${id}]${has ? ` && (${has})` : ''} && (${cond})) _v${nodeId}_result[${cnt}++] = ${id};`,
       `}`,
     ].join(' ') + '\n';
   },
