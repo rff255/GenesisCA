@@ -57,7 +57,7 @@ import { computeAgentWebGPULayout, type AgentWebGPULayout } from '../../modeler/
 import {
   createAgentWebGPURuntime, destroyAgentWebGPURuntime, uploadAgentSoA, uploadAgentHash,
   uploadAgentControl, uploadAgentForceControl, dispatchAgentStep, readbackAgentStep, uploadAgentSpawnCursor, resetAgentStopFlag,
-  uploadAgentGeneration, uploadAgentChargeTree,
+  uploadAgentGeneration, uploadAgentChargeTree, uploadAgentSprings,
   uploadAgentField, readbackAgentField,
   primeAgentFieldFromGrid, foldAgentFieldToGrid,
   uploadAgentAux, uploadAgentIndicators, readbackAgentIndicators, uploadAgentBondStore, readbackAgentBondStore,
@@ -3670,6 +3670,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
     uploadAgentIndicators(rt, cachedIndicators, agentWebgpuIndicatorIsInt());
   }
   if (rt.layout.bondStoreLen > 0) uploadAgentBondStore(rt, s);
+  uploadAgentSprings(rt, s);
   // The agent world IS the grid coordinate frame 1:1, so fieldW/fieldH double as
   // BOTH the world bounds (getNearbyAgents / getAgentOffset torus wrap) AND the
   // field grid dims (the field index = rowÃƒâ€šÃ‚Â·fieldW + col). W===width, H===height.

@@ -82,7 +82,7 @@ import { viewCosHalf } from '../../nodes/GetAgentsInViewNode';
 import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY } from '../../nodes/SenseHemifieldNode';
 import { resolveKeyLabels, resolveAxes, isMultiAxisTable } from '../variegation';
 import { computeAgentWebGPULayout, type AgentWebGPULayout } from './layout';
-import { resolveMaxBonds, usesGlobalCharge } from '../../../../model/centerBased';
+import { resolveMaxBonds, usesEngineSprings, usesGlobalCharge } from '../../../../model/centerBased';
 import { agentOctreeNodeReserve, DEFAULT_AGENT_COLOR } from '../../../../simulator/engine/agentEngine';
 import { resolveAgentFieldGates } from '../../../../model/agentFieldGating';
 import { encodeAttrValue } from '../../../../model/attrValueEncoding';
@@ -4866,7 +4866,8 @@ export function agentWebGPUExtrasOf(model: CAModel) {
   // documented but unwired because the group had no GPU run at all). Off ⇒ no runs
   // ⇒ the emitter's safety catch drops every sprite facet ⇒ byte-identical shader.
   const sprites = resolveAgentFieldGates(model).sprites;
-  return { modelAttrKeys, lookupTables, indicatorCount, maxBonds, gridDepth, syncAttrs, bondAttrs, bondReqSlots, chargeTreeNodes, sprites };
+  const springSlots = usesEngineSprings(model.centerBased) ? maxBonds : 0;
+  return { modelAttrKeys, lookupTables, indicatorCount, maxBonds, gridDepth, syncAttrs, bondAttrs, bondReqSlots, chargeTreeNodes, springSlots, sprites };
 }
 
 /** Convenience for the DEV harness: derive the GPU agent layout from a model +

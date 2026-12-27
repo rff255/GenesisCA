@@ -6,11 +6,11 @@
 // shader uses (agentWebgpu/layout.ts). It runs RIGHT AFTER the behaviour (same
 // step), reusing the CPU-built spatial hash already uploaded for getNearbyAgents:
 //   1. the 3×3[×3] hash-stencil neighbour pass (soft-sphere repulsion/adhesion +
-//      density), torus-wrapped, with an all-pairs fallback;
+//      density), torus-wrapped, with an all-pairs fallback; then the bond springs;
 //   2. velocity Euler (momentum, maxSpeed, drag, dt);
 //   3. position wrap/clamp into xNext/yNext[/zNext] (the GPU double-buffer);
 //   4. age + the growth ramp toward targetRadius.
-// The structural phase (bonds / division / death) + the hash BUILD stay CPU/JS
+// The structural phase (forming and breaking bonds / division / death) + the hash BUILD stay CPU/JS
 // (target-independent — the worker round-trips the structural request flags and
 // runs runAgentStructuralPhase after the readback).
 //
@@ -29,7 +29,7 @@
 // CONSTRUCTION.
 // ===========================================================================
 
-import type { AgentWebGPULayout } from './layout';
+import { SPRING_WORDS, type AgentWebGPULayout } from './layout';
 
 // ===========================================================================
 // B1 — the bin-sorted MIRROR (the resident force pass's coalesced neighbour scan).
@@ -225,11 +225,44 @@ function chargeTreeTraversal(layout: AgentWebGPULayout, is3d: boolean, indent: s
   return `${NL}  if (fc.chargeGlobal != 0u) {` + body.split(NL).join(NL + indent) + `${NL}  }`;
 }
 
+/** The bond springs: stiffness * (distance - rest length) along each bond, as the JS and
+ *  WASM loops. The runtime uploads only bonds that hold (`uploadAgentSprings`), so the
+ *  partner needs no test here.
+ *
+ *  Not in the MIRROR variant: a model with springs never runs resident
+ *  (`agentResidencyBlockers`), because its bonds are changed on the CPU between
+ *  generations. */
+function bondSprings(layout: AgentWebGPULayout, is3d: boolean): string {
+  const slots = layout.springSlots;
+  const at = (field: string, i: string): string => `agentF32[${layout.f32Base[field]!}u + ${i}]`;
+  return `
+  // --- bond springs ---
+  for (var bk: u32 = 0u; bk < ${slots}u; bk = bk + 1u) {
+    let sb: u32 = (i * ${slots}u + bk) * ${SPRING_WORDS}u;
+    if (springs[sb] < 0) { break; }
+    let bp: u32 = u32(springs[sb]);
+    var bdx: f32 = ${at('x', 'bp')} - xi;
+    var bdy: f32 = ${at('y', 'bp')} - yi;${is3d ? `
+    var bdz: f32 = ${at('z', 'bp')} - zi;` : ''}
+    if (fc.torus != 0u) {
+      if (bdx > hW) { bdx = bdx - fc.fieldW; } else if (bdx < -hW) { bdx = bdx + fc.fieldW; }
+      if (bdy > hH) { bdy = bdy - fc.fieldH; } else if (bdy < -hH) { bdy = bdy + fc.fieldH; }${is3d ? `
+      if (bdz > hD) { bdz = bdz - fc.fieldD; } else if (bdz < -hD) { bdz = bdz + fc.fieldD; }` : ''}
+    }
+    let bd: f32 = sqrt(bdx * bdx + bdy * bdy${is3d ? ' + bdz * bdz' : ''});
+    if (bd > 0.0) {
+      let bs: f32 = bitcast<f32>(springs[sb + 2u]) * (bd - bitcast<f32>(springs[sb + 1u])) / bd;
+      fx = fx + bs * bdx; fy = fy + bs * bdy;${is3d ? ' fz = fz + bs * bdz;' : ''}
+    }
+  }`;
+}
+
 /** Emit the standalone WGSL force-pass module for the given GPU agent layout.
  *  One invocation per agent slot (2-D dispatch tiling recovers the linear idx,
  *  the lattice pattern). Pure — no GPU calls. */
 export function emitAgentForcePassWGSL(layout: AgentWebGPULayout, usesForceScatter = false, mirror = false): string {
   const is3d = layout.gridDepth > 1;
+  const springs = layout.springSlots > 0 && !mirror;
   // Apply Force To Agent — the behaviour shader scattered cross-agent force into an
   // atomic `forceScatter` buffer (X/Y[/Z] regions strided by maxAgents); the force
   // pass adds it to each agent's OWN self-force seed. Each agent reads only its own
@@ -417,7 +450,7 @@ export function emitAgentForcePassWGSL(layout: AgentWebGPULayout, usesForceScatt
 @group(0) @binding(0) var<storage, read_write> agentF32   : array<f32>;
 @group(0) @binding(1) var<storage, read>       agentAlive : array<u32>;
 @group(0) @binding(2) var<storage, read>       hashBins   : array<i32>;
-@group(0) @binding(3) var<uniform>             fc         : ForceControl;${usesForceScatter ? '\n@group(0) @binding(4) var<storage, read>       forceScatter : array<u32>;' : ''}${mirror ? '\n@group(0) @binding(5) var<storage, read>       sorted     : array<f32>;\n@group(0) @binding(6) var<storage, read>       sortedId   : array<u32>;' : ''}${layout.chargeTreeNodes > 0 ? '\n@group(0) @binding(7) var<storage, read>       chargeTreeF32 : array<f32>;\n@group(0) @binding(8) var<storage, read>       chargeTreeI32 : array<i32>;' : ''}
+@group(0) @binding(3) var<uniform>             fc         : ForceControl;${usesForceScatter ? '\n@group(0) @binding(4) var<storage, read>       forceScatter : array<u32>;' : ''}${mirror ? '\n@group(0) @binding(5) var<storage, read>       sorted     : array<f32>;\n@group(0) @binding(6) var<storage, read>       sortedId   : array<u32>;' : ''}${layout.chargeTreeNodes > 0 ? '\n@group(0) @binding(7) var<storage, read>       chargeTreeF32 : array<f32>;\n@group(0) @binding(8) var<storage, read>       chargeTreeI32 : array<i32>;' : ''}${springs ? '\n@group(0) @binding(9) var<storage, read>       springs    : array<i32>;' : ''}
 
 @compute @workgroup_size(64)
 fn forcePass(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>) {
@@ -459,7 +492,7 @@ fn forcePass(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgro
     }
     ${layout.f32Base['density'] !== undefined ? `${f32('density', 'i')} = dens;` : ''}
   }
-${chargeTreeTraversal(layout, is3d, '  ')}
+${chargeTreeTraversal(layout, is3d, '  ')}${springs ? bondSprings(layout, is3d) : ''}
 
   // Integrate: v = momentum·v + (dt/eta)·F; optional speed cap; x += v; wrap/clamp.
   // C9 / STEP 6: under velocity the engine seeds no force, so the graph-set

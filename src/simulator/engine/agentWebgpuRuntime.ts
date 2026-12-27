@@ -11,11 +11,10 @@
 // and reads `x/y/vx/vy/radius/density/age` back into the store so the structural
 // phase + the render snapshot + the next step read the GPU-evolved state.
 //
-// SCOPE (the Boids headline): force-driven agents only. The GPU agent SoA carries
-// NO bond store, so the bond springs + division + the spatial-hash BUILD stay on
-// the CPU/JS side (the gate `isAgentGraphWebGPUSupported` excludes bond/division/
-// field models). For Boids (no bonds, no division, no growth) the two GPU passes
-// are exact (modulo f32-vs-f64 + per-cell PCG — the documented WebGPU constraints).
+// WHAT STAYS ON THE CPU: forming and breaking bonds, division and death (serial work
+// on a ragged store, between generations, on every engine), and the spatial-hash BUILD
+// of a run that is not resident. The bonds themselves are uploaded: as `bondStore` for
+// rules that read them, as `springs` for the force pass.
 //
 // HARD CONSTRAINT: this file is wholly ADDITIVE — it touches NO lattice/grid
 // WebGPU runtime + NO existing agent JS/WASM path, so byte-identity for every
@@ -23,7 +22,7 @@
 // `webgpuRuntime.ts` keeps the two simulators decoupled (a model can run a WASM
 // grid + WebGPU agents, or vice versa).
 //
-// 2D-ONLY (mirrors the behaviour shader's 2D Boids scope). The agent SoA is
+// 2D and 3D (the z fields exist when gridDepth > 1). The agent SoA is
 // uploaded/read-back as Float32 (the GPU has no f64), so this is statistical
 // parity vs the JS/WASM f64 path, NOT bit-exact — the same target trade-off as
 // the lattice WebGPU grid.
@@ -32,7 +31,7 @@
 import type { AgentStore } from './agentEngine';
 import { initAgentSlot, freeStagedSlot } from './agentEngine';
 import type { AgentWebGPULayout } from '../../modeler/vpl/compiler/agentWebgpu/layout';
-import { AGENT_GPU_F32_FIELDS, AGENT_GPU_F32_FIELDS_3D, AGENT_GPU_I32_FIELDS, AGENT_GPU_QUEUE_FIELDS, AGENT_GPU_REQUEST_FIELDS, AGENT_GPU_SPRITE_FIELDS } from '../../modeler/vpl/compiler/agentWebgpu/layout';
+import { AGENT_GPU_F32_FIELDS, AGENT_GPU_F32_FIELDS_3D, AGENT_GPU_I32_FIELDS, AGENT_GPU_QUEUE_FIELDS, AGENT_GPU_REQUEST_FIELDS, AGENT_GPU_SPRITE_FIELDS, SPRING_WORDS } from '../../modeler/vpl/compiler/agentWebgpu/layout';
 import { AGENT_SPRITE_MAX_LAYERS, type AgentSpriteAtlasPayload } from './agentSpriteAtlas';
 export { AGENT_SPRITE_ATLAS_CELL, AGENT_SPRITE_MAX_LAYERS } from './agentSpriteAtlas';
 export type { AgentSpriteAtlasPayload, AgentSpriteSlot } from './agentSpriteAtlas';
@@ -196,6 +195,8 @@ export interface AgentWebGPURuntime {
    *  otherwise, and then the force shader declares no tree bindings either). */
   chargeTreeF32Buf: GPUBuffer | null;
   chargeTreeI32Buf: GPUBuffer | null;
+  /** The bonds as springs, for the force pass (`uploadAgentSprings`); null without them. */
+  springsBuf: GPUBuffer | null;
   /** Reusable staging for the per-generation tree upload. */
   chargeTreeUploadF32: Float32Array | null;
   chargeTreeUploadI32: Int32Array | null;
@@ -275,6 +276,7 @@ export interface AgentWebGPURuntime {
    *  used to be a fresh Int32Array(bondStoreLen) — i.e. the maxAgents CEILING —
    *  allocated on the per-generation path). */
   bondStoreUpload?: Int32Array;
+  springsUpload?: Int32Array;
   /** maxHashBins + 1 + maxAgents i32 scratch for the hash upload. */
   hashUpload: Int32Array;
   /** G5 — scratch CPU buffers for the field read snapshot + the deposit init/readback. */
@@ -558,6 +560,7 @@ export async function createAgentWebGPURuntime(
   const hasChargeTree = layout.chargeTreeNodes > 0;
   const chargeTreeF32Buf = hasChargeTree ? mk('agentChargeTreeF32', Math.max(4, layout.chargeTreeF32Len * 4), STORAGE_RO) : null;
   const chargeTreeI32Buf = hasChargeTree ? mk('agentChargeTreeI32', Math.max(4, layout.chargeTreeI32Len * 4), STORAGE_RO) : null;
+  const springsBuf = layout.springLen > 0 ? mk('agentSprings', layout.springLen * 4, STORAGE_RO) : null;
   // G5 field bridge — created only when the model has agent-accessible cell attrs.
   const hasFieldRead = layout.fieldReadLen > 0;
   const hasFieldWrite = layout.fieldWriteLen > 0;
@@ -652,6 +655,7 @@ export async function createAgentWebGPURuntime(
     forceEntries.push({ binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } });
     forceEntries.push({ binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } });
   }
+  if (springsBuf) forceEntries.push({ binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } });
   const forceBGL = device.createBindGroupLayout({ label: 'agent-force-bgl', entries: forceEntries });
   const forcePL = device.createPipelineLayout({ label: 'agent-force-pl', bindGroupLayouts: [forceBGL] });
   const forcePipeline = await device.createComputePipelineAsync({
@@ -669,6 +673,7 @@ export async function createAgentWebGPURuntime(
     forceBgEntries.push({ binding: 7, resource: { buffer: chargeTreeF32Buf } });
     forceBgEntries.push({ binding: 8, resource: { buffer: chargeTreeI32Buf } });
   }
+  if (springsBuf) forceBgEntries.push({ binding: 9, resource: { buffer: springsBuf } });
   const forceBindGroup = device.createBindGroup({ label: 'agent-force-bg', layout: forceBGL, entries: forceBgEntries });
 
   // --- L3 relax-commit pipeline (3 bindings: agentF32 rw, ForceControl uniform,
@@ -817,7 +822,7 @@ export async function createAgentWebGPURuntime(
     // hand-edited / mismatched layout from addressing a run that does not exist.
     usesSpriteWrite: !!usage.usesSpriteWrite && layout.spritesReserved,
     forceScatterBuf,
-    chargeTreeF32Buf, chargeTreeI32Buf,
+    chargeTreeF32Buf, chargeTreeI32Buf, springsBuf,
     chargeTreeUploadF32: hasChargeTree ? new Float32Array(Math.max(1, layout.chargeTreeF32Len)) : null,
     chargeTreeUploadI32: hasChargeTree ? new Int32Array(Math.max(1, layout.chargeTreeI32Len)) : null,
     // Fresh buffers are zero-initialised, so nothing is live yet.
@@ -1355,6 +1360,30 @@ export function uploadAgentBondStore(rt: AgentWebGPURuntime, s: AgentStore): voi
     }
   }
   rt.device.queue.writeBuffer(rt.bondStoreBuf, 0, out, 0, outLen);
+}
+
+/** Send the bonds to the force pass as springs, once a generation (bonds are formed and
+ *  broken between generations, on the CPU). Only bonds that hold are sent, by the tests
+ *  the JS and WASM loops make: the partner is alive, and it is still the agent the bond was
+ *  made with (its epoch). The list of each agent ends at the first partner of -1. */
+export function uploadAgentSprings(rt: AgentWebGPURuntime, s: AgentStore): void {
+  const slots = rt.layout.springSlots, hw = s.highWater;
+  if (!rt.springsBuf) return;
+  const perAgent = slots * SPRING_WORDS, len = Math.max(1, hw) * perAgent;
+  if (!rt.springsUpload || rt.springsUpload.length < len) rt.springsUpload = new Int32Array(len);
+  const out = rt.springsUpload, asF32 = new Float32Array(out.buffer);
+  for (let i = 0; i < hw; i++) {
+    let o = i * perAgent;
+    const base = i * s.maxBonds, count = s.alive[i] ? s.bondCount[i]! : 0;
+    for (let b = base; b < base + count; b++) {
+      const p = s.bondPartner[b]!;
+      if (p < 0 || p >= hw || !s.alive[p] || s.bondPartnerEpoch[b] !== s.epoch[p]) continue;
+      out[o] = p; asF32[o + 1] = s.bondRestLength[b]!; asF32[o + 2] = s.bondStiffness[b]!;
+      o += SPRING_WORDS;
+    }
+    if (o < (i + 1) * perAgent) out[o] = -1;
+  }
+  rt.device.queue.writeBuffer(rt.springsBuf, 0, out, 0, len);
 }
 
 /** P3 — read the bond store's USER ATTRIBUTE lanes back into the CPU store after a
@@ -5157,6 +5186,7 @@ export function destroyAgentWebGPURuntime(rt: AgentWebGPURuntime | null): void {
     rt.controlBuf, rt.rngStateBuf, rt.agentColorsBuf, rt.forceControlBuf,
     rt.fieldReadBuf, rt.fieldDepositBuf,
     rt.auxF32Buf, rt.indicatorsBuf, rt.bondStoreBuf, rt.spawnCursorBuf, rt.stopFlagBuf,
+    rt.springsBuf, rt.forceScatterBuf, rt.chargeTreeF32Buf, rt.chargeTreeI32Buf,
     rt.resident?.countsBuf ?? null, rt.resident?.cursorBuf ?? null, rt.resident?.hashParamsBuf ?? null,
     rt.resident?.sortedBuf ?? null, rt.resident?.sortedIdBuf ?? null,
     rt.renderViewBuf ?? null, rt.renderView3DBuf ?? null,   // + Phase C 3D uniform

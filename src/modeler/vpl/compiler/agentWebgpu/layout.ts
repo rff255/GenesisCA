@@ -105,6 +105,10 @@ export const AGENT_GPU_SPRITE_FIELDS = [
   'spriteIds', 'spriteFrames', 'spriteSpeeds', 'spriteRotations', 'spriteScales',
 ] as const;
 
+/** One bond in the `springs` buffer of the force pass: the partner (-1 ends the list of
+ *  an agent), the rest length and the stiffness, both as the bits of an f32. */
+export const SPRING_WORDS = 3;
+
 /** Per-agent i32 fields (identity / reductions the behaviour reads). */
 export const AGENT_GPU_I32_FIELDS = [
   'lineage', 'bondCount',
@@ -202,6 +206,11 @@ export interface AgentWebGPULayout {
   // --- C10 / P11a: the uploaded Barnes-Hut octree (GLOBAL charge only) ---
   /** Node reserve. 0 => no tree buffers, no bindings, byte-identical shader. */
   chargeTreeNodes: number;
+  /** Bond springs in the force pass: the bonds an agent can have, or 0 for a model
+   *  without springs (then neither the buffer nor its binding exists). */
+  springSlots: number;
+  /** Words of the `springs` buffer: SPRING_WORDS for each bond of each agent. */
+  springLen: number;
   treeNodeCxBase: number; treeNodeCyBase: number; treeNodeCzBase: number; treeNodeExtBase: number;
   treeSortedXBase: number; treeSortedYBase: number; treeSortedZBase: number;
   chargeTreeF32Len: number;
@@ -348,6 +357,9 @@ export interface AgentWebGPUExtras {
   /** C10 / P11a - the Barnes-Hut octree node reserve for GLOBAL charge. 0 /
    *  absent => no tree runs, no bindings, and the emitted shader is unchanged. */
   chargeTreeNodes?: number;
+  /** `resolveMaxBonds` when the engine runs bond springs (`usesEngineSprings`), else
+   *  0 / absent => no buffer, no binding, and the force shader is unchanged. */
+  springSlots?: number;
   /** The C9 `sprites` field gate (`resolveAgentFieldGates(model).sprites`) — the
    *  SINGLE source every layout mirror derives this group from (agentFieldGating.ts
    *  site 3). True ⇒ reserve the five `AGENT_GPU_SPRITE_FIELDS` runs so Set Agent
@@ -448,6 +460,8 @@ export function computeAgentWebGPULayout(
   const treeNodeNextBase = ctn * 2;
   const chargeTreeI32Len = ctn > 0 ? ctn * 3 : 0;
 
+  const springSlots = Math.max(0, Math.floor(extras.springSlots ?? 0));
+
   // --- field bridge layout (3D-aware: fieldTotal = W·H·D) ---
   const gridWidth = Math.max(1, Math.floor(field?.gridWidth ?? 1));
   const gridHeight = Math.max(1, Math.floor(field?.gridHeight ?? 1));
@@ -501,7 +515,7 @@ export function computeAgentWebGPULayout(
     maxAgents: ma, maxHashBins: hb,
     f32Base, i32Base, agentAttrIds: [...agentAttrIds], agentAttrBase, agentAttrWriteBase, syncAttrs, f32Len, i32Len,
     hashBinStartBase, hashBinAgentsBase, hashLen,
-    chargeTreeNodes,
+    chargeTreeNodes, springSlots, springLen: ma * springSlots * SPRING_WORDS,
     treeNodeCxBase, treeNodeCyBase, treeNodeCzBase, treeNodeExtBase,
     treeSortedXBase, treeSortedYBase, treeSortedZBase, chargeTreeF32Len,
     treeNodeStartBase, treeNodeEndBase, treeNodeNextBase, chargeTreeI32Len,

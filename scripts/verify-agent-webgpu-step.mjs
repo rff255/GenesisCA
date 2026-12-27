@@ -14,7 +14,7 @@
 //        together with the other forces; `Bonds: data` pulls nothing.
 //   Z -- NEGATIVE CONTROLS, always run: over a source mutated in memory the section named must fail.
 //
-// Run from the repo root:  node scripts/verify-agent-webgpu-step.mjs [--control <text>]
+// Run from the repo root:  node scripts/verify-agent-webgpu-step.mjs [--section <A|B>] [--control <text>]
 import { build } from 'esbuild';
 import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
@@ -25,6 +25,7 @@ import { installGpu } from './gpu-on-cpu.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'agent-step-'));
 const ONLY = process.argv.includes('--control') ? process.argv[process.argv.indexOf('--control') + 1] : null;
+const SECTION = process.argv.includes('--section') ? process.argv[process.argv.indexOf('--section') + 1] : null;
 const SRC = './src/', VPL = `${SRC}modeler/vpl/compiler/`;
 const ENTRY = `import '${SRC}simulator/engine/sim.worker.ts';
 export { compileAgentGraph } from '${VPL}compile.ts';
@@ -200,8 +201,85 @@ const sections = {
   },
 };
 
-const RUNTIME = 'engine/agentWebgpuRuntime.ts', WORKER = 'engine/sim.worker.ts', SHADER = 'agentWebgpu/compile.ts';
+// --- B: bond springs -----------------------------------------------------------------
+/** The springs by themselves, moved for `count` generations: every agent goes dt * the sum of
+ *  stiffness * (distance - rest length) along its bonds, all at once. The bonds hold from the
+ *  second generation on, because a rule asks for them and they are made after the first. */
+function swing(start, bonds, count, { torus = false, momentum = 0, passes = 1, d3 }) {
+  let at = start.map(({ x, y, z = 0 }) => [x, y, z]), speed = at.map(() => [0, 0, 0]);
+  const size = [W, H, d3 ? DEEP : 1], short = (d, k) => torus ? d - size[k] * Math.round(d / size[k]) : d;
+  for (let n = 0; n < (count - 1) * passes; n++) {
+    const force = at.map(() => [0, 0, 0]);
+    for (const [a, b, rest, stiffness] of bonds) {
+      const d = at[a].map((v, k) => short(at[b][k] - v, k)), far = Math.hypot(...d);
+      if (far > 0) d.forEach((v, k) => { const f = stiffness * (far - rest) * v / far; force[a][k] += f; force[b][k] -= f; });
+    }
+    speed = speed.map((v, i) => v.map((s, k) => momentum * s + DT * force[i][k]));
+    at = at.map((v, i) => v.map((s, k) => torus ? (s + speed[i][k] + size[k]) % size[k] : Math.min(size[k], Math.max(0, s + speed[i][k]))));
+  }
+  return at.map(([x, y, z], i) => ({ x, y, z: d3 ? z : 0, bonds: bonds.filter(b => b[0] === i || b[1] === i).length }));
+}
+/** A rule that makes these bonds in generation 0. Each is asked for by its first agent. */
+const bonding = bonds => (g, f) => {
+  const first = FIRST(g, f);
+  let at = first;
+  for (const [a, b, restLength, stiffness] of bonds) {
+    const mine = g.when(at, [g.node('getSelfHandle'), 'handle'], '==', a);
+    g.run([...mine], 'formBond', {}, { targetAgent: [g.node('getConstant', { constType: 'integer', constValue: String(b) }), 'value'], restLength, stiffness });
+    at = [mine[0], 'else'];
+  }
+};
+const SPRINGS = d3 => {
+  const z = v => d3 ? v : 0, two = [{ x: 10, y: 15, z: z(5) }, { x: 16, y: 7, z: z(5) }], chain = [{ x: 5, y: 5, z: z(4) }, { x: 9, y: 8, z: z(9) }, { x: 15, y: 6, z: z(12) }, { x: 14, y: 14, z: z(7) }];
+  // Agent 4 has four bonds, all it can have; the list after it in the buffer begins with 5's bond to 3.
+  const star = [{ x: 26, y: 15, z: z(12) }, { x: 20, y: 22, z: z(10) }, { x: 12, y: 13, z: z(10) }, { x: 30, y: 6, z: z(4) }, { x: 20, y: 15, z: z(10) }, { x: 19, y: 9, z: z(6) }];
+  const pull = [[0, 1, 4, 1]], links = [[0, 1, 3, 0.5], [1, 2, 9, 1], [2, 3, 4, 0.25]], rays = [[0, 4, 5, 0.25], [1, 4, 5, 0.5], [2, 4, 5, 0.75], [3, 5, 6, 1], [5, 4, 5, 1]], edges = [{ x: 2, y: 28, z: z(1) }, { x: 38, y: 3, z: z(18) }];
+  return {
+    'two agents, pulled together': { start: two, bonds: pull, count: 50 },
+    'two agents, pushed apart': { start: two, bonds: [[0, 1, 13, 1]], count: 20 },
+    'a chain, each bond with its own length and stiffness': { start: chain, bonds: links, count: 12 },
+    'as many bonds as an agent can have': { start: star, bonds: rays, count: 12 },
+    'across the edges of a torus': { start: edges, bonds: pull, count: 12, torus: true },
+    'the same place without a torus': { start: edges, bonds: pull, count: 12 },
+    'two agents on one spot': { start: [two[0], two[0]], bonds: pull, count: 5 },
+    'with momentum': { start: chain, bonds: links, count: 12, set: { momentum: 0.6 } },
+    'three passes a generation': { start: chain, bonds: links, count: 8, set: { layoutIterations: 3 } },
+    'bonds that only connect': { start: chain, bonds: links, count: 8, caps: { bonds: 'data' }, want: chain },
+    'one end has died': { start: chain, bonds: links, count: 8, dies: 3 },
+    // Together with the other forces: as on JS, which the cases above have compared with an own calculation.
+    'with collision and cohesion': { start: chain, bonds: links, count: 8, caps: { collision: 'soft' }, set: { adhesionStiffness: 0.4, interactionRange: 3, defaultRadius: 2, useBondingPhysics: true }, asJs: true },
+    'with charge': { start: chain, bonds: links, count: 8, caps: { charge: 'on' }, set: { chargeMaxDist: 12 }, asJs: true },
+    'with charge from everywhere': { start: chain, bonds: links, count: 8, caps: { charge: 'on' }, set: { chargeRange: 'global' }, asJs: true },
+  };
+};
+const RUNTIME = 'engine/agentWebgpuRuntime.ts', WORKER = 'engine/sim.worker.ts', SHADER = 'agentWebgpu/compile.ts', FORCE = 'agentWebgpu/forcePass.ts', LAYOUT = 'agentWebgpu/layout.ts';
 const breaks = (what, hits, file, from, to) => ({ what, hits, edits: [{ file, from, to }] });
+sections.B = async (M, report) => {
+  for (const d3 of [false, true]) for (const [what, { start, bonds, count, caps = {}, set = {}, torus = false, want, dies, asJs }] of Object.entries(SPRINGS(d3))) {
+    const spec = { start, d3, torus, caps: { bonds: 'physics', ...caps }, set, rule: (g, f) => {
+      const [branch] = f; // both hang on the Behaviour Step: what makes the bonds, and what ends an agent later
+      const both = g.node('sequence', { extraCount: 0 });
+      g.edges.push({ id: 'both', source: branch, sourceHandle: 'output_flow_do', target: both, targetHandle: 'input_flow_do' });
+      bonding(bonds)(g, [both, 'first']);
+      if (dies !== undefined) g.run(g.when(g.when([both, 'then'], [g.node('getGeneration'), 'value'], '==', dies), [g.node('getSelfHandle'), 'handle'], '==', 3), 'killAgent', {}, {});
+    } };
+    let wanted = want ?? swing(start, bonds, count, { torus, d3, momentum: set.momentum, passes: set.layoutIterations });
+    if (dies !== undefined) { // agent 3 is moved in the generation it is killed in, then its bond is gone
+      const before = swing(start, bonds, dies + 1, { d3 }), rest = bonds.filter(b => b[1] !== 3);
+      wanted = swing(before.slice(0, 3), rest, count - dies, { d3 });
+    }
+    for (const engine of ['js', 'wasm', 'webgpu']) {
+      let bad;
+      try {
+        const got = (await runs(M, spec, engine, count)).at(-1);
+        if (asJs && engine === 'js') { wanted = got.map(({ x, y, z, bonds }) => ({ x, y, z, bonds })); bad = differs(got, swing(start, bonds, count, { d3 })) ? '' : 'the other force does nothing'; }
+        else bad = differs(got, wanted);
+      } catch (e) { bad = e.message; }
+      report(`B ${what}, ${d3 ? '3D' : '2D'}, ${engine}`, bad);
+    }
+  }
+};
+
 const CONTROLS = [
   breaks('the size to grow to is not read back', 'A', RUNTIME, 's.targetRadius[i] = f[trB + i]!;', ''),
   breaks('the size to grow to of a new agent', 'A', RUNTIME, 's.targetRadius[k] = f[trB + k]!;', ''),
@@ -215,6 +293,16 @@ const CONTROLS = [
   breaks('the place given to a new agent', 'A', WORKER, 's.xNext[id] = s.x[id]!; s.yNext[id] = s.y[id]!; s.zNext[id] = s.z[id]!;\n  }\n\n  // Sync', '}\n\n  // Sync'),
   breaks('standing still, the place is taken from what nobody wrote', 'A', WORKER, 'readbackAgentStep(rt, s, gpuMotionMode !== 0)', 'readbackAgentStep(rt, s, true)'),
   breaks('standing still, several passes a generation put the old place back', 'A', RUNTIME, 'if (fc.motionMode != 0u) { // static', 'if (true) { // static'),
+  breaks('no springs', 'B', LAYOUT, 'extras.springSlots ?? 0', '0'),
+  breaks('the length and the stiffness of a bond change places', 'B', RUNTIME, 'asF32[o + 1] = s.bondRestLength[b]!; asF32[o + 2] = s.bondStiffness[b]!;', 'asF32[o + 2] = s.bondRestLength[b]!; asF32[o + 1] = s.bondStiffness[b]!;'),
+  breaks('the list of an agent that has all its bonds runs on', 'B', FORCE, 'bk < ${slots}u;', 'bk < ${slots + 1}u;'),
+  breaks('the last bond is left out', 'B', FORCE, 'bk < ${slots}u;', 'bk < ${slots - 1}u;'),
+  breaks('a bond ends for the partner only', 'B', RUNTIME, 'if (o < (i + 1) * perAgent) out[o] = -1;', ''),
+  breaks('across the left and right edge', 'B', FORCE, 'if (bdx > hW) { bdx = bdx - fc.fieldW; }', 'if (false) { }'),
+  breaks('across the edge in depth', 'B', FORCE, 'if (bdz > hD) { bdz = bdz - fc.fieldD; }', 'if (false) { }'),
+  breaks('no depth in the distance', 'B', FORCE, "' + bdz * bdz'", "''"),
+  breaks('two agents on one spot', 'B', FORCE, 'if (bd > 0.0) {', 'if (true) {'),
+  breaks('bonds that only connect pull too', 'B', SHADER, 'usesEngineSprings(model.centerBased) ? maxBonds : 0', 'maxBonds'),
 ];
 
 async function run(M, only) {
@@ -227,13 +315,13 @@ try {
   installGpu();
   let bad = 0;
   if (!ONLY) {
-    const { failed, passed } = await run(await load());
+    const { failed, passed } = await run(await load(), SECTION);
     for (const f of failed) console.log(`  ✗ ${f}`);
     console.log(`${passed} passed, ${failed.length} failed`);
     bad = failed.length;
   }
   for (const c of CONTROLS) {
-    if (ONLY && !c.what.includes(ONLY)) continue;
+    if (SECTION || (ONLY && !c.what.includes(ONLY))) continue;
     const { failed } = await run(await load(c.edits), c.hits);
     console.log(`  ${failed.length ? '✓' : '✗ NOT CAUGHT:'} control: ${c.what}${failed.length ? ` (${failed.length})` : ''}`);
     if (!failed.length) bad++;
