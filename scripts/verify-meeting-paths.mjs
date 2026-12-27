@@ -86,6 +86,7 @@ async function load(edits = []) {
 // ===========================================================================
 // A program
 //   STATEMENT  ['set', out, E] | ['var', name, E] | ['arr', E index, E] | ['ind', name, E]
+//              | ['up', name, E] adds to an indicator
 //              | ['if', COND, [..], [..]]     what follows is drawn once, after the If
 //              | ['meet', COND, [..], [..], DONE?]   both branches are WIRED INTO what
 //                                             follows; DONE hangs on the If and runs last
@@ -149,6 +150,7 @@ function interpret(program, read, write, indicators, near) {
     else if (s[0] === 'var') vars[s[1]] = value(s[2]);
     else if (s[0] === 'arr') { const at = value(s[1]); arr[at] = value(s[2]); }
     else if (s[0] === 'ind') indicators[s[1]] = value(s[2]);
+    else if (s[0] === 'up') { indicators[s[1]] += value(s[2]); largest = Math.max(largest, Math.abs(indicators[s[1]])); }
     else if (s[0] === 'if') run(COMPARE[s[1][0]](value(s[1][1]), s[1][2]) ? s[2] : s[3]);
     else if (s[0] === 'cases' || s[0] === 'casesOf') {
       const of = s[0] === 'casesOf' ? value(s[1]) : 0, [tests, branches, otherwise] = s.slice(-3);
@@ -269,8 +271,8 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
   const draw = (g, from, list) => {
     for (const s of list) {
       const step = (type, config, port = 'do') => { const id = g.node(type, config); g.into(from, id, port); return id; };
-      if (s[0] === 'set' || s[0] === 'var' || s[0] === 'ind') {
-        const [type, config] = s[0] === 'var' ? ['setVariable', { variableId: s[1] }]
+      if (s[0] === 'set' || s[0] === 'var' || s[0] === 'ind' || s[0] === 'up') {
+        const [type, config] = s[0] === 'up' ? ['updateIndicator', { indicatorId: s[1], operation: 'increment' }] : s[0] === 'var' ? ['setVariable', { variableId: s[1] }]
           : s[0] === 'set' && spec.entity ? ['setAttribute', { attributeId: s[1] }] : ['setIndicator', { indicatorId: s[1] }];
         const id = step(type, config);
         value(g, s[2], id, 'value', config);
@@ -525,9 +527,9 @@ async function runAgents(M, model, opts) {
 }
 const run = (M, program, opts) => (ROOTS[opts.root].kind === 'cells' ? runCells : runAgents)(M, modelOf(program, opts), opts);
 const countOf = opts => (ROOTS[opts.root].kind === 'agents' ? N_AGENTS : N_CELLS(opts.d3));
-/** Every engine against the program itself; '' when all agree. */
-async function check(M, program, opts) {
-  const want = expected(program, opts, countOf(opts));
+/** Every engine against the program itself (or against what it means); '' when all agree. */
+async function check(M, program, opts, meaning = program) {
+  const want = expected(meaning, opts, countOf(opts));
   return (await run(M, program, opts)).map(([engine, got]) => { const d = differs(got, want); return d && `${engine}: ${d}`; }).filter(Boolean).join(' | ');
 }
 
@@ -642,11 +644,24 @@ const CELL_ROOM_RULES = {
   'loops in loops, around a list that is walked': [['var', 'v', 2], ['each', OF_V, [['loop', 300, [['each', { join: [{ around: V }, { around: 1 }] }, [['var', 'w', plus(W_, 1)]]], ['var', 'v', 0]]], ['var', 'w', plus(W_, 1)]]], ['set', 'b', W_]],
   'lists in the branches of a loop': ROOM_RULES['lists in the branches of a loop'].map(function swap(x) { return x === BOTH ? MANY : Array.isArray(x) ? x.map(swap) : x?.len || x?.sum ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, swap(v)])) : x; }),
 };
-/** KNOWN FAULT, not of meeting points: an indicator read after it was set gives the value
- *  from before, on every engine. Only compared with the same rule drawn by hand. */
+/** An indicator is written and read again: under EVERY root, one number for all. */
 const INDICATOR_RULES = {
   'an indicator, without a meeting point': [['ind', 'k', plus(A_, 1)], ['set', 'b', K]],
+  'an indicator read, written and read again': [['set', 'b', K], ['up', 'k', plus(A_, 1)], ['set', 'c', plus(K, 1)]],
   'an indicator set in both branches': [['meet', ['>', A_, 1], [['ind', 'k', 1]], [['ind', 'k', 2]]], ['set', 'b', K]],
+  'an indicator set in one branch and asked in a condition': [['if', ['>', A_, 1], [['ind', 'k', 5]], []], ['if', ['>', K, 3], [['set', 'b', 1], ['ind', 'k', 0]], [['set', 'b', 2]]], ['set', 'c', K]],
+  'an indicator counted up in a loop and read in it': [['loop', 3, [['up', 'k', 1], ['var', 'v', plus(V, K)]]], ['set', 'b', V], ['set', 'c', K]],
+  'an indicator read in a loop before it is counted up': [['loop', 3, [['var', 'v', plus(V, K)], ['up', 'k', 2]]], ['set', 'b', V]],
+  'an indicator after the paths, one of which counts': [['twice', [['up', 'k', 1]], [['var', 'v', K]]], ['set', 'b', plus(K, V)]],
+};
+/** The one of them that has ONE answer where all cells or agents run side by side. */
+const ALL_ALIKE = 'an indicator that everyone sets to the same number';
+INDICATOR_RULES[ALL_ALIKE] = [['set', 'c', 1], ['ind', 'k', 4], ['set', 'b', plus(K, 1)]];
+/** One Get Indicator wired to several places reads ONCE, before the first of them. */
+const ONCE = one('once', K);
+const READ_ONCE = {
+  'before and after it is set': r => [['set', 'b', r], ['ind', 'k', plus(A_, 5)], ['set', 'c', r]],
+  'in a branch that sets it, and after the branch': r => [['if', ['>', A_, 1], [['set', 'b', r], ['ind', 'k', 50]], []], ['set', 'c', plus(r, 1)]],
 };
 /** An attribute is written and read again: only under roots where a write is seen at once. */
 const ATTRIBUTE_RULES = {
@@ -688,10 +703,13 @@ function anyRule(seed, o) {
   let state = (seed * 2654435761) >>> 0 || 1, meetings = 0;
   const int = n => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state % n; };
   const pickOne = list => list[int(list.length)];
+  // Where indicators are asked for, two more things to read and to do.
+  const ind = o.indicators;
   const attributes = ['a', ...(o.root === 'inputColor' && !o.sync ? [] : ['b', 'c'])];
   const E = (depth, inLoop) => pickOne([
     () => int(9), () => ({ a: pickOne(attributes) }), () => ({ v: pickOne(['v', 'w']) }), () => ({ v: pickOne(['v', 'w']) }), () => ({ at: pickOne([int(4), A_]) }),
     () => (inLoop ? { i: 1 } : { v: 'v' }), () => pickOne(shared), () => (depth > 0 ? { sum: [E(depth - 1, inLoop), E(depth - 1, inLoop)] } : { v: 'w' }),
+    ...(ind ? [() => K, () => K] : []),
   ])();
   // One node each, wherever it is used. `a` is never written here: one node that reads an
   // attribute reads it once (compiler-core.md), which this file has no word for.
@@ -699,6 +717,7 @@ function anyRule(seed, o) {
   const COND = inLoop => [pickOne(['==', '>', '<']), E(1, inLoop), int(8)];
   const body = (depth, inLoop, n = 1 + int(3)) => Array.from({ length: n }, () => statement(depth, inLoop));
   const statement = (depth, inLoop) => {
+    if (ind && int(4) === 0) return [pickOne(['ind', 'up']), 'k', E(1, inLoop)];
     const kind = int(depth > 0 ? 13 : 5);
     if (kind < 2) return ['var', pickOne(['v', 'w']), E(1, inLoop)];
     if (kind === 2) return ['arr', pickOne([int(4), A_]), E(1, inLoop)];
@@ -722,7 +741,7 @@ function anyRule(seed, o) {
 }
 
 // ===========================================================================
-// C. Chance, and indicators: against the same rule drawn by hand
+// C. Chance: against the same rule drawn by hand
 // ===========================================================================
 const R = { chance: 1 };
 const CHANCE = {
@@ -737,6 +756,12 @@ const CHANCE = {
 // ===========================================================================
 const SEEDS = 60;
 const written = [];
+/** For a real card: what a WebGPU engine can run, with the values it must give. */
+function keep(label, program, o) {
+  if (!WRITE || !(o.root === 'step' ? o.sync : ['behaviourStep', 'periodicStep'].includes(o.root))) return;
+  const n = countOf(o), want = expected(program, o, n);
+  written.push({ label, opts: { agents: ROOTS[o.root].kind === 'agents', sync: o.sync, d3: o.d3 }, model: modelOf(program, o), attrs: NAMES.map(id => [id, 'integer']), start: NAMES.map(id => Array.from({ length: n }, (_, i) => START[id](i))), want: NAMES.map(id => Array.from(want[id])) });
+}
 async function sections(M, report, only) {
   const wants = x => !only || only.includes(x);
   for (const o of cases()) {
@@ -750,18 +775,23 @@ async function sections(M, report, only) {
     if (wants('B')) for (let seed = 1; seed <= SEEDS; seed++) rules.push([`B rule ${seed} [${name}]`, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), o)]);
     for (const [label, program] of rules) {
       report(label, await check(M, program, o));
-      if (WRITE && !label.includes('the bonds') && (o.root === 'step' ? o.sync : ['behaviourStep', 'periodicStep'].includes(o.root))) {
-        const n = countOf(o), want = expected(program, o, n);
-        written.push({ label, opts: { agents, sync: o.sync, d3: o.d3 }, model: modelOf(program, o), attrs: NAMES.map(id => [id, 'integer']), start: NAMES.map(id => Array.from({ length: n }, (_, i) => START[id](i))), want: NAMES.map(id => Array.from(want[id])) });
-      }
+      if (!label.includes('the bonds')) keep(label, program, o);
     }
-    if (wants('C')) for (const [rule, program] of Object.entries({ ...CHANCE, ...INDICATOR_RULES })) {
+    if (wants('C')) for (const [rule, program] of Object.entries(CHANCE)) {
       const drawn = await run(M, byHand(program), o), met = await run(M, program, o);
       report(`C ${rule} [${name}]`, met.map(([engine, got], i) => { const d = typeof drawn[i][1] === 'string' ? drawn[i][1] : differs(got, drawn[i][1]); return d && `${engine}: ${d} (by hand)`; }).filter(Boolean).join(' | '));
       if (rule.includes('in a loop') && program[1][0] === 'loop') for (const [engine, got] of met) {
         if (typeof got !== 'string' && rule !== 'a number drawn in a loop, nothing set on the way') report(`C ${rule}: a new number each time [${name}] ${engine}`, (ROOTS[o.root].entity ? [...got.b].every((x, i) => x === got.c[i]) : got.ind[1] === got.ind[2]) ? 'every pass gave the same number' : '');
       }
     }
+  }
+  if (wants('G')) for (const o of cases()) {
+    const name = nameOf(o), rules = Object.entries(INDICATOR_RULES);
+    for (let seed = 1; seed <= SEEDS; seed++) rules.push([`random rule ${seed}`, randomRule(seed + 1000 * Object.keys(ROOTS).indexOf(o.root), { ...o, indicators: true })]);
+    for (const [rule, program] of rules) report(`G ${rule} [${name}]`, await check(M, program, o));
+    keep(`G ${ALL_ALIKE} [${name}]`, INDICATOR_RULES[ALL_ALIKE], o);
+    // The same rule that first puts it into a variable says what reading once gives.
+    for (const [rule, program] of Object.entries(READ_ONCE)) report(`G one Get Indicator used ${rule} [${name}]`, await check(M, program(ONCE), o, [['var', 'w', K], ...program(W_)]));
   }
   if (wants('D')) await unchanged(M, report);
   if (wants('E')) await room(M, report);
@@ -887,6 +917,10 @@ const CONTROLS = [
   breaks('only the update mode of the cells is asked', 'A', 'asyncWriteHazard.ts', "case 'behaviourStep': return model?.centerBased?.agentUpdateMode !== 'sync';", "case 'behaviourStep': return model?.properties?.updateMode === 'asynchronous';"),
   breaks('a loop over bonds writes nothing', 'A', 'asyncWriteHazard.ts', "type === 'forEachInArray' || type === 'forEachBond') {\n      // A write", "type === 'forEachInArray') {\n      // A write"),
   breaks('Filter Agents reads no attribute', 'F', 'asyncWriteHazard.ts', "  'getAgentsAttribute',\n  'filterAgents',\n", "  'getAgentsAttribute',\n"),
+  breaks('an indicator is read before it is set', 'G', 'asyncWriteHazard.ts', "if (n.data.nodeType === 'getIndicator') return [indicatorKey(n)];", ''),
+  breaks('Update Indicator writes nothing', 'G', 'asyncWriteHazard.ts', "n.data.nodeType === 'setIndicator' || n.data.nodeType === 'updateIndicator'", "n.data.nodeType === 'setIndicator'"),
+  breaks('WebGPU cells read an indicator before it is set', 'G', 'webgpu/compile.ts', "computeVolatileValueClosure(base.nodeMap, base.inputToSource, base.inputToSources, computeAsyncReadWriteHazards({", "computeVolatileValueClosure(base.nodeMap, base.inputToSource, base.inputToSources, true ? [] : computeAsyncReadWriteHazards({"),
+  ...['agentWasm', 'agentWebgpu'].map(engine => breaks(`one Get Indicator reads twice: ${engine}`, 'G', `${engine}/compile.ts`, " && n.data.nodeType !== 'getIndicator')", ')')),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
     ['compile.ts', 'unshareFlow(agentNodes, agentEdges, model)', '{ nodes: agentNodes, edges: agentEdges, origin: undefined }', 'JS agents'],
@@ -896,7 +930,7 @@ const CONTROLS = [
     ['agentWebgpu/compile.ts', 'unshareFlow(n, e, model)', '{ nodes: n, edges: e }', 'WebGPU agents']]
     .map(([file, from, to, engine, hits = 'A']) => breaks(`one compiler does not do it: ${engine}`, hits, file, from, to)),
   breaks('an array element is not something a path can change', 'A', IN, "t === 'setVariable' || t === 'setArrayElement'", "t === 'setVariable'"),
-  breaks('nor is an attribute', 'A', IN, 'attributes ? attrKeysRead(n).flatMap(k => [k, ...ownersOf(k)]) : []', '[]'),
+  breaks('nor is an attribute', 'A', IN, ': keysRead(n, attributes, ownersOf);', ': [];'),
   breaks('only what is set right before the meeting point counts', 'A', IN, 'following(split.get(id)!)', 'new Set(wiresIn.get(id)!)'),
   breaks('a copy keeps reading the shared value', 'A', IN, 'source: value(e.source, c), target: copy', 'source: e.source, target: copy'),
   breaks("a copied loop's index comes from the first path", 'A', IN, 'if (position.has(id)) return flowCopy(id, c) ?? id;', 'if (position.has(id)) return id;'),

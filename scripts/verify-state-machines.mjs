@@ -1650,7 +1650,7 @@ const CONTROLS = [
   breaks('lists hold agents without the attribute, WASM', OWN, ['if (pushHasAgentAttr(ctx, attrId, a)) em.op(OP_I32_AND);', '', AW]),
   breaks('an agent without the attribute reads 0, WASM', OWN, ['ctx.em.f64Const(undefinedNumber(attr))', 'ctx.em.f64Const(0)', AW]),
   breaks('a write to the parent is not a write to what it owns', 'A a state set without an arrow', ['.flatMap(k => [k, ...ownersOf(k)])', '', 'src/modeler/vpl/compiler/asyncWriteHazard.ts']),
-  breaks('… nor where paths meet', 'A a state set without an arrow', ['.flatMap(k => [k, ...ownersOf(k)])', '', 'src/modeler/vpl/compiler/unshareFlow.ts']),
+  breaks('… nor where paths meet', 'A a state set without an arrow', ['const read = allRead(n, attributes, ownersOf)', 'const read = allRead(n, attributes, () => [])', 'src/modeler/vpl/compiler/unshareFlow.ts']),
   breaks('attributes may belong to each other', 'D attributes that belong to each other', ['if (loop) return { model, error: loop };', '']),
   // --- when divided ---
   breaks('both daughters are number 0', DIVIDED, ['this.clearAtStart(this.passDaughter(graph))', 'this.clearAtStart(graph)']),

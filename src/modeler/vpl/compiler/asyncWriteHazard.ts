@@ -1,5 +1,8 @@
 /**
- * Async read-after-write hazard detector (target-independent).
+ * Read-after-write hazard detector (target-independent).
+ *
+ * An INDICATOR is one number that all cells and agents share, so a write to it is seen at
+ * once in every update mode and under every root. An attribute only where `writesAreSeen`:
  *
  * In ASYNCHRONOUS update mode `r_<attr>` and `w_<attr>` alias one buffer, so a
  * write to attribute A is immediately visible to a later read of A. But sink
@@ -18,9 +21,8 @@
  *
  * PRECISE: a reader is flagged ONLY when a matching write may precede its use.
  * Readers of never-written attributes, and readers that precede every write,
- * are not flagged → byte-identical output (zero regression). No-op for sync
- * mode (`isAsync === false`); WebGPU rejects async at the model level so it
- * never reaches here.
+ * are not flagged → byte-identical output (zero regression). In sync mode
+ * (`isAsync === false`) only reads of indicators are looked at.
  *
  * Attribute matching is at the attribute-id granularity (a synthetic
  * `__orientation__` key matches orientation read/write pairs). We deliberately
@@ -90,10 +92,25 @@ const DIRECT_READER_TYPES = new Set<string>([
   'senseHemifield',
   'getRadius',
   'getAgentRadius',
+  'getIndicator',
 ]);
 
-/** Attribute keys a direct-reader node reads. Also asked by unshareFlow.ts. */
-export function attrKeysRead(node: GraphNode): string[] {
+const indicatorKey = (n: GraphNode): string => `indicator ${String(n.data.config.indicatorId ?? '')}`;
+
+/** What a direct reader reads and an action writes that can change while the rule runs:
+ *  indicators always, attributes only where a write to them is seen (`writesAreSeen`).
+ *  Reading a sub-attribute also reads the parents that decide whether it is there. */
+export function keysRead(n: GraphNode, attributes: boolean, ownersOf: (attrId: string) => string[]): string[] {
+  if (n.data.nodeType === 'getIndicator') return [indicatorKey(n)];
+  return attributes ? attrKeysRead(n).flatMap(k => [k, ...ownersOf(k)]) : [];
+}
+export function keysWritten(n: GraphNode, attributes: boolean): string[] {
+  if (n.data.nodeType === 'setIndicator' || n.data.nodeType === 'updateIndicator') return [indicatorKey(n)];
+  return attributes ? attrKeysWritten(n) : [];
+}
+
+/** Attribute keys a direct-reader node reads. */
+function attrKeysRead(node: GraphNode): string[] {
   const cfg = node.data.config;
   switch (node.data.nodeType) {
     case 'getCellAttribute':
@@ -147,8 +164,8 @@ export function attrKeysRead(node: GraphNode): string[] {
   }
 }
 
-/** Attribute keys a flow/action node writes. Also asked by unshareFlow.ts. */
-export function attrKeysWritten(node: GraphNode): string[] {
+/** Attribute keys a flow/action node writes. */
+function attrKeysWritten(node: GraphNode): string[] {
   const cfg = node.data.config;
   switch (node.data.nodeType) {
     case 'setAttribute':
@@ -211,19 +228,18 @@ export interface AsyncHazardInput {
   rootNodeId: string;
   /** Flow output port on the root that starts the chain (e.g. 'do'). */
   rootFlowPortId: string;
-  /** `writesAreSeen` of the root: without it nothing can be read too early. */
+  /** `writesAreSeen` of the root: without it only an indicator can be read too early. */
   isAsync: boolean;
   /** `ownerIdsOf` (subAttribute.ts): reading a sub-attribute also reads the parents
    *  that decide whether it is there. */
   ownersOf: (attrId: string) => string[];
 }
 
-/** Returns the ids of DIRECT-READER nodes that have a may-write-before hazard.
- *  Empty when `isAsync` is false. */
+/** Returns the ids of DIRECT-READER nodes that have a may-write-before hazard. */
 export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<string> {
   const hazards = new Set<string>();
-  if (!input.isAsync) return hazards;
-  const { nodeMap, inputToSource, inputToSources, flowOutputToTargets, rootNodeId, rootFlowPortId, ownersOf } = input;
+  const { nodeMap, inputToSource, inputToSources, flowOutputToTargets, rootNodeId, rootFlowPortId, isAsync, ownersOf } = input;
+  if (!isAsync && ![...nodeMap.values()].some(n => n.data.nodeType === 'getIndicator')) return hazards;
 
   /** Value-input source node ids of `nodeId` — static def ports + dynamic
    *  edge-map ports (switch `case_N_cond/val`). Mirrors sinkAnalysis /
@@ -267,7 +283,7 @@ export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<strin
     const acc = new Set<string>();
     subtreeCache.set(flowNodeId, acc);
     const node = nodeMap.get(flowNodeId);
-    if (node) for (const k of attrKeysWritten(node)) acc.add(k);
+    if (node) for (const k of keysWritten(node, isAsync)) acc.add(k);
     for (const [, targets] of wiresOf(flowOutputToTargets, flowNodeId)) {
       
       for (const t of targets) for (const k of writesInSubtree(t.nodeId)) acc.add(k);
@@ -301,7 +317,7 @@ export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<strin
       const node = nodeMap.get(id);
       if (!node) continue;
       if (DIRECT_READER_TYPES.has(node.data.nodeType)) {
-        const keys = attrKeysRead(node).flatMap(k => [k, ...ownersOf(k)]);
+        const keys = keysRead(node, isAsync, ownersOf);
         if (keys.length) result.push({ id, keys });
       }
       // Keep walking inputs: a reader's own inputs (e.g. an index source) may
@@ -405,7 +421,7 @@ export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<strin
     } else {
       // Action nodes (setAttribute, setVariable, stopEvent, …): the NEXT chain
       // runs after the action — its own writes join the prefix.
-      walkOutput(nodeId, 'next', unionWith(entry, new Set(attrKeysWritten(node))));
+      walkOutput(nodeId, 'next', unionWith(entry, new Set(keysWritten(node, isAsync))));
     }
   }
 

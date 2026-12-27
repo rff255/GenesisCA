@@ -102,7 +102,7 @@ genesis-ca/
 │   │           ├── wiresOf.ts        # A node's entries in the compilers' edge maps, indexed (never scan a whole map per node)
 │   │           ├── graphScans.ts     # Whole-model questions the simulator asks of a graph (does an agent rule use a field, does a rule read a computed indicator)
 │   │           ├── volatileHoist.ts  # Shared analyzer: LCA emit-scope for getVariable-derived values
-│   │           ├── asyncWriteHazard.ts # Shared analyzer: async read-after-write hazard reads (seeded into volatile set)
+│   │           ├── asyncWriteHazard.ts # Shared analyzer: attribute and indicator reads that may follow a write (seeded into volatile set)
 │   │           ├── rerouteCollapse.ts # Pre-compile pass: strips reroute relay nodes, rewires consumers to the real source
 │   │           ├── multiAttrExpand.ts # Pre-compile pass: expands multi-slot Get/Set Attribute nodes (extraCount + attr_N slots) into single-slot primitives (gets split per slot, sets become a flow splice) — all 6 front-ends; also exports the editor slot-port builder
 │   │           ├── expandComposites.ts # Pre-compile pass: lowers vector/color Make/Break/Vector-Op (+ Apply Force vector mode) to scalar arithmeticOperator/getConstant nodes — so all 3 targets run composites natively

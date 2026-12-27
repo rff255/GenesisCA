@@ -50,6 +50,7 @@ import { lowerVectorAttrs } from '../vectorAttr';
 import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
 import { cellUsesGeneration } from '../generationUse';
+import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { computeVolatileHoist, computeVolatileValueClosure, sharedPlainInputs } from '../volatileHoist';
 import { makeProducesArray } from '../arrayRelay';
 import { subAttrInfo, subAttributesOf, type AttrOwner } from '../subAttribute';
@@ -4034,7 +4035,9 @@ function compileEntry(opts: EntryOpts, base: Omit<CompileCtx, 'lines' | 'valueLo
   // pre-write value). They are skipped during preEmit (suppressVolatile) and
   // force-emitted by compileFlowChain immediately before the flow node that
   // volatileHoist identifies (the LCA of their uses, after preceding writes).
-  const volatile = computeVolatileValueClosure(base.nodeMap, base.inputToSource, base.inputToSources);
+  const volatile = computeVolatileValueClosure(base.nodeMap, base.inputToSource, base.inputToSources, computeAsyncReadWriteHazards({
+    ...base, rootNodeId: opts.entry.id, rootFlowPortId: 'do', isAsync: false, ownersOf: () => [],
+  }));
   for (const v of volatile) sinkAnalysis.emitScope.set(v, CELL_TOP);
   const hoistPlan = computeVolatileHoist({
     nodeMap: base.nodeMap,

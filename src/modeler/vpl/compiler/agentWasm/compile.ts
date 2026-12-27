@@ -5965,7 +5965,8 @@ export function compileAgentGraphWasm(
       for (const id of [...cone]) {
         const n = adj.nodeMap.get(id);
         if (!n) { cone.delete(id); continue; }
-        if (ctx.volatileNodes.has(id) || AGENT_VALUE_NO_HOIST.has(n.data.nodeType)) { cone.delete(id); continue; }
+        // An indicator that this rule also writes is read ONCE, where JS reads it.
+        if (ctx.volatileNodes.has(id) || (AGENT_VALUE_NO_HOIST.has(n.data.nodeType) && n.data.nodeType !== 'getIndicator')) { cone.delete(id); continue; }
         const def = getNodeDef(n.data.nodeType);
         if (!def || def.ports.some(p => p.category === 'flow')) cone.delete(id);
       }

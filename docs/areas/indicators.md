@@ -32,6 +32,7 @@
 - `GetIndicatorNode` (value, `'data'`): reads `_indicators[<slot>]` — **any indicator whose value is a SINGLE NUMBER**, not just standalone (see "Reading a computed indicator from a rule" below)
 - `SetIndicatorNode` (flow, `'output'`): writes `_indicators[indicatorId] = value` — **standalone only** (a linked/graph value is COMPUTED from the model; writing it would be overwritten next generation)
 - `UpdateIndicatorNode` (flow, `'output'`): modifies based on type — Bool: toggle/or/and; Int/Float: increment/decrement/max/min; Tag: next/previous. **Standalone only**, same reason.
+- **A rule sees its own writes**: Get Indicator after Set / Update Indicator gives the new value, for cells and agents, under every event, on every engine (`asyncWriteHazard.ts`, see [`compiler-core.md`](compiler-core.md)). One Get Indicator node wired to several places reads once, before the first of them. The number is shared by ALL cells and agents: on JS and WASM they run one after another, so each sees what the ones before it wrote; on WebGPU they run side by side, so what one reads between two of its own writes can already hold others' and differs from run to run. A value of the entity itself belongs in a Local Variable.
 - All three have teal color `#00695c`
 
 ### Reading a COMPUTED indicator from a rule (Get Indicator; user-reported gap, 2026-07-31)

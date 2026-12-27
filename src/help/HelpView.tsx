@@ -708,7 +708,8 @@ export function HelpView() {
             so it is always clear why one cannot be chosen. A computed value is read as of the
             <em> end of the previous generation</em> (the same one-step lag as neighbour density),
             and it is refreshed every generation &mdash; never once per frame &mdash; so the number a
-            rule sees never depends on the Gens/Frame setting. <strong>Set Indicator</strong> and
+            rule sees never depends on the Gens/Frame setting. A standalone indicator that the rule
+            itself has just changed is read with its new value. <strong>Set Indicator</strong> and
             <strong> Update Indicator</strong> stay standalone-only: a linked or graph value is
             computed from the model, so writing it would just be overwritten next generation.
           </p>

@@ -1,5 +1,5 @@
 import type { CAModel, GraphEdge, GraphNode } from '../../../model/types';
-import { attrKeysRead, attrKeysWritten, writesAreSeen } from './asyncWriteHazard';
+import { keysRead, keysWritten, writesAreSeen } from './asyncWriteHazard';
 import { copyNode, isFlow, isFollowed } from './flowCopies';
 import { readWhenUsed } from './readWhenUsed';
 import { isRngNode } from './sinkAnalysis';
@@ -10,7 +10,7 @@ import type { TraceOriginMap } from './traceOrigin';
  * WIRES THAT MEET. When two flow wires lead into one node, the compilers write that node
  * (and all that follows it) once per path, but they compute a value it reads only ONCE,
  * before the paths split (`volatileHoist.ts`). What a path stores on its way to the
- * meeting point — a Local Variable, or an attribute when a write is seen at once — was
+ * meeting point — a Local Variable, an indicator, or an attribute when a write is seen at once — was
  * then read too early: `if A > 0 then v = 1 else v = 2`, both leading to "B = v", stored
  * the v from before the branches.
  *
@@ -22,7 +22,7 @@ import type { TraceOriginMap } from './traceOrigin';
  * value for every pass), and of the values only those are copied. Every other graph
  * compiles to the same bytes.
  *
- * AN ATTRIBUTE THAT IS READ ONCE STAYS READ ONCE. A value that is also used OUTSIDE the
+ * AN ATTRIBUTE OR INDICATOR THAT IS READ ONCE STAYS READ ONCE. A value that is also used OUTSIDE the
  * part after the meeting point is not copied for an attribute: one node that reads it and
  * is wired to several places reads once, before the first of them
  * (docs/areas/compiler-core.md), and two wires that meet do not change that. A Local
@@ -34,14 +34,13 @@ import type { TraceOriginMap } from './traceOrigin';
 
 const variableKey = (n: GraphNode): string => `variable ${String(n.data.config.variableId ?? '')}`;
 
-/** What `n` reads / writes that can change while the rule runs. Reading a sub-attribute
- *  also reads the parents that decide whether it is there. */
-function keysRead(n: GraphNode, attributes: boolean, ownersOf: (attrId: string) => string[]): string[] {
-  return n.data.nodeType === 'getVariable' ? [variableKey(n)] : attributes ? attrKeysRead(n).flatMap(k => [k, ...ownersOf(k)]) : [];
+/** What `n` reads / writes that can change while the rule runs. */
+function allRead(n: GraphNode, attributes: boolean, ownersOf: (attrId: string) => string[]): string[] {
+  return n.data.nodeType === 'getVariable' ? [variableKey(n)] : keysRead(n, attributes, ownersOf);
 }
-function keysWritten(n: GraphNode, attributes: boolean): string[] {
+function allWritten(n: GraphNode, attributes: boolean): string[] {
   const t = n.data.nodeType;
-  return t === 'setVariable' || t === 'setArrayElement' ? [variableKey(n)] : attributes ? attrKeysWritten(n) : [];
+  return t === 'setVariable' || t === 'setArrayElement' ? [variableKey(n)] : keysWritten(n, attributes);
 }
 
 export interface FlatGraph { nodes: GraphNode[]; edges: GraphEdge[] }
@@ -154,7 +153,7 @@ function unshareRoot(graph: FlatGraph, root: GraphNode, attributes: boolean, own
     at.changes.set(id, null); // a circle of value wires is reported elsewhere
     const n = byId.get(id);
     if (!n) return null;
-    const read = keysRead(n, attributes, ownersOf).filter(k => at.written.has(k));
+    const read = allRead(n, attributes, ownersOf).filter(k => at.written.has(k));
     const inputs = (valueIn.get(id) ?? []).map(e => (position.has(e.source)
       // A loop's own index or element, or what another node after the meeting point gives.
       ? at.after.has(e.source) && 'other' : changes(e.source, at)));
@@ -172,7 +171,7 @@ function unshareRoot(graph: FlatGraph, root: GraphNode, attributes: boolean, own
   for (const id of [...order].reverse()) {
     if ((wiresIn.get(id)?.length ?? 0) < 2) continue;
     const written = new Set<string>();
-    for (const x of following(split.get(id)!)) for (const k of keysWritten(byId.get(x)!, attributes)) written.add(k);
+    for (const x of following(split.get(id)!)) for (const k of allWritten(byId.get(x)!, attributes)) written.add(k);
     const at: MeetingPoint = { after: behind(id), written, changes: new Map() };
     if ([...usedBy.keys()].some(v => isOwn(v, at)) || [...following(id)].some(x => meeting.has(x))) meeting.set(id, at);
   }
