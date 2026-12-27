@@ -175,6 +175,9 @@ interface CompileCtx {
    *  through the volatile (e.g. a getRandom feeding volatile arithmetic) lands
    *  in-scope rather than in an already-flushed branch buffer. */
   forceCurrentScope?: boolean;
+  /** While a node's lines are captured for a deeper scope: the lines at the point where
+   *  the outermost capture started. See `routeEmissionForNode`. */
+  captureBase?: string[];
   /** Plain values to emit at the start of a scope — see `sharedPlainInputs`. */
   sharedPlain?: Map<ScopeId, Array<{ nodeId: string; portId: string }>>;
   /** Flat post-macro-expansion graph; needed to feed the sink analyzer. */
@@ -281,24 +284,28 @@ function fresh(ctx: CompileCtx, prefix: string = 'l'): string {
  *   - deeper scope → append to ctx.branchLines[scope]; flushBranchValues
  *     will drain it when the flow walk enters that branch.
  *
- * Captures only the emitter's OWN push'es. Any recursive `compileValueNode`
- * calls the emitter triggers (e.g., for inputs) have already routed their
- * own emissions before this wrapper saw them, since inputs are resolved
- * upstream of the wrapped emit call. */
+ * Single inputs are compiled before the wrapped emit call, but ARRAY inputs are
+ * compiled inside it (`resolveInputArray`). So a node that belongs at the top can be
+ * reached while another one's lines are being captured: it must then go to where the
+ * capture started (`captureBase`), not into the captured block, where a later reader
+ * outside that block would not see it ("unresolved value '_arr…'"). */
 function routeEmissionForNode<T>(ctx: CompileCtx, nodeId: string, emit: () => T): T {
   const scope = ctx.sinkAnalysis?.emitScope.get(nodeId) ?? CELL_TOP;
   // forceCurrentScope: while a volatile (+ its transitive inputs) is force-emitted
   // before a flow node, every emission lands at the current ctx.lines position.
-  if (ctx.forceCurrentScope || scope === CELL_TOP) return emit();
-  const original = ctx.lines;
+  if (ctx.forceCurrentScope || (scope === CELL_TOP && !ctx.captureBase)) return emit();
+  const { lines: original, captureBase } = ctx;
   const captured: string[] = [];
-  ctx.lines = captured;
+  ctx.lines = scope === CELL_TOP ? captureBase! : captured;
+  ctx.captureBase = scope === CELL_TOP ? undefined : captureBase ?? original;
   let result: T;
   try {
     result = emit();
   } finally {
     ctx.lines = original;
+    ctx.captureBase = captureBase;
   }
+  if (scope === CELL_TOP) return result;
   let arr = ctx.branchLines.get(scope);
   if (!arr) { arr = []; ctx.branchLines.set(scope, arr); }
   for (const line of captured) arr.push(line);

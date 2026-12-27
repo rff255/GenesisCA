@@ -29,6 +29,7 @@ import { availableParallelism, tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { RADIUS, born, has, interpret, storedOf } from './state-machine-interpreter.mjs';
+import { unresolvedNames } from './wgsl-names.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'gca-sm-'));
@@ -491,6 +492,8 @@ async function runCells(M, model, spec, opts, generations) {
   if (wasm.error) return `WASM: ${wasm.error}`;
   const gpu = M.compileGraphWebGPU(model.graphNodes, model.graphEdges, model);
   if (sync && gpu.error) return `WebGPU: ${gpu.error}`;
+  const lost = sync ? unresolvedNames(gpu.shaderCode) : [];
+  if (lost.length > 0) return `WebGPU: the shader does not know ${lost}`;
   const mem = new WebAssembly.Memory({ initial: layout.pages });
   const env = { mem, pow: Math.pow, exp: Math.exp, log: Math.log, sin: Math.sin, cos: Math.cos, tan: Math.tan, tanh: Math.tanh, fmod: (a, b) => a % b };
   const { instance } = await WebAssembly.instantiate(wasm.bytes, { env });
@@ -559,7 +562,9 @@ async function runAgents(M, model, spec, opts, generations) {
   if (jsR.error || !code) return `JS: ${jsR.error}`;
   // A random rule may need more lists at once than WebGPU holds. Then, and only then, it says no.
   const room = M.isAgentGraphWebGPUSupported(model);
-  const needed = room ? 0 : M.compileAgentGraphWebGPUForModel(model).listsNeeded ?? 0;
+  const gpu = M.compileAgentGraphWebGPUForModel(model), lost = room ? unresolvedNames(gpu.shaderCode) : [];
+  if (lost.length > 0) return `WebGPU: the shader does not know ${lost}`;
+  const needed = room ? 0 : gpu.listsNeeded ?? 0;
   if (!spec.cpuOnly && !room && !(spec.random && needed > 6)) return 'WebGPU: not supported';
   const jsFn = (0, eval)(code);
   const specs = all.map(a => ({ id: a.id, type: a.type, defaultValue: a.def ?? 0 }));
@@ -904,6 +909,19 @@ const CELLS_ONLY = {
         arrows: [{ from: 'Leaf', to: 'Bud', if: ['>', 'days', 4] }, { from: 'Bud', to: 'Flower', always: true }, { from: 'Flower', to: 'Leaf', if: ['>', 'days', 7] }] },
     ],
     rule: [{ run: 'kind' }, { run: 'organ', changed: [{ add: 'energy', v: 1 }] }, { when: { is: ['organ', 'Leaf'] }, do: [{ add: 'copy', v: 1 }] }, { add: 'days', v: 1 }],
+  }),
+  // One list of neighbours for all of it; the first to need it is inside a branch.
+  'neighbours asked for in a branch and outside it': () => ({
+    attrs: NUMBERS,
+    machines: [{
+      id: 'm', start: spread(1, 3), states: [{ name: 'A' }, { name: 'B', while: [{ copy: 'copy', from: { first: 'days' } }] }, { name: 'C', enter: [{ copy: 'energy', from: { first: 'damage' } }] }],
+      arrows: [
+        { from: 'A', to: 'B', if: ['>=', { nbr: 'days', op: '>', v: 2, filter: true }, 1] },
+        { from: 'B', to: 'C', if: ['>=', { nbr: 'energy', op: '>', v: 2, filter: true }, 2] },
+        { from: 'C', to: 'A', if: ['>', 'days', 6], do: [{ copy: 'damage', from: { first: 'energy' } }] },
+      ],
+    }],
+    rule: [{ when: ['>', 'days', 1], do: [{ when: ['>=', { nbr: 'days', op: '>', v: 2, filter: true }, 1], do: [{ add: 'copy', v: 1 }] }] }, { copy: 'damage', from: { first: 'energy' } }, { run: 'm' }, { add: 'days', v: 1 }, { when: ['>', 'days', 8], do: [{ set: 'days', v: 0 }] }],
   }),
 };
 
@@ -1638,6 +1656,7 @@ const CONTROLS = [
   breaks('one node too many is refused', 'D "when divided" with', ["  'getNearbyAgents', 'getAgentsInView', 'senseHemifield',", "  'getNearbyAgents', 'getAgentsInView', 'senseHemifield', 'secreteToField',"]),
   breaks('a node inside a macro is not looked at', 'D "when divided" with', ['    walkNodes(this.model, def.nodes, (n, edges) => {', '    walkNodes({ ...this.model, macroDefs: [] }, def.nodes, (n, edges) => {']),
   breaks('what is lowered is lowered again', 'H attributes that belong', ['if (graph.nodes.some(n => n.id === `${OWN_START}0`)) return graph;', '']),
+  breaks('a shared list stays in the branch that first needs it, WebGPU', 'A neighbours asked for', ['(scope === CELL_TOP && !ctx.captureBase)', 'scope === CELL_TOP', 'src/modeler/vpl/compiler/webgpu/compile.ts']),
   // --- lists of agents ---
   breaks('lists are never shared', LISTS, ['if (this.shared) this.taken = before;', '', SLOTS]),
   breaks('room is never freed for the next lists', 'A many long lists', ['if (ctx.nearbySlots.shared) {', 'if (false) {', AW]),

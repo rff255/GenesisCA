@@ -30,6 +30,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { unresolvedNames } from './wgsl-names.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'gca-meet-'));
@@ -366,7 +367,7 @@ async function runCells(M, model, opts) {
       out.push(['WASM', { ...got, ind: INDICATORS.map(n => new Float64Array(mem.buffer, layout.indicatorOffset[n], 1)[0]) }]);
     }
   }
-  if (opts.root === 'step' && opts.sync) { const gpu = M.compileGraphWebGPU(model.graphNodes, model.graphEdges, model); if (gpu.error) out.push(['WebGPU', gpu.error]); }
+  if (opts.root === 'step' && opts.sync) { const gpu = M.compileGraphWebGPU(model.graphNodes, model.graphEdges, model); const lost = gpu.error ? [] : unresolvedNames(gpu.shaderCode); if (gpu.error || lost.length) out.push(['WebGPU', gpu.error || `the shader does not know ${lost}`]); }
   return out;
 }
 
@@ -412,6 +413,7 @@ async function runAgents(M, model, opts) {
       out.push(['WASM', { ...Object.fromEntries(NAMES.map(n => [n, B.attrWrite[n]])), ind: new Float64Array(B.memory.buffer, L.indicatorsOffset, 3) }]);
     }
     if (!M.isAgentGraphWebGPUSupported(model)) out.push(['WebGPU', 'not supported']);
+    else { const lost = unresolvedNames(M.compileAgentGraphWebGPUForModel(model).shaderCode); if (lost.length) out.push(['WebGPU', `the shader does not know ${lost}`]); }
   }
   return out;
 }

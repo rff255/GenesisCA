@@ -11,7 +11,8 @@
 // read back and compared with the interpreter, which is given the values, positions and
 // bonds of the generation before. A model whose engine was not WebGPU, before or after,
 // is a FAILURE. `unsettled` lists asynchronous rules whose answer depended on whether one
-// agent saw what another wrote in the same generation, which the card does not define. The same start is then run again as one batch, since a batch may keep
+// agent saw what another wrote in the same generation, which the card does not define, or
+// in which a division did not fit. The same start is then run again as one batch, since a batch may keep
 // everything on the card.
 //
 // The models of `verify-meeting-paths.mjs --write <dir>` (meeting-paths-0.json, …) run here
@@ -78,7 +79,11 @@ async function check(entry, engine) {
   if (agents) model.centerBased.agentTarget = engine;
   const worker = await load(model, agents, engine);
   const errors = [];
-  const listen = e => { if (e.data.type === 'error') errors.push(e.data.message); };
+  // A division is skipped, with this notice, when one daughter would get more bonds than fit.
+  // Which bonds go to which one hangs on the last digits of the positions, so it cannot be
+  // foretold for the card's shorter numbers.
+  let skipped = false;
+  const listen = e => { if (e.data.type === 'error') errors.push(e.data.message); if (e.data.type === 'agentOverflow' && /during division/.test(e.data.message)) skipped = true; };
   worker.addEventListener('message', listen);
   try {
     const { gridWidth: W, gridHeight: H, gridDepth: D } = model.properties;
@@ -168,6 +173,7 @@ async function check(entry, engine) {
       if (spec.born) { const after = worldOf(state); for (const [i, daughter] of daughters) born(spec, expected, i, daughter, after); }
       const bad = compareAll(state.values, expected, `generation ${g}`);
       if (bad && racing && [...seen].some(x => changed.has(x))) { unsettled = bad; break; }
+      if (bad && skipped && engine === 'webgpu') { unsettled = `${bad} (a division was skipped)`; break; }
       if (bad) return bad;
       compared++;
     }
