@@ -205,6 +205,7 @@ genesis-ca/
 │   ├── gen-graph-metrics-sweep.mjs   # GRA: the measurement half — six graph indicators + the Overseer sweep protocol
 │   ├── gen-growing-graphs.mjs        # GRA: Cousin's binary cubic GRA, ported from znah's demo (topology AND physics)
 │   ├── verify-graph-rewrite.mjs      # THE GRA harness: I1-I7 + oracles O3/O5/O6/O7/O8/O9/O11, 13 tiers, every check negative-controlled
+│   ├── verify-async-order.mjs        # The worker's asynchronous step: visit order + random numbers computed from the seed alone, JS / JS with a WASM module loaded / WASM; Snake the same on all three
 │   ├── verify-meeting-paths.mjs      # Where flow wires meet, every path reads what it stored itself: and one variable read is right before and after a write; hand-written + random rules against an interpreter of the rule, 13 roots, JS + WASM + WebGPU, sync/async, 2D/3D; source-mutation controls; --write <dir> for state-machine-gpu-page.mjs
 │   ├── verify-nearby-in-events.mjs   # Nearby agents asked for in a Division Event and an agent Input Mapping: the real worker against a loop over all agents, JS + WASM, sync/async, 2D/3D, torus/bounded; source-mutation controls
 │   ├── wgsl-names.mjs               # Shared by harnesses: names a WGSL shader uses outside the block that declares them (a real card rejects those; Node cannot tell)

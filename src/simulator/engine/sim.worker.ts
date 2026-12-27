@@ -4122,7 +4122,8 @@ function nextRandom(): number {
   // cell (it loads/stores its own `_rs` there), the JS-compiled step owns
   // `rngState`. Reading the wrong one makes an engine-side draw run on a stream
   // nothing else touches - which is exactly how a seeded run stops reproducing.
-  let s = ((rngCellView && wasmStepFn) ? rngCellView[0]! : rngState[0]!) || 0x12345678;
+  // (`useWasm`: a module can be loaded while the JS step is the one that runs.)
+  let s = ((rngCellView && useWasm && wasmStepFn) ? rngCellView[0]! : rngState[0]!) || 0x12345678;
   s = (s ^ (s << 13)) >>> 0;
   s = (s ^ (s >>> 17)) >>> 0;
   s = (s ^ (s << 5)) >>> 0;
