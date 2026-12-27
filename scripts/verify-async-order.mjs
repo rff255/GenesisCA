@@ -23,8 +23,7 @@ export { computeLayoutFromModel, buildViewerIds } from './src/modeler/vpl/compil
 export { compileAgentGraph } from './src/modeler/vpl/compiler/compile.ts';
 export { compileAgentGraphWasmForModel, buildAgentLayoutExtras } from './src/modeler/vpl/compiler/agentWasm/compile.ts';
 export { hasGlyphsInModel } from './src/modeler/vpl/compiler/glyphsUsage.ts';
-export { migrateForHarness } from './src/dev/compileHarness.ts';
-export { migrateSetCellLooksNodes } from './src/model/setCellLooksMigration.ts';`;
+export { migrateForHarness } from './src/dev/compileHarness.ts';`;
 const dir = mkdtempSync(join(tmpdir(), 'gca-async-'));
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 
@@ -200,8 +199,7 @@ async function suite(M, report) {
     const model = placesModel(M, scheme, d3), N = 9 * 7 * (d3 ? 3 : 1), want = places(scheme, N, 5);
     for (const [way, how] of Object.entries(WAYS)) report(`${scheme}, ${d3 ? '3D' : '2D'}, ${way}`, differs(await run(M, model, how, { place: new Int32Array(N), drawn: new Int32Array(N) }, 5), want));
   }
-  let snake = JSON.parse(readFileSync(join(ROOT, 'public/models/snake.gcaproj'), 'utf8'));
-  snake = M.migrateForHarness({ ...snake, ...M.migrateSetCellLooksNodes(snake.graphNodes, snake.graphEdges, snake.macroDefs) });
+  const snake = M.migrateForHarness(JSON.parse(readFileSync(join(ROOT, 'public/models/snake.gcaproj'), 'utf8')));
   Object.assign(snake.properties, { gridWidth: 40, gridHeight: 30 });
   let s = 7;
   const upTo = n => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return (s >> 8) % n; };

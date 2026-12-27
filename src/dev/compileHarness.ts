@@ -15,6 +15,11 @@
 // string-compared for byte equality.
 
 import type { CAModel } from '../model/types';
+import { migrateColorInterpolationNodes } from '../model/colorScaleMigration';
+import { migrateTagConstantNodes } from '../model/tagConstantMigration';
+import { migrateMoveSelfToNeighborNodes } from '../model/moveSelfToNeighborMigration';
+import { migrateSetCellLooksNodes } from '../model/setCellLooksMigration';
+import { migrateLookupTables } from '../model/lookupTableMigration';
 import { migrateAgentAttributeSplit } from '../model/agentAttributeSplitMigration';
 import { migrateVariableScopeSplit } from '../model/variableScopeMigration';
 import { migrateAgentTypeRemoval } from '../model/agentTypeRemovalMigration';
@@ -224,7 +229,7 @@ export function compileAll(model: CAModel): CompileAllResult {
 
 /** Apply the same additive LOAD_MODEL migration guards the reducer applies, so
  *  a raw library `.gcaproj` JSON compiles identically to one loaded through the
- *  app. Mutates + returns the model. */
+ *  app (`scripts/test-harness-load.mjs` compares the two). Mutates + returns the model. */
 export function migrateForHarness(m: CAModel): CAModel {
   m.graphNodes ||= [];
   m.graphEdges ||= [];
@@ -241,6 +246,12 @@ export function migrateForHarness(m: CAModel): CAModel {
   if (m.properties.gridDepth === undefined) m.properties.gridDepth = 1;
   if (!m.topologyMode) m.topologyMode = { gridCells: true, agents: false };
   for (const n of m.neighborhoods) { n.margin ??= 2; n.includeCentralCell ??= false; }
+  // Nodes and tables of old files, in LOAD_MODEL's order.
+  m = { ...m, ...migrateColorInterpolationNodes(m.graphNodes, m.graphEdges, m.macroDefs) };
+  m = { ...m, ...migrateTagConstantNodes(m.graphNodes, m.graphEdges, m.macroDefs) };
+  m = { ...m, ...migrateMoveSelfToNeighborNodes(m.graphNodes, m.graphEdges, m.macroDefs) };
+  m = { ...m, ...migrateSetCellLooksNodes(m.graphNodes, m.graphEdges, m.macroDefs) };
+  m = migrateLookupTables(m);
   // Generic Agent Platform — mirror LOAD_MODEL: split legacy agent-state cell
   // attributes into agentAttributes[] (+ agentAccess on field attrs) and move
   // agent-referenced cell variables into the agent variable set. No-op for
