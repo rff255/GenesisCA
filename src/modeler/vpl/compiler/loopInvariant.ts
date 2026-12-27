@@ -19,7 +19,8 @@
  *     getNeighborAttributeByTag, getNeighborAttributeByIndex, getIndicator,
  *     getNeighborsAttrByIndexes, filterNeighbors, joinNeighbors,
  *     getNeighborIndexesByTags. Each touches per-cell state in some way.
- *   - COMPOSITE (default): invariant iff every wired value input is invariant.
+ *   - COMPOSITE (default): invariant iff every wired value input is invariant — every WIRE,
+ *     where an input takes several (Aggregate over single numbers).
  *     Unwired inline widgets count as invariant (config-baked numeric/literal).
  *
  * Macro nodes are NOT recursed into — their internals are classified
@@ -178,17 +179,15 @@ const NEVER_INVARIANT = new Set<string>([
 
 export function classifyLoopInvariant(
   graphNodes: GraphNode[],
-  inputToSource: Map<string, { nodeId: string; portId: string }>,
+  inputToSources: Map<string, Array<{ nodeId: string; portId: string }>>,
 ): Set<string> {
   // Build reverse lookup: nodeId → list of upstream value-source nodeIds.
   // We only need source identities (not port ids) for invariance propagation.
   const upstreams = new Map<string, string[]>();
-  for (const [key, src] of inputToSource) {
+  for (const [key, sources] of inputToSources) {
     const targetNodeId = key.split(':')[0];
     if (!targetNodeId) continue;
-    const arr = upstreams.get(targetNodeId);
-    if (arr) arr.push(src.nodeId);
-    else upstreams.set(targetNodeId, [src.nodeId]);
+    upstreams.set(targetNodeId, [...(upstreams.get(targetNodeId) ?? []), ...sources.map(s => s.nodeId)]);
   }
 
   const nodeMap = new Map(graphNodes.map(n => [n.id, n] as const));

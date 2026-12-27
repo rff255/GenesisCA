@@ -920,6 +920,8 @@ const LONGER_THAN_AGENTS = { 'what they hold': { attr: TWO }, 'the agents that h
 const MANY_WRITTEN = 'Set Attribute of many agents';
 /** Longer than twice the largest neighbourhood, which is 5. */
 const NUMBERS = { these: [...Array(13)].map((_, k) => plus(A_, (k * 5) % 13)) };
+/** The last wire leads from a number that is the same for all. */
+const SEVERAL = { 'the sum of two numbers, one of them the same everywhere': { fold: 'aggregate', op: 'sum', of: { these: [A_, 3] } }, 'the smallest of two, one of them the same everywhere': { fold: 'groupOperator', op: 'min', of: { these: [A_, 1] } } };
 const LONG = {
   'median of thirteen numbers': { fold: 'aggregate', op: 'median', of: NUMBERS },
   'a union of three neighbourhoods': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { hood: 'next' }] } }, 'a union of four, with one twice': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { join: [{ join: [{ hood: 'next' }, { hood: 'ring' }] }, { hood: 'last' }] }] } },
@@ -998,9 +1000,9 @@ async function sections(M, report, only) {
       report(label, await check(M, program, { ...o, full: true }));
       keep(label, program, { ...o, full: true });
     }
-    if (!agents) for (const [what, e] of Object.entries(LONG)) {
+    for (const [what, e] of Object.entries({ ...SEVERAL, ...(!agents && LONG) })) {
       const wrong = await check(M, [['set', 'b', e]], o);
-      report(`I ${what} [${nameOf(o)}]`, wrong.replace(/WASM: scalarAggregate: unsupported op median[^|]*( \| )?/, '')); // WASM says that it cannot, and JS runs
+      report(`I ${what} [${nameOf(o)}]`, wrong.replace(/WASM: scalarAggregate: unsupported op median[^|]*( \| )?/, '').replace(/( \| )?WebGPU: not supported$/, '')); // they say that they cannot, and another engine runs
       keep(`I ${what} [${nameOf(o)}]`, [['set', 'b', e]], o);
     }
   }
@@ -1177,6 +1179,7 @@ const CONTROLS = [
   breaks('a list has only room for as many as there are agents', 'I', 'agentWebgpu/compile.ts', '(sum, variable) => sum + variable.len', 'sum => sum'),
   ...[['agentWasm', "lowOp === '>' ? OP_F64_GT : OP_F64_GE);", 'OP_F64_GE);'], ['agentWasm', "highOp === '<' ? OP_F64_LT : OP_F64_LE);", 'OP_F64_LE);'], ['agentWebgpu', "${lowOp === '>' ? '>' : '>='}", '>='], ['agentWebgpu', "${highOp === '<' ? '<' : '<='}", '<=']]
     .map(([engine, from, to], k) => breaks(`Count Matching counts the ${k % 2 ? 'high' : 'low'} end although it should not: ${engine}`, 'I', `${engine}/compile.ts`, from, to)),
+  breaks('only the last of several wires says whether a value is the same everywhere', 'I', 'loopInvariant.ts', '...sources.map(s => s.nodeId)', 'sources.at(-1)!.nodeId'),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],

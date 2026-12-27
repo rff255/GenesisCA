@@ -7779,7 +7779,7 @@ export function compileGraphWasm(
 
   // Loop-invariant classification — shared with the JS compiler so both
   // targets agree on which value nodes can be hoisted out of the cell loop.
-  const loopInvariant = classifyLoopInvariant(graphNodes, inputToSource);
+  const loopInvariant = classifyLoopInvariant(graphNodes, inputToSources);
 
   // Build each entry function body
   const exportEntries: Array<{ name: string; typeIdx: number; body: Uint8Array }> = [];

@@ -2305,7 +2305,7 @@ export function compileGraph(
   // over them). Their emissions hoist out of the cell loop, paying the cost
   // once per step instead of once per cell. Shared with the WASM compiler so
   // both targets agree on which nodes are hoistable.
-  const loopInvariant = classifyLoopInvariant(graphNodes, inputToSource);
+  const loopInvariant = classifyLoopInvariant(graphNodes, inputToSources);
 
   // Single-consumer aggregate fusion: when a getNeighborsAttribute feeds
   // exactly one downstream aggregate (sum/product/max/min/average/and/or),
@@ -3254,7 +3254,7 @@ export function compileAgentGraph(
   }
 
   const { nodeMap, inputToSource, inputToSources, flowOutputToTargets } = buildAdjacency(agentNodes, agentEdges);
-  const loopInvariant = classifyLoopInvariant(agentNodes, inputToSource);
+  const loopInvariant = classifyLoopInvariant(agentNodes, inputToSources);
   // TRACE BUILD: fusion OFF (the gather must materialise to be recordable).
   const fusion = trace
     ? detectFusableConsumers([], [], inputToSources, inputToSource, model, new Set<string>())
