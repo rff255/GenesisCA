@@ -1064,18 +1064,11 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     const cmpRef = inputs['compare'] ?? { expr: '0.0', type: 'f32' as WgslType };
     const cmpHighRef = inputs['compareHigh'] ?? { expr: '0.0', type: 'f32' as WgslType };
 
-    // groupCounting indexes output: matches a subset of the source. Bound is
-    // the source's size — nbr.size for the in-line nbr path, or the array
-    // source's own maxLen. Anything else is refused below.
-    let gcCap = 1;
-    if (isNbrPath) {
-      const nbrSrc = getNbr(ctx.layout, firstSrcNode!.data.config.neighborhoodId as string);
-      gcCap = nbrSrc?.size ?? gcCap;
-    } else if (sources.length === 1 && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)) {
-      const arrSrc = compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId);
-      gcCap = arrSrc?.maxLen ?? gcCap;
-    }
-    const out = allocArray(ctx, 'i32', 'arrGC', gcCap);
+    // At most every element matches. The neighbourhood is walked in place.
+    const from = isNbrPath ? null : materialiseFoldInput(ctx, 'groupCounting', sources, false, firstSrcNode);
+    if (!isNbrPath && !from) return null;
+    const out = allocArray(ctx, 'i32', 'arrGC',
+      from?.maxLen ?? getNbr(ctx.layout, firstSrcNode!.data.config.neighborhoodId as string)?.size ?? 1);
 
     const emitMatch = (place: string, elemFExpr: string) => {
       const cmpF = castTo(cmpRef, 'f32');
@@ -1100,7 +1093,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
       ctx.lines.push(`    }`);
     };
 
-    if (isNbrPath) {
+    if (!from) {
       const srcNode = firstSrcNode!;
       const nbr = getNbr(ctx.layout, srcNode.data.config.neighborhoodId as string);
       const attr = getAttr(ctx.layout, srcNode.data.config.attributeId as string);
@@ -1120,15 +1113,9 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
       emitMatch(place, elemF);
       ctx.lines.push(`  }`);
     } else {
-      const arrSrc = firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId) && sources.length === 1
-        ? compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId) : null;
-      if (!arrSrc) {
-        ctx.errors.push(`groupCounting (array): only single nbr/array source supported`);
-        return null;
-      }
       const k = fresh(ctx, 'gck');
-      ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${arrSrc.lenName}; ${k} = ${k} + 1) {`);
-      const elemF = castTo({ expr: arrLoad(arrSrc, k), type: arrSrc.elemType }, 'f32');
+      ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${from.lenName}; ${k} = ${k} + 1) {`);
+      const elemF = castTo({ expr: arrLoad(from, k), type: from.elemType }, 'f32');
       emitMatch(k, elemF);
       ctx.lines.push(`  }`);
     }

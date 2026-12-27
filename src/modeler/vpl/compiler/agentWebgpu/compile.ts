@@ -2149,9 +2149,10 @@ function listOwners(nodes: GraphNode[], edges: GraphEdge[]): Set<string> {
  *  WASM keep all members; a >2048-neighbour query means a degenerate density
  *  where the physics is far past useful anyway). */
 const AGENT_GPU_ARRAY_CAP = 2048;
-/** A list made from an array variable can be longer than there are agents. */
+/** A list made from an array variable, or from single numbers, can be longer than there are agents. */
 function arrCapOf(ctx: AgentWgpuCtx): number {
-  return Math.min(ctx.layout.maxAgents, AGENT_GPU_ARRAY_CAP) + [...ctx.arrayVarNames.values()].reduce((sum, variable) => sum + variable.len, 0);
+  const cap = Math.min(ctx.layout.maxAgents, AGENT_GPU_ARRAY_CAP) + [...ctx.arrayVarNames.values()].reduce((sum, variable) => sum + variable.len, 0);
+  return Math.max(cap, ...[...ctx.adj.inputToSources.values()].map(numbers => numbers.length));
 }
 
 /** The `var<function>` array name for a producer's assigned scratch slot. */
@@ -2204,13 +2205,18 @@ function listSources({ nodeMap, inputToSource }: Adjacency, model: CAModel): Age
   return ({ nodeId, portId }) => producesArray(nodeMap.get(nodeId)!, portId);
 }
 
-/** Resolve an array input port → its source `AgentArrayRef` (single source; the
- *  array tier never multi-sources an array input — that's the scalar aggregate
- *  fold). Returns null when the port is unwired (the caller handles the empty
- *  case the way the JS `|| '[]'` default does). */
+/** Resolve an array input port → its source `AgentArrayRef`. Returns null when the
+ *  port is unwired (the caller handles the empty case the way the JS `|| '[]'`
+ *  default does). Single numbers wired into `values` are a list of their own. */
 function resolveInputArray(ctx: AgentWgpuCtx, node: GraphNode, portId: string): AgentArrayRef | null {
-  const src = ctx.adj.inputToSource.get(`${node.id}:${portId}`);
+  const sources = ctx.adj.inputToSources.get(`${node.id}:${portId}`) ?? [], src = sources[0];
   if (!src) return null;
+  if (portId === 'values' && !sources.some(ctx.givesList)) {
+    const numbers = sources.map(s => castTo(compileValueNode(ctx, s.nodeId, s.portId), 'f32'));
+    const arrName = fresh(ctx, 'nums'), lenName = fresh(ctx, 'numsLen');
+    ctx.lines.push(`  let ${lenName}: i32 = ${numbers.length};`, `  var ${arrName}: array<f32, ${numbers.length}>;`, ...numbers.map((x, k) => `  ${arrName}[${k}] = ${x};`));
+    return { arrName, lenName, elemType: 'f32' };
+  }
   if (!ctx.givesList(src)) throw new Error(`agentWebgpu: "${portId}" needs a list, and ${ctx.adj.nodeMap.get(src.nodeId)?.data.nodeType} gives none`);
   return compileArrayNode(ctx, src.nodeId, src.portId);
 }
@@ -3993,8 +3999,7 @@ function reachableFromRoot(nodes: GraphNode[], edges: GraphEdge[], rootId: strin
     const stack = [nodeId];
     while (stack.length) {
       const id = stack.pop()!;
-      for (const [, src] of wiresOf(adj.inputToSource, id)) {
-        
+      for (const [, sources] of wiresOf(adj.inputToSources, id)) for (const src of sources) {
         if (!reached.has(src.nodeId)) { reached.add(src.nodeId); stack.push(src.nodeId); }
       }
     }
@@ -4151,13 +4156,13 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
       return false;
     }
   }
-  // Every array input (forEachInArray.array / aggregate|group*.values / pick*.agents
-  // / getAgentsAttribute.agents / filter/join inputs) must come
-  // from an agent-array producer OR an array Local Variable (the array tier never
-  // sees a non-producer non-variable array source).
+  // Every array input (forEachInArray.array / pick*.agents / getAgentsAttribute.agents
+  // / filter/join inputs) must come from an agent-array producer OR an array Local
+  // Variable. The `values` of aggregate and group* also take single numbers, but not
+  // both at once.
   const map = new Map(reachNodes.map(n => [n.id, n] as const));
-  const givesList = listSources(buildAdjacency(reachNodes, edges), model);
-  const ARRAY_INPUT_PORTS = new Set(['array', 'values', 'agents', 'a', 'b']);
+  const adj = buildAdjacency(reachNodes, edges), givesList = listSources(adj, model);
+  const ARRAY_INPUT_PORTS = new Set(['array', 'agents', 'a', 'b']);
   for (const e of edges) {
     const tgt = parseHandle(e.targetHandle);
     if (!tgt || tgt.category !== 'value' || !ARRAY_INPUT_PORTS.has(tgt.portId)) continue;
@@ -4167,7 +4172,6 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
     // Only the agent-array consumers gate their array inputs (a scalar node with a
     // coincidental 'a'/'b' port — e.g. logicOperator.a/b — is NOT array-typed).
     const isArrayConsumer = ct === 'forEachInArray'
-      || ((ct === 'aggregate' || ct === 'groupOperator' || ct === 'groupCounting' || ct === 'groupStatement') && tgt.portId === 'values')
       || (ct === 'pickRandomAgent' && tgt.portId === 'agents')
       || (ct === 'pickNRandomAgents' && tgt.portId === 'agents')
       || (ct === 'getAgentsAttribute' && tgt.portId === 'agents')
@@ -4177,6 +4181,10 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
       || (ct === 'arrayLength' && tgt.portId === 'array');
     if (!isArrayConsumer) continue;
     if (map.has(e.source) && !givesList({ nodeId: e.source, portId: parseHandle(e.sourceHandle)?.portId ?? '' })) return false;
+  }
+  for (const n of reachNodes) {
+    const sources = adj.inputToSources.get(`${n.id}:values`) ?? [];
+    if (sources.length > 1 && sources.some(givesList)) return false;
   }
   return true;
 }

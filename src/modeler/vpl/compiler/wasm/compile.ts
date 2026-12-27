@@ -803,6 +803,20 @@ function allocArrayInScratchConst(
   return allocArrayInScratch(ctx, lenLocal, constLen, elemValtype, elemBytes);
 }
 
+/** Single numbers wired into an input for a list, as the list they are. */
+function listOfNumbers(ctx: WasmCompileCtx, sources: Array<{ nodeId: string; portId: string }>): ArrayRef | null {
+  const em = ctx.emitter;
+  const values = sources.map(s => compileValueNode(s.nodeId, ctx, s.portId));
+  const arr = allocArrayInScratchConst(ctx, sources.length, F64, 8);
+  for (const [i, value] of values.entries()) {
+    if (!value) { ctx.errors.push(`a list of numbers: ${sources[i]!.nodeId} gives no value`); return null; }
+    em.localGet(arr.offsetLocal);
+    pushValueAs(em, value, F64);
+    em.f64Store(i * 8, 3);
+  }
+  return arr;
+}
+
 /** Emit a load from an ArrayRef element at i32 index on the top of stack.
  *  Stack before: [iElem]; after: [value]. */
 function emitArrayLoadElem(em: WasmEmitter, arr: ArrayRef): void {
@@ -3123,6 +3137,10 @@ function emitAggregateOrCount(
   }
 
   if (!isNbrPath) {
+    if (mode === 'aggregate' && node.data.config.operation === 'median') { // it sorts them
+      const arr = listOfNumbers(ctx, sources);
+      return arr && emitArrayAggregate(ctx, node, inputs, arr, mode);
+    }
     return emitScalarAggregate(ctx, node, inputs, sources, mode);
   }
 
@@ -4708,13 +4726,9 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     const isNbrPath = sources.length === 1 && firstSrcNode?.data.nodeType === 'getNeighborsAttribute';
 
     if (!isNbrPath) {
-      // Try ArrayRef source
       const arrSrc = firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId) && sources.length === 1
-        ? compileArrayNode(firstSrc.nodeId, ctx, firstSrc.portId) : null;
-      if (!arrSrc) {
-        ctx.errors.push(`groupCounting (array): only single nbr/array source supported for indexes output`);
-        return null;
-      }
+        ? compileArrayNode(firstSrc.nodeId, ctx, firstSrc.portId) : listOfNumbers(ctx, sources);
+      if (!arrSrc) return null;
       // Loop over arrSrc, push matching n into out scratch.
       const em = ctx.emitter;
       const elemValtype = arrSrc.elemValtype;

@@ -947,16 +947,21 @@ const COUNTED = {
   'the positions': one('n', { fold: 'aggregate', op: 'sum', of: { matching: ARR, is: 2 } }), 'the positions of the assertion': one('n', { fold: 'aggregate', op: 'sum', of: { matching: ARR, is: 2, by: 'noneIs' } }),
   'the count and the positions': plus({ count: one('n', { matching: ARR, is: 2 }) }, { fold: 'aggregate', op: 'sum', of: one('n', { matching: ARR, is: 2 }) }),
 };
+const NUMBERS = { these: [...Array(31)].map((_, k) => plus(A_, (k * 7) % 31)) };
 /** Longer than the world has room for agents. */
-const LONGER_THAN_AGENTS = { 'what they hold': { attr: TWO }, 'the agents that hold the same': { filter: TWO, holds: A_ }, 'the positions above 0': { matching: TWO, is: -1, by: 'anyGreater' } };
+const LONGER_THAN_AGENTS = { 'what they hold': { attr: TWO }, 'the agents that hold the same': { filter: TWO, holds: A_ }, 'the positions above 0': { matching: TWO, is: -1, by: 'anyGreater' }, 'the positions among 31 numbers': { matching: NUMBERS, is: -1, by: 'greater' } };
 const MANY_WRITTEN = 'Set Attribute of many agents';
 /** Longer than twice the largest neighbourhood, which is 5. */
-const NUMBERS = { these: [...Array(13)].map((_, k) => plus(A_, (k * 5) % 13)) };
 /** The last wire leads from a number that is the same for all. */
 const SEVERAL = { 'the sum of two numbers, one of them the same everywhere': { fold: 'aggregate', op: 'sum', of: { these: [A_, 3] } }, 'the smallest of two, one of them the same everywhere': { fold: 'groupOperator', op: 'min', of: { these: [A_, 1] } } };
-const NOT_YET = /WASM: (scalarAggregate: unsupported op median|groupCounting .array.: only single)[^|]*( \| )?|( \| )?WebGPU: not supported$/; // they say that they cannot, and another engine runs
+/** Lists and a loop's index, reached only through the second of several wires. */
+const BEHIND = agents => ({
+  'the length of a list as the second of two numbers': [['set', 'b', { fold: 'aggregate', op: 'sum', of: { these: [A_, { len: agents ? { nearby: 2 } : { around: 1 } }] } }]],
+  "a loop's index as the second of two numbers": [['loop', 3, [['var', 'w', plus(W_, { fold: 'aggregate', op: 'sum', of: { these: [A_, { i: 1 }] } })]]], ['set', 'b', W_]],
+});
+const NOT_YET = /( \| )?WebGPU: not supported$/; // the median on agents: it says that it cannot, and another engine runs
 const LONG = {
-  'median of thirteen numbers': { fold: 'aggregate', op: 'median', of: NUMBERS },
+  'median of 31 numbers': { fold: 'aggregate', op: 'median', of: NUMBERS },
   'a union of three neighbourhoods': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { hood: 'next' }] } }, 'a union of four, with one twice': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { join: [{ join: [{ hood: 'next' }, { hood: 'ring' }] }, { hood: 'last' }] }] } },
   'a union of a neighbourhood and a long array': { len: { join: [{ hood: 'ring' }, TWO] } },
 };
@@ -1044,10 +1049,10 @@ async function sections(M, report, only) {
       report(label, await check(M, program, { ...o, full: true }));
       keep(label, program, { ...o, full: true });
     }
-    for (const [what, e] of Object.entries({ ...SEVERAL, ...(!agents && LONG) })) {
-      const wrong = await check(M, [['set', 'b', e]], o);
-      report(`I ${what} [${nameOf(o)}]`, wrong.replace(NOT_YET, ''));
-      keep(`I ${what} [${nameOf(o)}]`, [['set', 'b', e]], o);
+    const behind = alone ? [] : Object.entries(BEHIND(agents));
+    for (const [what, program] of [...Object.entries({ ...SEVERAL, ...(!agents && LONG) }).map(([rule, e]) => [rule, [['set', 'b', e]]]), ...behind]) {
+      report(`I ${what} [${nameOf(o)}]`, await check(M, program, o));
+      keep(`I ${what} [${nameOf(o)}]`, program, o);
     }
   }
   if (wants('J')) for (const o of cases()) {
@@ -1057,8 +1062,8 @@ async function sections(M, report, only) {
       if (!['step', 'behaviourStep'].includes(o.root) && k++ % 7) continue;
       const label = `J ${op}: ${list}, with ${other} [${nameOf(o)}]`, where = one('where', { matching: l, is, to, by: op });
       const program = [['set', 'b', { fold: ASSERTS.includes(op) ? 'groupStatement' : 'groupCounting', op, of: l, is, to }], ['set', 'c', l.attr ? { len: where } : plus({ fold: 'aggregate', op: 'sum', of: where }, { len: where })]]; // agents nearby come in no order
-      report(label, (await check(M, l.these ? program.slice(0, 1) : program, o)).replace(NOT_YET, ''));
-      keep(label, l.these ? program.slice(0, 1) : program, o);
+      report(label, await check(M, program, o));
+      keep(label, program, o);
     }
   }
   if (wants('J')) for (const o of cases()) {
@@ -1067,7 +1072,7 @@ async function sections(M, report, only) {
     for (const { fold, op } of FOLDED) for (const list of ['an array of whole numbers', 'several decimals', 'one decimal']) rules[`${fold} ${op}: ${list}`] = { times: [{ fold, op, of: HOLDING[list] }, 16] };
     if (there) for (const by of Object.keys(KEEPS)) for (const [other, [is]] of Object.entries(WITH)) rules[`${by}: those who hold it, with ${other}`] = { len: agents ? { filter: NEAR2, holds: is, by } : { around: is, by } };
     for (const [rule, e] of Object.entries(rules)) {
-      report(`J ${rule} [${nameOf(o)}]`, (await check(M, [['set', 'b', e]], o)).replace(NOT_YET, ''));
+      report(`J ${rule} [${nameOf(o)}]`, (await check(M, [['set', 'b', e]], o)).replace(rule.includes('median') ? NOT_YET : '', ''));
       keep(`J ${rule} [${nameOf(o)}]`, [['set', 'b', e]], o);
     }
   }
@@ -1249,6 +1254,8 @@ const CONTROLS = [
     .map(([, from, to, where]) => breaks(`the fraction of a number is lost, ${where}: WASM cells`, 'J', 'wasm/compile.ts', from, to)),
   breaks('Positions among those that have the attribute count the others too: WASM cells', 'J', 'wasm/compile.ts', 'const place = subGC ? em.allocLocal(I32) : n;', 'const place = n;'),
   breaks('the same: WebGPU cells', 'J', 'webgpu/compile.ts', 'emitMatch(place, elemF);', 'emitMatch(n, elemF);'),
+  breaks('a list of single numbers loses its first one: WASM cells', 'J', 'wasm/compile.ts', 'em.f64Store(i * 8, 3);', 'em.f64Store((i || 1) * 8, 3);'),
+  breaks('a list is as long as there are agents, however many numbers are wired in: WebGPU agents', 'I', 'agentWebgpu/compile.ts', 'return Math.max(cap, ...[...ctx.adj.inputToSources.values()].map(numbers => numbers.length));', 'return cap;'),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
