@@ -344,6 +344,8 @@ interface AgentWgpuCtx {
   /** Array Local-Variable id → its WGSL var name + fixed length (`var<function>
    *  array<f32, N>`, reset per agent). */
   arrayVarNames: Map<string, { name: string; len: number }>;
+  /** Does this output give a list? The same question as the engine choice asks. */
+  givesList: (source: { nodeId: string; portId: string }) => boolean;
   /** The nodes whose lists the For Each loops around this point are walking. */
   walked: string[];
   /** Cache: `${nodeId}:${portId}` → its ValueRef. Cleared on scope change. */
@@ -1119,9 +1121,7 @@ function emitGetRandom(ctx: AgentWgpuCtx, node: GraphNode, portId: string = 'val
     // a single array-producer source picks at its runtime length.
     const fb = castTo(resolveValueInput(ctx, node, 'fallback', 0), 'f32');
     const sources = ctx.adj.inputToSources.get(`${node.id}:options`) ?? [];
-    const singleProducer = sources.length === 1
-      && isAgentArrayProducer(ctx.adj.nodeMap.get(sources[0]!.nodeId)?.data.nodeType ?? '')
-      && isAgentArrayPort(ctx.adj.nodeMap.get(sources[0]!.nodeId)?.data.nodeType ?? '', sources[0]!.portId);
+    const singleProducer = sources.length === 1 && ctx.givesList(sources[0]!);
     const res = fresh(ctx, 'ropt');
     if (singleProducer || (sources.length === 0 && ctx.adj.inputToSource.get(`${node.id}:options`))) {
       const arr = resolveInputArray(ctx, node, 'options');
@@ -1494,13 +1494,6 @@ function emitReadCellsUnder(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
 // compiler, adapted to the agent loop's idx-based SoA addressing.
 // ---------------------------------------------------------------------------
 
-/** Resolve a `getVariable` node whose variable is an ARRAY → its WGSL var name +
- *  fixed length (null when it's a scalar variable or unknown). */
-function resolveArrayVar(ctx: AgentWgpuCtx, getVarNode: GraphNode): { name: string; len: number } | null {
-  const variableId = (getVarNode.data.config?.['variableId'] as string) || '';
-  return variableId ? (ctx.arrayVarNames.get(variableId) ?? null) : null;
-}
-
 /** Get Color Constant — three integer literals (multi-output r/g/b). */
 function emitGetColorConstant(ctx: AgentWgpuCtx, node: GraphNode, portId: string): ValueRef {
   const cached = ctx.valueCache.get(`${node.id}:r`);
@@ -1603,42 +1596,21 @@ function emitColorScale(ctx: AgentWgpuCtx, node: GraphNode, portId: string): Val
   return refs[portId] ?? refs['r']!;
 }
 
-/** Get Array Element — `arr[position]` with a bounds-guarded fallback (0). The
- *  source is an agent-array producer OR an array Local Variable. */
+/** Get Array Element — `arr[position]` with a bounds-guarded fallback (0). */
 function emitArrayElement(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   const pos = castTo(resolveValueInput(ctx, node, 'position', 0), 'i32');
-  const src = ctx.adj.inputToSource.get(`${node.id}:array`);
-  if (!src) return emitLet(ctx, 'f32', '0.0', 'ae');
-  const srcNode = ctx.adj.nodeMap.get(src.nodeId);
-  // Array Local Variable source.
-  if (srcNode?.data.nodeType === 'getVariable') {
-    const av = resolveArrayVar(ctx, srcNode);
-    if (av) {
-      const i = fresh(ctx, 'aeI');
-      ctx.lines.push(`  let ${i}: i32 = ${pos};`);
-      return emitLet(ctx, 'f32', `select(0.0, ${av.name}[${i}], (${i} >= 0 && ${i} < ${av.len}))`, 'ae');
-    }
-  }
-  // Agent-array producer source.
-  const arr = compileArrayNode(ctx, src.nodeId, src.portId);
+  const arr = resolveInputArray(ctx, node, 'array');
+  if (!arr) return emitLet(ctx, 'f32', '0.0', 'ae');
   const i = fresh(ctx, 'aeI');
   ctx.lines.push(`  let ${i}: i32 = ${pos};`);
   const elemT = arr.elemType === 'i32' ? 'i32' : 'f32';
   const zero = elemT === 'i32' ? '0' : '0.0';
-  return emitLet(ctx, elemT as WgslType, `select(${zero}, ${arr.arrName}[${i}], (${i} >= 0 && ${i} < ${arr.lenName}))`, 'ae');
+  return emitLet(ctx, elemT as WgslType, `select(${zero}, ${arrLoad(arr, i)}, (${i} >= 0 && ${i} < ${arr.lenName}))`, 'ae');
 }
 
-/** Get Array Length — the source array's length local (or the array-var length). */
+/** Get Array Length. */
 function emitArrayLength(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
-  const src = ctx.adj.inputToSource.get(`${node.id}:array`);
-  if (!src) return emitLet(ctx, 'i32', '0', 'al');
-  const srcNode = ctx.adj.nodeMap.get(src.nodeId);
-  if (srcNode?.data.nodeType === 'getVariable') {
-    const av = resolveArrayVar(ctx, srcNode);
-    if (av) return emitLet(ctx, 'i32', `${av.len}`, 'al');
-  }
-  const arr = compileArrayNode(ctx, src.nodeId, src.portId);
-  return emitLet(ctx, 'i32', arr.lenName, 'al');
+  return emitLet(ctx, 'i32', resolveInputArray(ctx, node, 'array')?.lenName ?? '0', 'al');
 }
 
 // ---------------------------------------------------------------------------
@@ -1972,13 +1944,11 @@ function emitGroupOperator(ctx: AgentWgpuCtx, node: GraphNode, portId: string): 
   let op = (node.data.config?.['operation'] as string) || 'sum';
   if (op === 'mul') op = 'product';
   if (op === 'mean') op = 'average';
-  const src = ctx.adj.inputToSource.get(`${node.id}:values`);
   const resName = fresh(ctx, 'goR'), idxName = fresh(ctx, 'goI');
   ctx.lines.push(`  var ${resName}: f32 = 0.0; var ${idxName}: i32 = -1;`);
-  if (src) {
-    const srcNode = ctx.adj.nodeMap.get(src.nodeId);
-    if (srcNode && isAgentArrayProducer(srcNode.data.nodeType) && isAgentArrayPort(srcNode.data.nodeType, src.portId)) {
-      const arr = compileArrayNode(ctx, src.nodeId, src.portId);
+  {
+    const arr = resolveInputArray(ctx, node, 'values');
+    if (arr) {
       const k = fresh(ctx, 'goK'), ev = fresh(ctx, 'goV'), cnt = fresh(ctx, 'goCnt'), sum = fresh(ctx, 'goSum');
       const best = fresh(ctx, 'goBest');
       ctx.lines.push(`  { var ${cnt}: i32 = 0; var ${sum}: f32 = 0.0; var ${best}: f32 = 0.0;`);
@@ -1986,21 +1956,23 @@ function emitGroupOperator(ctx: AgentWgpuCtx, node: GraphNode, portId: string): 
         // cumulative-sum weighted pick (mirrors the lattice WGSL weightedRandom).
         const tot = fresh(ctx, 'goTot');
         ctx.lines.push(`    var ${tot}: f32 = 0.0;`);
-        ctx.lines.push(`    for (var ${k}: i32 = 0; ${k} < ${arr.lenName}; ${k} = ${k} + 1) { ${tot} = ${tot} + max(0.0, f32(${arr.arrName}[${k}])); }`);
+        ctx.lines.push(`    for (var ${k}: i32 = 0; ${k} < ${arr.lenName}; ${k} = ${k} + 1) { ${tot} = ${tot} + max(0.0, f32(${arrLoad(arr, k)})); }`);
         const u = fresh(ctx, 'goU'), acc2 = fresh(ctx, 'goAcc');
         ctx.lines.push(`    let ${u}: f32 = rand_f32(idx) * ${tot};`);
         ctx.lines.push(`    var ${acc2}: f32 = 0.0;`);
         ctx.lines.push(`    if (${tot} > 0.0) {`);
-        ctx.lines.push(`      for (var ${k}: i32 = 0; ${k} < ${arr.lenName}; ${k} = ${k} + 1) { ${acc2} = ${acc2} + max(0.0, f32(${arr.arrName}[${k}])); if (${u} < ${acc2}) { ${idxName} = ${k}; ${resName} = f32(${arr.arrName}[${k}]); break; } }`);
-        ctx.lines.push(`      if (${idxName} < 0 && ${arr.lenName} > 0) { ${idxName} = ${arr.lenName} - 1; ${resName} = f32(${arr.arrName}[${arr.lenName} - 1]); }`);
+        ctx.lines.push(`      for (var ${k}: i32 = 0; ${k} < ${arr.lenName}; ${k} = ${k} + 1) { ${acc2} = ${acc2} + max(0.0, f32(${arrLoad(arr, k)})); if (${u} < ${acc2}) { ${idxName} = ${k}; ${resName} = f32(${arrLoad(arr, k)}); break; } }`);
+        ctx.lines.push(`      if (${idxName} < 0 && ${arr.lenName} > 0) { ${idxName} = ${arr.lenName} - 1; ${resName} = f32(${arrLoad(arr, `${arr.lenName} - 1`)}); }`);
         ctx.lines.push(`    }`);
       } else {
-        const initBest = op === 'product' ? '1.0' : op === 'min' ? WGSL_F32_MAX : op === 'max' ? `-${WGSL_F32_MAX}` : '0.0';
+        const initBest = op === 'product' || op === 'and' ? '1.0' : op === 'min' ? WGSL_F32_MAX : op === 'max' ? `-${WGSL_F32_MAX}` : '0.0';
         ctx.lines.push(`    ${best} = ${initBest};`);
         ctx.lines.push(`    for (var ${k}: i32 = 0; ${k} < ${arr.lenName}; ${k} = ${k} + 1) {`);
-        ctx.lines.push(`      let ${ev}: f32 = f32(${arr.arrName}[${k}]);`);
+        ctx.lines.push(`      let ${ev}: f32 = f32(${arrLoad(arr, k)});`);
         if (op === 'sum' || op === 'average') ctx.lines.push(`      ${sum} = ${sum} + ${ev};`);
         else if (op === 'product') ctx.lines.push(`      ${best} = ${best} * ${ev};`);
+        else if (op === 'and') ctx.lines.push(`      if (${ev} == 0.0) { ${best} = 0.0; }`);
+        else if (op === 'or') ctx.lines.push(`      if (${ev} != 0.0) { ${best} = 1.0; }`);
         else if (op === 'min') ctx.lines.push(`      if (${ev} < ${best}) { ${best} = ${ev}; ${idxName} = ${k}; }`);
         else if (op === 'max') ctx.lines.push(`      if (${ev} > ${best}) { ${best} = ${ev}; ${idxName} = ${k}; }`);
         ctx.lines.push(`      ${cnt} = ${cnt} + 1;`);
@@ -2008,7 +1980,8 @@ function emitGroupOperator(ctx: AgentWgpuCtx, node: GraphNode, portId: string): 
         if (op === 'sum') ctx.lines.push(`    ${resName} = ${sum};`);
         else if (op === 'average') ctx.lines.push(`    ${resName} = select(0.0, ${sum} / f32(${cnt}), ${cnt} > 0);`);
         else if (op === 'count') ctx.lines.push(`    ${resName} = f32(${cnt});`);
-        else ctx.lines.push(`    ${resName} = select(0.0, ${best}, ${cnt} > 0);`);
+        else if (op === 'min' || op === 'max') ctx.lines.push(`    ${resName} = select(0.0, ${best}, ${cnt} > 0);`);
+        else ctx.lines.push(`    ${resName} = ${best};`); // of an empty list: 1 for product and and, 0 for or
       }
       ctx.lines.push(`  }`);
     }
@@ -2032,16 +2005,14 @@ function emitGroupCounting(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   // used groupCounting on the AGENT graph, which is why it stayed hidden.)
   const v1 = inF32(ctx, node, 'compare', 0);
   const v2 = inF32(ctx, node, 'compareHigh', 0);
-  const src = ctx.adj.inputToSource.get(`${node.id}:values`);
   const cnt = fresh(ctx, 'gcCnt');
   ctx.lines.push(`  var ${cnt}: i32 = 0;`);
-  if (src) {
-    const srcNode = ctx.adj.nodeMap.get(src.nodeId);
-    if (srcNode && isAgentArrayProducer(srcNode.data.nodeType) && isAgentArrayPort(srcNode.data.nodeType, src.portId)) {
-      const arr = compileArrayNode(ctx, src.nodeId, src.portId);
+  {
+    const arr = resolveInputArray(ctx, node, 'values');
+    if (arr) {
       const k = fresh(ctx, 'gcK'), ev = fresh(ctx, 'gcV');
       ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${arr.lenName}; ${k} = ${k} + 1) {`);
-      ctx.lines.push(`    let ${ev}: f32 = f32(${arr.arrName}[${k}]);`);
+      ctx.lines.push(`    let ${ev}: f32 = f32(${arrLoad(arr, k)});`);
       ctx.lines.push(`    if (${groupCompareExpr(op, ev, v1, v2)}) { ${cnt} = ${cnt} + 1; }`);
       ctx.lines.push(`  }`);
     }
@@ -2057,7 +2028,6 @@ function emitGroupStatement(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   // The operand port is `x` — the id GroupStatementNode DECLARES and the JS
   // emitter reads (it was `value` here; see the emitGroupCounting note).
   const v1 = inF32(ctx, node, 'x', 0);
-  const src = ctx.adj.inputToSource.get(`${node.id}:values`);
   const res = fresh(ctx, 'gsR');
   // ALL → start true, break-false on a failing element; ANY/HAS → start false,
   // break-true on a passing element; NONE → start true, break-false on a match.
@@ -2065,14 +2035,13 @@ function emitGroupStatement(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   const isNone = op === 'noneIs';
   const startTrue = isAll || isNone;
   ctx.lines.push(`  var ${res}: bool = ${startTrue ? 'true' : 'false'};`);
-  if (src) {
-    const srcNode = ctx.adj.nodeMap.get(src.nodeId);
-    if (srcNode && isAgentArrayProducer(srcNode.data.nodeType) && isAgentArrayPort(srcNode.data.nodeType, src.portId)) {
-      const arr = compileArrayNode(ctx, src.nodeId, src.portId);
+  {
+    const arr = resolveInputArray(ctx, node, 'values');
+    if (arr) {
       const k = fresh(ctx, 'gsK'), ev = fresh(ctx, 'gsV');
       const elemPred = groupStatementElemCmp(op, ev, v1);
       ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${arr.lenName}; ${k} = ${k} + 1) {`);
-      ctx.lines.push(`    let ${ev}: f32 = f32(${arr.arrName}[${k}]);`);
+      ctx.lines.push(`    let ${ev}: f32 = f32(${arrLoad(arr, k)});`);
       if (isNone) ctx.lines.push(`    if (${elemPred}) { ${res} = false; break; }`);
       else if (isAll) ctx.lines.push(`    if (!(${elemPred})) { ${res} = false; break; }`);
       else ctx.lines.push(`    if (${elemPred}) { ${res} = true; break; }`);
@@ -2202,11 +2171,25 @@ function compileArrayNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Ag
     case 'joinAgents': ref = emitJoinAgents(ctx, node); break;
     case 'pickNRandomAgents': ref = emitPickNRandomAgents(ctx, node); break;
     case 'getBondedAgents': ref = emitGetBondedAgents(ctx, node); break;
+    case 'getVariable': {
+      const variable = ctx.arrayVarNames.get(String(node.data.config.variableId))!;
+      ref = { arrName: variable.name, lenName: String(variable.len), elemType: 'f32' };
+      break;
+    }
     default:
       throw new Error(`agentWebgpu: unsupported array node '${type}'`);
   }
   ctx.arrayCache.set(key, ref);
   return ref;
+}
+
+/** Asked by the engine choice AND by the emitters, so what is accepted can be written. */
+function listSources(nodeMap: Map<string, GraphNode>, model: CAModel): AgentWgpuCtx['givesList'] {
+  const arrayVariables = new Set((model.agentVariables ?? []).filter(v => v.kind === 'array').map(v => v.id));
+  return ({ nodeId, portId }) => {
+    const { nodeType, config } = nodeMap.get(nodeId)!.data;
+    return nodeType === 'getVariable' ? arrayVariables.has(String(config.variableId)) : isAgentArrayProducer(nodeType) && isAgentArrayPort(nodeType, portId);
+  };
 }
 
 /** Resolve an array input port → its source `AgentArrayRef` (single source; the
@@ -2216,10 +2199,7 @@ function compileArrayNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Ag
 function resolveInputArray(ctx: AgentWgpuCtx, node: GraphNode, portId: string): AgentArrayRef | null {
   const src = ctx.adj.inputToSource.get(`${node.id}:${portId}`);
   if (!src) return null;
-  const srcNode = ctx.adj.nodeMap.get(src.nodeId);
-  if (!srcNode || !isAgentArrayProducer(srcNode.data.nodeType) || !isAgentArrayPort(srcNode.data.nodeType, src.portId)) {
-    throw new Error(`agentWebgpu: array input "${portId}" must come from an agent-array producer (got ${srcNode?.data.nodeType}).`);
-  }
+  if (!ctx.givesList(src)) throw new Error(`agentWebgpu: "${portId}" needs a list, and ${ctx.adj.nodeMap.get(src.nodeId)?.data.nodeType} gives none`);
   return compileArrayNode(ctx, src.nodeId, src.portId);
 }
 
@@ -2238,7 +2218,7 @@ function emitGetAgentsAttribute(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayR
     const base = ctx.layout.agentAttrBase[attr];
     const k = fresh(ctx, 'gaaK'), id = fresh(ctx, 'gaaId');
     ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${inArr.lenName}; ${k} = ${k} + 1) {`);
-    ctx.lines.push(`    let ${id}: i32 = ${arrLoad(inArr, k)};`);
+    ctx.lines.push(`    let ${id}: i32 = ${idAt(inArr, k)};`);
     const has = base === undefined ? '' : hasAttr(ctx, attr, `u32(${id})`);
     ctx.lines.push(`    if (${id} >= 0 && ${id} < i32(control.highWater) && agentAlive[${id}] != 0u${has && ` && ${has}`}) {`);
     // Unknown attr → push 0.0 (parity with the value-node fallback).
@@ -2284,7 +2264,7 @@ function emitFilterAgents(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRef {
     const base = ctx.layout.agentAttrBase[attr];
     const k = fresh(ctx, 'faK'), id = fresh(ctx, 'faId');
     ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${inArr.lenName}; ${k} = ${k} + 1) {`);
-    ctx.lines.push(`    let ${id}: i32 = ${arrLoad(inArr, k)};`);
+    ctx.lines.push(`    let ${id}: i32 = ${idAt(inArr, k)};`);
     const has = base === undefined ? '' : hasAttr(ctx, attr, `u32(${id})`);
     ctx.lines.push(`    if (${id} >= 0 && ${id} < i32(control.highWater) && agentAlive[${id}] != 0u${has && ` && ${has}`}) {`);
     const elem = base === undefined ? '0.0' : attrAt(ctx, attr, `u32(${id})`, 'read');
@@ -2333,10 +2313,10 @@ function emitJoinAgents(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRef {
     if (aArr && bArr) {
       const k = fresh(ctx, 'jaK'), x = fresh(ctx, 'jaX'), bk = fresh(ctx, 'jaBk'), inB = fresh(ctx, 'jaInB');
       ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${aArr.lenName}; ${k} = ${k} + 1) {`);
-      ctx.lines.push(`    let ${x}: i32 = ${arrLoad(aArr, k)};`);
+      ctx.lines.push(`    let ${x}: i32 = ${idAt(aArr, k)};`);
       ctx.lines.push(`    if (${x} != -1) {`);
       ctx.lines.push(`      var ${inB}: bool = false;`);
-      ctx.lines.push(`      for (var ${bk}: i32 = 0; ${bk} < ${bArr.lenName}; ${bk} = ${bk} + 1) { if (${arrLoad(bArr, bk)} == ${x}) { ${inB} = true; break; } }`);
+      ctx.lines.push(`      for (var ${bk}: i32 = 0; ${bk} < ${bArr.lenName}; ${bk} = ${bk} + 1) { if (${idAt(bArr, bk)} == ${x}) { ${inB} = true; break; } }`);
       const seen = seenInOut(x);
       ctx.lines.push(`      if (${inB} && !${seen} && ${cntName} < ${arrCapOf(ctx)}) { ${arrName}[${cntName}] = ${x}; ${cntName} = ${cntName} + 1; }`);
       ctx.lines.push(`    }`);
@@ -2348,7 +2328,7 @@ function emitJoinAgents(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRef {
       if (!src) continue;
       const k = fresh(ctx, 'jaK'), x = fresh(ctx, 'jaX');
       ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${src.lenName}; ${k} = ${k} + 1) {`);
-      ctx.lines.push(`    let ${x}: i32 = ${arrLoad(src, k)};`);
+      ctx.lines.push(`    let ${x}: i32 = ${idAt(src, k)};`);
       ctx.lines.push(`    if (${x} != -1) {`);
       const seen = seenInOut(x);
       ctx.lines.push(`      if (!${seen} && ${cntName} < ${arrCapOf(ctx)}) { ${arrName}[${cntName}] = ${x}; ${cntName} = ${cntName} + 1; }`);
@@ -2374,7 +2354,7 @@ function emitPickNRandomAgents(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRe
     // copy input into the work/result slot
     const total = fresh(ctx, 'pnTot'), cp = fresh(ctx, 'pnCp');
     ctx.lines.push(`  let ${total}: i32 = ${inArr.lenName};`);
-    ctx.lines.push(`  for (var ${cp}: i32 = 0; ${cp} < ${total}; ${cp} = ${cp} + 1) { ${arrName}[${cp}] = ${arrLoad(inArr, cp)}; }`);
+    ctx.lines.push(`  for (var ${cp}: i32 = 0; ${cp} < ${total}; ${cp} = ${cp} + 1) { ${arrName}[${cp}] = ${idAt(inArr, cp)}; }`);
     const kCnt = fresh(ctx, 'pnK');
     ctx.lines.push(`  let ${kCnt}: i32 = clamp(${nExpr}, 0, ${total});`);
     const i = fresh(ctx, 'pnI'), j = fresh(ctx, 'pnJ'), tmp = fresh(ctx, 'pnTmp');
@@ -2385,6 +2365,11 @@ function emitPickNRandomAgents(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRe
     ctx.lines.push(`  ${lenName} = ${kCnt};`);
   }
   return { arrName, lenName, elemType: 'i32' };
+}
+
+/** Element k as the number of an agent. An array variable holds f32. */
+function idAt(arr: AgentArrayRef, kExpr: string): string {
+  return arr.elemType === 'i32' ? arrLoad(arr, kExpr) : `i32(${arrLoad(arr, kExpr)})`;
 }
 
 /** Load element k of an `AgentArrayRef` (the WGSL `arrName[k]` expr). */
@@ -2399,13 +2384,8 @@ function emitAggregate(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   let op = (node.data.config?.['operation'] as string) || 'sum';
   if (op === 'mul') op = 'product';
   if (op === 'mean') op = 'average';
-  const src = ctx.adj.inputToSource.get(`${node.id}:values`);
-  if (!src) return emitLet(ctx, 'f32', '0.0', 'agg');
-  const srcNode = ctx.adj.nodeMap.get(src.nodeId);
-  if (!srcNode || !isAgentArrayProducer(srcNode.data.nodeType) || !isAgentArrayPort(srcNode.data.nodeType, src.portId)) {
-    throw new Error(`agentWebgpu: aggregate "values" must come from an agent-array producer (got ${srcNode?.data.nodeType}).`);
-  }
-  const arr = compileArrayNode(ctx, src.nodeId, src.portId);
+  const arr = resolveInputArray(ctx, node, 'values');
+  if (!arr) return emitLet(ctx, 'f32', '0.0', 'agg');
 
   // and / or: a flagged short-circuit loop (and: empty → 1; or: empty → 0; JS parity).
   if (op === 'and' || op === 'or') {
@@ -2452,7 +2432,7 @@ function emitPickRandomAgent(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   if (!arr) { ctx.lines.push(`  let ${out}: i32 = -1;`); return { expr: out, type: 'i32' }; }
   const pick = fresh(ctx, 'praP');
   ctx.lines.push(`  let ${pick}: i32 = i32(rand_f32(idx) * f32(${arr.lenName}));`);
-  ctx.lines.push(`  let ${out}: i32 = select(-1, ${arrLoad(arr, pick)}, ${arr.lenName} > 0);`);
+  ctx.lines.push(`  let ${out}: i32 = select(-1, ${idAt(arr, pick)}, ${arr.lenName} > 0);`);
   return { expr: out, type: 'i32' };
 }
 
@@ -2592,7 +2572,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
           const k = fresh(ctx, 'sasK'), id = fresh(ctx, 'sasId'), vL = fresh(ctx, 'sasV');
           ctx.lines.push(`  { let ${vL}: f32 = ${v};`);
           ctx.lines.push(`    for (var ${k}: i32 = 0; ${k} < ${inArr.lenName}; ${k} = ${k} + 1) {`);
-          ctx.lines.push(`      let ${id}: i32 = ${arrLoad(inArr, k)};`);
+          ctx.lines.push(`      let ${id}: i32 = ${idAt(inArr, k)};`);
           ctx.lines.push(`      if (${id} >= 0 && ${id} < i32(control.highWater) && agentAlive[${id}] != 0u) { ${attrAt(ctx, attr, `u32(${id})`, 'write')} = ${vL}; }`);
           ctx.lines.push(`    }`);
           ctx.lines.push(`  }`);
@@ -3672,19 +3652,16 @@ function runLoopBody(ctx: AgentWgpuCtx, node: GraphNode, li: string): void {
 }
 
 function emitForEach(ctx: AgentWgpuCtx, node: GraphNode): void {
-  const source = ctx.adj.nodeMap.get(ctx.adj.inputToSource.get(`${node.id}:array`)?.nodeId ?? '');
-  const variable = source?.data.nodeType === 'getVariable' ? resolveArrayVar(ctx, source) : null;
-  const arr: AgentArrayRef | null = variable
-    ? { arrName: walksCopy(node) ? fresh(ctx, 'walk') : variable.name, lenName: String(variable.len), elemType: 'f32' }
-    : resolveInputArray(ctx, node, 'array');
-  if (!source || !arr) return; // no array wired → body + done skipped (JS parity)
-  if (walksCopy(node)) ctx.lines.push(`  var ${arr.arrName} = ${variable!.name};`);
+  const wired = resolveInputArray(ctx, node, 'array');
+  if (!wired) return; // no array wired → body + done skipped (JS parity)
+  const arr = walksCopy(node) ? { ...wired, arrName: fresh(ctx, 'walk') } : wired;
+  if (arr !== wired) ctx.lines.push(`  var ${arr.arrName} = ${wired.arrName};`);
   const wt = arr.elemType === 'f32' ? 'f32' : arr.elemType === 'i32' ? 'i32' : 'bool';
   const fi = fresh(ctx, 'fei'), elem = fresh(ctx, 'feElem');
   ctx.lines.push(`  for (var ${fi}: i32 = 0; ${fi} < ${arr.lenName}; ${fi} = ${fi} + 1) {`);
   ctx.lines.push(`    let ${elem}: ${wt} = ${arrLoad(arr, fi)};`);
   ctx.forEachStack.push({ nodeId: node.id, elemName: elem, idxName: fi, elemType: arr.elemType });
-  ctx.walked.push(source.id);
+  ctx.walked.push(ctx.adj.inputToSource.get(`${node.id}:array`)!.nodeId);
   const s = enterCacheScope(ctx);
   clearVolatileCache(ctx);
   compileFlowChain(ctx, node.id, 'body');
@@ -4149,6 +4126,7 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
   // from an agent-array producer OR an array Local Variable (the array tier never
   // sees a non-producer non-variable array source).
   const map = new Map(reachNodes.map(n => [n.id, n] as const));
+  const givesList = listSources(map, model);
   const ARRAY_INPUT_PORTS = new Set(['array', 'values', 'agents', 'a', 'b']);
   for (const e of edges) {
     const tgt = parseHandle(e.targetHandle);
@@ -4168,17 +4146,7 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
       || (ct === 'arrayElement' && tgt.portId === 'array')
       || (ct === 'arrayLength' && tgt.portId === 'array');
     if (!isArrayConsumer) continue;
-    const srcNode = map.get(e.source);
-    if (!srcNode) continue;
-    // Array Local Variable (a getVariable on an array variable) is a valid array
-    // source for arrayElement / arrayLength / forEach.
-    const isArrayVarSrc = srcNode.data.nodeType === 'getVariable'
-      && (model.agentVariables ?? []).some(v => v.id === (srcNode.data.config?.['variableId'] as string) && v.kind === 'array');
-    // A Sense Hemifield COUNT port is a plain scalar, not an array source.
-    const srcPort = parseHandle(e.sourceHandle)?.portId ?? '';
-    const isProducerPort = isAgentArrayProducer(srcNode.data.nodeType)
-      && isAgentArrayPort(srcNode.data.nodeType, srcPort);
-    if (!isProducerPort && !isArrayVarSrc) return false;
+    if (map.has(e.source) && !givesList({ nodeId: e.source, portId: parseHandle(e.sourceHandle)?.portId ?? '' })) return false;
   }
   return true;
 }
@@ -4447,7 +4415,7 @@ function emitAgentRootModule(
     agentAttrType, agentAttrDefault, bondAttrDefault, agentAttrs: agentAttrsOf(model),
     varNames: new Map<string, string>(),
     arrayVarNames: new Map<string, { name: string; len: number }>(),
-    walked: [],
+    givesList: listSources(adj.nodeMap, model), walked: [],
     valueCache: new Map<string, ValueRef>(),
     arrayCache: new Map<string, AgentArrayRef>(),
     volatileNodes: new Set<string>(),

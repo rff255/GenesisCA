@@ -105,9 +105,6 @@ All three compile targets share `src/modeler/vpl/compiler/sinkAnalysis.ts` — a
 - **A flow node keeps its own inputs.** WASM and WebGPU read a variable by name, so the cases of a Switch and the bounds of a Loop that come straight from a Get Variable are put aside first (`keepInput`): a case that sets v must not change the question the next case asks.
 - **What a body computes from the element of a For Each is declared at the start of that body** in the WebGPU cell compiler (`closedForEach`); before, those lines were written to a block that had been closed already and the card refused the shader.
 
-**Known, not caused by meeting points, not fixed** (each reproduces without one):
-- WebGPU agents: the engine choice accepts Aggregate or Filter Agents over an array Local Variable, but compiling it fails with a message.
-
 ### One random node gives one number (`drawsBefore`, volatileHoist.ts)
 A random node (`isRngNode`) is drawn once per run of the smallest block that holds all its uses (a branch, a loop body, the whole rule), before the first thing there that uses it. So a number stored in a branch and again after the branch is the same number, and one used only inside a loop is new with every pass. True on every engine, for cells and agents.
 - **Agents:** the JS compiler seeds the random nodes into `volatileHoist`; the WASM and WebGPU agent compilers ask the same plan through `drawsBefore` and emit the draws just before that flow node. Their caches must keep a drawn number across a branch (`ctx.drawn` in `clearVolatileCache`). Drawing at first use, as they did before, gave a second number after the branch.

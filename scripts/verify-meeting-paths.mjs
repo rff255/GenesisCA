@@ -28,6 +28,8 @@
 //       variable, and never written past (A has loops that fill a list with every pass).
 //   H — random numbers: one node gives one number per run of the block that holds all its
 //       uses. The interpreter has the two generators written again, and draws for itself.
+//   I — lists: every node that takes a list takes it from everywhere: an array variable, the
+//       agents nearby.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
@@ -88,6 +90,7 @@ async function load(edits = []) {
 // ===========================================================================
 // A program
 //   STATEMENT  ['set', out, E] | ['var', name, E] | ['arr', E index, E] | ['ind', name, E]
+//              | ['two', E index, E] the second array | ['all', LIST, E] writes `c` of every agent in the list
 //              | ['up', name, E] adds to an indicator
 //              | ['if', COND, [..], [..]]     what follows is drawn once, after the If
 //              | ['meet', COND, [..], [..], DONE?]   both branches are WIRED INTO what
@@ -99,13 +102,18 @@ async function load(edits = []) {
 //              | ['each', LIST, [..]]         LIST: { arr: 1 } the array, { nearby: E } the agents that near,
 //                                             { join: [LIST, LIST] } the agents of both, { around: E } the
 //                                             neighbours of a cell that hold E in `a`
+//                                             { two: 1 } the second array, { hood: name } all of a
+//                                             neighbourhood, { filter: LIST, holds: E } the agents that hold E in
+//                                             `a`, { attr: LIST } what the agents hold in `a`, { matching: LIST,
+//                                             is: E } where E is in the list, { choose: [E, LIST, LIST] }
 //              | ['bonds', [..]]              once for every bond of an agent: two passes
 //              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
 //              | ['casesOf', E, [E, ..], [[..], ..], [..] otherwise]   the same for every case equal to the first E
 //   E          number | { a: attribute } | { v: variable } | { at: E } array element
 //              | { k: indicator } | { i: 1 } the loop's index | { x: 1 } the element walked | { sum: [E, E] }
 //              | { near: E } how many agents are that near | { len: LIST } | { count: FILTERED LIST }
-//              | { choose: [E, E, E] } a Value Switch
+//              | { choose: [E, E, E] } a Value Switch | { get: LIST, place: E } | { fold: node, op, of: LIST, is: E }
+//              | { any: LIST } one of the list at random | { anyAgent: LIST } | { someAgents: LIST } a list of one
 //              | { chance: 1, from: E? } a whole number from 0 (or E) to 999 | { minus: [E, E] }
 //              | { one: name, of: E } the SAME node wherever the name is used, but read where it is used
 //   COND       [op, E, number]
@@ -117,7 +125,7 @@ const COMPARE = { '==': (x, y) => x === y, '>': (x, y) => x > y, '<': (x, y) => 
 let largest = 0;
 /** `read`/`write`: name → value for this entity. The same object when a write is seen at once. */
 function interpret(program, read, write, indicators, near, draw) {
-  const vars = { v: 7, w: 0 }, arr = [5, 5, 5, 5], loops = [];
+  const vars = { v: 7, w: 0 }, arr = [5, 5, 5, 5], two = Array(12).fill(2), loops = [];
   const home = homesOf(program), drawn = new Map();
   /** Everything a statement needs is taken before it does anything. */
   const value = e => {
@@ -131,8 +139,17 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.one) return value(e.of);
     if (e.chance) { const from = value(e.from ?? 0); return Math.floor(draw() * (1000 - from)) + from; }
     if (e.arr) return [...arr];
+    if (e.two) return [...two];
+    if (e.hood) return HOODS[e.hood].map(String);
+    if (e.filter) { const holds = value(e.holds); return value(e.filter).filter(j => near.a(j) === holds); }
+    if (e.attr) return value(e.attr).map(near.a).filter(a => a !== undefined);
+    if (e.matching) { const x = value(e.is); return value(e.matching).flatMap((y, k) => (y === x ? [k] : [])); }
+    if (e.get) return value(e.get)[value(e.place)] ?? 0;
+    if (e.fold) return FOLDS[e.op](value(e.of), value(e.is ?? 0));
+    if (e.any || e.anyAgent) { const list = value(e.any ?? e.anyAgent); return list[Math.floor(draw() * list.length)]; }
+    if (e.someAgents) return [value({ any: e.someAgents })];
     if (e.nearby !== undefined) return near(value(e.nearby));
-    if (e.join) return [...new Set(e.join.flatMap(value))];
+    if (e.join) return [...new Set(e.join.flatMap(value))].filter(x => x !== -1);
     if (e.around !== undefined) return near(value(e.around));
     if (e.count) return value(e.count).length;
     if (e.choose) return value(e.choose[0]) !== 0 ? value(e.choose[1]) : value(e.choose[2]);
@@ -160,6 +177,8 @@ function interpret(program, read, write, indicators, near, draw) {
     if (s[0] === 'set') write[s[1]] = value(s[2]);
     else if (s[0] === 'var') vars[s[1]] = value(s[2]);
     else if (s[0] === 'arr') { const at = value(s[1]); arr[at] = value(s[2]); }
+    else if (s[0] === 'two') { const at = value(s[1]); two[at] = value(s[2]); }
+    else if (s[0] === 'all') { const c = value(s[2]); for (const j of value(s[1])) near.setC(j, c); }
     else if (s[0] === 'ind') indicators[s[1]] = value(s[2]);
     else if (s[0] === 'up') { indicators[s[1]] += value(s[2]); largest = Math.max(largest, Math.abs(indicators[s[1]])); }
     else if (s[0] === 'if') run(COMPARE[s[1][0]](value(s[1][1]), s[1][2]) ? s[2] : s[3]);
@@ -209,6 +228,11 @@ const SHARED = () => { let s = 1; return () => () => { s ^= s << 13; s ^= s >>> 
 const ONE_EACH = () => () => {
   let s = 1;
   return () => { const x = (Math.imul(s + 1, 747796405) + 2891336453) >>> 0, w = Math.imul((x >>> ((x >>> 28) + 4)) ^ x, 277803737) >>> 0; s = ((w >>> 22) ^ w) >>> 0; return s / 2 ** 32; };
+};
+
+const FOLDS = {
+  sum: l => l.reduce((x, y) => x + y, 0), product: l => l.reduce((x, y) => x * y, 1), min: l => Math.min(...l), max: l => Math.max(...l), and: l => +l.every(Boolean), or: l => +l.some(Boolean),
+  equals: (l, x) => l.filter(y => y === x).length, greater: (l, x) => l.filter(y => y > x).length, hasA: (l, x) => +l.includes(x), allGreater: (l, x) => +l.every(y => y > x),
 };
 
 /** The same program without meeting points or macros: what follows them drawn once per path. */
@@ -266,7 +290,21 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
     if (e.one) { if (!g.shared.has(e.one)) g.shared.set(e.one, output(g, e.of)); return g.shared.get(e.one); }
     if (e.i) return [loops.at(-1), 'index'];
     if (e.x) return [loops.at(-1), 'element'];
-    if (e.arr) return [g.node('getVariable', { variableId: 'arr' }), 'value'];
+    if (e.arr || e.two) return [g.node('getVariable', { variableId: e.arr ? 'arr' : 'two' }), 'value'];
+    if (e.hood) return [g.node('getAllNeighborIndexes', { neighborhoodId: e.hood }), 'indexes'];
+    if (e.filter || e.attr || e.matching || e.get || e.fold || e.any || e.anyAgent || e.someAgents) {
+      const [type, port, list, out, more, config] = e.filter ? ['filterAgents', 'agents', e.filter, 'result', { compare: e.holds }, { attributeId: 'a', operation: 'equals' }]
+        : e.attr ? ['getAgentsAttribute', 'agents', e.attr, 'values', {}, { attributeId: 'a' }]
+          : e.matching ? ['groupCounting', 'values', e.matching, 'indexes', { compare: e.is }, { operation: 'equals' }]
+            : e.get ? ['arrayElement', 'array', e.get, 'value', { position: e.place }, {}]
+              : e.anyAgent ? ['pickRandomAgent', 'agents', e.anyAgent, 'value', {}, {}] : e.someAgents ? ['pickNRandomAgents', 'agents', e.someAgents, 'value', {}, { _port_n: '1' }]
+              : e.any ? ['getRandom', 'options', e.any, 'value', {}, { randomType: 'options' }]
+                : [e.fold, 'values', e.of, e.fold === 'groupCounting' ? 'count' : 'result', e.fold === 'groupCounting' ? { compare: e.is } : e.fold === 'groupStatement' ? { x: e.is } : {}, { operation: e.op === 'product' && e.fold === 'groupOperator' ? 'mul' : e.op }];
+      const id = g.node(type, config);
+      g.wire('value', output(g, list), [id, port]);
+      for (const [into, x] of Object.entries(more)) g.wire('value', output(g, x), [id, into]);
+      return [id, out];
+    }
     if (e.nearby !== undefined) {
       const config = {}, id = g.node('getNearbyAgents', config);
       value(g, e.nearby, id, 'radius', config);
@@ -329,8 +367,13 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
         g.wire('value', [g.node('getSelfHandle'), 'handle'], [id, 'agentId']);
         value(g, s[1], id, 'x', config);
         from = [[id, 'next']];
-      } else if (s[0] === 'arr') {
-        const config = { variableId: 'arr' }, id = step('setArrayElement', config);
+      } else if (s[0] === 'all') {
+        const config = { attributeId: 'c' }, id = step('setAttribute', config);
+        g.wire('value', output(g, s[1]), [id, 'agentId']);
+        value(g, s[2], id, 'value', config);
+        from = [[id, 'next']];
+      } else if (s[0] === 'arr' || s[0] === 'two') {
+        const config = { variableId: s[0] }, id = step('setArrayElement', config);
         value(g, s[1], id, 'index', config);
         value(g, s[2], id, 'value', config);
         from = [[id, 'next']];
@@ -382,7 +425,7 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
   const attributes = ['a', 'b', 'c'].map(id => ({ id, name: id, type: 'integer', defaultValue: '0', description: '', isModelAttribute: false }));
   const variables = [
     { id: 'v', name: 'v', kind: 'scalar', dataType: 'integer', initialValue: '7' }, { id: 'w', name: 'w', kind: 'scalar', dataType: 'integer', initialValue: '0' },
-    { id: 'arr', name: 'arr', kind: 'array', dataType: 'integer', length: 4, initialValue: '5' },
+    { id: 'arr', name: 'arr', kind: 'array', dataType: 'integer', length: 4, initialValue: '5' }, { id: 'two', name: 'two', kind: 'array', dataType: 'integer', length: 12, initialValue: '2' },
   ];
   const [W, H] = agents ? [20, 20] : [4, 3], D = d3 ? (agents ? 8 : 2) : 1;
   const mapping = { id: 'map', name: 'map', description: '', isAttributeToColor: /output/i.test(root) };
@@ -398,8 +441,7 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
       agentCapabilities: { motion: 'static', body: true, collision: 'off', bonds: 'manual', autoBond: false, growth: false, division: true, lifespan: false, populationBirth: true, populationDeath: false },
     } } : {}),
     attributes: agents ? [] : attributes, agentAttributes: agents ? attributes : [], bondAttributes: [],
-    neighborhoods: [{ id: 'hood', name: 'hood', description: '', coords: [[0, 1]], ...(d3 ? { coords3d: [[0, 0, 1]] } : {}), margin: 1, tags: {} },
-      { id: 'ring', name: 'ring', description: '', coords: RING, ...(d3 ? { coords3d: RING.map(([y, x]) => [0, y, x]) } : {}), margin: 1, tags: {} }],
+    neighborhoods: Object.entries(HOODS).map(([id, coords]) => ({ id, name: id, description: '', coords, ...(d3 ? { coords3d: coords.map(([y, x]) => [0, y, x]) } : {}), margin: 1, tags: {} })),
     mappings: agents ? [] : [mapping], agentMappings: agents ? [mapping] : [],
     indicators: INDICATORS.map(id => ({ id, name: id, kind: 'standalone', dataType: 'integer', defaultValue: '0', accumulationMode: 'accumulated', watched: true })),
     variables: agents ? [] : variables, agentVariables: agents ? variables : [],
@@ -410,6 +452,7 @@ function modelOf(program, { root, sync, d3, cells = sync }) {
 
 // --- running it ---------------------------------------------------------------
 const RING = [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1]];
+const HOODS = { hood: [[0, 1]], ring: RING, row: [[0, 2], [0, 3], [0, 4], [0, 5], [0, 6]], next: [[1, 2], [1, 3], [1, 4], [1, 5], [1, 6]], last: [[2, 2], [2, 3], [2, 4], [2, 5], [2, 6]] };
 const START = { a: i => i % 4, b: () => 0, c: () => 0 };
 const NAMES = Object.keys(START);
 
@@ -433,6 +476,8 @@ function expected(program, opts, count, numbers = SHARED()) {
     };
     /** Cells: which of the ring hold this value in `a`. The board is 4 × 3, layers above each other. */
     const around = v => RING.map(([y, x]) => Math.floor(i / 12) * 12 + ((Math.floor((i % 12) / 4) + y + 3) % 3) * 4 + ((i % 4) + x + 4) % 4).filter(j => (atOnce ? now.a[j] : START.a(j)) === v);
+    near.a = j => (atOnce ? now.a : now.a.map((_, k) => START.a(k)))[j];
+    near.setC = (j, c) => { if (j >= 0 && j < count) { now.c[j] = c; if (j === i) read.c = write.c = c; } };
     interpret(program, read, write, indicators, spec.kind === 'cells' ? around : near, numbers());
     if (spec.entity) for (const n of NAMES) now[n][i] = write[n];
   }
@@ -471,7 +516,7 @@ async function runCells(M, model, opts) {
   const call = idx => { bag.idx = idx; (0, eval)(code)(...params.map(p => (p in bag ? bag[p] : /Sz|size/i.test(p) ? 1 : nbr))); };
   try {
     if (opts.root === 'inputColor') for (let i = 0; i < N; i++) call(i); else call(0);
-    out.push(['JS', { ...write, ind: indicators }]);
+    out.push(['JS', { ...write, ind: indicators.map(Number) }]);
   } catch (e) { out.push(['JS', e.message]); }
   if (spec.wasm) {
     // A page of nothing behind the model, so that writing past the room for lists is seen.
@@ -824,6 +869,31 @@ const DRAWN_ONCE = {
 };
 
 // ===========================================================================
+// I. Lists
+// ===========================================================================
+const NEAR2 = { nearby: 2 };
+/** The arrays hold numbers of agents, one place without an agent, some numbers twice. */
+const FILL = [['arr', 0, 1], ['arr', 1, plus(A_, 2)], ['arr', 2, -1], ['arr', 3, 9], ['two', 0, 3], ['two', 5, 0], ['two', 11, plus(A_, 4)]];
+const LISTS = { 'an array variable': ARR };
+const AGENT_LISTS = { 'the agents nearby': NEAR2 };
+const folded = (fold, op, is) => l => [['set', 'b', { fold, op, of: l, is }]];
+const TAKERS = {
+  'For Each': l => [['each', l, [['var', 'w', plus(W_, plus({ x: 1 }, { i: 1 }))]]], ['set', 'b', W_]], 'Array Length': l => [['set', 'b', { len: l }]],
+  'Get Array Element': l => [['set', 'b', { get: l, place: 1 }], ['set', 'c', { get: l, place: 30 }]],
+  ...Object.fromEntries([['aggregate', ['sum', 'product', 'min', 'max', 'and', 'or']], ['groupOperator', ['sum', 'product', 'min', 'max', 'and', 'or']], ['groupCounting', ['equals', 'greater']], ['groupStatement', ['hasA', 'allGreater']]]
+    .flatMap(([node, ops]) => ops.map(op => [`${node} ${op}`, folded(node, op, 2)]))),
+  'Get Random from options': l => [['set', 'b', { any: l }]],
+  'For Each that changes the arrays': l => [['each', l, [['arr', 3, 1], ['two', 11, 1], ['var', 'w', plus(W_, { x: 1 })]]], ['set', 'b', W_]],
+};
+const AGENT_TAKERS = {
+  'Filter Agents': l => [['set', 'b', { len: { filter: l, holds: 1 } }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: { filter: l, holds: 1 } }]], 'Get Agents Attribute': l => [['set', 'b', { fold: 'aggregate', op: 'sum', of: { attr: l } }]],
+  'Join Agents': l => [['set', 'b', { len: { join: [l, ARR] } }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: { join: [ARR, l] } }]],
+};
+AGENT_TAKERS['Pick Random Agent'] = l => [['set', 'b', { anyAgent: l }]];
+AGENT_TAKERS['Pick N Random Agents'] = l => [['set', 'b', { get: { someAgents: l }, place: 0 }]];
+const MANY_WRITTEN = 'Set Attribute of many agents';
+
+// ===========================================================================
 // Running it
 // ===========================================================================
 const SEEDS = 60;
@@ -875,6 +945,17 @@ async function sections(M, report, only) {
       report(`H random rule ${seed} with several random nodes [${name}]`, typeof js === 'string' ? js : wasm && differs(wasm, js));
     }
     keep(`H one random node, ${FOR_ANY_NUMBER} [${name}]`, DRAWN_ONCE[FOR_ANY_NUMBER], o);
+  }
+  if (wants('I')) for (const o of cases()) {
+    const spec = ROOTS[o.root], agents = spec.kind === 'agents', alone = !spec.entity;
+    const lists = { ...LISTS, ...(agents && !alone && AGENT_LISTS) }, takers = { ...TAKERS, ...(agents && !alone && { ...AGENT_TAKERS, ...(seesWrites(o) && { [MANY_WRITTEN]: l => [['all', l, 6]] }) }) };
+    for (const [list, l] of Object.entries(lists)) for (const [taker, rule] of Object.entries(takers)) {
+      if (/Element|Random/.test(taker) && JSON.stringify(l).includes('nearby')) continue; // they come in no order
+      const label = `I ${taker}: ${list} [${nameOf(o)}]`, program = [...FILL, ...rule(l)];
+      const wrong = await check(M, program, o);
+      report(label, taker === MANY_WRITTEN ? wrong.replace(/( \| )?WebGPU: not supported$/, '') : wrong); // no order between agents there
+      if (!taker.includes('Random')) keep(label, program, o);
+    }
   }
   if (wants('H')) await picks(M, report);
   if (wants('D')) await unchanged(M, report);
@@ -1032,6 +1113,8 @@ const CONTROLS = [
   ...['agentWasm', 'agentWebgpu'].map(engine => breaks(`it is drawn again behind a branch: ${engine}`, 'H', `${engine}/compile.ts`, ' && !ctx.drawn.has(nid)', '')),
   breaks('a value draws before the value that is computed from it asks', 'H', 'volatileHoist.ts', '      for (const s of sourcesInOrder(id, nodeMap, inputToSource, inputToSources)) visit(s);\n', ''),
   breaks('a number used in a loop and after it is copied', 'H', IN, 'at.after.has(loop) && [...usedBy.get(id) ?? []].every(u => body.has(u))', 'at.after.has(loop) && [...usedBy.get(id) ?? []].some(u => body.has(u))'),
+  breaks('an array variable is no list for WebGPU agents', 'I', 'agentWebgpu/compile.ts', "nodeType === 'getVariable' ? arrayVariables.has(String(config.variableId)) : ", ''),
+  breaks('Group Reduce knows no AND on WebGPU agents', 'I', 'agentWebgpu/compile.ts', "        else if (op === 'and') ctx.lines.push(`      if (${ev} == 0.0) { ${best} = 0.0; }`);\n", ''),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],
     ['compile.ts', 'unshareFlow(agentNodes, agentEdges, model)', '{ nodes: agentNodes, edges: agentEdges, origin: undefined }', 'JS agents'],
