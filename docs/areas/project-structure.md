@@ -233,6 +233,9 @@ genesis-ca/
 │   ├── wgsl-on-cpu.mjs              # Shared by harnesses: runs a shader of ours in Node (WGSL turned into JS), so WebGPU output is checked by value; f64, one thread, not a card
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --write <dir> for state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
 │   ├── verify-diagram-edits.mjs      # Every edit of a state diagram, undo and redo, the deletion dialog, the problems, the drawn arrows; source-mutation controls
+│   ├── diagramLib.mjs                # Shared by scripts that BUILD a model with state diagrams: one description by names → diagram + owned macros; places all nodes with the app's Organize
+│   ├── kelp-war-machine.mjs          # Test fixture: the shipped Kelp War's rule as a state diagram (reads the shipped file, never writes it)
+│   ├── verify-kelp-war-machine.mjs   # That fixture == the shipped rule == a plain JS rule, every cell AND random number for 1000 generations: JS, WASM, the WebGPU shader on the CPU; --write <dir> for kelp-war-gpu-page.mjs, the same on a real card inside the app
 │   ├── test-growing-graphs-physics.mjs # Growing Graphs LAYOUT parity: our real force pass vs a Node port of znah's force.js/main.c
 │   ├── bench-spatial-index.mjs       # C11: shipped hash vs a per-radius hash vs an exact octree range query (+ --stats: every shipped model's radius/density)
 │   ├── test-archetypes.mjs           # C7 (P6): the New-model seeds — Empty IS EMPTY_MODEL, per-card coherence, migration+resolution
