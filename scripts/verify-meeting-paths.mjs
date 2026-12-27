@@ -31,6 +31,9 @@
 //   I — lists: every node that takes a list takes it from everywhere: an array variable, the
 //       agents nearby, a Value Switch between two lists,
 //       a union of unions; and lists longer than any neighbourhood.
+//   J — decimals: every operation of Count Matching, Group Assert, Aggregate, Group Reduce and
+//       the two Filters, over whole numbers and decimals, compared with either; the result and
+//       the Positions; lists of an attribute that only some have.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
@@ -102,12 +105,14 @@ async function load(edits = []) {
 //              | ['loop', E, [..]] | ['range', E, E, [..]] | ['macro', [..]]
 //              | ['each', LIST, [..]]         LIST: { arr: 1 } the array, { nearby: E } the agents that near,
 //                                             { join: [LIST, LIST] } the agents of both, { around: E } the
-//                                             neighbours of a cell that hold E in `a`
+//                                             neighbours of a cell that hold E in `a` (`by`: another operation of
+//                                             Filter Neighbors; the same for `filter`)
 //                                             { two: 1 } the second array, { hood: name } all of a
 //                                             neighbourhood, { filter: LIST, holds: E } the agents that hold E in
-//                                             `a`, { attr: LIST } what the agents hold in `a`, { matching: LIST,
-//                                             is: E } where E is in the list (`by`: an
-//                                             operation of Group Assert instead), { choose: [E, LIST, LIST] },
+//                                             `a`, { attr: LIST, of? } what the agents hold in `a`, { held: name, of?,
+//                                             places? } what the neighbours of a cell hold (`places`: asked by their
+//                                             places), { matching: LIST, is: E } where E is in the list (`by`: another
+//                                             operation of Count Matching or Group Assert), { choose: [E, LIST, LIST] },
 //                                             { these: [E, ..] } several wires into one input
 //              | ['bonds', [..]]              once for every bond of an agent: two passes
 //              | ['cases', [E, ..], [[..], ..], [..] otherwise]        a Switch that runs every case that is not 0
@@ -117,10 +122,11 @@ async function load(edits = []) {
 //              | { near: E } how many agents are that near | { len: LIST } | { count: FILTERED LIST }
 //              | { choose: [E, E, E] } a Value Switch | { get: LIST, place: E } | { fold: node, op, of: LIST, is: E }
 //              | { any: LIST } one of the list at random | { anyAgent: LIST } | { someAgents: LIST } a list of one
-//              | { chance: 1, from: E? } a whole number from 0 (or E) to 999 | { minus: [E, E] }
+//              | { chance: 1, from: E? } a whole number from 0 (or E) to 999 | { minus: [E, E] } | { half: E } | { times: [E, E] }
 //              | { one: name, of: E } the SAME node wherever the name is used, but read where it is used
 //   COND       [op, E, number]
 // Outputs `b`, `c` are attributes, or indicators under a root that has no entity of its own.
+// `d` is an attribute that only the holders of 1 or 2 in `a` have.
 // ===========================================================================
 const COMPARE = { '==': (x, y) => x === y, '>': (x, y) => x > y, '<': (x, y) => x < y };
 
@@ -145,16 +151,18 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.two) return [...two];
     if (e.these) return e.these.map(value);
     if (e.hood) return HOODS[e.hood].map(String);
-    if (e.filter) { const holds = value(e.holds); return value(e.filter).filter(j => near.a(j) === holds); }
-    if (e.attr) return value(e.attr).map(near.a).filter(a => a !== undefined);
-    if (e.matching) { const x = value(e.is); return value(e.matching).flatMap((y, k) => ((e.by === 'noneIs' ? y !== x : e.by === 'anyGreater' ? y > x : y === x) ? [k] : [])); }
+    if (e.filter) { const holds = value(e.holds); return value(e.filter).filter(j => KEEPS[e.by ?? 'equals'](near.a(j), holds)); }
+    if (e.held || e.attr) return (e.held ? near.of(e.held) : value(e.attr)).map(near[e.of ?? 'a']).filter(a => a !== undefined);
+    if (e.half) return value(e.half) / 2;
+    if (e.times) return value(e.times[0]) * value(e.times[1]);
+    if (e.matching) { const x = value(e.is), to = value(e.to ?? 5); return value(e.matching).flatMap((y, k) => (PASSES[e.by ?? 'equals'](y, x, to) ? [k] : [])); }
     if (e.get) return value(e.get)[value(e.place)] ?? 0;
-    if (e.fold) return FOLDS[e.op](value(e.of), value(e.is ?? 0));
+    if (e.fold) return folds(e.op)(value(e.of), value(e.is ?? 0), value(e.to ?? 5));
     if (e.any || e.anyAgent) { const list = value(e.any ?? e.anyAgent); return list[Math.floor(draw() * list.length)]; }
     if (e.someAgents) return [value({ any: e.someAgents })];
     if (e.nearby !== undefined) return near(value(e.nearby));
     if (e.join) return [...new Set(e.join.flatMap(value))].filter(x => x !== -1);
-    if (e.around !== undefined) return near(value(e.around));
+    if (e.around !== undefined) return near(value(e.around), e.by);
     if (e.count) return value(e.count).length;
     if (e.choose) return value(e.choose[0]) !== 0 ? value(e.choose[1]) : value(e.choose[2]);
     if (e.near !== undefined) return near(value(e.near)).length;
@@ -236,11 +244,21 @@ const ONE_EACH = () => () => {
 
 const FOLDS = {
   sum: l => l.reduce((x, y) => x + y, 0), product: l => l.reduce((x, y) => x * y, 1), min: l => Math.min(...l), max: l => Math.max(...l), and: l => +l.every(Boolean), or: l => +l.some(Boolean),
-  median: l => l.sort((x, y) => x - y)[(l.length - 1) / 2], equals: (l, x) => l.filter(y => y === x).length, greater: (l, x) => l.filter(y => y > x).length, hasA: (l, x) => +l.includes(x), allGreater: (l, x) => +l.every(y => y > x),
+  median: l => { const s = [...l].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; }, average: l => l.reduce((x, y) => x + y, 0) / l.length,
 };
-/** From `is` to 5, each end with or without the number itself: [operation, lowOp, highOp]. */
+/** Which numbers Count Matching counts and Group Assert means. */
+const PASSES = {
+  equals: (y, x) => y === x, notEquals: (y, x) => y !== x, greater: (y, x) => y > x, lesser: (y, x) => y < x,
+  allIs: (y, x) => y === x, noneIs: (y, x) => y !== x, hasA: (y, x) => y === x, allGreater: (y, x) => y > x, anyGreater: (y, x) => y > x, allLesser: (y, x) => y < x, anyLesser: (y, x) => y < x,
+};
+const ASSERTS = Object.keys(PASSES).slice(4);
+/** Which Filter Neighbors and Filter Agents keep. */
+const KEEPS = { equals: PASSES.equals, notEquals: PASSES.notEquals, greater: PASSES.greater, lesser: PASSES.lesser, greaterEqual: (y, x) => y >= x, lesserEqual: (y, x) => y <= x };
+/** From `is` to `to`, each end with or without the number itself: [operation, lowOp, highOp]. */
 const RANGES = ['between', 'notBetween'].flatMap(op => ['>=', '>'].flatMap(low => ['<=', '<'].map(high => [op, low, high])));
-for (const [op, low, high] of RANGES) FOLDS[`${op} ${low} ${high}`] = (l, x) => l.filter(y => (op === 'between') === ((y > x || (low === '>=' && y === x)) && (y < 5 || (high === '<=' && y === 5)))).length;
+for (const [op, low, high] of RANGES) PASSES[`${op} ${low} ${high}`] = (y, x, to) => (op === 'between') === ((y > x || (low === '>=' && y === x)) && (y < to || (high === '<=' && y === to)));
+const COUNTS = Object.keys(PASSES).filter(op => !ASSERTS.includes(op));
+const folds = op => FOLDS[op] ?? ((l, x, to) => { const n = l.filter(y => PASSES[op](y, x, to)).length; return COUNTS.includes(op) ? n : +(/^(all|none)/.test(op) ? n === l.length : n > 0); });
 
 /** The same program without meeting points or macros: what follows them drawn once per path. */
 function byHand(list) {
@@ -292,21 +310,23 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
     if (typeof e === 'number') { config[`_port_${port}`] = String(e); return; }
     g.wire('value', output(g, e), [id, port]);
   };
+  const withOp = op => { const [operation, lowOp, highOp] = op.split(' '); return { operation, lowOp, highOp }; };
   const output = (g, e) => {
-    if (typeof e === 'number') return [g.node('getConstant', { constType: 'integer', constValue: String(e) }), 'value'];
+    if (typeof e === 'number') return [g.node('getConstant', { constType: Number.isInteger(e) ? 'integer' : 'float', constValue: String(e) }), 'value'];
     if (e.one) { if (!g.shared.has(e.one)) g.shared.set(e.one, output(g, e.of)); return g.shared.get(e.one); }
     if (e.i) return [loops.at(-1), 'index'];
     if (e.x) return [loops.at(-1), 'element'];
     if (e.arr || e.two) return [g.node('getVariable', { variableId: e.arr ? 'arr' : 'two' }), 'value'];
     if (e.hood) return [g.node('getAllNeighborIndexes', { neighborhoodId: e.hood }), 'indexes'];
-    if (e.filter || e.attr || e.matching || e.get || e.fold || e.any || e.anyAgent || e.someAgents) {
-      const [type, port, list, out, more, config] = e.filter ? ['filterAgents', 'agents', e.filter, 'result', { compare: e.holds }, { attributeId: 'a', operation: 'equals' }]
-        : e.attr ? ['getAgentsAttribute', 'agents', e.attr, 'values', {}, { attributeId: 'a' }]
-          : e.by ? ['groupStatement', 'values', e.matching, 'indexes', { x: e.is }, { operation: e.by }] : e.matching ? ['groupCounting', 'values', e.matching, 'indexes', { compare: e.is }, { operation: 'equals' }]
+    if (e.held && !e.places) return [g.node('getNeighborsAttribute', { neighborhoodId: e.held, attributeId: e.of ?? 'a' }), 'values'];
+    if (e.held || e.filter || e.attr || e.matching || e.get || e.fold || e.any || e.anyAgent || e.someAgents) {
+      const [type, port, list, out, more, config] = e.filter ? ['filterAgents', 'agents', e.filter, 'result', { compare: e.holds }, { attributeId: 'a', operation: e.by ?? 'equals' }]
+        : e.attr ? ['getAgentsAttribute', 'agents', e.attr, 'values', {}, { attributeId: e.of ?? 'a' }] : e.held ? ['getNeighborsAttrByIndexes', 'indexes', { hood: e.held }, 'values', {}, { attributeId: e.of ?? 'a' }]
+          : ASSERTS.includes(e.by) ? ['groupStatement', 'values', e.matching, 'indexes', { x: e.is }, { operation: e.by }] : e.matching ? ['groupCounting', 'values', e.matching, 'indexes', { compare: e.is, ...(e.by?.includes(' ') && { compareHigh: e.to ?? 5 }) }, withOp(e.by ?? 'equals')]
             : e.get ? ['arrayElement', 'array', e.get, 'value', { position: e.place }, {}]
               : e.anyAgent ? ['pickRandomAgent', 'agents', e.anyAgent, 'value', {}, {}] : e.someAgents ? ['pickNRandomAgents', 'agents', e.someAgents, 'value', {}, { _port_n: '1' }]
               : e.any ? ['getRandom', 'options', e.any, 'value', {}, { randomType: 'options' }]
-                : [e.fold, 'values', e.of, e.fold === 'groupCounting' ? 'count' : 'result', e.fold === 'groupCounting' ? { compare: e.is, ...(e.op.includes(' ') && { compareHigh: 5 }) } : e.fold === 'groupStatement' ? { x: e.is } : {}, { operation: e.op === 'product' && e.fold === 'groupOperator' ? 'mul' : e.op.split(' ')[0], lowOp: e.op.split(' ')[1], highOp: e.op.split(' ')[2] }];
+                : [e.fold, 'values', e.of, e.fold === 'groupCounting' ? 'count' : 'result', e.fold === 'groupCounting' ? { compare: e.is, ...(e.op.includes(' ') && { compareHigh: e.to ?? 5 }) } : e.fold === 'groupStatement' ? { x: e.is } : {}, withOp(e.op === 'product' && e.fold === 'groupOperator' ? 'mul' : e.op === 'average' && e.fold === 'groupOperator' ? 'mean' : e.op)];
       const id = g.node(type, config);
       for (const l of list.these ?? [list]) g.wire('value', output(g, l), [id, port]);
       for (const [into, x] of Object.entries(more)) g.wire('value', output(g, x), [id, into]);
@@ -323,7 +343,7 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
       return [id, 'result'];
     }
     if (e.around !== undefined) {
-      const config = { attributeId: 'a', operation: 'equals' }, id = g.node('filterNeighbors', config);
+      const config = { attributeId: 'a', operation: e.by ?? 'equals' }, id = g.node('filterNeighbors', config);
       value(g, e.around, id, 'compare', config);
       if (!g.shared.has('ring')) g.shared.set('ring', [g.node('getAllNeighborIndexes', { neighborhoodId: 'ring' }), 'indexes']);
       g.wire('value', g.shared.get('ring'), [id, 'indexes']);
@@ -354,7 +374,7 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
       value(g, e.at, id, 'position', config);
       return [id, 'value'];
     }
-    const config = { operation: e.sum ? '+' : '-' }, id = g.node('arithmeticOperator', config), [x, y] = e.sum ?? e.minus;
+    const config = { operation: e.sum ? '+' : e.half ? '/' : e.times ? '*' : '-' }, id = g.node('arithmeticOperator', config), [x, y] = e.sum ?? e.minus ?? e.times ?? [e.half, 2];
     value(g, x, id, 'x', config);
     value(g, y, id, 'y', config);
     return [id, 'result'];
@@ -429,12 +449,13 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
   draw(main, [[main.node(root, { ...spec.config }), 'do']], program);
   if (!agents && root !== 'step') main.node('step');
   if (agents && spec.wasm === undefined) main.node('behaviourStep');
-  const attributes = ['a', 'b', 'c'].map(id => ({ id, name: id, type: 'integer', defaultValue: '0', description: '', isModelAttribute: false }));
+  const uses = text => JSON.stringify(program).includes(text);
+  const attributes = [...NAMES, ...(uses('"of":"d"') ? ['d'] : [])].map(id => ({ id, name: id, type: 'integer', defaultValue: '0', description: '', isModelAttribute: false, ...(id === 'd' && { parentAttributeId: 'a', parentValues: ['1', '2'], undefinedValue: '0' }), ...(id === 'a' && uses('"of":"d"') && { type: 'tag', tagOptions: ['none', 'some', 'more', 'all'] }) }));
   const variables = [
     { id: 'v', name: 'v', kind: 'scalar', dataType: 'integer', initialValue: '7' }, { id: 'w', name: 'w', kind: 'scalar', dataType: 'integer', initialValue: '0' },
     { id: 'arr', name: 'arr', kind: 'array', dataType: 'integer', length: 4, initialValue: '5' },
     // Only where it is used: in WebAssembly it lies before all other lists, and would be in the way of a fault there.
-    ...(JSON.stringify(program).includes('"two"') ? [{ id: 'two', name: 'two', kind: 'array', dataType: 'integer', length: 12, initialValue: '2' }] : []),
+    ...(uses('"two"') ? [{ id: 'two', name: 'two', kind: 'array', dataType: 'integer', length: 12, initialValue: '2' }] : []),
   ];
   const [W, H] = agents ? [20, 20] : [4, 3], D = d3 ? (agents ? 8 : 2) : 1;
   const mapping = { id: 'map', name: 'map', description: '', isAttributeToColor: /output/i.test(root) };
@@ -450,7 +471,7 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
       agentCapabilities: { motion: 'static', body: true, collision: 'off', bonds: 'manual', autoBond: false, growth: false, division: true, lifespan: false, populationBirth: true, populationDeath: false },
     } } : {}),
     attributes: agents ? [] : attributes, agentAttributes: agents ? attributes : [], bondAttributes: [],
-    neighborhoods: Object.entries(HOODS).map(([id, coords]) => ({ id, name: id, description: '', coords, ...(d3 ? { coords3d: coords.map(([y, x]) => [0, y, x]) } : {}), margin: 1, tags: {} })),
+    neighborhoods: Object.entries(HOODS).map(([id, coords]) => ({ id, name: id, description: '', coords, ...(d3 ? { coords3d: coords.map(([y, x]) => [y, x, layerOf(x)]) } : {}), margin: 1, tags: {} })),
     mappings: agents ? [] : [mapping], agentMappings: agents ? [mapping] : [],
     indicators: INDICATORS.map(id => ({ id, name: id, kind: 'standalone', dataType: 'integer', defaultValue: '0', accumulationMode: 'accumulated', watched: true })),
     variables: agents ? [] : variables, agentVariables: agents ? variables : [],
@@ -462,8 +483,14 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
 // --- running it ---------------------------------------------------------------
 const RING = [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1]];
 const HOODS = { hood: [[0, 1]], ring: RING, row: [[0, 2], [0, 3], [0, 4], [0, 5], [0, 6]], next: [[1, 2], [1, 3], [1, 4], [1, 5], [1, 6]], last: [[2, 2], [2, 3], [2, 4], [2, 5], [2, 6]] };
-const START = { a: i => i % 4, b: () => 0, c: () => 0 };
-const NAMES = Object.keys(START);
+/** In 3D, whoever is one column to the right is one layer up too. */
+const layerOf = x => +(x === 1);
+/** The cells a neighbourhood leads to from cell `i`. The board is 4 × 3, two layers of it in 3D. */
+const leadsTo = (hood, i, d3) => HOODS[hood].map(([y, x]) => (d3 ? (Math.floor(i / 12) + layerOf(x)) % 2 : 0) * 12 + ((Math.floor((i % 12) / 4) + y + 3) % 3) * 4 + ((i % 4) + x + 4) % 4);
+const NAMES = ['a', 'b', 'c'];
+const START = { a: i => i % 4, b: () => 0, c: () => 0, d: i => ([1, 2].includes(i % 4) ? 1 + (i * 3) % 4 : 0) };
+/** What a model starts with: all attributes that it has. */
+const namesIn = model => [...model.attributes, ...model.agentAttributes].map(a => a.id);
 
 /** Where agent `i` starts; state-machine-gpu-page.mjs puts them at the same places. */
 const place = (i, D) => ({ x: 4 + (i % 5) * 1.1, y: 4 + Math.floor(i / 5) * 1.1, ...(D > 1 ? { z: D / 2 } : {}), radius: 0.5 });
@@ -483,9 +510,11 @@ function expected(program, opts, count, numbers = SHARED()) {
       for (let j = 0; j < count; j++) if (j !== i && Math.hypot(gap(at(i).x, at(j).x, W), gap(at(i).y, at(j).y, H)) <= radius) found.push(j);
       return found;
     };
-    /** Cells: which of the ring hold this value in `a`. The board is 4 × 3, layers above each other. */
-    const around = v => RING.map(([y, x]) => Math.floor(i / 12) * 12 + ((Math.floor((i % 12) / 4) + y + 3) % 3) * 4 + ((i % 4) + x + 4) % 4).filter(j => (atOnce ? now.a[j] : START.a(j)) === v);
-    near.a = j => (atOnce ? now.a : now.a.map((_, k) => START.a(k)))[j];
+    /** Cells: which of the ring hold this value in `a`. */
+    const around = (v, by = 'equals') => leadsTo('ring', i, opts.d3).filter(j => KEEPS[by](near.a(j), v));
+    near.a = around.a = j => (atOnce ? now.a : now.a.map((_, k) => START.a(k)))[j];
+    near.d = around.d = j => ([1, 2].includes(near.a(j)) ? START.d(j) : undefined);
+    around.of = hood => leadsTo(hood, i, opts.d3);
     near.setC = (j, c) => { if (j >= 0 && j < count) { now.c[j] = c; if (j === i) read.c = write.c = c; } };
     interpret(program, read, write, indicators, spec.kind === 'cells' ? around : near, numbers());
     if (spec.entity) for (const n of NAMES) now[n][i] = write[n];
@@ -514,7 +543,7 @@ async function runCells(M, model, opts) {
   const js = M.compileGraph(model.graphNodes, model.graphEdges, model);
   const code = { step: js.stepCode, initEvent: js.initCode, inputColor: js.inputColorCodes[0]?.code, outputMapping: js.outputMappingCodes[0]?.code, gridInit: js.gridInitCode, gridPeriodic: js.gridPeriodicCodes[0]?.code }[opts.root];
   if (js.error || !code) return [['JS', js.error ?? 'no code']];
-  const fresh = () => Object.fromEntries(NAMES.map(n => [n, Int32Array.from({ length: N }, (_, i) => START[n](i))]));
+  const names = namesIn(model), fresh = () => Object.fromEntries(names.map(n => [n, Int32Array.from({ length: N }, (_, i) => START[n](i))]));
   const read = fresh(), write = opts.sync ? fresh() : read, indicators = [0, 0, 0];
   const params = /\(\s*function\s*\(([^)]*)\)/.exec(code)[1].split(',').map(s => s.trim()).filter(Boolean);
   const order = Int32Array.from({ length: N }, (_, i) => i);
@@ -522,9 +551,10 @@ async function runCells(M, model, opts) {
     total: N, W, H, D, WH: W * H, modelAttrs: {}, colors: new Uint8ClampedArray(N * 4), activeViewer: 'map', _indicators: indicators, _linkedResults: {}, _rngState: new Uint32Array([1]), _stopFlag: new Uint32Array(1),
     glyphCodes: new Uint32Array(0), glyphColors: new Uint32Array(0), order, _skipped: new Uint8Array(N), _generation: 0, _r: 0, _g: 0, _b: 0,
   };
-  for (const n of NAMES) { bag[`r_${n}`] = read[n]; bag[`w_${n}`] = write[n]; }
-  const nbr = new Int32Array(N);
-  const call = idx => { bag.idx = idx; (0, eval)(code)(...params.map(p => (p in bag ? bag[p] : /Sz|size/i.test(p) ? 1 : nbr))); };
+  for (const n of names) { bag[`r_${n}`] = read[n]; bag[`w_${n}`] = write[n]; }
+  const places = Object.fromEntries(Object.keys(HOODS).map(hood => [hood, Int32Array.from(Array.from({ length: N }, (_, i) => leadsTo(hood, i, opts.d3)).flat())]));
+  for (const hood in HOODS) { bag[`nIdx_${hood}`] = places[hood]; bag[`nSz_${hood}`] = HOODS[hood].length; }
+  const call = idx => { bag.idx = idx; (0, eval)(code)(...params.map(p => { if (!(p in bag)) throw new Error(`no ${p}`); return bag[p]; })); };
   try {
     if (opts.root === 'inputColor') for (let i = 0; i < N; i++) call(i); else call(0);
     out.push(['JS', { ...write, ind: indicators.map(Number) }]);
@@ -542,7 +572,8 @@ async function runCells(M, model, opts) {
       new Int32Array(mem.buffer, layout.orderOffset, N).set(order);
       new Uint32Array(mem.buffer, layout.rngStateOffset, 1)[0] = 1;
       const first = fresh();
-      for (const n of NAMES) for (const at of [layout.attrReadOffset, layout.attrWriteOffset]) new Int32Array(mem.buffer, at[n], N).set(first[n]);
+      for (const hood in HOODS) new Int32Array(mem.buffer, layout.nbrIndexOffset[hood], places[hood].length).set(places[hood]);
+      for (const n of names) for (const at of [layout.attrReadOffset, layout.attrWriteOffset]) new Int32Array(mem.buffer, at[n], N).set(first[n]);
       let stopped = '';
       try { if (opts.root === 'inputColor') for (let i = 0; i < N; i++) instance.exports[spec.wasm](i, 0, 0, 0); else instance.exports[spec.wasm](N); } catch (e) { stopped = e.message; }
       const got = Object.fromEntries(NAMES.map(n => [n, new Int32Array(mem.buffer, layout.attrWriteOffset[n], N)]));
@@ -554,8 +585,9 @@ async function runCells(M, model, opts) {
     out.push(['WebGPU', gpu.error ?? attempt(gpu.shaderCode, () => {
       const first = fresh(), attrs = gpu.layout.attrs, words = Math.max(...attrs.map(a => a.wordOffset)) + N, at = id => attrs.find(a => a.id === id).wordOffset;
       const attrsRead = new Uint32Array(words), attrsWrite = new Uint32Array(words), indicators = new Uint32Array(3);
-      for (const n of NAMES) for (const buffer of spec.reads ? [attrsRead, attrsWrite] : [attrsRead]) buffer.set(first[n], at(n)); // an output mapping writes no attribute
-      const step = shaderOnCpu(gpu.shaderCode, spec.gpu(gpu.entryPoints), { attrsRead, attrsWrite, indicators, rngState: new Uint32Array(N).fill(1), control: { activeViewer: 0 }, colors: new Uint32Array(N), modelAttrs: [], nbrOffsets: new Int32Array(8), varAux: [], glyphCodes: [], glyphColors: [] });
+      const nbrOffsets = gpu.layout.nbrs.flatMap(n => (n.coords3d ?? n.coords).flat());
+      for (const n of names) for (const buffer of spec.reads ? [attrsRead, attrsWrite] : [attrsRead]) buffer.set(first[n], at(n)); // an output mapping writes no attribute
+      const step = shaderOnCpu(gpu.shaderCode, spec.gpu(gpu.entryPoints), { attrsRead, attrsWrite, indicators, rngState: new Uint32Array(N).fill(1), control: { activeViewer: 0 }, colors: new Uint32Array(N), modelAttrs: [], nbrOffsets, varAux: [], glyphCodes: [], glyphColors: [] });
       for (let i = 0; i < N; i++) step(i);
       return { ...Object.fromEntries(NAMES.map(n => [n, new Int32Array(attrsWrite.buffer, at(n) * 4, N)])), ind: [...new Int32Array(indicators.buffer)] };
     })]);
@@ -570,7 +602,7 @@ async function runAgents(M, model, opts) {
   const code = { divisionEvent: js.divisionCode, agentInputMapping: js.inputMappingCodes[0]?.code, agentInit: js.initCode, agentPeriodic: js.periodicCodes[0]?.code, agentOutputMapping: js.outputMappingCodes[0]?.code }[opts.root] ?? js.behaviourCode;
   if (js.error || !code) return [['JS', js.error ?? 'no code']];
   const wasm = spec.wasm ? M.compileAgentGraphWasmForModel(model) : null;
-  const specs = NAMES.map(id => ({ id, type: 'integer', defaultValue: 0 }));
+  const names = namesIn(model), specs = names.map(id => ({ id, type: 'integer', defaultValue: 0 }));
   const extras = { ...M.buildAgentLayoutExtras(model), ...(wasm && { scratchBytes: wasm.layout.scratchBytes }), fieldTotal: W * H * D, syncAttrs: opts.sync };
   const common = { syncAttrs: opts.sync, bondAttrSpecs: [], bondReqSlots: extras.bondReqSlots ?? 1, fieldGates: extras.fieldGates };
   const bins = M.computeAgentMaxHashBins(W, H, D, 1.5, 0.5, 2);
@@ -579,7 +611,7 @@ async function runAgents(M, model, opts) {
     s.worldWidth = W; s.worldHeight = H; s.worldDepth = D;
     M.seedAgents(s, Array.from({ length: N }, (_, i) => place(i, D)), 0.5);
     for (let i = 0; i < N; i++) M.formBond(s, i, (i + 1) % N, 1, 1);
-    for (const n of NAMES) for (let i = 0; i < N; i++) { s.attrRead[n][i] = START[n](i); s.attrWrite[n][i] = START[n](i); }
+    for (const n of names) for (let i = 0; i < N; i++) { s.attrRead[n][i] = START[n](i); s.attrWrite[n][i] = START[n](i); }
     return s;
   };
   const A = store({ wasmBacked: false }), hash = M.buildSpatialHash(A, 2, W, H, D, true, bins), indicators = new Float64Array(3);
@@ -615,7 +647,7 @@ async function runAgents(M, model, opts) {
     out.push(['WebGPU', gpu.error ?? attempt(gpu.shaderCode, () => {
       const L = gpu.layout, first = store({ wasmBacked: false }), agentF32 = new Float32Array(L.f32Len), indicators = new Uint32Array(3);
       for (const n of ['x', 'y', 'z', 'radius']) if (first[n] && L.f32Base[n] !== undefined) agentF32.set(first[n], L.f32Base[n]);
-      for (const n of NAMES) for (const at of [L.agentAttrBase[n], L.agentAttrWriteBase[n]]) agentF32.set(first.attrRead[n], at);
+      for (const n of names) for (const at of [L.agentAttrBase[n], L.agentAttrWriteBase[n]]) agentF32.set(first.attrRead[n], at);
       const agentI32 = new Int32Array(L.i32Len), bondStore = new Int32Array(L.bondStoreLen);
       agentI32.set(first.bondCount, L.i32Base.bondCount);
       first.bondPartner.forEach((partner, slot) => { bondStore[slot * L.bondSlotStride] = partner; });
@@ -922,11 +954,23 @@ const MANY_WRITTEN = 'Set Attribute of many agents';
 const NUMBERS = { these: [...Array(13)].map((_, k) => plus(A_, (k * 5) % 13)) };
 /** The last wire leads from a number that is the same for all. */
 const SEVERAL = { 'the sum of two numbers, one of them the same everywhere': { fold: 'aggregate', op: 'sum', of: { these: [A_, 3] } }, 'the smallest of two, one of them the same everywhere': { fold: 'groupOperator', op: 'min', of: { these: [A_, 1] } } };
+const NOT_YET = /WASM: (scalarAggregate: unsupported op median|groupCounting .array.: only single)[^|]*( \| )?|( \| )?WebGPU: not supported$/; // they say that they cannot, and another engine runs
 const LONG = {
   'median of thirteen numbers': { fold: 'aggregate', op: 'median', of: NUMBERS },
   'a union of three neighbourhoods': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { hood: 'next' }] } }, 'a union of four, with one twice': { len: { join: [{ join: [{ hood: 'ring' }, { hood: 'row' }] }, { join: [{ join: [{ hood: 'next' }, { hood: 'ring' }] }, { hood: 'last' }] }] } },
   'a union of a neighbourhood and a long array': { len: { join: [{ hood: 'ring' }, TWO] } },
 };
+
+// ===========================================================================
+// J. Decimals: what a list holds and what it is compared with, whole or not
+// ===========================================================================
+const half = x => ({ half: x }), HALVES = { these: [half(A_), 1.5, plus(half(A_), 1), 2] };
+const HOLDING = { 'an array of whole numbers': ARR, 'several whole numbers': { these: [A_, plus(A_, 1), 3, 0] }, 'one whole number': { these: [A_] }, 'several decimals': HALVES, 'one decimal': { these: [half(A_)] } };
+const HELD_BY_CELLS = { 'what neighbours hold': { held: 'ring' }, 'the same, by their places': { held: 'ring', places: 1 } };
+const HELD_BY_AGENTS = { 'what agents hold': { attr: NEAR2 }, 'what only some agents have': { attr: NEAR2, of: 'd' } };
+/** [compared with, the high end of a range] */
+const FOLDED = [['aggregate', ['sum', 'product', 'min', 'max', 'and', 'or', 'average', 'median']], ['groupOperator', ['sum', 'product', 'min', 'max', 'and', 'or', 'average']]].flatMap(([fold, ops]) => ops.map(op => ({ fold, op })));
+const WITH = { 'a decimal': [1.5, 2.5], 'a computed decimal': [half(A_), plus(half(A_), 1)], 'a whole number': [plus(A_, 1), 3] };
 
 // ===========================================================================
 // Running it
@@ -936,8 +980,8 @@ const written = [];
 /** For a real card: what a WebGPU engine can run, with the values it must give. */
 function keep(label, program, o) {
   if (!WRITE || !(o.root === 'step' ? o.sync : ['behaviourStep', 'periodicStep'].includes(o.root))) return;
-  const n = countOf(o), want = expected(program, o, n);
-  written.push({ label, opts: { agents: ROOTS[o.root].kind === 'agents', sync: o.sync, d3: o.d3 }, model: modelOf(program, o), attrs: NAMES.map(id => [id, 'integer']), start: NAMES.map(id => Array.from({ length: n }, (_, i) => START[id](i))), want: NAMES.map(id => Array.from(want[id])) });
+  const n = countOf(o), want = expected(program, o, n), model = modelOf(program, o), names = namesIn(model);
+  written.push({ label, opts: { agents: ROOTS[o.root].kind === 'agents', sync: o.sync, d3: o.d3 }, model, attrs: names.map(id => [id, 'integer']), start: names.map(id => Array.from({ length: n }, (_, i) => START[id](i))), want: names.map(id => (want[id] ? Array.from(want[id]) : Array.from({ length: n }, (_, i) => START[id](i)))) });
 }
 async function sections(M, report, only) {
   const wants = x => !only || only.includes(x);
@@ -1002,8 +1046,29 @@ async function sections(M, report, only) {
     }
     for (const [what, e] of Object.entries({ ...SEVERAL, ...(!agents && LONG) })) {
       const wrong = await check(M, [['set', 'b', e]], o);
-      report(`I ${what} [${nameOf(o)}]`, wrong.replace(/WASM: scalarAggregate: unsupported op median[^|]*( \| )?/, '').replace(/( \| )?WebGPU: not supported$/, '')); // they say that they cannot, and another engine runs
+      report(`I ${what} [${nameOf(o)}]`, wrong.replace(NOT_YET, ''));
       keep(`I ${what} [${nameOf(o)}]`, [['set', 'b', e]], o);
+    }
+  }
+  if (wants('J')) for (const o of cases()) {
+    const spec = ROOTS[o.root], agents = spec.kind === 'agents', there = spec.entity || spec.reads;
+    let k = 0;
+    for (const [list, l] of Object.entries({ ...HOLDING, ...(there && (agents ? HELD_BY_AGENTS : HELD_BY_CELLS)) })) for (const [other, [is, to]] of Object.entries(WITH)) for (const op of Object.keys(PASSES)) {
+      if (!['step', 'behaviourStep'].includes(o.root) && k++ % 7) continue;
+      const label = `J ${op}: ${list}, with ${other} [${nameOf(o)}]`, where = one('where', { matching: l, is, to, by: op });
+      const program = [['set', 'b', { fold: ASSERTS.includes(op) ? 'groupStatement' : 'groupCounting', op, of: l, is, to }], ['set', 'c', l.attr ? { len: where } : plus({ fold: 'aggregate', op: 'sum', of: where }, { len: where })]]; // agents nearby come in no order
+      report(label, (await check(M, l.these ? program.slice(0, 1) : program, o)).replace(NOT_YET, ''));
+      keep(label, l.these ? program.slice(0, 1) : program, o);
+    }
+  }
+  if (wants('J')) for (const o of cases()) {
+    const spec = ROOTS[o.root], agents = spec.kind === 'agents', there = spec.entity || spec.reads, rules = {};
+    // Sixteen times the result is whole for these lists.
+    for (const { fold, op } of FOLDED) for (const list of ['an array of whole numbers', 'several decimals', 'one decimal']) rules[`${fold} ${op}: ${list}`] = { times: [{ fold, op, of: HOLDING[list] }, 16] };
+    if (there) for (const by of Object.keys(KEEPS)) for (const [other, [is]] of Object.entries(WITH)) rules[`${by}: those who hold it, with ${other}`] = { len: agents ? { filter: NEAR2, holds: is, by } : { around: is, by } };
+    for (const [rule, e] of Object.entries(rules)) {
+      report(`J ${rule} [${nameOf(o)}]`, (await check(M, [['set', 'b', e]], o)).replace(NOT_YET, ''));
+      keep(`J ${rule} [${nameOf(o)}]`, [['set', 'b', e]], o);
     }
   }
   if (wants('H')) await picks(M, report);
@@ -1180,6 +1245,8 @@ const CONTROLS = [
   ...[['agentWasm', "lowOp === '>' ? OP_F64_GT : OP_F64_GE);", 'OP_F64_GE);'], ['agentWasm', "highOp === '<' ? OP_F64_LT : OP_F64_LE);", 'OP_F64_LE);'], ['agentWebgpu', "${lowOp === '>' ? '>' : '>='}", '>='], ['agentWebgpu', "${highOp === '<' ? '<' : '<='}", '<=']]
     .map(([engine, from, to], k) => breaks(`Count Matching counts the ${k % 2 ? 'high' : 'low'} end although it should not: ${engine}`, 'I', `${engine}/compile.ts`, from, to)),
   breaks('only the last of several wires says whether a value is the same everywhere', 'I', 'loopInvariant.ts', '...sources.map(s => s.nodeId)', 'sources.at(-1)!.nodeId'),
+  ...[['compareWith', "onStack === I32 && (x.valtype === I32 ||", "onStack === I32 && (true ||", 'a list'], ['truthy', 'if (onStack === F64) { em.op(OP_F64_ABS); em.f64Const(0); em.op(OP_F64_GT); }', 'if (onStack === F64) { em.f64ToI32(); em.i32Const(0); em.op(OP_I32_NE_OP); }', 'Yes and No']]
+    .map(([, from, to, where]) => breaks(`the fraction of a number is lost, ${where}: WASM cells`, 'J', 'wasm/compile.ts', from, to)),
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],

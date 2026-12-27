@@ -133,6 +133,42 @@ function cmpToF64Op(op: string): Uint8Array {
 const OP_I32_NE_OP = byte(0x47);
 const OP_I32_LE_S_OP = byte(0x4c);
 
+/** Compare the number on the stack with `x`: as whole numbers only when both are, or the
+ *  fraction of the other would be lost. */
+function compareWith(em: WasmEmitter, onStack: ValType, op: string, x: ValueRef): void {
+  const type = onStack === I32 && (x.valtype === I32 || (isInline(x) && (x.value | 0) === x.value)) ? I32 : F64;
+  if (onStack !== type) em.i32ToF64();
+  pushValueAs(em, x, type);
+  em.op(type === F64 ? cmpToF64Op(op) : cmpToI32Op(op));
+}
+
+/** Does Count Matching count this value of the list? Leaves 1 or 0. An end that is not wired is 0, as on JS. */
+function pushCounts(em: WasmEmitter, value: LocalRef, config: GraphNode['data']['config'], { compare, compareHigh }: Record<string, ValueRef | undefined>): void {
+  const test = (op: string, x: ValueRef = { inline: true, value: 0, valtype: I32 }) => {
+    em.localGet(value.localIdx);
+    compareWith(em, value.valtype, op, x);
+  };
+  switch (config.operation) {
+    case 'notEquals': test('!=', compare); break;
+    case 'greater':   test('>', compare); break;
+    case 'lesser':    test('<', compare); break;
+    case 'between':
+    case 'notBetween':
+      test(config.lowOp === '>' ? '>' : '>=', compare);
+      test(config.highOp === '<' ? '<' : '<=', compareHigh);
+      em.op(OP_I32_AND);
+      if (config.operation === 'notBetween') em.op(OP_I32_EQZ);
+      break;
+    default: test('==', compare); break;
+  }
+}
+
+/** The number on the stack as Yes (1) or No (0). A fraction is Yes, and NaN is No, as on JS. */
+function truthy(em: WasmEmitter, onStack: ValType): void {
+  if (onStack === F64) { em.op(OP_F64_ABS); em.f64Const(0); em.op(OP_F64_GT); }
+  else { em.i32Const(0); em.op(OP_I32_NE_OP); }
+}
+
 // WASM has native f64 intrinsics for sqrt/abs/floor/ceil/min/max (round is
 // floor(x + 0.5)), but NO opcodes for pow or the transcendentals. We import
 // those from the JS host (env.pow, env.exp, …) as func indices 0..N-1; module-
@@ -2887,9 +2923,7 @@ function emitGroupStatement(
 
   const emitCmp = (loadValueOp: () => void, elemValtype: ValType) => {
     loadValueOp();
-    pushValueAs(ctx.emitter, x, elemValtype);
-    if (elemValtype === F64) ctx.emitter.op(cmpToF64Op(cmpOp));
-    else ctx.emitter.op(cmpToI32Op(cmpOp));
+    compareWith(ctx.emitter, elemValtype, cmpOp, x);
     // Stack: [match (i32 0/1)]
     if (isAll) {
       ctx.emitter.localGet(accLocal);
@@ -2992,7 +3026,6 @@ function emitGroupStatement(
     });
   } else {
     // Multi-scalar path
-    let elemValtype: ValType = I32;
     const refs: LocalRef[] = [];
     for (const s of sources) {
       const r = compileValueNode(s.nodeId, ctx, s.portId);
@@ -3000,12 +3033,9 @@ function emitGroupStatement(
         ctx.errors.push(`groupStatement: scalar source ${s.nodeId} not usable`);
         return null;
       }
-      if (r.valtype === F64) elemValtype = F64;
       refs.push(r);
     }
-    for (const ref of refs) {
-      emitCmp(() => pushValueAs(ctx.emitter, ref, elemValtype), elemValtype);
-    }
+    for (const ref of refs) emitCmp(() => ctx.emitter.localGet(ref.localIdx), ref.valtype);
   }
 
   return { localIdx: accLocal, valtype: I32 };
@@ -3093,7 +3123,7 @@ function emitAggregateOrCount(
   }
 
   if (!isNbrPath) {
-    return emitScalarAggregate(ctx, node, sources, mode);
+    return emitScalarAggregate(ctx, node, inputs, sources, mode);
   }
 
   const srcNode = firstSrcNode!;
@@ -3200,22 +3230,6 @@ function emitAggregateOrCount(
   else { ctx.errors.push(`aggregate: unsupported op ${op}`); return null; }
   ctx.emitter.localSet(accLocal);
 
-  // For count mode: target value(s) come from `compare` (and `compareHigh` for
-  // between/notBetween). Operation: equals/notEquals/greater/lesser/between/notBetween.
-  let countCmpOp: string = 'equals';
-  let cmpRef: ValueRef | null = null;
-  let cmpHighRef: ValueRef | null = null;
-  if (mode === 'count') {
-    countCmpOp = (node.data.config.operation as string) || 'equals';
-    // Default 0 matches the JS GroupCountingNode (inputs['compare'] || '0').
-    // Using 1 here was a long-standing parity bug — caused Wireworld and other
-    // models with unwired compare ports to count the wrong values.
-    cmpRef = inputs['compare'] ?? { inline: true, value: 0, valtype: elemValtype };
-    if (countCmpOp === 'between' || countCmpOp === 'notBetween') {
-      cmpHighRef = inputs['compareHigh'] ?? { inline: true, value: 0, valtype: elemValtype };
-    }
-  }
-
   // Loop: for n = 0; n < nbr.size; n++ { acc += neighbors[i*size + n]; }
   ctx.emitter.i32Const(0);
   ctx.emitter.localSet(nLocal);
@@ -3270,31 +3284,7 @@ function emitAggregateOrCount(
           // Stash to a fresh local so we can re-push for between's two compares.
           const elemLocal = ctx.emitter.allocLocal(elemValtype);
           ctx.emitter.localSet(elemLocal);
-          const lo = (node.data.config.lowOp as string) === '>' ? '>' : '>=';
-          const hi = (node.data.config.highOp as string) === '<' ? '<' : '<=';
-          const emitCmp = (cmpOp: string, ref: ValueRef) => {
-            ctx.emitter.localGet(elemLocal);
-            pushValueAs(ctx.emitter, ref, elemValtype);
-            if (elemValtype === F64) ctx.emitter.op(cmpToF64Op(cmpOp));
-            else ctx.emitter.op(cmpToI32Op(cmpOp));
-          };
-          switch (countCmpOp) {
-            case 'notEquals': emitCmp('!=', cmpRef!); break;
-            case 'greater':   emitCmp('>',  cmpRef!); break;
-            case 'lesser':    emitCmp('<',  cmpRef!); break;
-            case 'between':
-              emitCmp(lo, cmpRef!);
-              emitCmp(hi, cmpHighRef!);
-              ctx.emitter.op(OP_I32_AND);
-              break;
-            case 'notBetween':
-              emitCmp(lo, cmpRef!);
-              emitCmp(hi, cmpHighRef!);
-              ctx.emitter.op(OP_I32_AND);
-              ctx.emitter.op(OP_I32_EQZ);
-              break;
-            default: emitCmp('==', cmpRef!); break;
-          }
+          pushCounts(ctx.emitter, { localIdx: elemLocal, valtype: elemValtype }, node.data.config, inputs);
           // if (matched) acc++
           ctx.emitter.ifThen(() => {
             ctx.emitter.localGet(accLocal);
@@ -3306,7 +3296,6 @@ function emitAggregateOrCount(
           // aggregate: depends on op
           // Promote loaded value to f64 if accumulating in f64
           if (accValtype === F64 && elemValtype === I32) ctx.emitter.i32ToF64();
-          if (accValtype === I32 && elemValtype === F64) ctx.emitter.f64ToI32();
 
           if (trackIndex) {
             // Stash loaded value into a local so we can compare AND maybe assign.
@@ -3356,19 +3345,16 @@ function emitAggregateOrCount(
                 ctx.emitter.op(OP_F64_MAX);
                 ctx.emitter.localSet(accLocal);
                 break;
-              // Normalise the (raw i32) element to 0/1 before the bitwise fold so
-              // a non-0/1 array element (e.g. an int/tag attr value) matches the
-              // JS truthiness semantics + WebGPU's bool accumulator. acc stays 0/1.
+              // Yes or No first: a bitwise fold of other numbers would differ from JS
+              // and from WebGPU's bool accumulator. acc stays 0/1.
               case 'and':
-                ctx.emitter.i32Const(0);
-                ctx.emitter.op(OP_I32_NE_OP);
+                truthy(ctx.emitter, elemValtype);
                 ctx.emitter.localGet(accLocal);
                 ctx.emitter.op(OP_I32_AND);
                 ctx.emitter.localSet(accLocal);
                 break;
               case 'or':
-                ctx.emitter.i32Const(0);
-                ctx.emitter.op(OP_I32_NE_OP);
+                truthy(ctx.emitter, elemValtype);
                 ctx.emitter.localGet(accLocal);
                 ctx.emitter.op(OP_I32_OR);
                 ctx.emitter.localSet(accLocal);
@@ -3975,18 +3961,6 @@ function emitArrayAggregate(
   else { ctx.errors.push(`arrayAggregate: unsupported op ${op}`); return null; }
   em.localSet(accLocal);
 
-  let countCmpOp = 'equals';
-  let cmpRef: ValueRef | null = null;
-  let cmpHighRef: ValueRef | null = null;
-  if (mode === 'count') {
-    countCmpOp = (node.data.config.operation as string) || 'equals';
-    // Match JS GroupCountingNode default ('0' when compare is unwired).
-    cmpRef = inputs['compare'] ?? { inline: true, value: 0, valtype: elemValtype };
-    if (countCmpOp === 'between' || countCmpOp === 'notBetween') {
-      cmpHighRef = inputs['compareHigh'] ?? { inline: true, value: 0, valtype: elemValtype };
-    }
-  }
-
   em.i32Const(0); em.localSet(nLocal);
   em.block(() => {
     em.loop(() => {
@@ -3998,37 +3972,12 @@ function emitArrayAggregate(
       if (mode === 'count') {
         const elemLocal = em.allocLocal(elemValtype);
         em.localSet(elemLocal);
-        const lo = (node.data.config.lowOp as string) === '>' ? '>' : '>=';
-        const hi = (node.data.config.highOp as string) === '<' ? '<' : '<=';
-        const emitCmp = (cmpOp: string, ref: ValueRef) => {
-          em.localGet(elemLocal);
-          pushValueAs(em, ref, elemValtype);
-          if (elemValtype === F64) em.op(cmpToF64Op(cmpOp));
-          else em.op(cmpToI32Op(cmpOp));
-        };
-        switch (countCmpOp) {
-          case 'notEquals': emitCmp('!=', cmpRef!); break;
-          case 'greater':   emitCmp('>',  cmpRef!); break;
-          case 'lesser':    emitCmp('<',  cmpRef!); break;
-          case 'between':
-            emitCmp(lo, cmpRef!);
-            emitCmp(hi, cmpHighRef!);
-            em.op(OP_I32_AND);
-            break;
-          case 'notBetween':
-            emitCmp(lo, cmpRef!);
-            emitCmp(hi, cmpHighRef!);
-            em.op(OP_I32_AND);
-            em.op(OP_I32_EQZ);
-            break;
-          default: emitCmp('==', cmpRef!); break;
-        }
+        pushCounts(em, { localIdx: elemLocal, valtype: elemValtype }, node.data.config, inputs);
         em.ifThen(() => {
           em.localGet(accLocal); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(accLocal);
         });
       } else {
         if (accValtype === F64 && elemValtype === I32) em.i32ToF64();
-        if (accValtype === I32 && elemValtype === F64) em.f64ToI32();
         if (trackIndex) {
           const elemLocal = em.allocLocal(F64);
           em.localSet(elemLocal);
@@ -4049,13 +3998,11 @@ function emitArrayAggregate(
               em.localGet(accLocal); em.op(OP_F64_MIN); em.localSet(accLocal); break;
             case 'max':
               em.localGet(accLocal); em.op(OP_F64_MAX); em.localSet(accLocal); break;
-            // Normalise the raw i32 element to 0/1 before the bitwise fold (see
-            // the nbr-path aggregate) so a non-0/1 array element matches JS/WebGPU.
             case 'and':
-              em.i32Const(0); em.op(OP_I32_NE_OP);
+              truthy(em, elemValtype);
               em.localGet(accLocal); em.op(OP_I32_AND); em.localSet(accLocal); break;
             case 'or':
-              em.i32Const(0); em.op(OP_I32_NE_OP);
+              truthy(em, elemValtype);
               em.localGet(accLocal); em.op(OP_I32_OR); em.localSet(accLocal); break;
           }
         }
@@ -4095,6 +4042,7 @@ function emitArrayAggregate(
 function emitScalarAggregate(
   ctx: WasmCompileCtx,
   node: GraphNode,
+  inputs: Record<string, ValueRef | undefined>,
   sources: Array<{ nodeId: string; portId: string }>,
   mode: 'aggregate' | 'count' | 'groupOperator',
 ): LocalRef | null {
@@ -4242,9 +4190,8 @@ function emitScalarAggregate(
     }
   }
 
-  // Promote everything to f64 for arithmetic, i32 for and/or/count
-  const anyFloat = sourceRefs.some(r => r.valtype === F64);
-  const accValtype: ValType = (mode === 'count' || op === 'and' || op === 'or') ? I32 : (anyFloat ? F64 : F64);
+  // f64 for arithmetic, i32 for and/or/count
+  const accValtype: ValType = (mode === 'count' || op === 'and' || op === 'or') ? I32 : F64;
   const accLocal = ctx.emitter.allocLocal(accValtype);
 
   // Initialise accumulator
@@ -4258,63 +4205,10 @@ function emitScalarAggregate(
   else { ctx.errors.push(`scalarAggregate: unsupported op ${op}`); return null; }
   ctx.emitter.localSet(accLocal);
 
-  // For count mode, build the comparison setup once
-  let countCmpOp = 'equals';
-  let cmpRef: ValueRef | null = null;
-  let cmpHighRef: ValueRef | null = null;
-  let elemValtype: ValType = anyFloat ? F64 : I32;
-  if (mode === 'count') {
-    countCmpOp = (node.data.config.operation as string) || 'equals';
-    cmpRef = ((): ValueRef => {
-      const e = (ctx.inputToSource.get(`${node.id}:compare`));
-      if (e) {
-        const r = compileValueNode(e.nodeId, ctx, e.portId);
-        if (r) { elemValtype = r.valtype; return r; }
-      }
-      return { inline: true, value: 1, valtype: elemValtype };
-    })();
-    if (countCmpOp === 'between' || countCmpOp === 'notBetween') {
-      const e = ctx.inputToSource.get(`${node.id}:compareHigh`);
-      if (e) {
-        const r = compileValueNode(e.nodeId, ctx, e.portId);
-        if (r) cmpHighRef = r;
-      }
-      if (!cmpHighRef) cmpHighRef = { inline: true, value: 1, valtype: elemValtype };
-    }
-  }
-  const lo = (node.data.config.lowOp as string) === '>' ? '>' : '>=';
-  const hi = (node.data.config.highOp as string) === '<' ? '<' : '<=';
-
   // Combine each source
   for (const ref of sourceRefs) {
     if (mode === 'count') {
-      // Stash this source's value, compare, conditionally bump count
-      const elemLocal = ctx.emitter.allocLocal(elemValtype);
-      pushValueAs(ctx.emitter, ref, elemValtype);
-      ctx.emitter.localSet(elemLocal);
-      const emitCmp = (op2: string, ref2: ValueRef) => {
-        ctx.emitter.localGet(elemLocal);
-        pushValueAs(ctx.emitter, ref2, elemValtype);
-        if (elemValtype === F64) ctx.emitter.op(cmpToF64Op(op2));
-        else ctx.emitter.op(cmpToI32Op(op2));
-      };
-      switch (countCmpOp) {
-        case 'notEquals': emitCmp('!=', cmpRef!); break;
-        case 'greater':   emitCmp('>',  cmpRef!); break;
-        case 'lesser':    emitCmp('<',  cmpRef!); break;
-        case 'between':
-          emitCmp(lo, cmpRef!);
-          emitCmp(hi, cmpHighRef!);
-          ctx.emitter.op(OP_I32_AND);
-          break;
-        case 'notBetween':
-          emitCmp(lo, cmpRef!);
-          emitCmp(hi, cmpHighRef!);
-          ctx.emitter.op(OP_I32_AND);
-          ctx.emitter.op(OP_I32_EQZ);
-          break;
-        default: emitCmp('==', cmpRef!); break;
-      }
+      pushCounts(ctx.emitter, ref, node.data.config, inputs);
       ctx.emitter.ifThen(() => {
         ctx.emitter.localGet(accLocal);
         ctx.emitter.i32Const(1);
@@ -4322,8 +4216,8 @@ function emitScalarAggregate(
         ctx.emitter.localSet(accLocal);
       });
     } else {
-      // Push the source value (as f64 for numeric ops, i32 for and/or)
-      pushValueAs(ctx.emitter, ref, accValtype);
+      if (accValtype === F64) pushValueAs(ctx.emitter, ref, F64);
+      else { ctx.emitter.localGet(ref.localIdx); truthy(ctx.emitter, ref.valtype); }
       // Combine with accumulator
       switch (op) {
         case 'sum':
@@ -4347,18 +4241,12 @@ function emitScalarAggregate(
           ctx.emitter.op(OP_F64_MAX);
           ctx.emitter.localSet(accLocal);
           break;
-        // Normalise the raw i32 source to 0/1 before the bitwise fold (see the
-        // nbr-path aggregate) so a non-0/1 scalar source matches JS/WebGPU.
         case 'and':
-          ctx.emitter.i32Const(0);
-          ctx.emitter.op(OP_I32_NE_OP);
           ctx.emitter.localGet(accLocal);
           ctx.emitter.op(OP_I32_AND);
           ctx.emitter.localSet(accLocal);
           break;
         case 'or':
-          ctx.emitter.i32Const(0);
-          ctx.emitter.op(OP_I32_NE_OP);
           ctx.emitter.localGet(accLocal);
           ctx.emitter.op(OP_I32_OR);
           ctx.emitter.localSet(accLocal);
@@ -4636,7 +4524,6 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         };
         const elemValtype = attrValType(attr.type);
         loadElem();
-        pushValueAs(ctx.emitter, compare, elemValtype);
         const cmp = (() => {
           switch (op) {
             case 'notEquals':    return '!=';
@@ -4647,8 +4534,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
             default:             return '==';
           }
         })();
-        if (elemValtype === F64) ctx.emitter.op(cmpToF64Op(cmp));
-        else ctx.emitter.op(cmpToI32Op(cmp));
+        compareWith(ctx.emitter, elemValtype, cmp, compare);
         // Sub-attribute: AND with parent_match. Skipped cells short-circuit
         // before the comparison's outcome can include them.
         if (subF) {
@@ -4821,10 +4707,6 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
     const firstSrcNode = ctx.nodeMap.get(firstSrc.nodeId);
     const isNbrPath = sources.length === 1 && firstSrcNode?.data.nodeType === 'getNeighborsAttribute';
 
-    const cmpOp = (node.data.config.operation as string) || 'equals';
-    const lo = (node.data.config.lowOp as string) === '>' ? '>' : '>=';
-    const hi = (node.data.config.highOp as string) === '<' ? '<' : '<=';
-
     if (!isNbrPath) {
       // Try ArrayRef source
       const arrSrc = firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId) && sources.length === 1
@@ -4836,8 +4718,6 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
       // Loop over arrSrc, push matching n into out scratch.
       const em = ctx.emitter;
       const elemValtype = arrSrc.elemValtype;
-      const cmpRef = inputs['compare'] ?? { inline: true, value: 0, valtype: elemValtype };
-      const cmpHighRef = inputs['compareHigh'] ?? { inline: true, value: 0, valtype: elemValtype };
       // Reserve worst-case scratch up-front
       takeRoom(ctx, arrSrc.most * 4);
       const outOff = em.allocLocal(I32);
@@ -4856,25 +4736,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
           // Load arr[k] and stash
           const elemLoc = em.allocLocal(elemValtype);
           em.localGet(k); emitArrayLoadElem(em, arrSrc); em.localSet(elemLoc);
-          // Compare
-          const emitCmp = (op2: string, ref: ValueRef) => {
-            em.localGet(elemLoc);
-            pushValueAs(em, ref, elemValtype);
-            if (elemValtype === F64) em.op(cmpToF64Op(op2));
-            else em.op(cmpToI32Op(op2));
-          };
-          switch (cmpOp) {
-            case 'notEquals': emitCmp('!=', cmpRef); break;
-            case 'greater':   emitCmp('>',  cmpRef); break;
-            case 'lesser':    emitCmp('<',  cmpRef); break;
-            case 'between':
-              emitCmp(lo, cmpRef); emitCmp(hi, cmpHighRef); em.op(OP_I32_AND);
-              break;
-            case 'notBetween':
-              emitCmp(lo, cmpRef); emitCmp(hi, cmpHighRef); em.op(OP_I32_AND); em.op(OP_I32_EQZ);
-              break;
-            default: emitCmp('==', cmpRef); break;
-          }
+          pushCounts(em, { localIdx: elemLoc, valtype: elemValtype }, node.data.config, inputs);
           em.ifThen(() => {
             em.localGet(outLen); em.i32Const(4); em.op(OP_I32_MUL);
             em.localGet(outOff); em.op(OP_I32_ADD);
@@ -4899,8 +4761,6 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
       return null;
     }
     const elemValtype = attrValType(attr.type);
-    const cmpRef = inputs['compare'] ?? { inline: true, value: 0, valtype: elemValtype };
-    const cmpHighRef = inputs['compareHigh'] ?? { inline: true, value: 0, valtype: elemValtype };
     const em = ctx.emitter;
     // Sub-attribute iteration: non-matching neighbors are excluded BEFORE the
     // user's comparison reaches them (matches the JS iteration contract).
@@ -4941,24 +4801,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         else em.i32Load(attr.readOffset, 2);
         const elemLoc = em.allocLocal(elemValtype);
         em.localSet(elemLoc);
-        const emitCmp = (op2: string, ref: ValueRef) => {
-          em.localGet(elemLoc);
-          pushValueAs(em, ref, elemValtype);
-          if (elemValtype === F64) em.op(cmpToF64Op(op2));
-          else em.op(cmpToI32Op(op2));
-        };
-        switch (cmpOp) {
-          case 'notEquals': emitCmp('!=', cmpRef); break;
-          case 'greater':   emitCmp('>',  cmpRef); break;
-          case 'lesser':    emitCmp('<',  cmpRef); break;
-          case 'between':
-            emitCmp(lo, cmpRef); emitCmp(hi, cmpHighRef); em.op(OP_I32_AND);
-            break;
-          case 'notBetween':
-            emitCmp(lo, cmpRef); emitCmp(hi, cmpHighRef); em.op(OP_I32_AND); em.op(OP_I32_EQZ);
-            break;
-          default: emitCmp('==', cmpRef); break;
-        }
+        pushCounts(em, { localIdx: elemLoc, valtype: elemValtype }, node.data.config, inputs);
         // Sub-attribute: AND with parent_match so non-matching cells are
         // excluded from the output indexes.
         if (subGC) {
