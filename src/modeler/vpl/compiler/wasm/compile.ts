@@ -5795,8 +5795,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     // Tag operations — int arithmetic with modulo
     if (op === 'next' || op === 'previous') {
       pushCellByteOffset(ctx, attr.itemBytes); // store addr
-      pushCellByteOffset(ctx, attr.itemBytes); // load addr
-      em.i32Load(attr.writeOffset, 2);
+      emitCellRead(ctx, attr, true);
       if (op === 'next') {
         em.i32Const(1); em.op(OP_I32_ADD);
       } else {
@@ -5813,8 +5812,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     if (op === 'or' || op === 'and') {
       if (!v) { ctx.errors.push(`updateAttribute ${op}: missing value`); return false; }
       pushCellByteOffset(ctx, attr.itemBytes); // store addr
-      pushCellByteOffset(ctx, attr.itemBytes); // load addr
-      em.i32Load8U(attr.writeOffset, 0);
+      emitCellRead(ctx, attr, true);
       // current as 0/1 bool
       em.i32Const(0); em.op(OP_I32_NE_OP);
       pushValueAs(em, v, I32);
@@ -5826,10 +5824,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
 
     // Read current value from WRITE buffer (matches JS read-modify-write semantics)
     pushCellByteOffset(ctx, attr.itemBytes);  // address for store
-    pushCellByteOffset(ctx, attr.itemBytes);  // address for load
-    if (t === 'bool') em.i32Load8U(attr.writeOffset, 0);
-    else if (t === 'float') em.f64Load(attr.writeOffset, 3);
-    else em.i32Load(attr.writeOffset, 2);
+    emitCellRead(ctx, attr, true); // the fallback value where the cell does not have it, like JS
     // Now stack: [storeAddr, currentValue]
 
     switch (op) {
