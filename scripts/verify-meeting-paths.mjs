@@ -1217,6 +1217,7 @@ const CONTROLS = [
     ['agentWasm/compile.ts', 'walksCopy(node) ? em', 'false ? em', 'WASM agents'], ['webgpu/compile.ts', "walksCopy(node) && source?.", 'false && source?.', 'WebGPU cells'],
     ['agentWebgpu/compile.ts', 'walksCopy(node) ? copyOfArray', 'false ? copyOfArray', 'WebGPU agents']]
     .map(([file, from, to, engine]) => breaks(`an array changes while it is walked: ${engine}`, 'A', file, from, to)),
+  breaks('a copy of an array that a card takes for the array itself', 'I', 'webgpu/compile.ts', '`  var ${name}: array<${elemType}, ${size}>;\\n  ${name} = ${from};`', '`  var ${name} = ${from};`'),
   ...[['wasm/compile.ts', 'const byName = !firstMatchOnly &&', 'const byName = false &&', 'WASM cells'], ['agentWasm/compile.ts', "if (!firstMatchOnly && ctx.adj.nodeMap.get(condSrc.nodeId)", 'if (false && ctx.adj.nodeMap.get(condSrc.nodeId)', 'WASM agents'],
     ['webgpu/compile.ts', "? emitLet(ctx, ref.type, ref.expr, 'kept') : ref", '? ref : ref', 'WebGPU cells'], ['agentWebgpu/compile.ts', "? emitLet(ctx, ref.type, ref.expr, 'kept') : ref", '? ref : ref', 'WebGPU agents']]
     .map(([file, from, to, engine]) => breaks(`a branch changes the inputs of its own node: ${engine}`, 'A', file, from, to)),

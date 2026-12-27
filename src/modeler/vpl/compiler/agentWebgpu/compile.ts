@@ -42,7 +42,7 @@
 
 import type { Attribute, GraphNode, GraphEdge, CAModel } from '../../../../model/types';
 import type { ValueRef, WgslType } from '../webgpu/compile';
-import { castTo, WGSL_F32_MAX } from '../webgpu/compile';
+import { castTo, declareCopy, WGSL_F32_MAX } from '../webgpu/compile';
 import { emitWgsl, wgslFloatLit } from '../expression/emitWgsl';
 import { buildVarMap, parseExpression, clampVisibleCount } from '../expression/parser';
 import { emitLogicWgsl } from '../expression/emitLogic';
@@ -2403,8 +2403,8 @@ function emitValueSwitchArray(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRef
 /** The list as it is now. */
 function copyOfArray(ctx: AgentWgpuCtx, arr: AgentArrayRef): AgentArrayRef {
   if (!('arrName' in arr)) return { ...arr, yes: copyOfArray(ctx, arr.yes), no: copyOfArray(ctx, arr.no) };
-  const arrName = fresh(ctx, 'walk');
-  ctx.lines.push(`  var ${arrName} = ${arr.arrName};`);
+  const arrName = fresh(ctx, 'walk'), variable = [...ctx.arrayVarNames.values()].find(v => v.name === arr.arrName);
+  ctx.lines.push(declareCopy(arrName, arr.arrName, arr.elemType, variable?.len ?? arrCapOf(ctx)));
   return { ...arr, arrName };
 }
 

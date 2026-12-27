@@ -641,6 +641,10 @@ function attrElemType(t: string): WgslType {
   return 'i32';
 }
 
+/** The array `name`, a copy of `from`. NOT `var name = from;`: that is a copy in WGSL, but on a
+ *  real card (NVIDIA, Chrome on Windows) the new name then reads what is written to `from` later. */
+export const declareCopy = (name: string, from: string, elemType: WgslType, size: number) => `  var ${name}: array<${elemType}, ${size}>;\n  ${name} = ${from};`;
+
 /** Allocate a fresh per-thread `var arr: array<T, CAP>; var arr_len: i32 = 0;`
  *  inside the current function body. `cap` is the most the list can hold, as tight as the
  *  node knows it (tag count, source.maxLen). It is taken at its word: a list can be longer
@@ -3738,7 +3742,7 @@ function compileFlowChain(ctx: CompileCtx, sourceNodeId: string, sourcePortId: s
       // (A Value Switch already copies the array it picks.)
       const source = ctx.nodeMap.get(arrSource.nodeId);
       const walked = walksCopy(node) && source?.data.nodeType === 'getVariable' ? { ...arrRef, name: fresh(ctx, 'walk') } : arrRef;
-      if (walked !== arrRef) ctx.lines.push(`  var ${walked.name} = ${arrRef.name};`);
+      if (walked !== arrRef) ctx.lines.push(declareCopy(walked.name, arrRef.name, arrRef.elemType, arrRef.maxLen));
       const fi = fresh(ctx, 'fei');
       const elemName = fresh(ctx, 'feiE');
       ctx.lines.push(`  for (var ${fi}: i32 = 0; ${fi} < ${arrRef.lenName}; ${fi} = ${fi} + 1) {`);
