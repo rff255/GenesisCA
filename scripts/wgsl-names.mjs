@@ -3,6 +3,15 @@
 // engine; Node has no WebGPU, so without this the harnesses only see that a shader came out.
 const TOKENS = /\/\/[^\n]*|\b(?:var(?:\s*<[^>]*>)?|let|const|fn|override|struct|alias)\s+(\w+)|\b(\w+)\s*:\s*(?=[a-z])|[{};]|\b(_\w+)\b/g;
 
+/** Values stored as they are in a variable of another type, which a card rejects too ("cannot
+ *  assign 'i32' to 'f32'"): `a = b;` and `a = b[..];`, for the generated names. */
+export function wrongTypes(code) {
+  const types = new Map(), bad = [];
+  for (const [, name, type] of code.matchAll(/\b(?:var|let)(?:\s*<[^>]*>)?\s+(_\w+)\s*:\s*(array<\w+|\w+)/g)) types.set(name, type.replace('array<', ''));
+  for (const [text, to, from] of code.matchAll(/\b(_\w+)(?:\[[^\]=]*\]|\s*:\s*\w+)?\s*=\s*(_\w+)(?:\[[^\]]*\])?;/g)) if (types.has(to) && types.has(from) && types.get(to) !== types.get(from)) bad.push(text);
+  return bad;
+}
+
 /** Every generated name (they start with `_`) with no declaration in reach, each once. */
 export function unresolvedNames(code) {
   const scopes = [new Set()], bad = new Set();

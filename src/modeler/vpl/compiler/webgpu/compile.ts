@@ -2544,7 +2544,12 @@ function materialiseFoldInput(
   if (sources.length === 1 && !isNbrPath && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)) {
     const ar = compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId);
     if (!ar) { ctx.errors.push(`${op}: array source ${firstSrc.nodeId} did not materialise`); return null; }
-    return ar;
+    if (op !== 'median') return ar;
+    // Sorted in place, so in a copy: the list may be a variable, or be read again.
+    const tmp = allocArray(ctx, 'f32', 'fldAr', ar.maxLen), k = fresh(ctx, 'fldAk');
+    ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${ar.lenName}; ${k} = ${k} + 1) { ${tmp.name}[${k}] = ${castTo({ expr: arrLoad(ar, k), type: ar.elemType }, 'f32')}; }`);
+    ctx.lines.push(`  ${tmp.lenName} = ${ar.lenName};`);
+    return tmp;
   }
   if (isNbrPath) {
     const srcNode = firstSrcNode!;
@@ -2664,7 +2669,7 @@ function emitAggregateOrCount(
       ctx.lines.push(`  if (${inArr.lenName} > 0) {`);
       ctx.lines.push(`    ${idxName} = i32(${rName} * f32(${inArr.lenName}));`);
       ctx.lines.push(`    if (${idxName} >= ${inArr.lenName}) { ${idxName} = ${inArr.lenName} - 1; }`);
-      ctx.lines.push(`    ${resName} = ${arrLoad(inArr, idxName)};`);
+      ctx.lines.push(`    ${resName} = ${castTo({ expr: arrLoad(inArr, idxName), type: inArr.elemType }, 'f32')};`);
       ctx.lines.push(`  }`);
       const resRef: ValueRef = { expr: resName, type: 'f32' };
       setCachedPort(ctx, node.id, 'index', { expr: idxName, type: 'i32' });

@@ -48,7 +48,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { unresolvedNames } from './wgsl-names.mjs';
+import { unresolvedNames, wrongTypes } from './wgsl-names.mjs';
 import { shaderOnCpu } from './wgsl-on-cpu.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -561,6 +561,8 @@ const N_CELLS = d3 => (d3 ? 24 : 12), N_AGENTS = 10;
 const attempt = (shader, f) => {
   const lost = unresolvedNames(shader);
   if (lost.length) return `the shader does not know ${lost}`;
+  const [mixed] = wrongTypes(shader);
+  if (mixed) return `another type is stored: ${mixed}`;
   // A card refuses a place behind the end of an array; in JavaScript the array would grow.
   for (const [, name, size] of shader.matchAll(/var (\w+): array<\w+, (\d+)>/g)) for (const [, k] of shader.matchAll(new RegExp(`\\b${name}\\[(\\d+)\\]`, 'g'))) if (+k >= +size) return `${name} has ${size} places, not ${k}`;
   try { return f(); } catch (e) { return e.message; }
@@ -968,6 +970,11 @@ const AGENT_TAKERS = {
 };
 AGENT_TAKERS['Pick Random Agent'] = l => [['set', 'b', { anyAgent: l }]];
 AGENT_TAKERS['Pick N Random Agents'] = l => [['set', 'b', { get: { someAgents: l }, place: 0 }]];
+/** A list that was asked for its median is as it was: in the order it had. */
+const AFTER_MEDIAN = agents => {
+  const asked = (l, op) => [...FILL, ['set', 'b', { times: [{ fold: 'aggregate', op, of: l }, 2] }], ['set', 'c', { fold: 'aggregate', op: 'sum', of: { matching: l, is: 3, by: 'greater' } }]], own = one('own', agents ? { attr: ARR } : { matching: ARR, is: -1, by: 'greater' });
+  return { 'the order of an array after its median': asked(ARR, 'median'), 'the order of a list after its median': asked(own, 'median') };
+};
 /** One node in both branches, and again after its array was set. */
 const IN_BOTH = x => [['if', ['>', A_, 1], [['arr', 1, 2], ['set', 'b', x]], [['arr', 2, 2], ['set', 'b', x]]], ['arr', 3, 2], ['set', 'c', x]];
 const COUNTED = {
@@ -1090,6 +1097,10 @@ async function sections(M, report, only) {
       const wrong = await check(M, program, o);
       report(label, taker === MANY_WRITTEN ? wrong.replace(/( \| )?WebGPU: not supported$/, '') : wrong); // no order between agents there
       if (!taker.includes('Random') && taker !== MANY_WRITTEN) keep(label, program, o);
+    }
+    for (const [rule, program] of Object.entries(AFTER_MEDIAN(agents && !alone))) {
+      report(`I ${rule} [${nameOf(o)}]`, await check(M, program, o));
+      keep(`I ${rule} [${nameOf(o)}]`, program, o);
     }
     for (const [what, x] of Object.entries(COUNTED)) {
       report(`I ${what} in both branches and after them [${nameOf(o)}]`, await check(M, IN_BOTH(x), o));
@@ -1271,6 +1282,8 @@ const dirOf = 'src/modeler/vpl/compiler/';
 const breaks = (what, hits, file, from, to) => ({ what, hits, edits: [{ file: dirOf + file, from, to }] });
 const IN = 'unshareFlow.ts', WHEN = 'readWhenUsed.ts';
 const CONTROLS = [
+  breaks('the median sorts the list itself: WebGPU cells', 'I', 'webgpu/compile.ts', "if (op !== 'median') return ar;", "if (op !== 'median' || ar.elemType === 'i32') return ar;"),
+  breaks('a whole number picked at random is stored as a decimal: WebGPU cells', 'J', 'webgpu/compile.ts', "castTo({ expr: arrLoad(inArr, idxName), type: inArr.elemType }, 'f32')", 'arrLoad(inArr, idxName)'),
   breaks('a wire from one macro to another is lost', 'A', 'macroExpand.ts', '? sourcesOf(e.source, portOf(e.sourceHandle), on)', '? []'),
   breaks('a wire straight through a macro is lost', 'A', 'macroExpand.ts', "typeOf(e.source) === 'macroInput' ? feedersOf(instance, portOf(e.sourceHandle), seen)", "typeOf(e.source) === 'macroInput' ? []"),
   ...['Init Event', 'Output Mapping'].map((root, k) => breaks(`JS declares no variable under an ${root}`, 'A', 'compile.ts',
