@@ -139,6 +139,18 @@ const followTests = (d: StateDiagram, attrId: string, edit: TagOptionsEdit): Sta
   return value === x.test.value ? x : { ...x, test: { ...x.test, value } };
 });
 
+/** What a deleted attribute, neighborhood or indicator leaves in the formulas: an input that
+ *  names nothing, which the diagram reports until the user picks something else. */
+export function forgetInInputs(model: CAModel, field: 'attributeId' | 'neighborhoodId' | 'indicatorId', id: string): CAModel {
+  return mapDiagrams(model, (_a, d) => mapInputs(d, x =>
+    ((x as Partial<Record<typeof field, string>>)[field] === id ? { ...x, [field]: '' } : x)));
+}
+
+/** The attribute got another type, so its values are written differently: what a formula
+ *  compares it with has to be chosen again. */
+export const forgetTestValues = (model: CAModel, attrId: string): CAModel => mapDiagrams(model, (_a, d) => mapInputs(d, x =>
+  ('test' in x && x.test && x.attributeId === attrId ? { ...x, test: { ...x.test, value: '' } } : x)));
+
 export const idsOf = (d: StateDiagram | undefined): string[] =>
   (d ? [...d.states, ...d.groups, ...d.arrows, ...d.arrows.flatMap(a => a.exits)].map(x => x.id) : []);
 

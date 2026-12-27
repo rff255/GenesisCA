@@ -8,7 +8,7 @@
 > **Also read** — a change here usually reaches [`cell-features.md`](cell-features.md) (attributes that belong to a tag) ·
 > [`compiler-core.md`](compiler-core.md) · [`agent-compilers.md`](agent-compilers.md) (lists of agents) ·
 > [`macros.md`](macros.md) (the graphs a diagram owns are `MacroDef`s) · [`modeler-ui.md`](modeler-ui.md) (tag option edits, undo, the canvas) ·
-> [`testing-harnesses.md`](testing-harnesses.md).
+> [`io-and-formats.md`](io-and-formats.md) (what loading repairs) · [`testing-harnesses.md`](testing-harnesses.md).
 > Keep following those onward until a pass turns up nothing new; the reading is not done at the first
 > doc that answers your question. See *Read to CLOSURE, not to the first hit* in `../../CLAUDE.md`.
 >
@@ -23,6 +23,7 @@
 - What is refused, and the list of problems
 - Editing: pure functions, one history
 - Deleting
+- Copies, macro files, damaged files
 - The editor on screen
 - Traps
 - Tests
@@ -85,7 +86,8 @@ An arrow to a **group** arrives at the group's start state (`initialStateId`, el
 - A `graph` entry is one graph before a change on the canvas; a `model` entry is the model before and after an edit.
 - ⚠ Undo does not put the old model back: `revertEdit` ([revertEdit.ts](src/model/revertEdit.ts)) takes only what the edit changed out of the model of NOW, because side panels change it without a history entry.
 - ⚠ An edit that is not recorded but rewrites graphs (a tag option deleted in the attribute panel of a tag without a diagram) must be replayed in the entries (`replayInHistory`), or undo brings old option positions back.
-- Attribute panel edits are recorded only for attributes that have a diagram or belong to one.
+- Attribute panel edits, duplicating included, are recorded only for attributes that have a diagram or belong to one.
+- A canvas change that also adds or removes macros (paste, Create Macro, Undo Macro, import, Make Independent) is ONE entry: the reducer's `joinSnapshot` puts the model edit into the snapshot just pushed. So push the snapshot FIRST (`takeSnapshot` in graphState.ts for code outside GraphEditor).
 
 ## Deleting
 
@@ -94,6 +96,18 @@ An arrow to a **group** arrives at the group's start state (`initialStateId`, el
 [deletion.ts](src/model/deletion.ts) writes the text of the dialog by **doing the deletion on the side and comparing the two models**, so the list cannot differ from what happens. Every way to delete goes through `useAskedDeletions` ([askedDeletions.tsx](src/modeler/stateMachine/askedDeletions.tsx)): the canvas, the panel, the options list, Remove diagram, deleting or retyping the attribute. Without consequences there is no dialog.
 
 What follows from a deleted or retyped attribute is one function for all three attribute lists: [attributeCascade.ts](src/model/attributeCascade.ts).
+
+## Copies, macro files, damaged files
+
+Ids of states, groups, arrows, exits and owned graphs are unique in a model. **Everything that makes a second diagram gives all of them new ids** (`freshElementIds`, [machineCopy.ts](src/model/machineCopy.ts)); `Renaming` carries the two maps, attribute ids and ids inside a diagram, to every place that names one: `renamedDiagram`, `ownedByCopy`, node settings, exit handles (`exitPort`), `parentGroups`. A new place that stores such an id must be added there AND in [macroImportPlan.ts](src/model/macroImportPlan.ts).
+
+- **Duplicate an attribute** (`duplicateAttribute`): the copy has its own diagram and owned graphs. What they say about the original they say about the copy; the canvas, other attributes and other machines still mean the original. It asks nothing about the kind of attribute.
+- **A macro file** (`collectMacroExport`, [macroReferences.ts](src/model/macroReferences.ts)) takes the diagram and its owned graphs along if something in the macro runs the machine or asks for one of its states, by a node or by a formula. ⚠ A tag that is only read or written goes as a **plain tag**; `parentGroups` that name its groups become `parentValues`.
+- **Import**: a tag that is imported as new gets its diagram with new ids. A tag that is remapped keeps the diagram it has HERE; the one in the file stays out, with its owned graphs and with everything only they need (`neededRows`; the dialog says "stays out"). States and groups are found by name. The suggestion is "Import as new" when the tag here lacks a state or group.
+- ⚠ Consequence: import a macro that only reads a tag, then one that runs its machine, and there are two tags, because the first came without a diagram.
+- **Loading a model** runs `repairDiagrams` ([repairDiagrams.ts](src/model/repairDiagrams.ts)): one state per option, no unknown or double ids, no rings of groups, no owned graph without a place (it is kept as an ordinary macro). The rest of the app relies on this and does not check again. A sound model comes back as the same object; what was repaired is a warning in the console. What the user can see and repair in the editor is left to the list of problems.
+- ⚠ **A version of the app without state machines** loads and saves a file with diagrams without losing them, and its rules skip Run State Machine without an error. Options added or deleted there are repaired on the next load ("Check which state is which"); options REORDERED there give the states other names, and nothing can notice it.
+- A `.gcastate`, a preset and a CSV hold values, never a diagram.
 
 ## The editor on screen
 
@@ -113,12 +127,14 @@ What follows from a deleted or retyped attribute is one function for all three a
 - The editor waits with the canvas until its width is known (`narrow === undefined`): React Flow fits the view once, to the room it has at that moment.
 - Formula text is stored 500 ms after the last key or when the field is left. Each store recompiles the rule, and in Live it runs.
 - A formula input that compares a tag must store an option's position; a value that is no option is an error, not a comparison that never holds.
-- Not supported yet: the diagram does not travel with a duplicated attribute, a macro file or the clipboard between models.
+- The clipboard carries nodes and macros, no attributes: a Run State Machine pasted into another model names an attribute that is not there and gets the amber badge, like any other node. Use a macro file to take the machine along.
+- A node that is grey in Add Node can still be pasted. The compiler refuses it (`stateMachines.ts` reads the same lists).
 
 ## Tests
 
 - [verify-state-machines.mjs](scripts/verify-state-machines.mjs): the generated rule against an interpreter that shares no code with it ([state-machine-interpreter.mjs](scripts/state-machine-interpreter.mjs)); section I the opened formulas, section J machines built only with the editor's edits.
 - [verify-diagram-edits.mjs](scripts/verify-diagram-edits.mjs): every edit, random edits with undo and redo to equal models, the deletion dialog, the problems, the drawn shapes.
+- [verify-machine-operations.mjs](scripts/verify-machine-operations.mjs): the machines of the first harness saved and loaded, duplicated, exported and imported, imported again onto other option orders, damaged at random: they must hold together and still do what the interpreter says.
 - [state-machine-gpu-page.mjs](scripts/state-machine-gpu-page.mjs): the same models on a real graphics card, inside the app.
 - [test-tag-options.mjs](scripts/test-tag-options.mjs): the diagram follows its tag's options.
 

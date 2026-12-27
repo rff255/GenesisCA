@@ -24,7 +24,7 @@ import { RerouteNodeComponent } from './RerouteNodeComponent';
 import { useModel } from '../../model/ModelContext';
 import { buildMacroFile, downloadMacroFile, parseMacroFile } from '../../model/fileOperations';
 import {
-  buildReferenceBundle, collectMacroExportDefs, collectMacroReferences, macroOriginOf,
+  buildReferenceBundle, collectMacroExport, collectMacroReferences, defsWithDiagramsOf, macroOriginOf,
 } from '../../model/macroReferences';
 import type { CollectedReferences } from '../../model/macroReferences';
 import { applyImportPlan, planImport, planNeedsDialog } from '../../model/macroImportPlan';
@@ -231,7 +231,7 @@ function graphKindLabel(kind: ActiveGraphKind): string {
 }
 
 import { hoveredPort, subscribeHoveredPort, setHoveredPort } from './graphState';
-import { setIsConnecting, setConnectingFrom, isConnectingGlobal, setShowPortLabels, showPortLabelsGlobal, showGridGlobal, setShowGrid as setShowGridGlobal, snapEnabledGlobal, setSnapEnabled as setSnapEnabledGlobal, setConnectedHandlesFromEdges, setConnectionHazards, getSavedGraphViewport, setSavedGraphViewport, savedCurrentScope, setSavedCurrentScope, subscribeCurrentModelElementDrag, setCompatibleHandlesForDrag, clearCompatibleHandlesForDrag, setCurrentModelElementDrag, compatibleHandlesForDrag, currentModelElementDrag, setQuickAddApi, setActiveGraphKind, hasPendingMacroImport, takePendingMacroImport, displayNodeLabel, displayNodeDescription, setControlPick, getControlPick, setOpenMacroScope, getOpenMacroScope, setScopeMoveApi, setScopeDrag, getScopeDrag, organizeStyleGlobal, setOrganizeStyle, diagramOfScope, diagramScopeId, setOpenScope, type OrganizeStyle, type ScopeDragPointer, type ActiveGraphKind } from './graphState';
+import { setIsConnecting, setConnectingFrom, isConnectingGlobal, setShowPortLabels, showPortLabelsGlobal, showGridGlobal, setShowGrid as setShowGridGlobal, snapEnabledGlobal, setSnapEnabled as setSnapEnabledGlobal, setConnectedHandlesFromEdges, setConnectionHazards, getSavedGraphViewport, setSavedGraphViewport, savedCurrentScope, setSavedCurrentScope, subscribeCurrentModelElementDrag, setCompatibleHandlesForDrag, clearCompatibleHandlesForDrag, setCurrentModelElementDrag, compatibleHandlesForDrag, currentModelElementDrag, setQuickAddApi, setActiveGraphKind, hasPendingMacroImport, takePendingMacroImport, displayNodeLabel, displayNodeDescription, setControlPick, getControlPick, setOpenMacroScope, getOpenMacroScope, setScopeMoveApi, setScopeDrag, getScopeDrag, organizeStyleGlobal, setOrganizeStyle, diagramOfScope, diagramScopeId, setOpenScope, setTakeSnapshot, type OrganizeStyle, type ScopeDragPointer, type ActiveGraphKind } from './graphState';
 import { modelerUiState } from '../modelerUiState';
 import type { QuickAddPayload } from './graphState';
 import { detectEdgeHazard, isNodeAvailable } from './nodes/nodeValidation';
@@ -2384,6 +2384,11 @@ export function GraphEditorInner() {
     lastSnapshotTime.current = Date.now();
   }, []);
 
+  useEffect(() => {
+    setTakeSnapshot(pushCurrentSnapshot);
+    return () => setTakeSnapshot(null);
+  }, [pushCurrentSnapshot]);
+
   /** Push snapshot only if enough time has passed (for debounced config changes) */
   const pushDebouncedSnapshot = useCallback(() => {
     if (Date.now() - lastSnapshotTime.current > 300) {
@@ -3691,12 +3696,14 @@ export function GraphEditorInner() {
    *  Create-Macro-from-Selection). Returns the new node id, or null if blocked
    *  (e.g., Step singleton). Callers that only care about success/failure can
    *  treat any truthy return as success.
+   *  `configOverrides` as a function is called after the snapshot for undo is taken: what it
+   *  adds to the model (an imported macro) then goes and comes back with the node.
    *  Shared between the "Add Node" context menu and palette drag-drop. */
   const addNodeAtPosition = useCallback(
     (
       nodeType: string,
       position: { x: number; y: number },
-      configOverrides?: Record<string, string | number | boolean>,
+      configOverrides?: Record<string, string | number | boolean> | (() => Record<string, string | number | boolean>),
       label?: string,
     ): string | null => {
       const def = getNodeDef(nodeType);
@@ -3725,7 +3732,7 @@ export function GraphEditorInner() {
       }
       const data: Record<string, unknown> = {
         nodeType: def.type,
-        config: { ...seededConfig, ...(configOverrides || {}) },
+        config: { ...seededConfig, ...(typeof configOverrides === 'function' ? configOverrides() : configOverrides) },
       };
       if (label) data.label = label;
       const newNode: Node = {
@@ -3760,8 +3767,7 @@ export function GraphEditorInner() {
           .then(r => (r.ok ? r.json() : null))
           .then(parsed => {
             if (!parsed?.macroDef) return;
-            const newId = importMacro(parsed.macroDef);
-            addNodeAtPosition('macro', pos, { macroDefId: newId }, parsed.macroDef.name);
+            addNodeAtPosition('macro', pos, () => ({ macroDefId: importMacro(parsed.macroDef) }), parsed.macroDef.name);
           })
           .catch(() => { /* swallow — network/parse failure */ });
       }
@@ -4762,7 +4768,9 @@ export function GraphEditorInner() {
     def: MacroDef, nested: MacroDef[], collected: CollectedReferences | null, selected?: Set<string>,
   ) => {
     const references = collected ? buildReferenceBundle(collected, selected) : undefined;
-    const file = buildMacroFile(def, { nested, references, origin: macroOriginOf(model) });
+    // The graphs of a state diagram stay behind with their tag.
+    const travelling = defsWithDiagramsOf([def, ...nested], id => !selected || selected.has(id)).slice(1);
+    const file = buildMacroFile(def, { nested: travelling, references, origin: macroOriginOf(model) });
     const safeName = def.name.trim().replace(/[^a-z0-9-_ ]+/gi, '').replace(/\s+/g, '-').toLowerCase() || 'macro';
     void downloadMacroFile(file, `${safeName}.gcamacro`)
       .catch(err => console.error('Macro export failed', err));
@@ -4770,7 +4778,7 @@ export function GraphEditorInner() {
 
   /** Export the macro referenced by the right-clicked macro node as a .gcamacro
    *  file, carrying every model element its subgraph references (+ the nested
-   *  defs it instantiates). References the user unchecks are simply left out. */
+   *  defs it instantiates, and the graphs of the state diagrams it runs or asks). References the user unchecks are simply left out. */
   const exportMacro = useCallback(() => {
     if (!contextMenu || contextMenu.target.type !== 'node' || !contextMenu.target.isMacro) return;
     const node = nodesRef.current.find(n => n.id === (contextMenu.target as { nodeId: string }).nodeId);
@@ -4780,9 +4788,9 @@ export function GraphEditorInner() {
     if (!def) { setContextMenu(null); return; }
     setContextMenu(null);
 
-    const defs = collectMacroExportDefs(def, model.macroDefs || []);
+    const { defs, model: from } = collectMacroExport(def, model);
     const nested = defs.slice(1);
-    const collected = collectMacroReferences(defs, model);
+    const collected = collectMacroReferences(defs, from);
     // Nothing to decide ⇒ no dialog, and (with no nested defs either) the file
     // is byte-identical to the one this app has always written.
     if (collected.refs.length === 0) { writeMacroFile(def, nested, null); return; }
@@ -4813,9 +4821,11 @@ export function GraphEditorInner() {
     plan: ImportPlan, rows: ImportRow[], pos: { x: number; y: number },
   ) => {
     const applied = applyImportPlan({ ...plan, rows }, model);
-    importMacroBundle(applied.defs, applied.elements);
-    const top = applied.defs[0];
-    if (top) addNodeAtPosition('macro', pos, { macroDefId: top.id }, top.name);
+    const top = applied.defs[0]!;
+    addNodeAtPosition('macro', pos, () => {
+      importMacroBundle(applied.defs, applied.elements);
+      return { macroDefId: top.id };
+    }, top.name);
     // D8 — whatever a remap could not carry over by NAME is REPORTED, never
     // guessed at. The compile gate + the amber badges are the other half.
     if (applied.notices.length > 0) console.warn(`Macro import — ${applied.notices.join('; ')}`);

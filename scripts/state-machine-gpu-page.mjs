@@ -15,8 +15,9 @@
 // in which a division did not fit. The same start is then run again as one batch, since a batch may keep
 // everything on the card.
 //
-// The models of `verify-meeting-paths.mjs --write <dir>` (meeting-paths-0.json, …) run here
-// too: they carry the values expected after ONE generation instead of a rule to interpret.
+// The models of `verify-meeting-paths.mjs --write <dir>` (meeting-paths-0.json, …)
+// and those of `verify-machine-operations.mjs --write <dir>` (machine-operations-X.json, …) run
+// here too: they carry the values expected after ONE generation instead of a rule to interpret.
 import { RADIUS, born, interpret } from './state-machine-interpreter.mjs';
 
 const TYPES = { integer: Int32Array, tag: Int32Array, float: Float64Array, bool: Uint8Array };
@@ -113,7 +114,7 @@ async function check(entry, engine) {
         x: f('x'), y: f('y'), z: a.z ? f('z') : null, count: new Int32Array(a.bondCount), partner: new Int32Array(a.bondPartner), stride: a.maxBonds,
       };
     };
-    const hood = model.neighborhoods[0], coords = hood.coords3d ?? hood.coords.map(c => [...c, 0]); // row, column, layer
+    const hood = model.neighborhoods[0], coords = hood?.coords3d ?? hood?.coords.map(c => [...c, 0]); // row, column, layer
     const worldOf = s => {
       if (!agents) return { together: true, nbr: i => { const l = Math.floor(i / (W * H)), r = Math.floor((i % (W * H)) / W), c = i % W; return coords.map(([dr, dc, dl]) => ((l + dl + D) % D) * W * H + ((r + dr + H) % H) * W + ((c + dc + W) % W)); } };
       const gap = (p, q, size) => { const d = Math.abs(p - q); return Math.min(d, size - d); };

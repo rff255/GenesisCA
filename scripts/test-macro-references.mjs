@@ -32,7 +32,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = `
 export {
   REFERENCE_KEYS, SPACE_ORDER, SPACE_LABEL,
-  collectMacroExportDefs, collectMacroReferences, resolveElement, closureOf,
+  collectMacroExport, collectMacroReferences, resolveElement, closureOf,
   defaultSelection, pruneOrphanSelection, buildReferenceBundle, isBundleEmpty,
   bundleCount, macroOriginOf,
 } from '../src/model/macroReferences.ts';
@@ -184,7 +184,7 @@ const model = buildModel();
 const { top, nested } = buildDefs();
 model.macroDefs = [top, nested];
 
-const defs = M.collectMacroExportDefs(top, model.macroDefs);
+const defs = M.collectMacroExport(top, model).defs;
 const collected = M.collectMacroReferences(defs, model);
 const ref = id => collected.byId.get(id);
 const has = id => collected.byId.has(id);
@@ -699,8 +699,8 @@ check('D8 — Compare operands remapped', (() => {
 })());
 check('D8 — setAttribute `_port_value` remapped',
   byType('setAttribute').some(n => n.data.config.attributeId === 't_type' && n.data.config._port_value === '0'));
-check('D8 — updateAttribute `_port_value` remapped (the agent cascade misses this one)',
-  byType('updateAttribute')[0].data.config._port_value === '1');
+check('D8 — updateAttribute: a tag has only Next and Previous, which take no value, so its `_port_value` is no position',
+  byType('updateAttribute')[0].data.config._port_value === '0');
 check('D8 — a multi-slot `_port_value_<i>` remapped',
   byType('setAttribute').some(n => n.data.config.attr_1 === 't_type' && n.data.config._port_value_1 === '0'));
 check('D8 — Divide Agent`s partTag_ table is PERMUTED, not re-read', (() => {

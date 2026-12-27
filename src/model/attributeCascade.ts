@@ -1,7 +1,7 @@
 import type { Attribute, CAModel, Mapping } from './types';
 import { resolveAxes, remapTableDataAxis } from '../modeler/vpl/compiler/variegation';
 import { clearDeletedId, clearDeletedSlotIds } from './modelPatch';
-import { removeDiagram } from './stateMachine';
+import { forgetInInputs, forgetTestValues, removeDiagram } from './stateMachine';
 
 /**
  * What follows when an attribute of a cell, a model or an agent is DELETED or changes
@@ -97,6 +97,7 @@ export function removeAttribute(given: CAModel, id: string): CAModel {
   };
   m = { ...m, ...clearDeletedId(m, 'attributeId', id) };
   m = { ...m, ...clearDeletedId(m, 'tagAttributeId', id) };
+  m = forgetInInputs(m, 'attributeId', id);
   return { ...m, ...clearDeletedSlotIds(m, id) };
 }
 
@@ -118,7 +119,9 @@ export function ownedBy(model: CAModel, id: string): Attribute[] {
 export function followTypeChange(model: CAModel, was: Attribute, newType: Attribute['type']): CAModel {
   if (was.type === newType) return model;
   const { id } = was;
-  const m = newType === 'tag' ? model : removeDiagram(model, id);
+  let m = newType === 'tag' ? model : removeDiagram(model, id);
+  const isNumber = (t: Attribute['type']): boolean => t === 'integer' || t === 'float';
+  if (!isNumber(was.type) || !isNumber(newType)) m = forgetTestValues(m, id);
   const canOwn = newType === 'tag' || newType === 'bool';
   // The values are coded differently, so the user picks them again.
   const child = (a: Attribute): Attribute => (a.parentAttributeId !== id ? a

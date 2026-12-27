@@ -16,6 +16,7 @@ export const OPERATORS: ReadonlyArray<{ op: DiagramTest['op']; text: string }> =
 
 /** The value a comparison is with, as the attribute shows it. */
 export function valueText(a: Attribute | undefined, value: string): string {
+  if (value === '') return '(choose)';
   return a?.type === 'tag' ? a.tagOptions?.[Number(value)] ?? '(deleted)' : value;
 }
 

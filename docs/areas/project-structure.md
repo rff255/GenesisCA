@@ -199,6 +199,8 @@ genesis-ca/
 │   │   ├── diagramText.ts            # How inputs, conditions and values of a diagram are written for the user
 │   │   ├── deletion.ts               # What goes along with a deletion, for the dialog: does it on the side and compares
 │   │   ├── attributeCascade.ts       # What follows when an attribute is deleted or changes type (cells, agents, model)
+│   │   ├── machineCopy.ts            # A tag's diagram and the graphs it owns a second time, all with new ids: duplicate, and the renaming that macro import uses
+│   │   ├── repairDiagrams.ts         # Loading a file whose diagrams do not hold together (LOAD_MODEL)
 │   │   ├── modelPatch.ts             # Rewriting node settings and wires in every graph a model holds
 │   │   ├── revertEdit.ts             # Takes ONE edit back out of a model that has changed since (undo / redo)
 │   │   ├── thumbnail.ts              # Thumbnail media rules: accept list, size cap, isVideoThumbnail (WebM)
@@ -242,6 +244,8 @@ genesis-ca/
 │   ├── verify-model-machines.mjs     # State machines of the whole model, rules that set model attributes, and the order inside a generation: the real worker through random scripts against model-machine-interpreter.mjs; --write <dir> for model-machine-gpu-page.mjs. All three drive a worker through model-machine-follow.mjs
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --write <dir> for state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
 │   ├── verify-diagram-edits.mjs      # Every edit of a state diagram, undo and redo, the deletion dialog, the problems, the drawn arrows; source-mutation controls
+│   ├── verify-machine-operations.mjs # Models with state machines saved, loaded, duplicated, exported, imported, damaged: they hold together and run as before; source-mutation controls; --write <dir> for state-machine-gpu-page.mjs
+│   ├── diagram-faults.mjs            # Shared by harnesses: does a model with state diagrams hold together?
 │   ├── diagramLib.mjs                # Shared by scripts that BUILD a model with state diagrams: one description by names → diagram + owned macros; places all nodes with the app's Organize
 │   ├── kelp-war-machine.mjs          # Test fixture: the shipped Kelp War's rule as a state diagram (reads the shipped file, never writes it)
 │   ├── verify-kelp-war-machine.mjs   # That fixture == the shipped rule == a plain JS rule, every cell AND random number for 1000 generations: JS, WASM, the WebGPU shader on the CPU; --write <dir> for kelp-war-gpu-page.mjs, the same on a real card inside the app

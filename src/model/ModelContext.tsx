@@ -58,8 +58,11 @@ import { migrateVariableScopeSplit } from './variableScopeMigration';
 import { migrateEngineField } from './engineFieldMigration';
 import { migrateReproducibilityField } from './reproducibilityMigration';
 import { clearAllSavedGraphViewports, setSavedCurrentScope } from '../modeler/vpl/graphState';
-import { clearHistory, getCurrentPlace, pushModelEdit, replayInHistory } from '../modeler/vpl/graphHistory';
+import { clearHistory, getCurrentPlace, joinSnapshot, pushModelEdit, replayInHistory } from '../modeler/vpl/graphHistory';
 import { attributeOf } from './diagramEdits';
+import { duplicateAttribute } from './machineCopy';
+import { forgetInInputs } from './stateMachine';
+import { repairDiagrams } from './repairDiagrams';
 
 // ---------------------------------------------------------------------------
 // ID generation
@@ -351,20 +354,10 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       };
     }
 
-    case 'DUPLICATE_ATTRIBUTE': {
-      const source = state.model.attributes.find(a => a.id === action.sourceId);
-      if (!source) return state;
-      // Deep clone (JSON round-trip Ã¢â‚¬â€ the project convention, graphHistory.ts) so
-      // nested fields (tagOptions, parentValues, rowKeySource/colKeySource,
-      // tableValues, facePatternAssignments) don't share references. Fresh id +
-      // " (copy)" name; APPEND so the panel auto-select lands on the copy. A
-      // sub-attribute copy keeps its parentAttributeId (points at the same
-      // parent); a linked mapping/variable referencing this attr is unaffected.
-      const dup: Attribute = { ...(JSON.parse(JSON.stringify(source)) as Attribute), id: generateId(source.name + '_copy'), name: `${source.name} (copy)` };
-      return {
-        ...state, isDirty: true,
-        model: { ...state.model, attributes: [...state.model.attributes, dup] },
-      };
+    case 'DUPLICATE_ATTRIBUTE':
+    case 'DUPLICATE_AGENT_ATTRIBUTE': {
+      const source = attributeOf(state.model, action.sourceId);
+      return source ? { ...state, isDirty: true, model: duplicateAttribute(state.model, source.id, generateId(source.name + '_copy')) } : state;
     }
 
     case 'REMOVE_ATTRIBUTE':
@@ -473,17 +466,6 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       return {
         ...state, isDirty: true,
         model: { ...state.model, agentAttributes: [...(state.model.agentAttributes || []), newAttr] },
-      };
-    }
-
-    case 'DUPLICATE_AGENT_ATTRIBUTE': {
-      const list = state.model.agentAttributes || [];
-      const source = list.find(a => a.id === action.sourceId);
-      if (!source) return state;
-      const dup: Attribute = { ...(JSON.parse(JSON.stringify(source)) as Attribute), id: generateId(source.name + '_copy'), name: `${source.name} (copy)` };
-      return {
-        ...state, isDirty: true,
-        model: { ...state.model, agentAttributes: [...list, dup] },
       };
     }
 
@@ -650,7 +632,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       const nbrPatch = clearDeletedId(mAfterNbr, 'neighborhoodId', action.id);
       return {
         ...state, isDirty: true,
-        model: { ...mAfterNbr, ...nbrPatch },
+        model: forgetInInputs({ ...mAfterNbr, ...nbrPatch }, 'neighborhoodId', action.id),
       };
     }
 
@@ -1078,7 +1060,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       const indPatch = clearDeletedId(mAfterInd, 'indicatorId', action.id);
       return {
         ...state, isDirty: true,
-        model: { ...mAfterInd, ...indPatch },
+        model: forgetInInputs({ ...mAfterInd, ...indPatch }, 'indicatorId', action.id),
       };
     }
 
@@ -1148,6 +1130,11 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       for (const n of m.neighborhoods) { n.margin ??= 2; n.includeCentralCell ??= false; }
       for (const a of m.attributes) {
         if (a.type === 'tag' && !a.tagOptions) a.tagOptions = [];
+      }
+      {
+        const { model, found } = repairDiagrams(m);
+        for (const line of found) console.warn(`Loaded model repaired: ${line}.`);
+        m = model;
       }
       // Groups are free-floating area markers now Ã¢â‚¬â€ translate any legacy
       // child positions (relative to a group) back to absolute and drop
@@ -1745,28 +1732,46 @@ export function keepHistory(action: ModelAction, before: CAModel, after: CAModel
     case 'REMOVE_ATTRIBUTE':
     case 'REMOVE_AGENT_ATTRIBUTE': {
       // A step of undo when it can change a state diagram or what belongs to its states.
-      const touches = [before, after].some(m => { const a = attributeOf(m, action.id); return !!a?.diagram || !!a?.parentAttributeId; });
+      const touches = changesDiagrams(before, after)
+        || [before, after].some(m => { const a = attributeOf(m, action.id); return !!a?.diagram || !!a?.parentAttributeId; });
       const field = 'changes' in action ? Object.keys(action.changes).join() : '';
       if (touches) pushModelEdit(getCurrentPlace(), before, after, `${action.type} ${action.id} ${field}`);
       else if (!field || /type|options|axes|source/i.test(field)) replayInHistory(before, m => modelReducer(asState(m), action).model);
       return;
     }
+    case 'DUPLICATE_ATTRIBUTE':
+    case 'DUPLICATE_AGENT_ATTRIBUTE': {
+      const source = attributeOf(before, action.sourceId);
+      if (source?.diagram || source?.parentAttributeId) pushModelEdit(getCurrentPlace(), before, after);
+      return;
+    }
+    // Part of a change on the canvas, which has just taken its snapshot.
+    case 'ADD_MACRO':
+    case 'REMOVE_MACRO':
+    case 'IMPORT_MACRO_BUNDLE':
+      joinSnapshot(before, after);
+      return;
     // The others that rewrite settings or wires of graphs.
+    case 'REMOVE_NEIGHBORHOOD':
+    case 'REMOVE_INDICATOR':
+      if (changesDiagrams(before, after)) pushModelEdit(getCurrentPlace(), before, after);
+      else replayInHistory(before, m => modelReducer(asState(m), action).model);
+      return;
     case 'REMOVE_BOND_ATTRIBUTE':
     case 'UPDATE_BOND_ATTRIBUTE':
-    case 'REMOVE_NEIGHBORHOOD':
     case 'REMOVE_MAPPING':
     case 'UPDATE_MAPPING':
     case 'REMOVE_AGENT_MAPPING':
     case 'UPDATE_AGENT_MAPPING':
     case 'REMOVE_SPRITE':
-    case 'REMOVE_INDICATOR':
     case 'UPDATE_INDICATOR':
     case 'REMOVE_VARIABLE':
     case 'PRUNE_MACRO_INSTANCE_EDGES':
       replayInHistory(before, m => modelReducer(asState(m), action).model);
   }
 }
+const changesDiagrams = (before: CAModel, after: CAModel): boolean =>
+  [...before.attributes, ...(before.agentAttributes ?? [])].some(a => a.diagram && attributeOf(after, a.id)?.diagram !== a.diagram);
 const asState = (model: CAModel): ModelState => ({ ...createInitialState(), model });
 
 export function ModelProvider({ children }: { children: ReactNode }) {
@@ -1934,7 +1939,7 @@ export function ModelProvider({ children }: { children: ReactNode }) {
   );
   const importMacro = useCallback(
     (raw: MacroDef): string => {
-      const fresh = cloneMacroWithFreshIds(raw);
+      const { owner: _notItsCopy, ...fresh } = cloneMacroWithFreshIds(raw);
       dispatch({ type: 'ADD_MACRO', macro: fresh });
       return fresh.id;
     },

@@ -37,6 +37,9 @@ function genId(prefix: string): string {
  * inside the subgraph and don't collide across macro instances because each
  * MacroDef.id differs.
  *
+ * `owner` is kept AS IT IS, so the copy still claims the place of the original in its state
+ * diagram: whoever puts it in a model gives it a new place (`ownedByCopy`) or takes it off.
+ *
  * PRESERVED for the SAME reason: MacroControl.id, MacroControl.groupId,
  * MacroInterfaceGroup.id, a facet target's `facet` name, and a chained target's
  * `controlId` — the last one is a
@@ -138,6 +141,7 @@ export function cloneMacroWithFreshIds(rawIn: MacroDef): MacroDef {
     // files, exactly" survives every clone (invariant 8).
     ...(raw.controls ? { controls: raw.controls.map(remapControl) } : {}),
     ...(raw.groups ? { groups: raw.groups.map(g => ({ ...g })) } : {}),
+    ...(raw.owner ? { owner: raw.owner } : {}),
   };
 }
 

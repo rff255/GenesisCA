@@ -1665,8 +1665,8 @@ export function HelpView() {
               referenced definition, grouped by kind, all checked. Uncheck one to leave it out;
               its reference will then dangle on import (an amber badge on the node, exactly as
               before this existed) and you re-point it by hand.</li>
-            <li><strong>Definitions a definition needs come too.</strong> If an attribute is a
-              attribute that belongs to another one, that one rides along; a linked mapping brings the attribute it
+            <li><strong>Definitions a definition needs come too.</strong> If an attribute
+              belongs to another one, that one rides along; a linked mapping brings the attribute it
               colors by; a lookup table brings its axis attributes and face palettes; a face
               pattern brings its palette. These appear <em>indented</em> under whatever pulled
               them in, and unchecking that requirer drops them too.</li>
@@ -1675,6 +1675,9 @@ export function HelpView() {
               it for a lightweight rule-only macro.</li>
             <li><strong>Nested macros travel.</strong> If the macro instantiates another macro,
               that definition is written to the file too.</li>
+            <li><strong>State machines travel.</strong> If the macro runs the state machine of a
+              tag, or asks for one of its states, the tag takes its diagram along, with all its
+              rules and what they use. A tag that is only read or set goes without its diagram.</li>
             <li><strong>Presets cannot be carried</strong> (an Overseer <em>Load Preset</em> node
               names one). A preset embeds a whole simulation snapshot &mdash; export it separately
               as a <code>.gcapreset</code>. The dialog lists it under &quot;Cannot be carried.&quot;</li>
@@ -1727,6 +1730,12 @@ export function HelpView() {
             reported</strong>, never silently changed to something plausible &mdash; an
             out-of-range option shows as an unselected dropdown, and an unknown tag name is already
             badged. The dialog warns about each case before you import.
+          </p>
+          <p className={styles.p}>
+            A tag with a state diagram that you <strong>remap</strong> keeps the diagram it has in
+            this model; the one in the file stays out, and so does everything only that one needs.
+            States and groups are matched by name. If the tag here lacks one of them, &quot;Import
+            as new&quot; is selected instead.
           </p>
           <p className={styles.p}>
             Definitions for a layer that is switched off &mdash; bond attributes with Bonds

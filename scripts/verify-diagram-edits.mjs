@@ -9,7 +9,9 @@
 //   D — the problems shown beside a diagram.
 //   E — what is written beside inputs and arrows, the list of states, and where the arrows
 //       and their labels are drawn.
-//   F — a diagram of the whole model: which rules run it, what may stand in it.
+//   F — duplicate an attribute. G — delete or retype what a formula names.
+//   H — a macro that comes or goes with a change on the canvas.
+//   I — a diagram of the whole model: which rules run it, what may stand in it.
 //   Z — NEGATIVE CONTROLS, always run: the same suite over a source mutated in memory must
 //       FAIL, in the section named.
 //
@@ -22,6 +24,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { eq, faults, find, listOf } from './diagram-faults.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'gca-edits-'));
@@ -75,10 +78,6 @@ async function load(edits = []) {
 // ---------------------------------------------------------------------------
 const node = (id, nodeType, config = {}) => ({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } });
 const attribute = (id, type, extra = {}) => ({ id, name: id, type, description: '', isModelAttribute: false, defaultValue: '0', ...extra });
-const eq = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
-/** An absent key and an undefined one are the same thing in a model file. */
-const sorted = v => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
-  ? Object.fromEntries(Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => [k, sorted(v[k])])) : v);
 
 function startModel(agents) {
   const list = [
@@ -98,64 +97,6 @@ function startModel(agents) {
     overseerGraphNodes: [], overseerGraphEdges: [], macroDefs: [], presets: [],
   };
 }
-const listOf = m => [...m.attributes, ...m.agentAttributes];
-const find = (m, id) => listOf(m).find(a => a.id === id);
-
-/** What does not hold together. Written from the documentation, not from the code. */
-function faults(m) {
-  const out = [];
-  const ids = [];
-  for (const a of listOf(m)) {
-    const parent = find(m, a.parentAttributeId);
-    if (a.parentAttributeId && !parent) out.push(`${a.name} belongs to nothing`);
-    for (const g of a.parentGroups ?? []) if (!parent?.diagram?.groups.some(x => x.id === g)) out.push(`${a.name} belongs to a group that is gone`);
-    if (parent?.type === 'tag') for (const v of a.parentValues ?? []) if (!parent.tagOptions[Number(v)]) out.push(`${a.name} belongs to a state that is gone`);
-    if (new Set(a.parentValues ?? []).size !== (a.parentValues ?? []).length) out.push(`${a.name} names a state twice`);
-    const d = a.diagram;
-    if (!d) continue;
-    if (d.states.length !== a.tagOptions.length) out.push(`${a.name}: ${d.states.length} states, ${a.tagOptions.length} options`);
-    if (a.tagOptions.length > 0 && !(Number(a.defaultValue) < a.tagOptions.length)) out.push(`${a.name}: no start`);
-    const names = [...a.tagOptions, ...d.groups.map(g => g.name)];
-    if (new Set(names).size !== names.length) out.push(`${a.name}: a name twice (${names})`);
-    const places = new Map([...d.states, ...d.groups].map(x => [x.id, x]));
-    const around = x => { const path = []; for (let g = x.groupId ?? x.parentId; g; g = places.get(g)?.parentId) { if (path.includes(g)) return null; path.push(g); } return path; };
-    ids.push(...places.keys(), ...d.arrows.flatMap(x => [x.id, ...x.exits.map(e => e.id)]));
-    for (const x of places.values()) {
-      const path = around(x);
-      if (!path || path.includes(x.id)) { out.push(`${x.id} is inside itself`); continue; }
-      if (![x.x, x.y].every(Number.isFinite)) out.push(`${x.id} is nowhere`);
-      const g = places.get(path[0]);
-      if (path[0] && !g) out.push(`${x.id}: its group is gone`);
-      else if (g && !(x.x >= g.x && x.y >= g.y && x.x + (x.w ?? 150) <= g.x + g.w && x.y + (x.h ?? 40) <= g.y + g.h)) out.push(`${x.id} sticks out of its group`);
-    }
-    for (const g of d.groups) if (g.initialStateId && !d.states.some(s => s.id === g.initialStateId && around(s).includes(g.id))) out.push(`${g.name}: its start is not in it`);
-    for (const x of d.arrows) {
-      if (!places.has(x.from) || x.exits.length === 0 || x.exits.some(e => !places.has(e.to))) out.push(`arrow ${x.id} hangs loose`);
-      const check = m.macroDefs.filter(z => z.owner?.role === 'check' && z.owner.elementId === x.id);
-      if (check.length !== (x.check.kind === 'graph' ? 1 : 0)) out.push(`arrow ${x.id}: ${check.length} check graphs for a ${x.check.kind}`);
-      if (check[0] && check[0].exposedOutputs.map(p => p.portId).join() !== x.exits.map(e => e.id).join()) out.push(`arrow ${x.id}: exits and outputs differ`);
-      if (x.check.kind !== 'graph' && x.exits.length > 1) out.push(`arrow ${x.id}: several exits without a graph`);
-      if (x.check.kind === 'formula') for (const i of x.check.inputs) if (i.kind === 'state' && i.stateId && !listOf(m).some(z => z.diagram && [...z.diagram.states, ...z.diagram.groups].some(s => s.id === i.stateId))) out.push(`arrow ${x.id} asks for a state that is gone`);
-    }
-  }
-  const owners = m.macroDefs.filter(d => d.owner).map(d => `${d.owner.attributeId} ${d.owner.role} ${d.owner.elementId}`);
-  if (new Set(owners).size !== owners.length) out.push('two graphs for the same thing');
-  for (const def of m.macroDefs) {
-    ids.push(def.id);
-    if (!def.owner) continue;
-    const d = find(m, def.owner.attributeId)?.diagram;
-    const list = { check: d?.arrows, action: d?.arrows.flatMap(a => a.exits) }[def.owner.role] ?? [...(d?.states ?? []), ...(d?.groups ?? [])];
-    if (!list?.some(x => x.id === def.owner.elementId)) out.push(`the graph ${def.id} (${def.owner.role}) belongs to nothing`);
-    const inside = new Set(def.nodes.map(n => n.id));
-    for (const e of def.edges) {
-      if (!inside.has(e.source) || !inside.has(e.target)) out.push(`${def.id}: a wire to nowhere`);
-      if (def.nodes.find(n => n.id === e.target)?.data.nodeType === 'macroOutput' && !def.exposedOutputs.some(p => e.targetHandle.endsWith(`_${p.portId}`))) out.push(`${def.id}: a wire to an exit that is gone`);
-    }
-  }
-  if (new Set(ids).size !== ids.length) out.push('an id twice');
-  return out;
-}
-
 // ===========================================================================
 /** The reducer and the history, as the app's store uses them. */
 function store(M, model) {
@@ -371,6 +312,115 @@ function suite(M, sections, log) {
     }
   }
 
+  // What the side panels and the canvas do to a model with a diagram. F: duplicate.
+  if (sections.includes('F')) for (const agents of [false, true]) {
+    const on = agents ? 'agents' : 'cells', type = agents ? 'AGENT_ATTRIBUTE' : 'ATTRIBUTE';
+    const self = { attributeId: 'type', attr_1: 'age' };
+    let m = fill(drawn(agents), 'type', 'enter', 's1', self);
+    m = fill(m, 'type', 'while', 'g1', { attributeId: 'age' });
+    m = M.setCheck(m, 'type', 'a2', { kind: 'formula', expression: 'here and other', inputs: [{ name: 'here', kind: 'state', attributeId: 'type', stateId: 'g1' }, { name: 'other', kind: 'attribute', attributeId: 'mood', test: { op: '==', value: '1' } }] });
+    m = M.openAsGraph(m, 'type', 'a1', M.formulaAsGraph(m, 'type', 'a1', 'f'));
+    m = M.addExit(m, 'type', 'a1', 's2');
+    // A macro in a rule: one about the tag itself, inside another, and one that is not.
+    const macro = (id, nodes) => ({ id, name: id, nodes, edges: [], exposedInputs: [], exposedOutputs: [] });
+    m = { ...m, macroDefs: [...m.macroDefs.map(d => (d.id === 'enter_s1' ? { ...d, nodes: [...d.nodes, node('i1', 'macro', { macroDefId: 'outer' }), node('i2', 'macro', { macroDefId: 'plain' })] } : d)),
+      macro('outer', [node('i3', 'macro', { macroDefId: 'inner' })]), macro('inner', [node('i4', 'isInState', { attributeId: 'type', stateId: 's3' })]), macro('plain', [node('i5', 'setAttribute', { attributeId: 'age' })])] };
+    const s = store(M, m);
+    s.dispatch({ type: `DUPLICATE_${type}`, sourceId: 'type' });
+    const after = s.model, copy = listOf(after).at(-1), d = copy.diagram ?? { states: [], groups: [], arrows: [] };
+    const old = find(m, 'type').diagram, place = id => { const at = [...old.states, ...old.groups].findIndex(x => x.id === id); return [...d.states, ...d.groups][at]?.id; };
+    check(`F the copy holds together, ${on}`, faults(after).length === 0, faults(after));
+    check(`F the original is as it was, ${on}`, eq({ ...after, attributes: m.attributes, agentAttributes: m.agentAttributes, macroDefs: after.macroDefs.slice(0, m.macroDefs.length) }, m) && eq(find(after, 'type'), find(m, 'type')));
+    check(`F the copy is drawn as the original, ${on}`, copy.name === 'type (copy)' && eq(copy.tagOptions, find(m, 'type').tagOptions) && eq(d.states.map(x => [x.x, x.y, x.groupId]), old.states.map(x => [x.x, x.y, x.groupId && place(x.groupId)]))
+      && eq(d.arrows.map(a => [a.from, a.exits.map(x => x.to)]), old.arrows.map(a => [place(a.from), a.exits.map(x => place(x.to))])));
+    const its = after.macroDefs.filter(x => x.owner?.attributeId === copy.id), graphOf = role => its.find(x => x.owner.role === role) ?? { nodes: [], edges: [], exposedOutputs: [] };
+    check(`F it has its own graphs, ${on}`, eq(its.map(x => x.owner.role).sort(), m.macroDefs.filter(x => x.owner).map(x => x.owner.role).sort()), its.map(x => x.owner.role));
+    check(`F what a rule says about the tag it says about the copy, ${on}`, graphOf('enter').nodes.some(n => n.data.config.attributeId === copy.id && n.data.config.attr_1 === 'age'));
+    check(`F … and what it says about others stays, ${on}`, graphOf('while').nodes.some(n => n.data.config.attributeId === 'age'));
+    const [here, other] = d.arrows[1]?.check.inputs ?? [];
+    check(`F a formula asks for its own state, ${on}`, here?.attributeId === copy.id && here.stateId === place('g1') && other.attributeId === 'mood', JSON.stringify(here));
+    check(`F the drawn check still leads to its exits, ${on}`, graphOf('check').edges.some(e => e.targetHandle.endsWith(`_${d.arrows[0]?.exits[0].id}`)));
+    const def = id => after.macroDefs.find(x => x.id === id), inside = x => (x?.nodes ?? []).filter(n => n.data.nodeType === 'macro').map(n => n.data.config.macroDefId);
+    const [outer, plain] = inside(graphOf('enter')), asks = def(inside(def(outer))[0])?.nodes[0].data.config ?? {};
+    check(`F a macro in a macro that asks for the state asks the copy, ${on}`, asks.attributeId === copy.id && asks.stateId === place('s3'), JSON.stringify(asks));
+    check(`F a macro that is not about the tag is shared, ${on}`, plain === 'plain' && after.macroDefs.length === m.macroDefs.length + its.length + 2);
+    s.travel('undo');
+    check(`F undo takes the copy back, ${on}`, eq(s.model, m));
+    s.travel('redo');
+    check(`F redo makes the same copy, ${on}`, eq(s.model, after));
+    s.dispatch({ type: `DUPLICATE_${type}`, sourceId: 'iron' });
+    const iron = listOf(s.model).at(-1);
+    check(`F a copy of what belongs to a state belongs to it too, ${on}`, iron.parentAttributeId === 'type' && eq(iron.parentValues, find(m, 'iron').parentValues) && eq(s.travel('undo')?.model, after));
+    const list = listOf(after).length;
+    s.dispatch({ type: `DUPLICATE_${type}`, sourceId: 'age' });
+    check(`F a plain attribute is copied as ever, ${on}`, listOf(s.model).length === list + 1 && s.model.macroDefs === after.macroDefs);
+  }
+
+  // G: what a formula names is deleted, or gets another type.
+  if (sections.includes('G')) for (const agents of [false, true]) {
+    const on = agents ? 'agents' : 'cells', type = agents ? 'AGENT_ATTRIBUTE' : 'ATTRIBUTE';
+    const input = {
+      count: { name: 'count', kind: 'neighborCount', neighborhoodId: 'hood', attributeId: 'sick', test: { op: '==', value: 'true' } },
+      crowd: { name: 'crowd', kind: 'agentCount', among: 'bonded', attributeId: 'sick', test: { op: '==', value: 'true' } },
+      level: { name: 'level', kind: 'indicator', indicatorId: 'level' },
+      limit: { name: 'limit', kind: 'modelAttribute', attributeId: 'limit' },
+      sick: { name: 'sick', kind: 'attribute', attributeId: 'sick', test: { op: '==', value: 'true' } },
+    };
+    let m = drawn(agents);
+    m = { ...m, indicators: [{ id: 'level', name: 'level', kind: 'standalone', dataType: 'integer', defaultValue: '0', accumulationMode: 'per-generation' }], attributes: [...m.attributes, attribute('limit', 'integer', { isModelAttribute: true })] };
+    m = M.setCheck(m, 'type', 'a1', { kind: 'formula', expression: 'sick', inputs: Object.values(input) });
+    const now = model => Object.fromEntries(diagram(model).arrows[0].check.inputs.map(x => [x.name, x]));
+    const clean = store(M, m);
+    const after = action => { const s = store(M, m); s.dispatch(action); const x = s.model; s.travel('undo'); return { model: x, back: eq(s.model, m), names: eq((s.travel('redo'), s.model), x) }; };
+    const cases = [
+      ['a neighborhood', { type: 'REMOVE_NEIGHBORHOOD', id: 'hood' }, x => x.count.neighborhoodId === '' && x.count.attributeId === 'sick'],
+      ['an indicator', { type: 'REMOVE_INDICATOR', id: 'level' }, x => x.level.indicatorId === ''],
+      ['a model attribute', { type: 'REMOVE_ATTRIBUTE', id: 'limit' }, x => x.limit.attributeId === '' && x.sick.attributeId === 'sick'],
+      ['an attribute', { type: `REMOVE_${type}`, id: 'sick' }, x => x.count.attributeId === '' && x.crowd.attributeId === '' && x.sick.attributeId === '' && x.limit.attributeId === 'limit'],
+      ['another type', { type: `UPDATE_${type}`, id: 'sick', changes: { type: 'integer' } }, x => x.sick.attributeId === 'sick' && x.sick.test.value === '' && x.count.test.value === '' && x.crowd.test.value === ''],
+    ];
+    for (const [what, action, right] of cases) {
+      const r = after(action);
+      check(`G ${what}: the formula names nothing instead, ${on}`, right(now(r.model)), JSON.stringify(now(r.model)));
+      check(`G ${what}: undo and redo, ${on}`, r.back && r.names, `undo ${r.back}, redo ${r.names}`);
+      const run = M.addRunNode(r.model, 'type', 'step');
+      check(`G ${what}: the arrow says so, ${on}`, M.machineProblems(run, 'type').some(p => p.at === 'a1'), JSON.stringify(M.machineProblems(run, 'type').map(p => p.text)));
+    }
+    clean.dispatch({ type: `UPDATE_${type}`, id: 'age', changes: { type: 'float' } });
+    check(`G a whole number made a decimal keeps its tests, ${on}`, diagram(clean.model) === diagram(m));
+  }
+
+  // H: a change on the canvas that brings or removes a macro is ONE step.
+  if (sections.includes('H')) {
+    const m = drawn(false), place = { graph: 'cells', scope: ['root'] };
+    const def = id => ({ id, name: id, nodes: [], edges: [], exposedInputs: [], exposedOutputs: [] });
+    const canvas = (s, nodes) => s.dispatch({ type: 'SET_GRAPH', nodes, edges: s.model.graphEdges });
+    const change = (s, action, nodes) => { M.pushSnapshot(place, s.model.graphNodes, s.model.graphEdges); for (const a of action) s.dispatch(a); canvas(s, nodes); };
+    const s = store(M, m), trail = [m];
+    change(s, [{ type: 'ADD_MACRO', macro: def('one') }, { type: 'ADD_MACRO', macro: def('two') }], [...m.graphNodes, node('x', 'macro', { macroDefId: 'one' })]);
+    trail.push(s.model);
+    s.edit(x => M.renameElement(x, 'type', 's0', 'Seed'));
+    trail.push(s.model);
+    change(s, [{ type: 'IMPORT_MACRO_BUNDLE', macros: [def('three')], elements: { attributes: [attribute('new', 'integer')] } }], [...s.model.graphNodes, node('y', 'macro', { macroDefId: 'three' })]);
+    trail.push(s.model);
+    change(s, [{ type: 'REMOVE_MACRO', id: 'one' }], s.model.graphNodes.filter(n => n.id !== 'x'));
+    trail.push(s.model);
+    check('H the macros came and went', eq(s.model.macroDefs.map(d => d.id), ['two', 'three']) && find(s.model, 'new'));
+    let bad = '';
+    for (const round of [1, 2]) {
+      for (let k = 3; k >= 0; k--) { s.travel('undo'); if (!eq(s.model, trail[k])) bad ||= `undo to ${k}, round ${round}`; }
+      for (let k = 1; k <= 4; k++) { s.travel('redo'); if (!eq(s.model, trail[k])) bad ||= `redo to ${k}, round ${round}`; }
+    }
+    check('H one step back and forth each, the macro with its node', !bad, bad);
+    // An edit that is not a step is made in the macro too that has just been removed.
+    const holds = { ...def('holds'), nodes: [node('c', 'getConstant', { constType: 'tag', tagAttributeId: 'mood', constValue: '1' })] };
+    const t = store(M, { ...m, macroDefs: [...m.macroDefs, holds] });
+    change(t, [{ type: 'REMOVE_MACRO', id: 'holds' }], m.graphNodes.slice(0, 1));
+    t.dispatch({ type: 'UPDATE_ATTRIBUTE', id: 'mood', changes: { tagOptions: ['angry', 'calm'] } });
+    t.travel('undo');
+    check('H an edit in between is in every entry', t.model.graphNodes.length === m.graphNodes.length && t.model.macroDefs.find(d => d.id === 'holds')?.nodes[0].data.config.constValue === '0');
+  }
+
   if (sections.includes('B')) for (const agents of [false, true]) for (let seed = 1; seed <= 6; seed++) {
     const on = `${agents ? 'agents' : 'cells'}, seed ${seed}`;
     let r = seed * 7919;
@@ -382,6 +432,7 @@ function suite(M, sections, log) {
     const place = id => one([...dia(id).states, ...dia(id).groups])?.id;
     const spot = () => ({ x: next(900), y: next(700) });
     const used = new Map();
+    const type = agents ? 'AGENT_ATTRIBUTE' : 'ATTRIBUTE';
     const EDITS = {
       addDiagram: id => M.addDiagram(s.model, id),
       addState: id => M.addState(s.model, id, spot(), one([undefined, ...dia(id).groups.map(g => g.id)])),
@@ -396,7 +447,8 @@ function suite(M, sections, log) {
       moveEnd: id => { const a = one(dia(id).arrows); return a ? M.moveArrowEnd(s.model, id, one([a.id, ...a.exits.map(x => x.id)]), place(id)) : s.model; },
       order: id => M.reorderArrow(s.model, id, one(dia(id).arrows)?.id, one([undefined, ...dia(id).arrows.map(a => a.id)])),
       check: id => M.setCheck(s.model, id, one(dia(id).arrows)?.id, one([{ kind: 'always' }, { kind: 'formula', expression: 'v', inputs: [{ name: 'v', kind: 'attribute', attributeId: 'mood', test: { op: '==', value: '1' } }] },
-        { kind: 'formula', expression: 'here', inputs: [{ name: 'here', kind: 'state', attributeId: id, stateId: place(id) ?? '' }] }])),
+        { kind: 'formula', expression: 'here', inputs: [{ name: 'here', kind: 'state', attributeId: id, stateId: place(id) ?? '' }] },
+        { kind: 'formula', expression: 'n > level', inputs: [{ name: 'n', kind: 'neighborCount', neighborhoodId: 'hood', attributeId: id, test: { op: '==', value: '0' } }, { name: 'level', kind: 'indicator', indicatorId: 'level' }] }])),
       asGraph: id => { const a = one(dia(id).arrows); return a ? M.openAsGraph(s.model, id, a.id, M.formulaAsGraph(s.model, id, a.id, `f${next(1e9)}_`)) : s.model; },
       addExit: id => M.addExit(s.model, id, one(dia(id).arrows)?.id, place(id)),
       rule: id => { const role = one(['enter', 'while', 'leave', 'divided']), e = place(id); return e && !s.model.macroDefs.some(d => d.id === `${role}_${e}`) ? fill(s.model, id, role, e) : s.model; },
@@ -405,11 +457,11 @@ function suite(M, sections, log) {
       deleteMany: id => M.deleteElements(s.model, id, [place(id), place(id), one(dia(id).arrows)?.id].filter(Boolean), one(['delete', 'keep'])),
       owner: () => { const a = one(['iron', 'age', 'mood', 'type', 'sick']), all = listOf(s.model); return find(s.model, a) ? M.setOwner(s.model, a, one([undefined, ...M.possibleOwners(all, find(s.model, a)).owners.map(x => x.id)])) : s.model; },
       belongs: () => { const a = one(listOf(s.model).filter(x => x.parentAttributeId)); if (!a) return s.model; const p = find(s.model, a.parentAttributeId); const element = one([...(p.tagOptions ?? ['true', 'false']).map((o, i) => (p.type === 'tag' ? String(i) : o)), ...(p.diagram?.groups.map(g => g.id) ?? [])]); return element ? M.setBelongs(s.model, a.id, element, next(3) > 0) : s.model; },
+      duplicate: id => (listOf(s.model).length < 12 ? s.dispatch({ type: `DUPLICATE_${type}`, sourceId: find(s.model, 'iron')?.parentAttributeId && next(3) === 0 ? 'iron' : id }) : s.model),
       ownedAttribute: id => (listOf(s.model).length < 12 ? M.addOwnedAttribute(s.model, id, place(id)) : s.model),
       removeDiagram: id => (next(8) ? s.model : M.removeDiagram(s.model, id)),
       run: id => M.addRunNode(s.model, id, one(agents ? ['step', 'divided'] : ['step'])),
     };
-    const type = agents ? 'AGENT_ATTRIBUTE' : 'ATTRIBUTE';
     const PANEL = {
       options: id => { const o = [...find(s.model, id).tagOptions]; const k = next(4); if (k === 0) o.reverse(); else if (k === 1) o.splice(next(o.length), 1); else if (k === 2) o.push(`p${next(99)}`); else o[next(o.length)] = `q${next(99)}`; s.dispatch({ type: `UPDATE_${type}`, id, changes: { tagOptions: o } }); },
       retype: id => { if (next(12) === 0) { s.dispatch({ type: `UPDATE_${type}`, id, changes: { type: 'integer' } }); s.dispatch({ type: `UPDATE_${type}`, id, changes: { type: 'tag', tagOptions: ['a', 'b'], defaultValue: '0' } }); } },
@@ -609,7 +661,7 @@ function suite(M, sections, log) {
     const self = M.arrowShapes({ states: [{ id: 'a', x: 0, y: 200 }, { id: 'b', x: 400, y: 0 }], groups: [], arrows: [arrow('1', 'a', 'b'), arrow('2', 'a', 'a')] }, new Map());
     check('E an arrow to itself keeps off the corner another one leaves from', !(self[1].start.x > 75 && self[1].start.y < 220) && Math.hypot(self[0].order.x - self[1].order.x, self[0].order.y - self[1].order.y) > 16, JSON.stringify([self[0].start, self[1].start]));
   }
-  if (sections.includes('F')) for (const agents of [false, true]) {
+  if (sections.includes('I')) for (const agents of [false, true]) {
     const on = agents ? 'agents only' : 'cells', nodesKey = agents ? 'agentGraphNodes' : 'graphNodes';
     const empty = startModel(agents), event = agents ? 'agentPeriodic' : 'gridPeriodic';
     const season = attribute('season', 'tag', { tagOptions: ['wet', 'dry'], isModelAttribute: true });
@@ -617,31 +669,31 @@ function suite(M, sections, log) {
     const value = agents ? '2' : 'Skin'; // bonds, or a tag's option
     const [wet, dry] = find(m, 'season').diagram.states.map(x => x.id);
     const say = x => M.machineProblems(x, 'season').map(p => `${p.warning ? 'W' : 'E'} ${p.at ?? '-'} ${p.text}`);
-    check(`F it is the model's, ${on}`, M.subjectOf(m, 'season') === 'model' && M.rulesOf(m, 'season') === (agents ? 'agents' : 'cells') && M.siblingsOf(m, 'season').map(a => a.id).join() === 'season' && !M.siblingsOf(m, 'type').some(a => a.id === 'season'));
-    check(`F nothing runs it yet, ${on}`, say(m).some(t => t.includes('no node runs')));
+    check(`I it is the model's, ${on}`, M.subjectOf(m, 'season') === 'model' && M.rulesOf(m, 'season') === (agents ? 'agents' : 'cells') && M.siblingsOf(m, 'season').map(a => a.id).join() === 'season' && !M.siblingsOf(m, 'type').some(a => a.id === 'season'));
+    check(`I nothing runs it yet, ${on}`, say(m).some(t => t.includes('no node runs')));
     const run = M.addRunNode(m, 'season', 'step', 'r');
     const root = run[nodesKey].find(n => n.data.nodeType === event);
-    check(`F its event is of every generation, ${on}`, root?.data.config.period === 1 && root.data.config.phase === 0 && M.runsOf(run, find(run, 'season')).step === 1 && !say(run).some(t => t.includes('no node runs')), JSON.stringify(say(run)));
+    check(`I its event is of every generation, ${on}`, root?.data.config.period === 1 && root.data.config.phase === 0 && M.runsOf(run, find(run, 'season')).step === 1 && !say(run).some(t => t.includes('no node runs')), JSON.stringify(say(run)));
     const slow = M.addRunNode({ ...m, [nodesKey]: [...m[nodesKey], node('ten', event, { period: 10, phase: 0 })] }, 'season', 'step', 'r');
-    check(`F not under one of every tenth, ${on}`, !(slow[nodesKey === 'graphNodes' ? 'graphEdges' : 'agentGraphEdges']).some(e => e.source === 'ten') && M.runsOf(slow, find(slow, 'season')).step === 1);
+    check(`I not under one of every tenth, ${on}`, !(slow[nodesKey === 'graphNodes' ? 'graphEdges' : 'agentGraphEdges']).some(e => e.source === 'ten') && M.runsOf(slow, find(slow, 'season')).step === 1);
     const other = M.runsOf(M.addRunNode(m, 'season', 'step', 'r'), find(m, 'season'));
-    check(`F never “when divided”, ${on}`, other.divided === 0);
+    check(`I never “when divided”, ${on}`, other.divided === 0);
     if (!agents) {
       const both = { ...m, topologyMode: { gridCells: true, agents: true }, agentGraphNodes: [node('ev', 'agentPeriodic', { period: 1, phase: 0 }), node('ra', 'runStateMachine', { attributeId: 'season' })], agentGraphEdges: [{ id: 'w', source: 'ev', sourceHandle: 'output_flow_do', target: 'ra', targetHandle: 'input_flow_do' }] };
-      check('F the agents\' rules can run it too', M.rulesOf(both, 'season') === 'agents' && M.runsOf(both, find(both, 'season')).step === 1);
+      check('I the agents\' rules can run it too', M.rulesOf(both, 'season') === 'agents' && M.runsOf(both, find(both, 'season')).step === 1);
     }
     // An arrow with a formula, and an action
     let a = M.addArrow(run, 'season', wet, dry, 'go');
     const formula = (...inputs) => M.setCheck(a, 'season', 'go', { kind: 'formula', expression: inputs[0].name, inputs });
-    const wrong = (what, x, words) => check(`F ${what}, ${on}`, say(x).some(t => t.startsWith('E go') && t.includes(words)), JSON.stringify(say(x)));
+    const wrong = (what, x, words) => check(`I ${what}, ${on}`, say(x).some(t => t.startsWith('E go') && t.includes(words)), JSON.stringify(say(x)));
     wrong('no attribute of one cell or agent', formula({ name: 'x', kind: 'attribute', attributeId: 'age' }), 'it asks about one');
     wrong('no state of one cell or agent', formula({ name: 'x', kind: 'state', attributeId: 'type', stateId: 'x' }), 'it asks about one');
     wrong('one value of an indicator has to be chosen', formula({ name: 'x', kind: 'indicator', indicatorId: 'many' }), 'choose which');
     const counted = formula({ name: 'x', kind: 'indicator', indicatorId: 'many', category: value }), late = formula({ name: 'x', kind: 'generation' });
-    check(`F an indicator's value or the generation is fine, ${on}`, ![...say(counted), ...say(late)].some(t => t.startsWith('E')), JSON.stringify([say(counted), say(late)]));
-    check(`F in words, ${on}`, M.inputText(m, 'season', { name: 'x', kind: 'indicator', indicatorId: 'many', category: value }) === `indicator many, how many are ${value}` && M.automaticName(m, { name: '', kind: 'generation' }, []) === 'generation');
+    check(`I an indicator's value or the generation is fine, ${on}`, ![...say(counted), ...say(late)].some(t => t.startsWith('E')), JSON.stringify([say(counted), say(late)]));
+    check(`I in words, ${on}`, M.inputText(m, 'season', { name: 'x', kind: 'indicator', indicatorId: 'many', category: value }) === `indicator many, how many are ${value}` && M.automaticName(m, { name: '', kind: 'generation' }, []) === 'generation');
     const graph = M.formulaAsGraph(counted, 'season', 'go', 'g');
-    check(`F its formula becomes nodes, ${on}`, !graph.error && graph.nodes.some(n => n.data.nodeType === 'getIndicator' && n.data.config.category === value), JSON.stringify(graph.error));
+    check(`I its formula becomes nodes, ${on}`, !graph.error && graph.nodes.some(n => n.data.nodeType === 'getIndicator' && n.data.config.category === value), JSON.stringify(graph.error));
     // What may stand in its graphs: the menu and the compiler agree
     const withAction = type => { const x = M.addGraph(a, { attributeId: 'season', elementId: wet, role: 'while' }, 'act'); return { ...x, macroDefs: x.macroDefs.map(d => (d.id === 'act' ? { ...d, nodes: [...d.nodes, node('inside', type, type === 'setAttribute' ? { attributeId: 'season' } : {})], edges: [{ id: 'q', source: d.nodes[0].id, sourceHandle: 'output_flow_do', target: 'inside', targetHandle: 'input_flow_do' }] } : d)) }; };
     for (const [type, fine] of [['getCellAttribute', false], ['updateAttribute', false], ['setAttribute', true], ['getIndicator', true], ['isInState', true], ['getModelAttribute', true]]) {
@@ -649,23 +701,24 @@ function suite(M, sections, log) {
       M.setOpenMacroScope(['root', 'diagram:season', 'act']);
       const menu = M.whyNotHere(type, x), refused = say(x).some(t => t.startsWith(`E ${wet}`) && t.includes('needs one'));
       M.setOpenMacroScope(['root']);
-      check(`F ${type}: ${fine ? 'allowed' : 'refused'}, by the menu and the compiler, ${on}`, !menu === fine && !refused === fine, `${menu} / ${JSON.stringify(say(x))}`);
+      check(`I ${type}: ${fine ? 'allowed' : 'refused'}, by the menu and the compiler, ${on}`, !menu === fine && !refused === fine, `${menu} / ${JSON.stringify(say(x))}`);
     }
     // Others can ask for it, and a deletion is told in the right words
     const tag = agents ? 'agent' : 'cell', life = M.addDiagram(a, 'type'), [s0, s1] = find(life, 'type').diagram.states.map(x => x.id);
     const asks = M.setCheck(M.addArrow(life, 'type', s0, s1, 'grow'), 'type', 'grow', { kind: 'formula', expression: 'x', inputs: [{ name: 'x', kind: 'state', attributeId: 'season', stateId: dry }] });
-    check(`F the rule of one ${tag} can ask for the model's state`, !M.machineProblems(asks, 'type').some(p => !p.warning), JSON.stringify(M.machineProblems(asks, 'type')));
+    check(`I the rule of one ${tag} can ask for the model's state`, !M.machineProblems(asks, 'type').some(p => !p.warning), JSON.stringify(M.machineProblems(asks, 'type')));
     const gone = M.deletionOf(m, 'season', [wet], t => t);
-    check(`F the start moves, in words of the model, ${on}`, gone.also.some(t => t.includes('the model will start in dry')), JSON.stringify(gone.also));
+    check(`I the start moves, in words of the model, ${on}`, gone.also.some(t => t.includes('the model will start in dry')), JSON.stringify(gone.also));
   }
   return { failed, passed };
 }
 
 // ---------------------------------------------------------------------------
-const result = suite(await load(), ['A', 'B', 'C', 'D', 'E', 'F'], console.log);
+const result = suite(await load(), ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], console.log);
 console.log(`${result.passed} checks passed, ${result.failed.length} failed`);
 
-const E = 'src/model/diagramEdits.ts', G = 'src/model/diagramGeometry.ts', S = 'src/model/stateMachine.ts', H = 'src/modeler/vpl/graphHistory.ts', R = 'src/model/revertEdit.ts', D = 'src/model/deletion.ts', P = 'src/modeler/vpl/compiler/machineProblems.ts', T = 'src/model/diagramText.ts', W = 'src/modeler/stateMachine/arrowShapes.ts';
+const E = 'src/model/diagramEdits.ts', G = 'src/model/diagramGeometry.ts', S = 'src/model/stateMachine.ts', H = 'src/modeler/vpl/graphHistory.ts', R = 'src/model/revertEdit.ts', D = 'src/model/deletion.ts', P = 'src/modeler/vpl/compiler/machineProblems.ts', T = 'src/model/diagramText.ts', W = 'src/modeler/stateMachine/arrowShapes.ts',
+  C = 'src/model/machineCopy.ts', X = 'src/model/ModelContext.tsx', K = 'src/model/attributeCascade.ts';
 const breaks = (what, hits, file, from, to) => ({ what, hits, edits: [{ file, from, to }] });
 const CONTROLS = [
   breaks('an arrow from a state that is gone stays', 'A a deleted state takes the arrows', S, 'arrows: d.arrows.filter(a => kept.has(a.from)).flatMap(a => {', 'arrows: d.arrows.flatMap(a => {'),
@@ -713,11 +766,24 @@ const CONTROLS = [
   breaks('lines go through a diamond', 'E an arrow goes around the diamond', W, '[...boxes, ...diamonds]', 'boxes'),
   breaks('a new type does not say what it lets go', 'C another type lets go', D, 'if (newType) for', 'if (false) for'),
   breaks('labels ignore the lines', 'E a label is not crossed', W, 'l.id !== id && contains(box, l.at)', 'false'),
+  breaks('the copy keeps the graphs of the original', 'F it has its own graphs', C, "d.owner?.attributeId === id)", 'false)'),
+  breaks('the copy asks for the states of the original', 'F a formula asks for its own state', C, 'stateId: to.element(x.attributeId, x.stateId)', 'stateId: x.stateId'),
+  breaks('the rules of the copy are about the original', 'F what a rule says about the tag', C, "KEY_SPACE[k] === 'attribute'", 'false'),
+  breaks('the exits of a copied check are not renamed', 'F the drawn check still leads', C, '{ ...e, targetHandle: handle(e.targetHandle) }', 'e'),
+  breaks('a macro in a macro is overlooked', 'F a macro in a macro', C, 'if (inside(d).some(x => about.has(x))) about.add(d)', ''),
+  breaks('a copy is no step of undo', 'F undo takes the copy back', X, 'if (source?.diagram || source?.parentAttributeId) pushModelEdit(getCurrentPlace(), before, after);', ''),
+  breaks('a deleted neighborhood stays in the formula', 'G a neighborhood: the formula', X, "forgetInInputs({ ...mAfterNbr, ...nbrPatch }, 'neighborhoodId', action.id)", '{ ...mAfterNbr, ...nbrPatch }'),
+  breaks('a deleted indicator stays in the formula', 'G an indicator: the formula', X, "forgetInInputs({ ...mAfterInd, ...indPatch }, 'indicatorId', action.id)", '{ ...mAfterInd, ...indPatch }'),
+  breaks('a deleted attribute stays in the formula', 'G an attribute: the formula', K, "forgetInInputs(m, 'attributeId', id)", 'm'),
+  breaks('a value of the old type stays', 'G another type: the formula', K, 'forgetTestValues(m, ', '((x, _id) => x)(m, '),
+  breaks('the edit of a formula is not a step', 'G an indicator: undo', X, 'if (changesDiagrams(before, after)) pushModelEdit', 'if (false) pushModelEdit'),
+  breaks('a macro is a step of its own', 'H one step', X, 'joinSnapshot(before, after);', 'pushModelEdit(getCurrentPlace(), before, after);'),
+  breaks('a joined edit is not replayed', 'H an edit in between', H, '{ before: replay(entry.edit.before), after: replay(entry.edit.after) }', 'entry.edit'),
   breaks('there and back are one line', 'E there and back', W, 'if (bow === 0 && !alone) continue;', 'if (bow !== 0) continue;'),
-  breaks('the model counts as a cell', 'F it is the model', E, "a.id === attrId && a.isModelAttribute) ? 'model'", "a.id === attrId && a.isModelAttribute) ? 'cell'"),
-  breaks('a diagram of the model runs under any periodic event', 'F not under one of every tenth', E, '(!whole || Number(', '(true || Number('),
-  breaks('the menu offers nodes that need one cell', 'F getCellAttribute', 'src/modeler/vpl/ownedGraph.ts', 'if (open.attr.isModelAttribute &&', 'if (false &&'),
-  breaks('the compiler lets in nodes that need one cell', 'F getCellAttribute', 'src/modeler/vpl/compiler/stateMachines.ts', "if (!attr.isModelAttribute) return;", 'return;'),
+  breaks('the model counts as a cell', 'I it is the model', E, "a.id === attrId && a.isModelAttribute) ? 'model'", "a.id === attrId && a.isModelAttribute) ? 'cell'"),
+  breaks('a diagram of the model runs under any periodic event', 'I not under one of every tenth', E, '(!whole || Number(', '(true || Number('),
+  breaks('the menu offers nodes that need one cell', 'I getCellAttribute', 'src/modeler/vpl/ownedGraph.ts', 'if (open.attr.isModelAttribute &&', 'if (false &&'),
+  breaks('the compiler lets in nodes that need one cell', 'I getCellAttribute', 'src/modeler/vpl/compiler/stateMachines.ts', "if (!attr.isModelAttribute) return;", 'return;'),
 ];
 let bad = 0;
 for (const c of CONTROLS) {

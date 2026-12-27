@@ -5,7 +5,7 @@ import { describeElement } from './MacroExportDialog';
 import type { ElementSpace } from '../model/macroReferences';
 import { SPACE_LABEL, SPACE_ORDER } from '../model/macroReferences';
 import type { ImportAction, ImportPlan, ImportRow } from '../model/macroImportPlan';
-import { modelListFor, remapWarnings } from '../model/macroImportPlan';
+import { modelListFor, neededRows, remapWarnings } from '../model/macroImportPlan';
 import type { CAModel } from '../model/types';
 
 interface Props {
@@ -71,9 +71,13 @@ export function MacroImportDialog({ plan, model, onImport, onCancel }: Props) {
   const setRow = (id: string, changes: Partial<ImportRow>) =>
     setRows(prev => prev.map(r => (r.id === id ? { ...r, ...changes } : r)));
 
+  /** Changes with the choices: the formulas of a diagram that stays out need nothing. */
+  const needed = useMemo(() => neededRows(rows), [rows]);
+
   const counts = useMemo(() => {
     let imported = 0, remapped = 0, discarded = 0, warnings = 0;
     for (const r of rows) {
+      if (!needed.has(r.id)) continue;
       if (r.action === 'new') { imported++; if (r.inertWarning) warnings++; }
       else if (r.action === 'remap') {
         remapped++;
@@ -82,7 +86,7 @@ export function MacroImportDialog({ plan, model, onImport, onCancel }: Props) {
       } else discarded++;
     }
     return { imported, remapped, discarded, warnings };
-  }, [rows, model]);
+  }, [rows, needed, model]);
 
   const originLine = (() => {
     const o = plan.origin;
@@ -103,6 +107,21 @@ export function MacroImportDialog({ plan, model, onImport, onCancel }: Props) {
       ? row.candidates.find(c => c.id === row.suggestionId)
       : undefined;
     const closureOnly = row.directCount === 0 && row.requiredBy.length > 0;
+    if (!needed.has(row.id)) {
+      return (
+        <div key={row.id} className={`${shared.row} ${shared.indent}`} style={{ cursor: 'default' }}>
+          <div className={shared.rowMain}>
+            <div>
+              <span className={shared.name}>{row.name}</span>
+              <span className={shared.kind}> · {describeElement(row)}</span>
+            </div>
+            <div className={shared.meta}>
+              stays out — only <i>{row.requiredBy.map(id => nameOf.get(id) ?? id).join(', ')}</i> would need it, and that is not imported as new
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <div key={row.id} className={`${shared.row} ${closureOnly ? shared.indent : ''}`} style={{ cursor: 'default' }}>
         <div className={shared.rowMain}>

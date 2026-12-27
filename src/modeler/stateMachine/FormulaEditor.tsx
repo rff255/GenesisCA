@@ -269,6 +269,8 @@ function Test({ a, test, onChange, optional, counts }: {
   a: Attribute | undefined; test: DiagramTest | undefined; onChange: (test: DiagramTest | undefined) => void; optional?: boolean; counts?: boolean;
 }) {
   const choice = isChoice(a);
+  // The attribute got another type, so there is no value until the user picks one.
+  const choose = test?.value === '' && <option value="">(choose)</option>;
   const ops = OPERATORS.filter(o => (choice ? o.op === '==' || o.op === '!=' : !counts || !['>=', '<='].includes(o.op)));
   return <>
     <select className={styles.input} value={test?.op ?? ''} aria-label="Comparison"
@@ -278,11 +280,13 @@ function Test({ a, test, onChange, optional, counts }: {
     </select>
     {test && (a?.type === 'tag' ? (
       <select className={styles.input} value={test.value} aria-label="Value" onChange={e => onChange({ ...test, value: e.target.value })}>
-        {!a.tagOptions?.[Number(test.value)] && <option value={test.value}>(deleted)</option>}
+        {choose}
+        {test.value !== '' && !a.tagOptions?.[Number(test.value)] && <option value={test.value}>(deleted)</option>}
         {(a.tagOptions ?? []).map((o, i) => <option key={i} value={String(i)}>{o}</option>)}
       </select>
     ) : a?.type === 'bool' ? (
       <select className={styles.input} value={test.value} aria-label="Value" onChange={e => onChange({ ...test, value: e.target.value })}>
+        {choose}
         <option value="true">true</option><option value="false">false</option>
       </select>
     ) : <NumberField className={styles.input} value={test.value} noSpinner onNumber={n => onChange({ ...test, value: String(n) })} />)}

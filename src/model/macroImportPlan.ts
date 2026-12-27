@@ -6,10 +6,14 @@ import type {
 import type {
   BundleSpace, CollectedReference, ElementSpace, ReferenceElement, ReferenceKeySpace,
 } from './macroReferences';
-import { REFERENCE_KEYS, collectMacroReferences, resolveElement } from './macroReferences';
+import { REFERENCE_KEYS, collectMacroReferences, defsWithDiagramsOf, resolveElement } from './macroReferences';
 import { cloneMacroWithFreshIds } from './macroImport';
 import { remapNestedMacroRefs } from '../modeler/vpl/graphClipboard';
 import { resolveMaxBonds } from './centerBased';
+import { freshElementIds, ownedByCopy, renamedDiagram, type ElementIds, type Renaming } from './machineCopy';
+import { repairDiagrams } from './repairDiagrams';
+import { newId, optionsIn } from './stateMachine';
+import { applyTagOptionsEdit } from './tagOptionCascade';
 
 /**
  * Macro IMPORT resolution (M2) — the other half of `macroReferences.ts`.
@@ -32,26 +36,21 @@ import { resolveMaxBonds } from './centerBased';
  *   2. config KEYS    — `_port_bondAttr_<attrId>`
  *   3. edge HANDLES   — `input_value_bondAttr_<attrId>`
  *
- * THE FOURTH PASS (D8) is not about ids at all: a macro also stores values that
- * are only meaningful RELATIVE to an element — a tag OPTION INDEX, a
- * neighbourhood tag NAME, an indicator CATEGORY, a face LABEL. A remap changes
- * which element an id names, so those are re-derived **by NAME**; where a source
- * name has no counterpart in the target the stored value is LEFT ALONE and
+ * THE FOURTH STEP (D8) is not about ids at all: a macro also stores values that
+ * are only meaningful RELATIVE to an element — above all the POSITION of a tag option.
+ * A remap changes which element an id names, so those are re-derived **by NAME**; where a
+ * source name has no counterpart in the target the stored value is LEFT ALONE and
  * REPORTED. Never clamped to 0, never dropped — a wrong-but-plausible tag value
- * is the worst possible outcome, while an out-of-range index renders as an
- * unselected dropdown and an unknown tag name is already badged.
+ * is the worst possible outcome. It is the edit "the options of this tag are now those of
+ * the target", made on the file (`applyTagOptionsEdit`), so what holds a position is listed
+ * in one place for the whole app. It comes BEFORE the ids are rewritten: two tags of the
+ * file may be remapped to the same tag.
+ *
+ * STATE MACHINES. A tag that comes in as new brings its diagram and the graphs that belong
+ * to it, all with new ids. A tag that is already here, or is remapped, keeps the diagram it
+ * has HERE: the graphs in the file stay out, and what named a state or group of the file's
+ * diagram names the one of the same name.
  */
-
-// ---------------------------------------------------------------------------
-// Ids
-// ---------------------------------------------------------------------------
-
-/** Mirrors `ModelContext`'s own `generateId`. NEVER counter-based: counters
- *  collide across a reload, which is exactly what an import must not do. */
-function generateId(prefix: string): string {
-  const base = prefix.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
-  return `${base || 'item'}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-}
 
 // ---------------------------------------------------------------------------
 // The plan
@@ -89,6 +88,8 @@ export interface ImportRow {
   requiredBy: string[];
   requiredVia: string[];
   bytes: number;
+  /** The model has another element with the same id. */
+  clash: boolean;
   /** Capability / topology mismatch — the element imports anyway and is inert
    *  until the layer is enabled (D12: warn, never block). */
   inertWarning?: string;
@@ -100,6 +101,8 @@ export interface ResolvedReference {
   id: string;
   name: string;
   space: ElementSpace;
+  /** The element as the file has it. The model's own may have been edited since. */
+  element?: ReferenceElement;
 }
 
 export interface ImportPlan {
@@ -108,6 +111,8 @@ export interface ImportPlan {
    *  ids (which also runs the node migrations) and cross-remapped so a nested
    *  macro instance names its freshly-imported def. */
   defs: MacroDef[];
+  /** The file as a model: the elements it carries, under their own ids. */
+  source: CAModel;
   rows: ImportRow[];
   /** References the target model ALREADY has — summarised, never asked about.
    *  Zero rows ⇒ no dialog, and the import is exactly today's. */
@@ -171,6 +176,7 @@ export function modelListFor(model: CAModel, space: ElementSpace): ReferenceElem
  *  a model — including the transitive closure between carried elements. */
 function bundleAsModel(bundle: MacroReferenceBundle): CAModel {
   return {
+    properties: {}, graphNodes: [], graphEdges: [],
     attributes: bundle.attributes ?? [],
     agentAttributes: bundle.agentAttributes ?? [],
     bondAttributes: bundle.bondAttributes ?? [],
@@ -203,7 +209,8 @@ export function compatible(space: ElementSpace, a: ReferenceElement, b: Referenc
       const x = a as Attribute, y = b as Attribute;
       // `isModelAttribute` is a real semantic split inside ONE list (a model
       // attribute is a global parameter, a cell attribute is per-cell state).
-      return x.type === y.type && !!x.isModelAttribute === !!y.isModelAttribute;
+      // What a macro runs or asks must have a state diagram.
+      return x.type === y.type && !!x.isModelAttribute === !!y.isModelAttribute && (!x.diagram || !!y.diagram);
     }
     case 'mappings':
     case 'agentMappings':
@@ -229,7 +236,7 @@ export function candidateDetail(space: ElementSpace, el: ReferenceElement): stri
     case 'agentAttributes':
     case 'bondAttributes': {
       const a = el as Attribute;
-      return a.type === 'tag' ? `tag (${a.tagOptions?.length ?? 0})` : a.type;
+      return a.type === 'tag' ? `tag (${a.tagOptions?.length ?? 0})${a.diagram ? ', state diagram' : ''}` : a.type;
     }
     case 'mappings':
     case 'agentMappings':
@@ -296,7 +303,8 @@ function firstResolve(model: CAModel, id: string, keySpaces: ReferenceKeySpace[]
  */
 export function planImport(file: MacroFile, model: CAModel): ImportPlan {
   // --- 1. Clone every def, then retarget the nested macro instances -------
-  const rawDefs: MacroDef[] = [file.macroDef, ...(file.macroDefs ?? [])];
+  const { owner: _placed, ...macro } = file.macroDef; // on a canvas it is a macro, whatever it was
+  const rawDefs: MacroDef[] = [macro, ...(file.macroDefs ?? [])];
   const defIdMap = new Map<string, string>();
   const cloned = rawDefs.map(d => {
     const c = cloneMacroWithFreshIds(d);
@@ -305,14 +313,14 @@ export function planImport(file: MacroFile, model: CAModel): ImportPlan {
   });
   // F1 — a `macro` instance inside a def still names the OLD def id; the clone
   // only retargets `macroInput`/`macroOutput` boundary nodes at their own def.
-  const defs = cloned.map(d => remapNestedMacroRefs(d, defIdMap));
+  const source = repairDiagrams({ ...bundleAsModel(file.references ?? {}), macroDefs: cloned.map(d => remapNestedMacroRefs(d, defIdMap)) }).model;
+  const defs = source.macroDefs;
 
   // --- 2. Collect the references against the FILE's own bundle -------------
   // Resolving against a bundle-shaped model gives, in one pass: which ids the
   // file carries, which it does not, the space each carried element belongs to,
   // and the closure metadata the dialog shows ("pulled in by X → Y").
-  const bundle = file.references ?? {};
-  const collected = collectMacroReferences(defs, bundleAsModel(bundle));
+  const collected = collectMacroReferences(defs, source);
 
   const rows: ImportRow[] = [];
   const resolved: ResolvedReference[] = [];
@@ -321,6 +329,7 @@ export function planImport(file: MacroFile, model: CAModel): ImportPlan {
   const addRow = (
     id: string, space: ElementSpace, element: ReferenceElement | undefined,
     meta: Pick<CollectedReference, 'directFrom' | 'directCount' | 'requiredBy' | 'requiredVia' | 'bytes'>,
+    clash: boolean,
     blockedReason?: string,
   ) => {
     const name = (element as { name?: string } | undefined)?.name || id;
@@ -333,12 +342,13 @@ export function planImport(file: MacroFile, model: CAModel): ImportPlan {
     const suggestion = candidates.find(c => c.name === name) ?? candidates.find(c => c.name.trim().toLowerCase() === lower);
     rows.push({
       id, space, name, element, carried: !!element,
-      action: element ? (suggestion ? 'remap' : 'new') : 'discard',
+      // A diagram that lacks some of the states is offered, but not chosen for the user.
+      action: element ? (suggestion && lostPlaces(element, modelListFor(model, space).find(t => t.id === suggestion.id)!).length === 0 ? 'remap' : 'new') : 'discard',
       remapTargetId: suggestion?.id,
       candidates,
       suggestionId: suggestion?.id,
       directFrom: meta.directFrom, directCount: meta.directCount,
-      requiredBy: meta.requiredBy, requiredVia: meta.requiredVia, bytes: meta.bytes,
+      requiredBy: meta.requiredBy, requiredVia: meta.requiredVia, bytes: meta.bytes, clash,
       inertWarning: element ? inertWarningFor(model, space) : undefined,
       blockedReason,
     });
@@ -349,8 +359,8 @@ export function planImport(file: MacroFile, model: CAModel): ImportPlan {
     // Already in the target ⇒ resolved. Not a row (D10) — which is what makes a
     // re-import into the source model a provable no-op.
     const inTarget = firstResolve(model, ref.id, ref.keySpaces);
-    if (inTarget) {
-      resolved.push({ id: ref.id, name: (inTarget.element as { name?: string }).name || ref.id, space: inTarget.space });
+    if (inTarget && (!ref.element || isSameElement(ref.space!, ref.element, inTarget.space, inTarget.element))) {
+      resolved.push({ id: ref.id, name: (inTarget.element as { name?: string }).name || ref.id, space: inTarget.space, element: ref.element });
       continue;
     }
     const space = ref.space ?? DEFAULT_SPACE[ref.keySpaces[0] ?? 'attribute'];
@@ -359,37 +369,87 @@ export function planImport(file: MacroFile, model: CAModel): ImportPlan {
       : ref.keySpaces.includes('preset')
         ? 'presets export separately as .gcapreset — this reference will dangle'
         : 'not carried by this file — this reference will dangle';
-    addRow(ref.id, space, ref.element, ref, blocked);
+    addRow(ref.id, space, ref.element, ref, !!inTarget, blocked);
   }
 
   // A hand-edited file may carry an element nothing in the subgraph names. It is
   // still an element the user may want, so it gets a row rather than vanishing.
-  for (const [space, list] of Object.entries(bundle) as [BundleSpace, ReferenceElement[] | undefined][]) {
-    for (const el of list ?? []) {
+  for (const space of Object.keys(file.references ?? {}) as BundleSpace[]) {
+    for (const el of modelListFor(source, space)) {
       if (seen.has(el.id)) continue;
       seen.add(el.id);
-      if (modelListFor(model, space).some(t => t.id === el.id)) {
-        resolved.push({ id: el.id, name: (el as { name?: string }).name || el.id, space });
+      const here = modelListFor(model, space).find(t => t.id === el.id);
+      if (here && isSameElement(space, el, space, here)) {
+        resolved.push({ id: el.id, name: (el as { name?: string }).name || el.id, space, element: el });
         continue;
       }
-      addRow(el.id, space, el, { directFrom: [], directCount: 0, requiredBy: [], requiredVia: [], bytes: 0 });
+      addRow(el.id, space, el, { directFrom: [], directCount: 0, requiredBy: [], requiredVia: [], bytes: 0 }, !!here);
     }
   }
 
-  return { macroName: file.macroDef.name || file.name, defs, rows, resolved, origin: file.origin };
+  // What only elements that are here already need is not a question.
+  const needed = neededRows(rows.map(r => ({ ...r, action: r.element ? 'new' as const : r.action })));
+  return { macroName: file.macroDef.name || file.name, defs, source, rows: rows.filter(r => needed.has(r.id)), resolved, origin: file.origin };
+}
+
+/** Is the element of the model the one the file means, edited since perhaps, or just another
+ *  with the same id? (Ids of models written by a script are plain words.) */
+function isSameElement(space: ElementSpace, el: ReferenceElement, itsSpace: ElementSpace, its: ReferenceElement): boolean {
+  if (space !== itsSpace || !compatible(space, el, its)) return false;
+  const a = (el as Attribute).tagOptions ?? [], b = (its as Attribute).tagOptions ?? [];
+  return a.length === 0 || b.length === 0 || optionsOnto(el as Attribute, its as Attribute).toNew.some(i => i >= 0);
+}
+
+/** The rows that something needs which does come in: a formula of a diagram that stays out
+ *  needs no neighborhood. */
+export function neededRows(rows: readonly ImportRow[]): Set<string> {
+  const needed = new Set<string>(rows.filter(r => r.directCount > 0 || r.requiredBy.length === 0).map(r => r.id));
+  // The set grows while it is walked.
+  for (const id of needed) {
+    if (rows.find(r => r.id === id)?.action !== 'new') continue;
+    for (const r of rows) if (r.requiredBy.includes(id)) needed.add(r.id);
+  }
+  return needed;
 }
 
 // ---------------------------------------------------------------------------
 // Remap warnings the DIALOG shows live (they depend on the chosen target)
 // ---------------------------------------------------------------------------
 
+/** Where the options of a carried tag are in the tag that takes its place: the same state if
+ *  both have it, else the same name. -1 = nowhere. */
+function optionsOnto(source: Attribute, target: Attribute): { toNew: number[]; unmatched: string[] } {
+  const toNew = (source.tagOptions ?? []).map((name, i) => {
+    const state = source.diagram?.states[i]?.id;
+    const same = state === undefined ? -1 : target.diagram?.states.findIndex(s => s.id === state) ?? -1;
+    return same >= 0 ? same : (target.tagOptions ?? []).indexOf(name);
+  });
+  return { toNew, unmatched: (source.tagOptions ?? []).filter((_, i) => toNew[i]! < 0) };
+}
+
+/** The same for all states and groups of its diagram. One without a counterpart becomes '',
+ *  which every place that names it reports. */
+function elementsOnto(source: Attribute, target: Attribute): ElementIds {
+  const { toNew } = optionsOnto(source, target), d = target.diagram;
+  return new Map([
+    ...(source.diagram?.states ?? []).map((s, i) => [s.id, d?.states[toNew[i]!]?.id ?? ''] as const),
+    ...(source.diagram?.groups ?? []).map(g => [g.id, (d?.groups.find(x => x.id === g.id) ?? d?.groups.find(x => x.name === g.name))?.id ?? ''] as const),
+  ]);
+}
+
 /** Tag options that exist in the source element but NOT in the remap target —
  *  every stored index naming one of them is left as-is and reported (D8). */
 export function unmatchedTagOptions(source: ReferenceElement, target: ReferenceElement): string[] {
-  const a = (source as Attribute).tagOptions, b = (target as Attribute).tagOptions;
-  if (!a || !b) return [];
-  const have = new Set(b);
-  return a.filter(o => !have.has(o));
+  const a = source as Attribute, b = target as Attribute;
+  return a.tagOptions && b.tagOptions ? optionsOnto(a, b).unmatched : [];
+}
+
+/** The states and groups of a carried diagram that the target's does not have. */
+function lostPlaces(source: ReferenceElement, target: ReferenceElement): string[] {
+  const a = source as Attribute;
+  if (!a.diagram) return [];
+  const onto = elementsOnto(a, target as Attribute);
+  return [...unmatchedTagOptions(source, target), ...a.diagram.groups.filter(g => !onto.get(g.id)).map(g => g.name)];
 }
 
 /**
@@ -406,6 +466,11 @@ export function remapWarnings(space: ElementSpace, source: ReferenceElement, tar
       if (a.type === 'tag') {
         const missing = unmatchedTagOptions(a, b);
         const reordered = (a.tagOptions ?? []).some((o, i) => b.tagOptions?.[i] !== o);
+        if (a.diagram) {
+          out.push('the state diagram that is already in this model is used, not the one in the file');
+          const groups = lostPlaces(a, b).filter(x => !missing.includes(x));
+          if (groups.length > 0) out.push(`its diagram has no group ${groups.map(g => `“${g}”`).join(', ')}, so what names it has to be chosen again`);
+        }
         if (missing.length > 0) {
           out.push(`tag options remapped by NAME — ${missing.map(m => `“${m}”`).join(', ')} ${missing.length === 1 ? 'has' : 'have'} no counterpart and ${missing.length === 1 ? 'is' : 'are'} left as-is`);
         } else if (reordered) {
@@ -469,15 +534,6 @@ const SLOT_ATTR_KEY = /^attr_(\d+)$/;
 const PORT_BOND_ATTR_KEY = /^_port_bondAttr_(.+)$/;
 const EDGE_BOND_ATTR_HANDLE = /^(input_value_bondAttr_)(.+)$/;
 
-/** Node types whose `_port_value` (and, multi-slot, `_port_value_<i>`) holds a
- *  TAG INDEX into the attribute the node writes. Written from the enumerated
- *  table of D8, deliberately NOT copied from one of `ModelContext`'s three
- *  parallel cascades — their coverage is asymmetric (F2b.2). */
-const TAG_VALUE_SETTERS = new Set([
-  'setAttribute', 'updateAttribute', 'setNeighborhoodAttribute',
-  'setNeighborAttributeByIndex', 'setBondAttribute',
-]);
-
 function uniqueName(base: string, taken: Set<string>): string {
   if (!taken.has(base)) return base;
   const first = `${base} (imported)`;
@@ -506,13 +562,15 @@ function remapKeySource(src: LookupKeySource | undefined, idMap: Map<string, str
  * map, so a sub-attribute imported alongside its parent points at the NEW parent
  * — the mirror of the closure that collected it (D5).
  */
-function rewriteElementRefs(el: ReferenceElement, space: ElementSpace, idMap: Map<string, string>): ReferenceElement {
+function rewriteElementRefs(el: ReferenceElement, space: ElementSpace, idMap: Map<string, string>, to: Renaming, own: ElementIds | undefined): ReferenceElement {
   const map = (id: string | undefined) => (id ? idMap.get(id) ?? id : id);
   switch (space) {
     case 'attributes':
     case 'agentAttributes':
     case 'bondAttributes': {
       const a = { ...(el as Attribute) };
+      if (a.diagram && own) a.diagram = renamedDiagram(a.diagram, own, to);
+      if (a.parentGroups) a.parentGroups = a.parentGroups.map(g => to.element(a.parentAttributeId ?? '', g));
       a.parentAttributeId = map(a.parentAttributeId);
       a.neighborhoodHintId = map(a.neighborhoodHintId);
       a.valueTagAttributeId = map(a.valueTagAttributeId);
@@ -554,37 +612,38 @@ function rewriteElementRefs(el: ReferenceElement, space: ElementSpace, idMap: Ma
   }
 }
 
-/** A tag attribute that was REMAPPED: every stored index into its options has to
- *  be re-derived by NAME. Keyed by the attribute's id AFTER the id rewrite, so
- *  the tag pass runs on already-retargeted configs. */
-interface TagRemap {
-  /** The TARGET attribute's id — what the configs name after pass 1/2/3. */
-  newId: string;
-  indexMap: Map<number, number>;
-  unmatched: string[];
-  sourceName: string;
-  targetName: string;
-}
+/** A carried tag whose place is taken by one of the model. */
+interface TagOnto { name: string; source: Attribute; target: Attribute }
 
-function tagIndexRemap(source: Attribute, target: Attribute): { indexMap: Map<number, number>; unmatched: string[] } {
-  const indexMap = new Map<number, number>();
-  const unmatched: string[] = [];
-  (source.tagOptions ?? []).forEach((opt, oi) => {
-    const ni = (target.tagOptions ?? []).indexOf(opt);
-    if (ni >= 0) indexMap.set(oi, ni);
-    else unmatched.push(opt);
-  });
-  return { indexMap, unmatched };
-}
-
-/** Re-derive one stored tag index. An index with no counterpart is returned
- *  UNCHANGED — never clamped, never dropped (D8). */
-function remapIndexValue(raw: unknown, indexMap: Map<number, number>): unknown {
-  if (typeof raw !== 'string' && typeof raw !== 'number') return raw;
-  const oi = Number(raw);
-  if (!Number.isInteger(oi)) return raw;
-  const ni = indexMap.get(oi);
-  return ni === undefined ? raw : String(ni);
+/** The file with the options of these tags as the model has them, and everything in it that
+ *  holds the position of one moved along. */
+function withOptionsOf(source: CAModel, tags: readonly TagOnto[]): CAModel {
+  let m = source;
+  for (const { source: tag, target } of tags) {
+    const { toNew } = optionsOnto(tag, target), old = tag.tagOptions ?? [], options = target.tagOptions ?? [];
+    // The options alone: its diagram does not come along, so nothing follows from it.
+    const tagAs = (tagOptions: string[]) => (a: Attribute): Attribute => (a.id === tag.id ? { ...a, tagOptions, diagram: undefined } : a);
+    const asIs = (given: CAModel, tagOptions: string[]): CAModel => ({
+      ...given, attributes: given.attributes.map(tagAs(tagOptions)), agentAttributes: given.agentAttributes?.map(tagAs(tagOptions)), bondAttributes: given.bondAttributes?.map(tagAs(tagOptions)),
+    });
+    // What belongs to a group that is not here belongs to the states of that group.
+    const onto = elementsOnto(tag, target);
+    const child = (a: Attribute): Attribute => {
+      const lost = a.parentAttributeId === tag.id ? (a.parentGroups ?? []).filter(g => !onto.get(g)) : [];
+      if (lost.length === 0) return a;
+      const states = lost.flatMap(g => optionsIn(tag.diagram!, g) ?? []).map(String);
+      return { ...a, parentGroups: a.parentGroups!.filter(g => !lost.includes(g)), parentValues: [...new Set([...(a.parentValues ?? []), ...states])] };
+    };
+    m = asIs({ ...m, attributes: m.attributes.map(child), agentAttributes: m.agentAttributes?.map(child) }, old);
+    if (old.join('\n') === options.join('\n')) continue;
+    m = applyTagOptionsEdit(m, asIs(m, options), tag.id, old, {
+      options, indexStable: toNew.every((ni, oi) => ni === oi || ni < 0),
+      toNew: toNew.map((ni, oi) => (ni < 0 ? oi : ni)),
+      fromOld: options.map((_, ni) => toNew.indexOf(ni)),
+      renames: new Map(old.flatMap((name, oi) => (toNew[oi]! >= 0 && options[toNew[oi]!] !== name ? [[name, options[toNew[oi]!]!] as const] : []))),
+    });
+  }
+  return m;
 }
 
 /**
@@ -599,7 +658,21 @@ export function applyImportPlan(plan: ImportPlan, model: CAModel): AppliedImport
   const notices: string[] = [];
   const counts = { imported: 0, remapped: 0, discarded: 0 };
   const elements: MacroReferenceBundle = {};
-  const tagRemaps: TagRemap[] = [];
+  const tags: TagOnto[] = [];
+  /** The states, groups, arrows and exits of the file's diagrams, by the id of their tag. */
+  const places = new Map<string, ElementIds>();
+  const takesPlace = (name: string, source: ReferenceElement, target: ReferenceElement): void => {
+    const a = source as Attribute, b = target as Attribute;
+    if (a.type !== 'tag' || b.type !== 'tag') return;
+    tags.push({ name, source: a, target: b });
+    places.set(a.id, elementsOnto(a, b));
+    const { unmatched } = optionsOnto(a, b);
+    if (unmatched.length > 0) notices.push(`${name} → ${b.name || b.id}: ${unmatched.map(o => `“${o}”`).join(', ')} left as stored (no counterpart in the target’s options)`);
+  };
+  for (const r of plan.resolved) {
+    const target = r.element && modelListFor(model, r.space).find(t => t.id === r.id);
+    if (target) takesPlace(r.name, r.element!, target);
+  }
   /** Names already taken in each target space, so an import-as-new never
    *  silently shadows an element the user declined to remap onto. */
   const takenNames = new Map<ElementSpace, Set<string>>();
@@ -613,18 +686,19 @@ export function applyImportPlan(plan: ImportPlan, model: CAModel): AppliedImport
   };
 
   // --- Pass 0: decide every final id BEFORE anything is rewritten ---------
-  const staged: { row: ImportRow; el: ReferenceElement }[] = [];
+  const needed = neededRows(plan.rows);
+  const staged: { row: ImportRow; id: string; name: string }[] = [];
   for (const row of plan.rows) {
+    if (!needed.has(row.id)) continue;
     if (row.action === 'new' && row.element) {
       const names = namesFor(row.space);
       const name = uniqueName((row.element as { name?: string }).name ?? row.id, names);
       names.add(name);
-      const newId = generateId(row.space.replace(/s$/, ''));
-      idMap.set(row.id, newId);
-      // DEEP clone — the element came out of a parsed file, and the rewrite
-      // below assigns into nested arrays (`parentValues`, `axes`).
-      const clone = JSON.parse(JSON.stringify(row.element)) as ReferenceElement;
-      staged.push({ row, el: { ...(clone as object), id: newId, name } as ReferenceElement });
+      const id = newId(row.space.replace(/s$/, '').toLowerCase()); // many in one go: they must not meet
+      idMap.set(row.id, id);
+      const { diagram } = row.element as Attribute;
+      if (diagram) places.set(row.id, freshElementIds(diagram));
+      staged.push({ row, id, name });
       counts.imported++;
     } else if (row.action === 'remap' && row.remapTargetId && row.element) {
       idMap.set(row.id, row.remapTargetId);
@@ -634,28 +708,28 @@ export function applyImportPlan(plan: ImportPlan, model: CAModel): AppliedImport
         for (const w of remapWarnings(row.space, row.element, target)) {
           notices.push(`${row.name} → ${(target as { name?: string }).name ?? row.remapTargetId}: ${w}`);
         }
-        const src = row.element as Attribute;
-        if (src.type === 'tag' && (target as Attribute).type === 'tag') {
-          const { indexMap, unmatched } = tagIndexRemap(src, target as Attribute);
-          tagRemaps.push({
-            newId: row.remapTargetId, indexMap, unmatched,
-            sourceName: row.name, targetName: (target as { name?: string }).name ?? row.remapTargetId,
-          });
-        }
+        takesPlace(row.name, row.element, target);
       }
     } else {
       // Discard — the id is deliberately absent from `idMap`, so it survives the
-      // rewrite untouched and dangles exactly as it does today.
+      // rewrite untouched and dangles exactly as it does today. Unless the model has
+      // something else under that id, which the macro must not take for it.
+      if (row.clash) idMap.set(row.id, `${row.id}_discarded`);
       counts.discarded++;
     }
   }
+  const to: Renaming = { id: id => idMap.get(id) ?? id, element: (attributeId, id) => places.get(attributeId)?.get(id) ?? id };
+
+  // --- Pass 0a: positions in the options of a tag, while the ids are still the file's ---
+  const file = withOptionsOf({ ...plan.source, macroDefs: plan.defs }, tags);
 
   // --- Pass 0b: the imported elements' OWN references ---------------------
-  for (const { row, el } of staged) {
+  for (const { row, id, name } of staged) {
     const space = row.space as BundleSpace;
-    const rewritten = rewriteElementRefs(el, row.space, idMap);
+    // DEEP clone — the element came out of a parsed file, and must share nothing with it.
+    const el = JSON.parse(JSON.stringify(modelListFor(file, space).find(e => e.id === row.id))) as ReferenceElement;
     const list = (elements[space] ??= []) as ReferenceElement[];
-    list.push(rewritten);
+    list.push(rewriteElementRefs({ ...(el as object), id, name } as ReferenceElement, space, idMap, to, places.get(row.id)));
   }
 
   // --- Pass 1/2: config VALUES and config KEYS ---------------------------
@@ -680,6 +754,10 @@ export function applyImportPlan(plan: ImportPlan, model: CAModel): AppliedImport
       }
       next[key] = value;
     }
+    if (n.data.nodeType === 'isInState') {
+      const state = to.element(String(cfg.attributeId), String(cfg.stateId));
+      if (state !== cfg.stateId) { next.stateId = state; changed = true; }
+    }
     return changed ? { ...n, data: { ...n.data, config: next as GraphNode['data']['config'] } } : n;
   };
 
@@ -691,121 +769,13 @@ export function applyImportPlan(plan: ImportPlan, model: CAModel): AppliedImport
     return mapped ? { ...e, targetHandle: `${m[1]}${mapped}` } : e;
   };
 
-  let defs = plan.defs.map(d => ({
-    ...d,
-    nodes: d.nodes.map(rewriteNode),
-    edges: d.edges.map(rewriteEdge),
-  }));
-
-  // --- Pass 4: the values that are only meaningful RELATIVE to an element --
-  if (tagRemaps.length > 0) {
-    defs = defs.map(d => ({ ...d, nodes: d.nodes.map(n => applyTagRemaps(n, tagRemaps)) }));
-    for (const t of tagRemaps) {
-      if (t.unmatched.length > 0) {
-        notices.push(`${t.sourceName} → ${t.targetName}: ${t.unmatched.map(o => `“${o}”`).join(', ')} left as stored (no counterpart in the target’s options)`);
-      }
-    }
-    // The same indices live INSIDE imported elements: a sub-attribute's
-    // `parentValues` index its (possibly remapped) parent's options, and a tag
-    // variable's `initialValue` indexes its attribute's.
-    remapElementTagValues(elements, idMap, tagRemaps);
-  }
+  const travels = new Set(staged.map(x => x.row.id));
+  const defs = defsWithDiagramsOf(file.macroDefs, id => travels.has(id)).map(d => {
+    const def = { ...d, nodes: d.nodes.map(rewriteNode), edges: d.edges.map(rewriteEdge) };
+    return d.owner ? ownedByCopy(def, to.id(d.owner.attributeId), places.get(d.owner.attributeId)!) : def;
+  });
 
   return { defs, elements, notices, counts };
-}
-
-/** The D8 carriers, enumerated. `attrId` here is the id the config names AFTER
- *  the id rewrite — i.e. the remap TARGET's id. */
-function applyTagRemaps(n: GraphNode, remaps: TagRemap[]): GraphNode {
-  const cfg = n.data?.config as Record<string, unknown> | undefined;
-  if (!cfg) return n;
-  const nodeType = n.data?.nodeType as string;
-  let out: Record<string, unknown> | null = null;
-  const write = (key: string, value: unknown) => {
-    if (!out) out = { ...cfg };
-    out[key] = value;
-  };
-
-  for (const { newId, indexMap } of remaps) {
-    if (indexMap.size === 0) continue;
-    const R = (v: unknown) => remapIndexValue(v, indexMap);
-
-    if (nodeType === 'getConstant' && cfg.constType === 'tag' && cfg.tagAttributeId === newId) {
-      write('constValue', R(cfg.constValue));
-    }
-    if (nodeType === 'switch' && cfg.valueType === 'tag' && cfg.tagAttributeId === newId) {
-      const cc = Number(cfg.caseCount) || 0;
-      for (let i = 0; i < cc; i++) {
-        const key = `case_${i}_value`;
-        if (cfg[key] !== undefined) write(key, R(cfg[key]));
-      }
-    }
-    if (nodeType === 'statement' && cfg.compareType === 'tag' && cfg.tagAttributeId === newId) {
-      for (const key of ['_port_x', '_port_y', '_port_y2']) {
-        if (cfg[key] !== undefined) write(key, R(cfg[key]));
-      }
-    }
-    if (TAG_VALUE_SETTERS.has(nodeType)) {
-      if (cfg.attributeId === newId && cfg._port_value !== undefined) write('_port_value', R(cfg._port_value));
-      // Multi-attribute slots: slot i's attribute is `attr_i`, its inline value
-      // `_port_value_i`.
-      for (const [key, value] of Object.entries(cfg)) {
-        const slot = SLOT_ATTR_KEY.exec(key);
-        if (!slot || value !== newId) continue;
-        const vk = `_port_value_${slot[1]}`;
-        if (cfg[vk] !== undefined) write(vk, R(cfg[vk]));
-      }
-    }
-    // Form / Rewire Bond's per-bond-attribute initial value — the KEY was already
-    // retargeted by pass 2, so it is the NEW id we look for here.
-    const bondKey = `_port_bondAttr_${newId}`;
-    if (cfg[bondKey] !== undefined) write(bondKey, R(cfg[bondKey]));
-    // P5 — Divide Agent's per-option daughter table is keyed BY OPTION INDEX, so
-    // a differently-ordered target must PERMUTE it, not merely re-read it.
-    if (nodeType === 'divideAgent' && cfg.partitionAttributeId === newId) {
-      const src = out ?? cfg;
-      const moved: Record<string, unknown> = {};
-      const drop: string[] = [];
-      for (const key of Object.keys(src)) {
-        if (!key.startsWith('partTag_')) continue;
-        const oi = Number(key.slice('partTag_'.length));
-        drop.push(key);
-        const ni = indexMap.get(oi);
-        // An option with no counterpart keeps its ORIGINAL slot rather than
-        // being silently reassigned to a different daughter.
-        moved[`partTag_${ni ?? oi}`] = src[key];
-      }
-      if (drop.length > 0) {
-        if (!out) out = { ...cfg };
-        for (const key of drop) delete out[key];
-        for (const [k, v] of Object.entries(moved)) out[k] = v;
-      }
-    }
-  }
-  return out ? { ...n, data: { ...n.data, config: out as GraphNode['data']['config'] } } : n;
-}
-
-/** Tag indices stored INSIDE the elements being imported, whose meaning depends
- *  on an element that was REMAPPED rather than imported alongside them. */
-function remapElementTagValues(
-  elements: MacroReferenceBundle, idMap: Map<string, string>, remaps: TagRemap[],
-): void {
-  void idMap;
-  const byNewId = new Map(remaps.map(r => [r.newId, r]));
-  for (const space of ['attributes', 'agentAttributes', 'bondAttributes'] as const) {
-    for (const a of (elements[space] ?? []) as Attribute[]) {
-      // `parentAttributeId` has ALREADY been rewritten by `rewriteElementRefs`,
-      // so it names the target id directly.
-      const r = a.parentAttributeId ? byNewId.get(a.parentAttributeId) : undefined;
-      if (r && a.parentValues) a.parentValues = a.parentValues.map(v => String(remapIndexValue(v, r.indexMap)));
-    }
-  }
-  for (const space of ['variables', 'agentVariables'] as const) {
-    for (const v of (elements[space] ?? []) as Variable[]) {
-      const r = v.attributeId ? byNewId.get(v.attributeId) : undefined;
-      if (r && v.dataType === 'tag') v.initialValue = String(remapIndexValue(v.initialValue, r.indexMap));
-    }
-  }
 }
 
 /**

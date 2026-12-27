@@ -291,7 +291,7 @@ export function addExit(model: CAModel, attrId: string, arrowId: string, to: str
 // The graphs that belong to a diagram
 // ---------------------------------------------------------------------------
 
-const exitPort = (exitId: string, end: string): MacroDef['exposedOutputs'][number] =>
+export const exitPort = (exitId: string, end: string): MacroDef['exposedOutputs'][number] =>
   ({ portId: exitId, label: exitId, dataType: 'bool', category: 'value', internalNodeId: end, internalPortId: exitId });
 const endOf = (def: MacroDef): string => def.nodes.find(n => n.data.nodeType === 'macroOutput')?.id ?? '';
 

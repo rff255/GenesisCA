@@ -92,7 +92,7 @@ export { applyControlFacet, controlTargetOf, facetSpecFor, FACET_SPECS } from '.
 export { readColorScaleStopsRaw, writeColorScaleStops, colorScaleHasAlpha } from '../src/modeler/vpl/nodes/ColorScaleNode.ts';
 export { readCategoricalEntries, readCategoricalDefault, writeCategoricalPalette, categoricalHasAlpha } from '../src/modeler/vpl/nodes/CategoricalColorNode.ts';
 export { readColorConstant, writeColorConstant, colorConstantHasAlpha } from '../src/modeler/vpl/nodes/GetColorConstantNode.ts';
-export { collectMacroExportDefs, collectMacroReferences, buildReferenceBundle, defaultSelection } from '../src/model/macroReferences.ts';
+export { collectMacroExport, collectMacroReferences, buildReferenceBundle, defaultSelection } from '../src/model/macroReferences.ts';
 export { planImport, applyImportPlan } from '../src/model/macroImportPlan.ts';
 export { collectMacroDefBundle, remapNestedMacroRefs } from '../src/modeler/vpl/graphClipboard.ts';
 export { compileAll, migrateForHarness } from '../src/dev/compileHarness.ts';
@@ -1747,7 +1747,7 @@ console.log('\n--- Tier J: M1 / M2 / clipboard need NO new pass (P4) ---------')
     groups: [{ id: 'g1', name: 'Tuning' }],
   };
   const refsOf = def => {
-    const c = M.collectMacroReferences(M.collectMacroExportDefs(def, [def]), model);
+    const c = M.collectMacroReferences(M.collectMacroExport(def, model).defs, model);
     return c.refs.map(r => `${r.space}:${r.id}`).sort();
   };
   check('J1 M1 collects the SAME references with and without controls', eq(refsOf(plain), refsOf(withCtl)));

@@ -7,6 +7,7 @@ import { KEY_SPACE } from '../modeler/vpl/compiler/danglingRefs';
 import { CURRENT_VIEWER_SENTINEL } from '../modeler/vpl/nodes/SetCellLooksNode';
 import { collectMacroDefBundle } from '../modeler/vpl/graphClipboard';
 import { getNodeDef } from '../modeler/vpl/nodes/registry';
+import { removeDiagram } from './stateMachine';
 
 /**
  * Macro reference collection — which MODEL ELEMENTS a macro's subgraph names.
@@ -27,6 +28,10 @@ import { getNodeDef } from '../modeler/vpl/nodes/registry';
  *   3. an EDGE HANDLE with the id embedded in it (`input_value_bondAttr_<id>`).
  * A value scan alone — which is what the compile gate `detectDanglingRefs` does
  * — sees only the first.
+ *
+ * STATE MACHINES. A macro that runs or asks a state diagram takes the tag with it, and the
+ * graphs the diagram owns as further defs. What those graphs and the formulas of the arrows
+ * name is needed BY THE TAG, not by the macro: without the tag, none of it travels.
  */
 
 // ---------------------------------------------------------------------------
@@ -181,12 +186,49 @@ export interface CollectedReferences {
 // Collection
 // ---------------------------------------------------------------------------
 
-/** The defs a macro export must carry: the def itself, plus every def its
+/** What a macro export must carry: the def itself, plus every def its
  *  subgraph references transitively (F1 — a macro instance can live inside a
- *  macro's subgraph, and the def it names lives only in the source model). */
-export function collectMacroExportDefs(def: MacroDef, allDefs: MacroDef[]): MacroDef[] {
-  const nested = collectMacroDefBundle(def.nodes, allDefs).filter(d => d.id !== def.id);
-  return [def, ...nested];
+ *  macro's subgraph, and the def it names lives only in the source model), plus
+ *  the graphs of every state diagram that is run or asked on the way.
+ *
+ *  `model` is the model to collect the elements from: the other diagrams are taken
+ *  off their tags there. A macro that only reads a tag needs its values, not the rule
+ *  that changes them, and that rule could drag in half the model. */
+export function collectMacroExport(def: MacroDef, model: CAModel): { defs: MacroDef[]; model: CAModel } {
+  const all = model.macroDefs ?? [];
+  const attributes = [...model.attributes, ...(model.agentAttributes ?? [])];
+  const defs = new Set([def]), machines = new Set<Attribute>();
+  const name = (id: unknown): void => {
+    const tag = attributes.find(a => a.id === id);
+    if (tag?.diagram) machines.add(tag);
+  };
+  for (let size = 0; size !== defs.size + machines.size;) {
+    size = defs.size + machines.size;
+    for (const d of defs) {
+      for (const x of collectMacroDefBundle(d.nodes, all)) defs.add(x);
+      for (const n of d.nodes) if (n.data.nodeType === 'runStateMachine' || n.data.nodeType === 'isInState') name(n.data.config?.attributeId);
+    }
+    for (const tag of machines) {
+      for (const d of all) if (d.owner?.attributeId === tag.id) defs.add(d);
+      for (const a of tag.diagram!.arrows) if (a.check.kind === 'formula') for (const x of a.check.inputs) if (x.kind === 'state') name(x.attributeId);
+    }
+  }
+  return { defs: [...defs], model: attributes.reduce((m, a) => (machines.has(a) ? m : removeDiagram(m, a.id)), model) };
+}
+
+const reach = (from: readonly MacroDef[], defs: MacroDef[]): Set<MacroDef> => new Set(from.flatMap(d => [d, ...collectMacroDefBundle(d.nodes, defs)]));
+
+/** Of the defs that travel together, those the macro (the first) needs itself. */
+function neededByMacro(defs: MacroDef[]): Set<MacroDef> {
+  const ofDiagrams = reach(defs.filter(d => d.owner), defs);
+  return reach(defs.filter((d, i) => i === 0 || !ofDiagrams.has(d)), defs);
+}
+
+/** …and those still needed when only the diagrams of the attributes `travels` come along. */
+export function defsWithDiagramsOf(defs: MacroDef[], travels: (attributeId: string) => boolean): MacroDef[] {
+  const needed = neededByMacro(defs);
+  for (const d of reach(defs.filter(x => x.owner && travels(x.owner.attributeId)), defs)) needed.add(d);
+  return defs.filter(d => needed.has(d));
 }
 
 function nodeLabel(n: GraphNode): string {
@@ -208,7 +250,7 @@ interface Raw {
  * embedded in config KEYS and edge HANDLES, and the transitive closure of
  * element→element references (D5).
  *
- * Pass the WHOLE export set (`collectMacroExportDefs`): a reference used only
+ * Pass the WHOLE export set (`collectMacroExport`): a reference used only
  * inside a nested macro is still a reference the file must carry.
  */
 export function collectMacroReferences(defs: MacroDef[], model: CAModel): CollectedReferences {
@@ -233,7 +275,7 @@ export function collectMacroReferences(defs: MacroDef[], model: CAModel): Collec
   };
 
   // --- Pass 1: the node configs + edge handles of every def in the set ---
-  for (const def of defs) {
+  const scan = (def: MacroDef, direct: (id: string, keySpace: ReferenceKeySpace, label: string) => void): void => {
     for (const n of def.nodes) {
       const cfg = (n.data as { config?: Record<string, unknown> } | undefined)?.config;
       if (!cfg) continue;
@@ -262,7 +304,17 @@ export function collectMacroReferences(defs: MacroDef[], model: CAModel): Collec
       const target = byId.get(e.target);
       direct(m[1] ?? '', 'attribute', target ? nodeLabel(target) : 'Form Bond');
     }
-  }
+  };
+  const needed = neededByMacro(defs);
+  for (const def of defs) if (needed.has(def)) scan(def, direct);
+  /** What the graphs of a diagram name, for the closure of its tag. */
+  const graphLinks = (attributeId: string): ClosureLink[] => {
+    const links: ClosureLink[] = [];
+    for (const def of reach(defs.filter(d => d.owner?.attributeId === attributeId), defs)) {
+      if (!needed.has(def)) scan(def, (id, keySpace) => { if (id) links.push({ id, keySpace, via: 'rules of its state diagram' }); });
+    }
+    return links;
+  };
 
   // --- Pass 2: resolve + close over element→element references, to a fixpoint ---
   const refs: CollectedReference[] = [];
@@ -304,8 +356,10 @@ export function collectMacroReferences(defs: MacroDef[], model: CAModel): Collec
     byId.set(id, ref);
 
     if (!resolved) continue;
-    for (const link of closureOf(resolved.element, resolved.space)) {
-      if (!link.id) continue;
+    const links = closureOf(resolved.element, resolved.space);
+    if ((resolved.element as Attribute).diagram) links.push(...graphLinks(id));
+    for (const link of links) {
+      if (!link.id || link.id === id) continue;
       const child = touch(link.id, link.keySpace);
       if (!child.requiredBy.includes(id)) {
         child.requiredBy.push(id);
@@ -399,6 +453,14 @@ export function closureOf(element: ReferenceElement, space: ElementSpace): Closu
       (a.axes ?? []).forEach((ax, i) => out.push(...keySourceLinks(ax.source, `lookup-table axis ${i + 1}`)));
       for (const patternId of Object.values(a.facePatternAssignments ?? {})) {
         if (patternId) out.push({ id: patternId, keySpace: 'facePattern', via: 'face pattern assignment' });
+      }
+      for (const arrow of a.diagram?.arrows ?? []) {
+        const via = 'formulas of its state diagram';
+        if (arrow.check.kind === 'formula') for (const x of arrow.check.inputs) {
+          if ('attributeId' in x && x.attributeId) out.push({ id: x.attributeId, keySpace: 'attribute', via });
+          if ('neighborhoodId' in x) out.push({ id: x.neighborhoodId, keySpace: 'neighborhood', via });
+          if ('indicatorId' in x) out.push({ id: x.indicatorId, keySpace: 'indicator', via });
+        }
       }
       return out;
     }

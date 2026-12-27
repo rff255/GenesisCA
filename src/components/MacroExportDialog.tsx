@@ -29,7 +29,7 @@ export function describeElement(ref: { element?: ReferenceElement; space?: Eleme
     case 'bondAttributes': {
       const a = el as Attribute;
       const kind = typeDisplayName(a.type);
-      const opts = a.type === 'tag' && a.tagOptions?.length ? ` (${a.tagOptions.length} options)` : '';
+      const opts = a.type === 'tag' && a.tagOptions?.length ? ` (${a.tagOptions.length} options${a.diagram ? ', state diagram' : ''})` : '';
       const scope = a.isModelAttribute ? 'model · ' : '';
       return `${scope}${kind}${opts}`;
     }

@@ -189,6 +189,11 @@ export const diagramOfScope = (scopeId: string | undefined): string | undefined 
 export let openScope: ((graph: ActiveGraphKind, scope: string[]) => void) | null = null;
 export function setOpenScope(fn: typeof openScope): void { openScope = fn; }
 
+/** Record the open graph for undo. For a click inside a node that changes it: the editor
+ *  itself only sees the fields that send a change event. */
+export let takeSnapshot: (() => void) | null = null;
+export function setTakeSnapshot(fn: typeof takeSnapshot): void { takeSnapshot = fn; }
+
 // ---------------------------------------------------------------------------
 // Canvas view settings (port labels / grid / snap) — persisted.
 // GraphEditor unmounts on every Modeler → Simulator tab switch, so its local

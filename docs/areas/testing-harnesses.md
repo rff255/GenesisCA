@@ -1,6 +1,6 @@
 # Verification harnesses (`scripts/*.mjs`)
 
-> Area doc for **GenesisCA**. The project's regression net: 75 Node harnesses that run the SHIPPED
+> Area doc for **GenesisCA**. The project's regression net: 76 Node harnesses that run the SHIPPED
 > modules (esbuild-bundled where needed) rather than re-implementations. Generated from the script
 > headers on 2026-09-06 — regenerate rather than hand-editing when scripts are added.
 >
@@ -47,6 +47,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 |---|---|
 | `verify-state-machines.mjs` | STATE MACHINES — the generated rule against an interpreter that shares no code with it: hand-written and random machines, cells and agents, JS and WASM, sync and async, 2D and 3D, the worker, what is refused, opened formulas, machines built with the editor's edits. Source-mutation controls always run; `--write <dir>` for `state-machine-gpu-page.mjs`. See [`state-machines.md`](state-machines.md). |
 | `verify-diagram-edits.mjs` | STATE DIAGRAM EDITS — every edit through the real reducer and undo history, random edits undone and redone to equal models, the deletion dialog against what is really deleted, the list of problems, the drawn arrows. Source-mutation controls always run. |
+| `verify-machine-operations.mjs` | STATE MACHINES CARRIED ABOUT — hand-written and random machines saved and loaded, duplicated with the copy in the original's place, exported and imported into an empty model and onto reversed options: each must hold together and do what the interpreter says, JS and WASM. Layers and dimension switched, 1500 randomly damaged files. Source-mutation controls run unless `--write` or `--sections` is given; `--models=<dir>` takes the models of a `verify-state-machines.mjs --write` run instead of making them. |
 | `verify-meeting-paths.mjs` | FLOW WIRES THAT MEET — every path reads what it stored itself: hand-written and random rules against an interpreter, under every root. Source-mutation controls always run; `--write <dir>` for `state-machine-gpu-page.mjs`. |
 | `verify-3d-depth-precision.mjs` | 3D depth-precision harness — the bond-vs-agent occlusion contract. |
 | `verify-agent-render.mjs` | Agent RENDER-LAYER regression harness. |

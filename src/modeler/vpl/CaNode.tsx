@@ -107,6 +107,7 @@ import {
   getScopeDrag,
   subscribeScopeDrag,
   scopeMoveApi,
+  takeSnapshot,
   onHandleHoverEnter,
   onHandleHoverLeave,
 } from './graphState';
@@ -1560,6 +1561,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
     if (!macroDefId) return;
     const srcDef = (model.macroDefs || []).find(m => m.id === macroDefId);
     if (!srcDef) { setShowLinkMenu(false); return; }
+    takeSnapshot?.();
     const newId = importMacro(srcDef);
     updateNodeData(id, { ...nodeData, config: { ...nodeData.config, macroDefId: newId } });
     setShowLinkMenu(false);
