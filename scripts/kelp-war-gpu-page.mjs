@@ -1,12 +1,9 @@
-// KELP WAR ON A REAL GRAPHICS CARD: the shipped rule and the machine, cell by cell.
-// Runs INSIDE the app, because WebGPU is not in Node:
-//
-//   1. node scripts/verify-kelp-war-machine.mjs --write <dir>, and serve <dir> over HTTP
-//      with `Access-Control-Allow-Origin: *`
-//   2. in a dev-server page, whose worker is exposed as window.__simWorker:
-//        (await import('/scripts/kelp-war-gpu-page.mjs')).run('<url>')
-//      It returns at once; read window.__kelp until `done`. A second argument 'js' or
-//      'wasm' runs the same on that engine.
+// KELP WAR ON A REAL GRAPHICS CARD: the two models of the library, cell by cell.
+// Runs INSIDE the app, because WebGPU is not in Node. In a dev-server page, whose worker is
+// exposed as window.__simWorker:
+//        (await import('/scripts/kelp-war-gpu-page.mjs')).run()
+//      It returns at once; read window.__kelp until `done`. An argument 'js' or 'wasm' runs
+//      the same on that engine.
 //
 // Both start from the shipped board and the same seed. The board is read back and compared
 // after every generation. On the card each cell has its own row of random numbers, which
@@ -35,10 +32,10 @@ async function boards(model, engine, generations, each) {
 }
 const differences = (a, b) => { let n = Math.abs(a.length - b.length); for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) n++; return n; };
 
-export function run(url, engine = 'webgpu', generations = 1000) {
+export function run(engine = 'webgpu', generations = 1000) {
   const out = window.__kelp = { engine, generation: 0, compared: 0, firstDifference: null, changedAtTheEnd: 0, error: null, done: false };
   (async () => {
-    const [shipped, machine] = await Promise.all(['kelp-shipped.json', 'kelp-machine.json'].map(async f => (await fetch(`${url}/${f}`)).json()));
+    const [shipped, machine] = await Promise.all(['Kelp War', 'Kelp War - State Machine'].map(async f => (await fetch(`/models/${encodeURIComponent(f)}.gcaproj`)).json()));
     const want = [];
     await boards(shipped, engine, generations, (g, board) => { want[g] = board; out.generation = g; });
     out.changedAtTheEnd = differences(want[generations], want[generations - 1]);

@@ -1,6 +1,7 @@
 // KELP WAR WITH A STATE MACHINE — equal to the shipped Kelp War, cell by cell.
 //
-// The rule of the shipped model is written again as a state diagram (kelp-war-machine.mjs).
+// Two models of the library have the same rule: Kelp War as a graph, and Kelp War - State
+// Machine as a state diagram (gen-kelp-war-machine.mjs). Both files are compared as they ship.
 // Three calculations run side by side and must agree on every cell after EVERY generation:
 //   the shipped rule   its own graph, through the shipped compiler
 //   the machine        the diagram, through the shipped compiler
@@ -14,18 +15,17 @@
 //   B — random boards of several sizes and settings, 1000 generations each: JS and WASM, and
 //       asynchronous updates.
 //   C — WebGPU: the shader itself, run by wgsl-on-cpu.mjs, against the shipped rule's shader
-//       and the plain rule. (--write <dir> writes both models for a run on a real card.)
+//       and the plain rule. (On a real card: kelp-war-gpu-page.mjs.)
 //   D — every arrow fired, every state was left and stayed in: nothing above was idle.
 //   Z — NEGATIVE CONTROLS, always run: a small change of the diagram, or of how a machine is
 //       compiled, must make the comparison fail.
 //
 // Run from the repo root:  node scripts/verify-kelp-war-machine.mjs
 import { build } from 'esbuild';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SHIPPED, kelpWarMachine } from './kelp-war-machine.mjs';
 import { shaderOnCpu } from './wgsl-on-cpu.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -190,14 +190,7 @@ async function compare(M, shipped, machine, engine, o, generations, changes = no
   return '';
 }
 
-const shippedFile = JSON.parse(readFileSync(SHIPPED, 'utf8'));
-const machineFile = await kelpWarMachine(shippedFile);
-const writeTo = process.argv.includes('--write') ? process.argv[process.argv.indexOf('--write') + 1] : null;
-if (writeTo) {
-  mkdirSync(writeTo, { recursive: true });
-  writeFileSync(join(writeTo, 'kelp-shipped.json'), JSON.stringify(shippedFile));
-  writeFileSync(join(writeTo, 'kelp-machine.json'), JSON.stringify(machineFile));
-}
+const [shippedFile, machineFile] = ['Kelp War', 'Kelp War - State Machine'].map(name => JSON.parse(readFileSync(join(ROOT, `public/models/${name}.gcaproj`), 'utf8')));
 const M = await load();
 const shipped = M.migrateForHarness(shippedFile), machine = M.migrateForHarness(machineFile);
 
@@ -241,12 +234,13 @@ const nodeOf = (def, type, k = 0) => def.nodes.filter(n => n.data.nodeType === t
 const CONTROLS = {
   'an empty cell beside blue also turns red': d => { d.arrows[0].check.expression = 'red == needed'; },
   'blue grows without the test for blue > 0': d => { d.arrows[1].check.expression = 'red == 0 AND blue == needed'; },
-  'the arrows of Empty are lost': d => { d.arrows = d.arrows.filter(a => a.check.kind !== 'formula'); },
+  'the arrows of Empty are lost': d => { d.arrows = d.arrows.filter(a => a.from !== d.states[EMPTY].id); },
   'waste needs one red more': (d, m) => { nodeOf(checkOf(m, d, 3), 'statement').data.config._port_y = '5'; },
   'a crowded red is lucky a little more often': (d, m) => { nodeOf(checkOf(m, d, 4), 'getRandom', 1).data.config._port_probability = '0.501'; },
   'a red cell never turns blue': d => { d.arrows.splice(5, 1); },
+  'a blue cell turns red without any red near': (d, m) => { nodeOf(checkOf(m, d, 7), 'statement').data.config._port_y = '-1'; },
   'blue dies twice as often': (d, m) => { nodeOf(checkOf(m, d, 6), 'getRandom', 2).data.config._port_probability = '0.02'; },
-  'the two last ways out of Disputed are swapped': d => { const [, x, y] = d.arrows[7].exits; [x.to, y.to] = [y.to, x.to]; },
+  'the two last ways out of Disputed are swapped': d => { const [, x, y] = d.arrows[8].exits; [x.to, y.to] = [y.to, x.to]; },
   'one draw more: a formula reads all its inputs': d => { d.arrows[0].check.inputs.push({ name: 'luck', kind: 'random', min: '0', max: '1' }); },
 };
 const ENGINE = {

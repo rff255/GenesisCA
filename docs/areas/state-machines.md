@@ -67,6 +67,7 @@ An arrow to a **group** arrives at the group's start state (`initialStateId`, el
 - ⚠ **Anything that looks inside a graph before it is compiled must look at `stateMachineView(model)`** ([graphScans.ts](src/modeler/vpl/compiler/graphScans.ts)), or it misses what a machine contains (capabilities, engine choice, density, division, the bond queue, geometry taint, glyphs).
 - Lowering a lowered model changes nothing. Keep it so: Diagnostics does it, and it once froze the window.
 - Each owned graph is placed exactly ONCE. A check of a group is not copied into every state: WebGPU has few neighbour lists, and code size stays linear.
+- **A drawn check and a formula must write the same question as the same nodes**, or it is asked twice: equal nodes are merged, whichever arrow they come from. A neighbour count that compared with a number in the one and with a tag option in the other cost Kelp War - State Machine 20 to 40 % of its speed.
 - Every state is matched by its number. Never give a Switch here a default, or a group a test shorter than its list: a number that is no state must match nothing.
 - Lists of agents are shared between blocks that never run together (`listSlots.ts`, [`agent-compilers.md`](agent-compilers.md)).
 - **"Open as graph" uses the lowering's own formula code** (`formulaAsGraph` → `formulaNodes`), so graph and formula cannot disagree. Section I of the harness runs both.
@@ -140,6 +141,7 @@ Ids of states, groups, arrows, exits, comments and owned graphs are unique in a 
 - A gesture that calls `preventDefault` on `pointerdown` also keeps the focus where it was: `follow` blurs the active field, or a name being typed would stay open.
 - The editor waits with the canvas until its width is known (`narrow === undefined`): React Flow fits the view once, to the room it has at that moment.
 - The text of a formula or a comment is stored 500 ms after the last key or when the field is left ([useDraft.ts](src/modeler/stateMachine/useDraft.ts)). A stored formula recompiles the rule, and in Live it runs; a comment changes nothing there.
+- A formula compares, it does not calculate: `blue > red + waste` is an error, and needs a check drawn as a graph.
 - A formula input that compares a tag must store an option's position; a value that is no option is an error, not a comparison that never holds.
 - The clipboard carries nodes and macros, no attributes: a Run State Machine pasted into another model names an attribute that is not there and gets the amber badge, like any other node. Use a macro file to take the machine along.
 - A node that is grey in Add Node can still be pasted. The compiler refuses it (`stateMachines.ts` reads the same lists).
@@ -150,6 +152,7 @@ Ids of states, groups, arrows, exits, comments and owned graphs are unique in a 
 - [verify-diagram-edits.mjs](scripts/verify-diagram-edits.mjs): every edit, random edits with undo and redo to equal models, the deletion dialog, the problems, the drawn shapes.
 - [verify-machine-operations.mjs](scripts/verify-machine-operations.mjs): the machines of the first harness saved and loaded, duplicated, exported and imported, imported again onto other option orders, damaged at random: they must hold together and still do what the interpreter says.
 - Section T of [verify-state-machines.mjs](scripts/verify-state-machines.mjs): Rule Trace. The state, the arrow and the actions it shows equal the interpreter's.
+- [verify-kelp-war-machine.mjs](scripts/verify-kelp-war-machine.mjs): the two Kelp Wars of the library, graph and diagram, are equal cell by cell ([`model-library.md`](model-library.md)).
 - [verify-live-diagram.mjs](scripts/verify-live-diagram.mjs): counts and state breakpoints in the real worker, the brush, an empty graph beside a full one.
 - [state-machine-gpu-page.mjs](scripts/state-machine-gpu-page.mjs): the same models on a real graphics card, inside the app.
 - [test-tag-options.mjs](scripts/test-tag-options.mjs): the diagram follows its tag's options.

@@ -19,6 +19,7 @@
 - Particle Life (samples + matrix-play UX — branch `Improvements`)
 - Ant Necrophoresis — the discrete, mass-conserving rebuild (branch `improvements`, 2026-07-28)
 - Organism — the sample for state machines
+- Kelp War - State Machine — the same rule as Kelp War, as a diagram
 
 ---
 
@@ -118,6 +119,25 @@ What must stay true when it is changed:
 - **The charts are counted on the rules canvas, after the three machines**: Is In State → Update Indicator. (When they were made, a linked indicator counted cells of a grid only. Now one linked to an attribute of agents works too, but it shows the end of a generation and not its start.) "While here" of a state cannot either: it does not run in a generation in which the cell takes an arrow, so the curves jump whenever neurons fire.
 - **The view "Cells" needs its own Agent Output Mapping root**, because a view without one is painted by the first view that has one.
 - Auto runs it on WASM: the model declares nothing, so it counts as Exact.
+
+---
+
+## Kelp War - State Machine — the same rule as Kelp War, as a diagram
+
+[scripts/gen-kelp-war-machine.mjs](scripts/gen-kelp-war-machine.mjs) → `public/models/Kelp War - State Machine.gcaproj`. The rule of Kelp War (2017) with its five states drawn as a state diagram on the attribute State: 19 nodes on the canvas and 85 in the graphs of the arrows, where the original has 30 and 111 in macros. It stands beside the original, for comparing the two ways to build a rule.
+
+- **The two are equal in every cell and in every random number**, and [verify-kelp-war-machine.mjs](scripts/verify-kelp-war-machine.mjs) holds them to it. Change the rule in both or in neither. That also makes them the measure of what a state machine costs:
+
+  | ms per generation (2026-12-28, 4-core PC, GTX 1070) | 300×300 | 1000×1000 | 5000×5000 | machine / original |
+  |---|---|---|---|---|
+  | WebGPU | 0.37 / 0.36 | 0.57 / 0.58 | 32.5 / 32.0 | the same |
+  | WebAssembly | 11.9 / 13.0 | 139 / 153 | 3200 / 3500 | 1.10 |
+  | JS | 10.3 / 10.4 | 108 / 111 | not measured | 1.02 |
+
+  (Original / machine, in the real worker on the saved start repeated over the board.) Compiling takes 17 ms instead of 8, and the WebAssembly code is 4254 bytes instead of 3605.
+- **An arrow may ask for luck only where the original does**, or every cell after it draws a different number. A formula reads all its inputs, so an arrow with luck in only some of its cases is drawn as a graph.
+- **Both checks that add numbers are graphs too** (`blue > red + waste`): a formula compares, it does not calculate.
+- The generator only reads the original, for the saved start.
 
 ---
 

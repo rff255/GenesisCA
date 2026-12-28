@@ -18,7 +18,6 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { kelpWarMachine } from './kelp-war-machine.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'gca-live-'));
@@ -143,7 +142,7 @@ const organism = () => JSON.parse(readFileSync(join(ROOT, 'public/models/Organis
 const idOf = (list, name) => list.find(a => a.name === name).id;
 /** Kelp War, small, with a tag that only Red and Blue have. */
 async function kelp(D) {
-  const m = structuredClone(await kelpWarMachine());
+  const m = JSON.parse(readFileSync(join(ROOT, 'public/models/Kelp War - State Machine.gcaproj'), 'utf8'));
   delete m.simulationState;
   Object.assign(m.properties, { gridWidth: 40, gridHeight: 30, gridDepth: D, dimension: D > 1 ? '3d' : '2d' });
   const state = m.attributes.find(a => a.name === 'State');

@@ -1,5 +1,5 @@
 // WRITING STATE DIAGRAMS FROM A SCRIPT: the parts that the scripts share which build a
-// model with state machines (gen-organism.mjs, kelp-war-machine.mjs).
+// model with state machines (gen-organism.mjs, gen-kelp-war-machine.mjs).
 //
 // A diagram is plain data on a tag attribute, and every action and every drawn check is a
 // macro that names its place in the diagram (src/model/types.ts, "State diagrams").
@@ -59,13 +59,14 @@ const flowPort = (portId, label, node) => ({ portId, label, dataType: 'any', cat
  *   states: { Name: { at: [x, y], in?: group, enter?, while?, leave?, divided? } },   in the order of the tag's options
  *   groups?: { Name: { box: [x, y, w, h], in?: group, start?: state, enter?, while?, leave?, divided? } },
  *   arrows: [{ from, to, when, do? } | { from, exits: [{ to, do? }], when }],
+ *   comments?: [{ text, box: [x, y, w, h], color? }],
  * }
  * An action is (g, from) => {}: it adds nodes to graph `g` after port `from`. `divided` gets
  * the port of the daughter's number as its third argument.
  * `when`: 'always' | { formula, inputs: { name: input } } | (g, from, exit) => {}, a drawn
  * check that wires a flow into `exit('state it goes to')`.
  */
-export function diagramOf(attributeId, tagName, { states, groups = {}, arrows }) {
+export function diagramOf(attributeId, tagName, { states, groups = {}, arrows, comments = [] }) {
   const macroDefs = [];
   const elementId = name => (states[name] ? `${attributeId}_s_${idOf(name)}` : groups[name] ? `${attributeId}_g_${idOf(name)}` : (() => { throw new Error(`"${tagName}" has no state or group "${name}"`); })());
   const own = (role, element, name, fill, exits = []) => {
@@ -105,6 +106,7 @@ export function diagramOf(attributeId, tagName, { states, groups = {}, arrows })
       else check = { kind: 'formula', expression: check.formula, inputs: Object.entries(check.inputs).map(([name, x]) => ({ name, ...x })) };
       return { id, from: elementId(a.from), check, exits: exits.map(({ id: x, to }) => ({ id: x, to })) };
     }),
+    ...(comments.length > 0 ? { comments: comments.map(({ text, box: [x, y, w, h], color }, i) => ({ id: `${attributeId}_c${i}`, text, x, y, w, h, ...(color ? { color } : {}) })) } : {}),
   };
   return { tagOptions: Object.keys(states), diagram, macroDefs, elementId };
 }

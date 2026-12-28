@@ -1835,6 +1835,7 @@ export function HelpView() {
           <h3 className={styles.h3}>Models to learn from</h3>
           <ul className={styles.list}>
             <li><strong>Organism</strong> &mdash; three machines in every cell: its life, its type and its metabolism, with groups, attributes of some states only, and rules for the daughters of a division.</li>
+            <li><strong>Kelp War &mdash; State Machine</strong> &mdash; the same rule as <strong>Kelp War</strong>, once as a diagram with comments and once as an ordinary graph. Open both to compare.</li>
             <li><strong>Chromatography - Automatic Run</strong> &mdash; one machine for the whole model that leads an experiment through its phases and then stops it.</li>
           </ul>
         </section>

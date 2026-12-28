@@ -53,7 +53,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `verify-machine-operations.mjs` | STATE MACHINES CARRIED ABOUT — hand-written and random machines saved and loaded, duplicated with the copy in the original's place, exported and imported into an empty model and onto reversed options: each must hold together and do what the interpreter says, JS and WASM. Layers and dimension switched, 1500 randomly damaged files. Source-mutation controls run unless `--write` or `--sections` is given; `--models=<dir>` takes the models of a `verify-state-machines.mjs --write` run instead of making them. |
 | `verify-meeting-paths.mjs` | FLOW WIRES THAT MEET — every path reads what it stored itself: hand-written and random rules against an interpreter, under every root. Source-mutation controls always run; `--write <dir>` for `state-machine-gpu-page.mjs`. |
 | `verify-model-machines.mjs` | STATE MACHINES OF THE WHOLE MODEL — the real worker through random scripts (steps in batches, changes from outside, Reset) against an interpreter of its own: the order inside a generation, what rules read of an indicator, who may set a model attribute. `--write <dir>` for `model-machine-gpu-page.mjs`. |
-| `verify-kelp-war-machine.mjs` | KELP WAR AS A STATE MACHINE — the diagram, the shipped rule and an interpreter agree on every cell after every generation. `--write <dir>` for `kelp-war-gpu-page.mjs`. |
+| `verify-kelp-war-machine.mjs` | THE TWO KELP WARS of the library, one as a graph and one as a state diagram, and a plain JS rule agree on every cell after every generation. On a real card: `kelp-war-gpu-page.mjs`. |
 | `verify-agent-webgpu-step.mjs` | ONE WHOLE GENERATION OF THE AGENTS ON WEBGPU — upload, rules, forces, reading back, bonds and divisions, in the real worker on `gpu-on-cpu.mjs`, against JS, WebAssembly and an own calculation. |
 | `verify-async-order.mjs` | THE ROW OF RANDOM NUMBERS IN THE WORKER — which cell comes when, and who draws which number, the same on every engine. |
 | `verify-nearby-in-events.mjs` | NEARBY AGENTS OUTSIDE THE AGENTS' STEP — in a Division Event and while painting, both daughters and agents that were moved are found where they are now. |
@@ -158,7 +158,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `state-machine-interpreter.mjs`, `model-machine-interpreter.mjs` | What a machine means, written without the compilers. The right answer in the state-machine harnesses, in Node and in the app. |
 | `model-machine-follow.mjs` | Gives a script to a running worker and compares it with the interpreter after each part. |
 | `diagram-faults.mjs` | Whether a model with diagrams holds together: ids, owners, places, no ring of groups. |
-| `diagramLib.mjs`, `kelp-war-machine.mjs` | Writing diagrams from a script; Kelp War written with it. |
+| `diagramLib.mjs` | Writing diagrams from a script (the generators of Organism, Kelp War - State Machine and Chromatography - Automatic Run). |
 | `code-features.mjs` | What a test case adds, as features of the code emitted for it, and the choice of a set from that. |
 
 **The large sets.** `verify-meeting-paths.mjs` and `verify-state-machines.mjs` run a chosen part of their

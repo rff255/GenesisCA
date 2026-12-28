@@ -247,6 +247,7 @@ genesis-ca/
 │   ├── gen-graph-metrics-sweep.mjs   # GRA: the measurement half — six graph indicators + the Overseer sweep protocol
 │   ├── gen-growing-graphs.mjs        # GRA: Cousin's binary cubic GRA, ported from znah's demo (topology AND physics)
 │   ├── gen-organism.mjs              # Organism: the sample for state machines (stem cells → blood, nerves, skin, sperm line), written with diagramLib.mjs
+│   ├── gen-kelp-war-machine.mjs      # Kelp War - State Machine: the rule of Kelp War as a state diagram, equal to it cell by cell
 │   ├── gen-chromatography-run.mjs    # Chromatography - Automatic Run: the sample for a state machine of the whole model, made from the shipped Chromatography
 │   ├── verify-graph-rewrite.mjs      # THE GRA harness: I1-I7 + oracles O3/O5/O6/O7/O8/O9/O11, 13 tiers, every check negative-controlled
 │   ├── verify-async-order.mjs        # Random numbers in the worker, computed from the seed alone: the asynchronous visit order; and agents, Grid Init, Grid Periodic, Init Event and cells drawing in one model, JS and WASM; Snake the same on both
@@ -267,8 +268,7 @@ genesis-ca/
 │   ├── verify-machine-operations.mjs # Models with state machines saved, loaded, duplicated, exported, imported, damaged: they hold together and run as before; source-mutation controls; --write <dir> for state-machine-gpu-page.mjs
 │   ├── diagram-faults.mjs            # Shared by harnesses: does a model with state diagrams hold together?
 │   ├── diagramLib.mjs                # Shared by scripts that BUILD a model with state diagrams: one description by names → diagram + owned macros; places all nodes with the app's Organize
-│   ├── kelp-war-machine.mjs          # Test fixture: the shipped Kelp War's rule as a state diagram (reads the shipped file, never writes it)
-│   ├── verify-kelp-war-machine.mjs   # That fixture == the shipped rule == a plain JS rule, every cell AND random number for 1000 generations: JS, WASM, the WebGPU shader on the CPU; --write <dir> for kelp-war-gpu-page.mjs, the same on a real card inside the app
+│   ├── verify-kelp-war-machine.mjs   # The two Kelp Wars of the library (graph, state diagram) == a plain JS rule, every cell AND random number for 1000 generations: JS, WASM, the WebGPU shader on the CPU; on a real card: kelp-war-gpu-page.mjs
 │   ├── test-growing-graphs-physics.mjs # Growing Graphs LAYOUT parity: our real force pass vs a Node port of znah's force.js/main.c
 │   ├── bench-spatial-index.mjs       # C11: shipped hash vs a per-radius hash vs an exact octree range query (+ --stats: every shipped model's radius/density)
 │   ├── test-archetypes.mjs           # C7 (P6): the New-model seeds — Empty IS EMPTY_MODEL, per-card coherence, migration+resolution
