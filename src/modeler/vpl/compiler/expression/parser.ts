@@ -41,8 +41,8 @@ export type ExprAst =
   | { kind: 'bin'; op: '+' | '-' | '*' | '/' | '%'; left: ExprAst; right: ExprAst }
   | { kind: 'call'; fn: ExprFn; args: ExprAst[] };
 
-/** Fixed arity per supported function. */
-const FN_ARITY: Record<ExprFn, number> = {
+/** Fixed arity per supported function. The Logical Expression grammar has the same functions. */
+export const FN_ARITY: Record<ExprFn, number> = {
   sqrt: 1, abs: 1, floor: 1, ceil: 1, round: 1,
   min: 2, max: 2, pow: 2, mod: 2,
   exp: 1, log: 1, sin: 1, cos: 1, tan: 1, tanh: 1,
@@ -71,6 +71,31 @@ export const DEFAULT_VISIBLE_COUNT = 3;
  *  are parameterised over this set rather than duplicated. Only the GRAMMAR
  *  (and therefore the parser + the renderer) differs. */
 export const FORMULA_NODE_TYPES: ReadonlySet<string> = new Set(['expression', 'logicalExpression']);
+
+/** What a calculation gives when nothing in it varies; undefined when something does.
+ *  The rules of the emitters: a division by zero is 0, `round` is floor(x + 0.5). */
+export function constantOf(ast: ExprAst): number | undefined {
+  if (ast.kind === 'num') return ast.value;
+  if (ast.kind === 'var') return undefined;
+  const parts = ast.kind === 'neg' ? [ast.operand] : ast.kind === 'bin' ? [ast.left, ast.right] : ast.args;
+  const v: number[] = [];
+  for (const x of parts) {
+    const n = constantOf(x);
+    if (n === undefined) return undefined;
+    v.push(n);
+  }
+  const [a, b] = [v[0]!, v[1]!];
+  if (ast.kind === 'neg') return -a;
+  switch (ast.kind === 'bin' ? ast.op : ast.fn) {
+    case '+': return a + b;
+    case '-': return a - b;
+    case '*': return a * b;
+    case '/': return b !== 0 ? a / b : 0;
+    case '%': case 'mod': return b !== 0 ? a % b : 0;
+    case 'round': return Math.floor(a + 0.5);
+    default: return Math[(ast as Extract<ExprAst, { kind: 'call' }>).fn as Exclude<ExprFn, 'mod' | 'round'>](a, b);
+  }
+}
 
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 

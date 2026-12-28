@@ -154,7 +154,7 @@ function binary(
   const lp = prec(left) < p;
   const rp = prec(right) < p
     || (prec(right) === p && (op === '-' || op === 'mod'))
-    || right.kind === 'neg';
+    || right.kind === 'neg' || (right.kind === 'num' && right.value < 0);
   const sym = op === '+' ? '+' : op === '-' ? '−' : op === '*' ? '·' : 'mod';
   return (
     <>
@@ -165,7 +165,8 @@ function binary(
   );
 }
 
-function render(a: ExprAst, names: Names): React.ReactNode {
+/** Also what LogicalFormula draws on each side of a comparison. */
+export function render(a: ExprAst, names: Names): React.ReactNode {
   switch (a.kind) {
     case 'num':
       return <span>{fmtNum(a.value)}</span>;
@@ -197,7 +198,7 @@ function render(a: ExprAst, names: Names): React.ReactNode {
         // base that is not an atom or an already-parenthesised function form
         // MUST be bracketed — `(−a)²` and `(a+b)²` differ from `−a²` / `a+b²`,
         // and a radical/fraction base would visually swallow the exponent.
-        const bare = base.kind === 'num' || base.kind === 'var'
+        const bare = (base.kind === 'num' && base.value >= 0) || base.kind === 'var'
           || (base.kind === 'call' && (FUNC_FORM.has(base.fn) || base.fn === 'abs'));
         return (
           <>

@@ -124,7 +124,7 @@ What must stay true when it is changed:
 
 ## Kelp War - State Machine — the same rule as Kelp War, as a diagram
 
-[scripts/gen-kelp-war-machine.mjs](scripts/gen-kelp-war-machine.mjs) → `public/models/Kelp War - State Machine.gcaproj`. The rule of Kelp War (2017) with its five states drawn as a state diagram on the attribute State: 19 nodes on the canvas and 85 in the graphs of the arrows, where the original has 30 and 111 in macros. It stands beside the original, for comparing the two ways to build a rule.
+[scripts/gen-kelp-war-machine.mjs](scripts/gen-kelp-war-machine.mjs) → `public/models/Kelp War - State Machine.gcaproj`. The rule of Kelp War (2017) with its five states drawn as a state diagram on the attribute State: 19 nodes on the canvas and 59 in the graphs of the arrows, where the original has 30 and 111 in macros. It stands beside the original, for comparing the two ways to build a rule.
 
 - **The two are equal in every cell and in every random number**, and [verify-kelp-war-machine.mjs](scripts/verify-kelp-war-machine.mjs) holds them to it. Change the rule in both or in neither. That also makes them the measure of what a state machine costs:
 
@@ -134,9 +134,8 @@ What must stay true when it is changed:
   | WebAssembly | 11.9 / 13.0 | 139 / 153 | 3200 / 3500 | 1.10 |
   | JS | 10.3 / 10.4 | 108 / 111 | not measured | 1.02 |
 
-  (Original / machine, in the real worker on the saved start repeated over the board.) Compiling takes 17 ms instead of 8, and the WebAssembly code is 4254 bytes instead of 3605.
+  (Original / machine, in the real worker on the saved start repeated over the board.) Compiling takes 17 ms instead of 8, and the WebAssembly code is 4237 bytes instead of 3605.
 - **An arrow may ask for luck only where the original does**, or every cell after it draws a different number. A formula reads all its inputs, so an arrow with luck in only some of its cases is drawn as a graph.
-- **Both checks that add numbers are graphs too** (`blue > red + waste`): a formula compares, it does not calculate.
 - The generator only reads the original, for the saved start.
 
 ---

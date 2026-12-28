@@ -35,6 +35,7 @@
 //       the two Filters, over whole numbers and decimals, compared with either; the result and
 //       the Positions; lists of an attribute that only some have.
 //   K — decimals where a node asks for Yes or No, or adds to a whole number.
+//   M — formulas that calculate: every operator and function of a Logical Expression.
 //   L — lists and single numbers wired into one input; Group Reduce of nothing; places that are decimals.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
@@ -47,6 +48,7 @@
 //   --full          every case, once at the end of a large change of the compilers
 //   --pick          runs every case and chooses anew which a usual run needs: after cases were
 //                   added or changed (it says so), or when the compilers emit something new
+//   --section <M>   every rule of that section, and no controls: for work in progress
 //   --root <name>   every rule under that root, and no controls: for work in progress
 //   --control <text> only the controls whose name matches
 //   --write <dir>   every case, and writes the models that run on a graphics card, with the values
@@ -66,6 +68,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = mkdtempSync(join(tmpdir(), 'gca-meet-'));
 const WRITE = process.argv.includes('--write') ? process.argv[process.argv.indexOf('--write') + 1] : null;
 const ONLY = process.argv.includes('--root') ? process.argv[process.argv.indexOf('--root') + 1] : null;
+const SECTION = process.argv.includes('--section') ? process.argv[process.argv.indexOf('--section') + 1] : null;
 const CONTROL = process.argv.includes('--control') ? new RegExp(process.argv[process.argv.indexOf('--control') + 1]) : null;
 const FULL = process.argv.includes('--full');
 const PICKED_FILE = join(ROOT, 'scripts/meeting-paths-cases.json'), PICKED_CASES = existsSync(PICKED_FILE) ? JSON.parse(readFileSync(PICKED_FILE, 'utf8')) : {};
@@ -195,7 +198,7 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.len) return value(e.len).length;
     if (e.at !== undefined) return arr[Math.trunc(value(e.at))];
     if (e.logic) return +LOGIC[e.logic](...e.of.map(x => Boolean(value(x))));
-    if (e.formula) return +!!FORMULAS[e.formula](...e.of.map(value));
+    if (e.formula) return +!!(FORMULAS[e.formula] ?? CALCULATING[e.formula])(...e.of.map(value));
     if (e.minus) return value(e.minus[0]) - value(e.minus[1]);
     const sum = value(e.sum[0]) + value(e.sum[1]);
     largest = Math.max(largest, Math.abs(sum));
@@ -282,6 +285,18 @@ const FOLDS = {
 };
 const LOGIC = { AND: (x, y) => x && y, OR: (x, y) => x || y, XOR: (x, y) => x !== y, NOT: x => !x };
 const FORMULAS = { 'a and (b or not a)': (a, b) => a && (b || !a), 'a xor b': (a, b) => !a !== !b, 'a > b or a = 0': (a, b) => a > b || a === 0 };
+const over = (a, b) => (b === 0 ? 0 : a / b), rest = (a, b) => (b === 0 ? 0 : a % b);
+/** What a side of a comparison can calculate. Each gives Yes for some of the inputs and No for others. */
+const CALCULATING = {
+  'a + b == 1': (a, b) => a + b === 1,
+  'a + b > 0.5': (a, b) => a + b > 0.5, 'a - b - a > 0.4': (a, b) => -b > 0.4, 'a - (b - a) > 1.6': (a, b) => 2 * a - b > 1.6, 'a * 2 + b * 4 > 1': (a, b) => 2 * a + 4 * b > 1,
+  '2 * (a + b) <= a': (a, b) => 2 * a + 2 * b <= a, 'a / b < -0.5': (a, b) => over(a, b) < -0.5, 'b / a == 0': (a, b) => over(b, a) === 0, 'b % 0.75 < 0': (a, b) => b % 0.75 < 0, 'mod(a, b) == 0': (a, b) => rest(a, b) === 0,
+  '-b * 2 > a AND NOT -b == 1': (a, b) => -2 * b > a && b !== -1, '1 - -b > a': (a, b) => 1 + b > a, '((a + b) * 2 > 1 OR b) XOR a < 1': (a, b) => (2 * a + 2 * b > 1 || b !== 0) !== a < 1,
+  'min(a, b) < -0.5': (a, b) => b < -0.5, 'max(a, 1) == 1': a => a <= 1, 'abs(b) == a': (a, b) => Math.abs(b) === a, 'sqrt(a + 3) >= 2': a => a >= 1, 'floor(b) == -1': (a, b) => b >= -1 && b < 0,
+  'ceil(b) == 0': (a, b) => b > -1 && b <= 0, 'round(b) == 0': (a, b) => b >= -0.5 && b < 0.5, 'pow(b, 2) == 1': (a, b) => b * b === 1, 'pow(b, 3) < 0': (a, b) => b < 0, 'pow(2, b) < 0.6': (a, b) => b < -0.7,
+  'exp(b) > 0.9': (a, b) => b >= 0, 'log(a + 1) > 0.5': a => a >= 1, 'sin(b) < 0': (a, b) => b < 0, 'cos(a) < 0.6': a => a >= 1, 'tan(b) > -0.1': (a, b) => b >= 0, 'tanh(a) > 0.5': a => a >= 1,
+  '5 / (2 - 2) == mod(a, 0) AND a': a => a !== 0,
+};
 const GROW = { increment: (y, x) => y + x, decrement: (y, x) => y - x, max: (y, x) => Math.max(y, x), min: (y, x) => Math.min(y, x), or: (y, x) => +Boolean(y || x), and: (y, x) => +Boolean(y && x) };
 /** Which numbers Count Matching counts and Group Assert means. */
 const PASSES = {
@@ -1148,6 +1163,12 @@ const RULES_OF = {
     for (const [rule, program] of programs) yield { rule, program: [...FILL, ...program], made: true, card: true };
   },
   *K(o) { for (const [rule, program] of Object.entries(decimalRules(o))) yield { rule, program: [...FILL, ...program], card: true }; },
+  *M(o) {
+    if (!['step', 'behaviourStep'].includes(o.root) || o.d3 || o.cells !== undefined) return;
+    for (const f of Object.keys(CALCULATING)) yield { rule: f, program: TO_B({ formula: f, of: [HALF, PART] }), card: true };
+    // A whole number and a yes or no as the inputs: other types on two of the engines.
+    yield { rule: 'a + b == 1, of a whole number and a yes or no', program: TO_B({ formula: 'a + b == 1', of: [A_, { logic: 'NOT', of: [A_, A_] }] }), card: true };
+  },
   *L(o) { for (const [rule, program] of Object.entries(listRules(o))) yield { rule, program: [...FILL, ...program], card: !rule.includes('random') }; },
 };
 /** WASM against JS, for rules whose answer is not written down. */
@@ -1169,7 +1190,7 @@ const always = c => !c.made && ['step', 'behaviourStep'].includes(c.o.root) && !
 /** The cases of a section that are run: all of them, if they are not those that `--pick` saw. */
 function chosen(section, picked = PICKED_CASES) {
   const all = casesIn(section), known = picked[section];
-  if (FULL || WRITE || ONLY) return all;
+  if (FULL || WRITE || ONLY || SECTION) return all;
   if (known?.all !== hashOf(all)) { console.log(`section ${section} has other cases than when they were picked, so all are run: node scripts/verify-meeting-paths.mjs --pick`); return all; }
   const cases = new Set(known.cases);
   return all.filter(c => cases.has(c.label) || always(c));
@@ -1330,6 +1351,12 @@ const dirOf = 'src/modeler/vpl/compiler/';
 const breaks = (what, hits, file, from, to) => ({ what, hits, edits: [{ file: dirOf + file, from, to }] });
 const IN = 'unshareFlow.ts', WHEN = 'readWhenUsed.ts';
 const CONTROLS = [
+  breaks('a - b - c is a - (b - c)', 'M', 'expression/logicParser.ts', 'left = { kind: \'bin\', op, left, right: this.parseTerm() };', 'left = { kind: \'bin\', op, left, right: this.parseSum() };'),
+  breaks('a sum is worked out before a product', 'M', 'expression/logicParser.ts', "while (isOp(this.peek(), '*', '/', '%')) {", "while (isOp(this.peek(), '*', '/', '%', '+')) {"),
+  breaks('minus before an input is lost', 'M', 'expression/logicParser.ts', "{ kind: 'neg', operand };", 'operand;'),
+  breaks('a formula calculates without its inputs: WASM cells', 'M', 'wasm/compile.ts', '      () => inputs,\n', '      () => ({}),\n'),
+  breaks('a formula calculates without its inputs: WebGPU cells', 'M', 'webgpu/compile.ts', '      () => inputs,\n', '      () => ({}),\n'),
+  ...['agentWasm', 'agentWebgpu'].map(engine => breaks(`a formula calculates without its last input: ${engine}`, 'M', `${engine}/compile.ts`, 'VISIBLE_PORT_IDS.slice(0, visibleCount)', 'VISIBLE_PORT_IDS.slice(0, visibleCount - 1)')),
   breaks('the median sorts the list itself: WebGPU cells', 'I', 'webgpu/compile.ts', "if (op !== 'median') return ar;", "if (op !== 'median' || ar.elemType === 'i32') return ar;"),
   breaks('a whole number picked at random is stored as a decimal: WebGPU cells', 'J', 'webgpu/compile.ts', "castTo({ expr: arrLoad(inArr, idxName), type: inArr.elemType }, 'f32')", 'arrLoad(inArr, idxName)'),
   breaks('a wire from one macro to another is lost', 'A', 'macroExpand.ts', '? sourcesOf(e.source, portOf(e.sourceHandle), on)', '? []'),
@@ -1513,7 +1540,7 @@ async function part(kind, from, to) {
   }
   let passed = 0;
   const failed = [];
-  await sections(await load(), (label, problem) => { if (problem) failed.push(`${label}: ${problem}`); else passed++; });
+  await sections(await load(), (label, problem) => { if (problem) failed.push(`${label}: ${problem}`); else passed++; }, SECTION);
   for (const f of failed.slice(0, 40)) console.log(`✗ ${f}`);
   console.log(`${passed} passed, ${failed.length} failed`);
   if (WRITE) {
@@ -1529,7 +1556,7 @@ const mine = process.argv.find(a => a.startsWith('--part='))?.slice(7).split(':'
 try {
   if (process.argv.includes('--pick')) await pick();
   else if (mine) bad = await part(mine[0], +mine[1], +mine[2]);
-  else if (WRITE || ONLY || CONTROL) bad = await part(CONTROL ? 'Z' : 'S', 0);
+  else if (WRITE || ONLY || SECTION || CONTROL) bad = await part(CONTROL ? 'Z' : 'S', 0);
   else {
     // The rules in one process, the controls in another.
     const half = Math.round(CONTROLS.length * 0.6), queue = [`Z:0:${half}`, 'S', `Z:${half}:${CONTROLS.length}`];
@@ -1544,5 +1571,5 @@ try {
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
-if (!mine) console.log(bad === 0 ? `MEETING PATHS ✓${WRITE || ONLY || CONTROL ? '' : ` — ${CONTROLS.length} controls discriminate`}` : 'FAILED');
+if (!mine) console.log(bad === 0 ? `MEETING PATHS ✓${WRITE || ONLY || SECTION || CONTROL ? '' : ` — ${CONTROLS.length} controls discriminate`}` : 'FAILED');
 process.exitCode = bad === 0 ? 0 : 1;

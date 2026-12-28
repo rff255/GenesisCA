@@ -29,7 +29,7 @@
 
 import React from 'react';
 import type { CmpOp, LogicAst, LogicNumAst, LogicOp } from '../compiler/expression/logicParser';
-import { FORMULA_ROOT_STYLE } from './ExpressionFormula';
+import { FORMULA_ROOT_STYLE, render as renderCalculation } from './ExpressionFormula';
 
 // ---------------------------------------------------------------------------
 // Precedence — for parenthesis elision only. Matches the parser's tiers:
@@ -91,12 +91,10 @@ function child(a: LogicAst, names: Names, needParens: boolean): React.ReactNode 
   return needParens ? <>({inner})</> : inner;
 }
 
-/** A comparison OPERAND: a variable reads like one (italic), a number like a
- *  number (upright). */
+/** A comparison OPERAND: a lone number, or a calculation as the Math Expression
+ *  node draws it. */
 function renderNum(n: LogicNumAst, names: Names): React.ReactNode {
-  return n.kind === 'numvar'
-    ? <span style={S.varName}>{names[n.portId] ?? n.portId}</span>
-    : <span style={S.lit}>{n.value}</span>;
+  return n.kind === 'num' ? <span style={S.lit}>{n.value}</span> : renderCalculation(n, names);
 }
 
 function render(a: LogicAst, names: Names): React.ReactNode {

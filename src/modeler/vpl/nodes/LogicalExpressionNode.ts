@@ -15,8 +15,8 @@ import { emitLogicJS } from '../compiler/expression/emitLogic';
  * every compile target resolves them with no special input-resolution code;
  * an unconnected port falls through to its inline bool widget.
  *
- * THE PORTS ARE TYPED `any`, NOT `bool`, because the grammar's COMPARISON tier
- * reads them as numbers (`neighbours > 2`): the declared type is what the
+ * THE PORTS ARE TYPED `any`, NOT `bool`, because comparisons and what is
+ * calculated in them read them as numbers (`red + blue > 2`): the declared type is what the
  * discovery layer (`portsCompatible` — the connection-drop menu and the
  * drag-highlight) filters on, so a `bool` declaration would hide this node from
  * exactly the numeric sources comparisons exist for. The INLINE widget stays
@@ -45,12 +45,13 @@ export const LogicalExpressionNode: NodeTypeDef = {
   type: 'logicalExpression',
   label: 'Logical Expression',
   description:
-    'Type a boolean formula (e.g. n > 2 AND NOT crowded). Variables come from the input ports. '
+    'Type a boolean formula (e.g. red + blue > 2 AND NOT crowded). Variables come from the input ports. '
     + 'Operators NOT AND XOR OR (or ! && ^ ||), the comparisons < <= > >= == != (= is == too), '
     + 'parentheses, numbers, and the literals true/false. '
-    + 'Precedence: comparisons > NOT > AND > XOR > OR, so NOT n > 2 reads as NOT (n > 2). '
+    + 'What you compare can be calculated: + - * / % and the functions of Math Expression, such as max(a, b). '
+    + 'Precedence: calculation > comparisons > NOT > AND > XOR > OR, so NOT n > 2 reads as NOT (n > 2). '
     + 'A bare input is truthy-tested; in a comparison it is its raw number. '
-    + 'No arithmetic (not even negation) — compute a value in a Math Expression node and wire it in.',
+    + 'The result is yes or no: use a Math Expression node for a number. ^ is XOR here, a power is pow(x, 2).',
   category: 'logic',
   color: '#1a237e',
   ports: [

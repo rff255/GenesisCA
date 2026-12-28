@@ -238,7 +238,7 @@ const CONTROLS = {
   'waste needs one red more': (d, m) => { nodeOf(checkOf(m, d, 3), 'statement').data.config._port_y = '5'; },
   'a crowded red is lucky a little more often': (d, m) => { nodeOf(checkOf(m, d, 4), 'getRandom', 1).data.config._port_probability = '0.501'; },
   'a red cell never turns blue': d => { d.arrows.splice(5, 1); },
-  'a blue cell turns red without any red near': (d, m) => { nodeOf(checkOf(m, d, 7), 'statement').data.config._port_y = '-1'; },
+  'a blue cell turns red without any red near': d => { d.arrows[7].check.expression = 'red + waste > blue'; },
   'blue dies twice as often': (d, m) => { nodeOf(checkOf(m, d, 6), 'getRandom', 2).data.config._port_probability = '0.02'; },
   'the two last ways out of Disputed are swapped': d => { const [, x, y] = d.arrows[8].exits; [x.to, y.to] = [y.to, x.to]; },
   'one draw more: a formula reads all its inputs': d => { d.arrows[0].check.inputs.push({ name: 'luck', kind: 'random', min: '0', max: '1' }); },

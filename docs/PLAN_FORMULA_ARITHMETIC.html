@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formulas that calculate</title>
+<style>
+  body { margin: 0; padding: 28px; background: #0c0e13; color: #e6e8ee; font: 14px/1.5 system-ui, sans-serif; }
+  main { max-width: 1080px; margin: auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 28px 0 6px; } p { color: #aeb4c2; margin: 4px 0 10px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  figure { margin: 0; background: #11141b; border: 1px solid #262b36; border-radius: 8px; overflow: hidden; }
+  figcaption { padding: 8px 12px; color: #aeb4c2; border-top: 1px solid #262b36; } svg { display: block; width: 100%; height: auto; }
+  .s { fill: #171b24; stroke: #7d8598; } .t { fill: #e6e8ee; font: 600 13px system-ui; text-anchor: middle; } .l { fill: #aeb4c2; font: 11px system-ui; text-anchor: middle; }
+  .a { stroke: #7d8598; stroke-width: 1.6; fill: none; } .h { fill: #7d8598; } .g { fill: #7d859812; stroke: #5b6273; } .gb { fill: #7d859830; }
+  .c { fill: #2d405999; stroke: #475a73; stroke-dasharray: 4 3; } .ct { fill: #c9cfdb; font: italic 12px system-ui; }
+  .m { fill: #1c212b; stroke: #333a48; } .mt { fill: #e6e8ee; font: 12px system-ui; } .b { fill: #1c212b; stroke: #333a48; }
+  .sel { stroke: #e05a5a; stroke-width: 2; } .f { fill: #0b0d12; stroke: #333a48; } .code { fill: #e6e8ee; font: 600 13px ui-monospace, monospace; } .ok { fill: #67c26b; font: 12px system-ui; } .no { fill: #f08a8a; font: 12px system-ui; } .n { fill: #171b24; stroke-width: 1.4; }
+</style>
+</head>
+<body><main>
+<h1>Formulas that calculate</h1>
+<p>The formula of an arrow, and the Logical Expression node, may calculate on both sides of a comparison. The answer stays yes or no.</p>
+<div class="two">
+<figure><svg viewBox="0 0 520 260"><rect class="n" x="14" y="30" width="118" height="26" rx="4" stroke="#b71c1c"/><text class="mt" x="22" y="47" style="font-size:10.5px">Get Neighbors</text><rect class="n" x="14" y="62" width="118" height="26" rx="4" stroke="#b71c1c"/><text class="mt" x="22" y="79" style="font-size:10.5px">Constant: Red</text><rect class="n" x="168" y="44" width="96" height="26" rx="4" stroke="#e65100"/><text class="mt" x="176" y="61" style="font-size:10.5px">Count Matching</text><path d="M132 43C150.0 43 150.0 54 168 54" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><path d="M132 75C150.0 75 150.0 60 168 60" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><rect class="n" x="14" y="104" width="118" height="26" rx="4" stroke="#b71c1c"/><text class="mt" x="22" y="121" style="font-size:10.5px">Get Neighbors</text><rect class="n" x="14" y="136" width="118" height="26" rx="4" stroke="#b71c1c"/><text class="mt" x="22" y="153" style="font-size:10.5px">Constant: Blue</text><rect class="n" x="168" y="118" width="96" height="26" rx="4" stroke="#e65100"/><text class="mt" x="176" y="135" style="font-size:10.5px">Count Matching</text><path d="M132 117C150.0 117 150.0 128 168 128" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><path d="M132 149C150.0 149 150.0 134 168 134" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><rect class="n" x="14" y="178" width="118" height="26" rx="4" stroke="#b71c1c"/><text class="mt" x="22" y="195" style="font-size:10.5px">Get Neighbors</text><rect class="n" x="14" y="210" width="118" height="26" rx="4" stroke="#b71c1c"/><text class="mt" x="22" y="227" style="font-size:10.5px">Constant: Waste</text><rect class="n" x="168" y="192" width="96" height="26" rx="4" stroke="#e65100"/><text class="mt" x="176" y="209" style="font-size:10.5px">Count Matching</text><path d="M132 191C150.0 191 150.0 202 168 202" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><path d="M132 223C150.0 223 150.0 208 168 208" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><rect class="n" x="296" y="100" width="52" height="26" rx="4" stroke="#1565c0"/><text class="mt" x="304" y="117" style="font-size:10.5px">Math +</text><path d="M264 57C280.0 57 280.0 108 296 108" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><path d="M264 205C280.0 205 280.0 118 296 118" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><rect class="n" x="374" y="120" width="64" height="26" rx="4" stroke="#283593"/><text class="mt" x="382" y="137" style="font-size:10.5px">Compare ></text><path d="M264 131C319.0 131 319.0 138 374 138" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><path d="M348 113C361.0 113 361.0 128 374 128" fill="none" stroke="#4ab3d8" stroke-width="1.3"/><rect class="n" x="458" y="120" width="54" height="26" rx="4" stroke="#00897b"/><text class="mt" x="466" y="137" style="font-size:10.5px">Decide</text><path d="M438 133C448.0 133 448.0 133 458 133" fill="none" stroke="#4ab3d8" stroke-width="1.3"/></svg><figcaption><b>Before.</b> Red becomes Blue where blue outnumbers red and waste together. Because it adds, it had to be a graph, and the arrow only says “graph”.</figcaption></figure>
+<figure><svg viewBox="0 0 520 260">
+  <rect class="s" x="30" y="50" width="120" height="38" rx="9"/><text class="t" x="90" y="74">Red</text><rect class="s" x="370" y="50" width="120" height="38" rx="9"/><text class="t" x="430" y="74">Blue</text>
+  <path class="a" d="M150 69H362"/><path class="h" d="M370 69l-9-4v8z"/><text class="l" x="260" y="62" style="fill:#e6e8ee">blue &gt; red + waste</text>
+  <text class="mt" x="32" y="136" style="fill:#aeb4c2">FIRES WHEN</text><rect class="f" x="30" y="146" width="460" height="34" rx="5"/><text class="code" x="42" y="168">blue &gt; red + waste</text><text class="ok" x="32" y="196">✓ The formula can be read</text>
+</svg><figcaption><b>After.</b> One line, and the diagram says what the arrow asks.</figcaption></figure>
+</div>
+<h2>What is not a condition says so while you type</h2>
+<div class="two">
+<figure><svg viewBox="0 0 520 220"><rect class="f" x="30" y="16" width="460" height="34" rx="5"/><text class="code" x="42" y="38">blue - (red + waste)</text><text class="no" x="32" y="66">This calculates a number, not yes or no — compare it with something (e.g. "a + b &gt; 2").</text><rect class="f" x="30" y="84" width="460" height="34" rx="5"/><text class="code" x="42" y="106">red ^ 2 &gt; 9</text><text class="no" x="32" y="134">"^" means XOR here — write a power as pow(x, 2).</text><rect class="f" x="30" y="152" width="460" height="34" rx="5"/><text class="code" x="42" y="174">2 red &gt; 3</text><text class="no" x="32" y="202">"*" is missing between "2" and "red".</text></svg><figcaption>Each message names the way out.</figcaption></figure>
+<figure><svg viewBox="0 0 520 220"><rect class="f" x="30" y="16" width="460" height="34" rx="5"/><text class="code" x="42" y="38">max(red, 2) + 0.5 * waste &lt; blue</text><text class="ok" x="32" y="66">✓ The formula can be read</text>
+  <rect class="n" x="150" y="104" width="230" height="80" rx="5" stroke="#283593"/><rect x="150" y="104" width="230" height="22" rx="5" fill="#283593"/><text class="mt" x="160" y="119" style="font-size:11px;font-weight:600">LOGICAL EXPRESSION</text>
+  <text class="mt" x="164" y="158" style="font-style:italic;font-family:Cambria,serif;font-size:15px">max(red, 2) + 0.5 · waste &lt; blue</text></svg><figcaption>Functions work too, and the node draws the formula as in a book.</figcaption></figure>
+</div>
+</main></body></html>

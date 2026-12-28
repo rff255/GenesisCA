@@ -138,6 +138,7 @@ globalThis.tellWorker = data => globalThis.self.onmessage({ data });
 //   READING  'attribute' | { nbr: attribute, op, v } | { near: attribute?, op, v } | { bonded: ... }
 //            (`filter: true` counts with a Filter node) | { first: attribute } (of the first other)
 //            | { part: vector, k } | { daughter: true } (when divided)
+//            | { calc: [+ - * / % or max, READING or number, READING or number] } (in a formula)
 //            | { model: id } | { ind: id } | { random: [min, max] } | { total: true } (what `repeat` summed)
 //   ACTIONS  list of { set, v } | { add, v } | { copy, from } | { run, changed?: ACTIONS }
 //            | { when: TEST, do: ACTIONS } | { macro: ACTIONS } | { divide: true }
@@ -362,7 +363,10 @@ function modelOf(rule, opts) {
       if (r.ind) return { kind: 'indicator', indicatorId: r.ind };
       return { kind: 'random', min: String(r.random[0]), max: String(r.random[1]) };
     };
+    const calculated = r => (typeof r === 'number' ? String(r) : !r.calc ? name(input(r))
+      : r.calc[0] === 'max' ? `max(${calculated(r.calc[1])}, ${calculated(r.calc[2])})` : `(${calculated(r.calc[1])} ${r.calc[0]} ${calculated(r.calc[2])})`);
     const text = x => {
+      if (Array.isArray(x) && x[1].calc) return `${x[2]} ${{ '>': '<', '<': '>', '>=': '<=', '<=': '>=' }[x[0]] ?? x[0]} ${calculated(x[1])}`;
       if (Array.isArray(x)) {
         // An input can only ask for a state that is there; the text can compare with any number.
         const single = typeof x[1] === 'string' ? !machine(x[1]) || !!machine(x[1]).states[x[2]] : x[1].model;
@@ -547,8 +551,9 @@ function traceWatcher(M, model, compiled, fnOf, argsFor, every) {
           if (a.check.kind !== 'formula') continue;
           same(`inputs of arrow ${arrow(t.arrowId)}`, [...t.inputs.keys()].sort(), a.check.inputs.map(x => x.name).sort());
           // The formula worked out again, from the values the trace shows.
-          const text = a.check.expression.replace(/\bAND\b/g, '&&').replace(/\bOR\b/g, '||').replace(/\bNOT\b/g, '!');
-          const answer = !!new Function(...t.inputs.keys(), `return ${text}`)(...[...t.inputs.values()].map(Number));
+          const text = a.check.expression.replace(/\bAND\b/g, '&&').replace(/\bOR\b/g, '||').replace(/\bNOT\b/g, '!')
+            .replace(/(\w+) \/ (\([^()]*\))/g, '($2 === 0 ? 0 : $1 / $2)');
+          const answer = !!new Function(...t.inputs.keys(), `const { max } = Math; return ${text}`)(...[...t.inputs.values()].map(Number));
           same(`formula of arrow ${arrow(t.arrowId)} with ${JSON.stringify([...t.inputs])}`, answer, r.taken !== undefined && a.exits.some(x => x.id === r.taken.exitId));
           found.inputs += t.inputs.size;
         }
@@ -949,6 +954,22 @@ const cases = {
       machines: [{ id: 'm', states: [{ name: 'A' }, { name: 'B' }, { name: 'C' }],
         arrows: [{ from: 'A', to: 'B', if: ['>=', { [n]: 'days', op: '>=', v: 2 }, 1], do: [note(1)] }, { from: 'B', to: 'C', if: ['<', { [n]: 'days', op: '<=', v: 4 }, 1], do: [note(10)] }] }],
       rule: [{ run: 'm' }, { add: 'days', v: 1 }],
+    };
+  },
+
+  'arrows that calculate': kind => {
+    const count = v => ({ [kind.agents ? 'near' : 'nbr']: 'm', op: '==', v }), of = (...calc) => ({ calc });
+    return {
+      attrs: NUMBERS,
+      machines: [{ id: 'm', start: spread(1, 4), states: [{ name: 'A', while: [{ add: 'days', v: 1 }] }, { name: 'B', while: [{ add: 'damage', v: 1 }] }, { name: 'C', while: [{ add: 'energy', v: 2 }] }, { name: 'D' }],
+        arrows: [
+          { from: 'A', to: 'B', if: ['>', of('+', 'energy', of('*', 'days', 2)), 9], do: [note(1)] }, // a sum of attributes
+          { from: 'A', to: 'C', if: { all: [['>', of('-', count(1), count(2)), 0], ['==', of('%', 'days', 3), 1]] }, do: [note(10)] }, // more of one kind than of another
+          { from: 'B', to: 'C', if: ['<', of('/', 'energy', of('-', 'damage', 2)), 1], do: [note(100)] }, // divided by zero when damage is 2
+          { from: 'C', to: 'D', if: ['>=', of('max', of('-', 'energy', 'damage'), 'days'), { valueOf: () => 7, toString: () => '7' }], do: [note(1000)] },
+          { from: 'D', to: 'A', always: true, do: [{ set: 'energy', v: 0 }, { set: 'days', v: 0 }] },
+        ] }],
+      rule: [{ run: 'm' }],
     };
   },
 

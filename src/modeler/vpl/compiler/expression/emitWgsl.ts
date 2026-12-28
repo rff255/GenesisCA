@@ -12,6 +12,7 @@
  */
 
 import type { ExprAst, ExprFn } from './parser';
+import { constantOf } from './parser';
 import { castTo, type ValueRef } from '../webgpu/compile';
 
 export function emitWgsl(
@@ -31,6 +32,8 @@ export function emitWgsl(
       return `(-${emitWgsl(ast.operand, inputs)})`;
 
     case 'bin': {
+      // A constant divided by a constant zero is refused by the shader compiler, `select` or not.
+      if ((ast.op === '/' || ast.op === '%') && constantOf(ast.right) === 0) return '0.0';
       const l = emitWgsl(ast.left, inputs);
       const r = emitWgsl(ast.right, inputs);
       switch (ast.op) {
@@ -44,6 +47,7 @@ export function emitWgsl(
     }
 
     case 'call': {
+      if (ast.fn === 'mod' && constantOf(ast.args[1]!) === 0) return '0.0';
       const a = ast.args.map(x => emitWgsl(x, inputs));
       return emitWgslCall(ast.fn, a);
     }

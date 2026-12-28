@@ -62,7 +62,7 @@ export function FormulaEditor({ arrow, check }: { arrow: DiagramArrow; check: Fo
         id="fires-when" data-formula={arrow.id} className={`${styles.input} ${styles.formula}`} spellCheck={false}
         value={text} placeholder={check.inputs.length > 0 ? 'age > 80 AND luck < 0.1' : 'Add an input first'}
         onChange={e => set(e.target.value)} onBlur={flush}
-        title="Use the names of the inputs with >, <, >=, <=, ==, !=, AND, OR, NOT and ( )"
+        title="Use the names of the inputs with > < >= <= == !=, AND OR NOT, + - * / % and ( ). Functions work too: max(a, b), abs(a), sqrt(a), pow(a, 2) …"
       />
       {problem ? <div className={styles.wrong}>{capital(problem)}</div> : <div className={styles.good}>✓ The formula can be read</div>}
       {unused.length > 0 && <div className={styles.note}>Not used: {unused.map(x => x.name).join(', ')}</div>}

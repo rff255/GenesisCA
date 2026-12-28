@@ -15,8 +15,11 @@
 //   1b. The COMPARISON tier — the six operators + the `=` alias, numeric
 //      literals (decimal / negative), a variable read BOTH ways in one formula,
 //      the non-associativity (a chained comparison is an error naming the fix),
-//      and the "no arithmetic" boundary (`-a`, `a - 2`, a boolean group as an
-//      operand, `true` as a number).
+//      and what is no number (a boolean group as an operand, `true`).
+//   1c. CALCULATIONS on the sides of a comparison — precedence and associativity as an
+//      exact tree, signs, functions, inputs named like functions, and what each
+//      mistake says. The VALUES, on all engines, for cells and for agents, are section M
+//      of scripts/verify-meeting-paths.mjs.
 //   2. CELL VALUES — a full 8-row truth-table sweep of `(a AND NOT b) OR (b XOR c)`
 //      run through the REAL compiled JS step AND a REAL instantiated WASM module
 //      in Node, each row matching the independently-computed truth table, and
@@ -129,8 +132,7 @@ console.log('== parser ==');
   check('dangling operator errors', isErr('a AND', /end of expression/i), shape('a AND'));
   check('leading binary operator errors', isErr('AND a', /needs a value before it/i), shape('AND a'));
   check('unbalanced paren errors', isErr('(a AND b', /Expected "\)"/), shape('(a AND b'));
-  check('unexpected character errors', isErr('a + b', /Unexpected character/i), shape('a + b'));
-  check('arithmetic is NOT in this grammar (no functions)', isErr('sqrt(a)', /Unknown variable/i), shape('sqrt(a)'));
+  check('unexpected character errors', isErr('a $ b', /Unexpected character/i), shape('a $ b'));
   // Reserved names.
   const reserved = M.buildLogicVarMap({ _varName_a: 'and' }, 2);
   check('an operator word is a reserved variable name', reserved.errors.some(e => /reserved/i.test(e)), reserved.errors.join('; '));
@@ -166,7 +168,7 @@ console.log('== comparison grammar ==');
   const isErr = (src, re) => { const r = parse(src); return 'error' in r && re.test(r.error); };
 
   // All six operators parse, and a NAME on either side is the RAW number
-  // (`numvar`), never the truthy `var`.
+  // (a `var` of the maths tree), never the truthy one.
   for (const [src, want] of [
     ['a < b', '(a < b)'], ['a <= b', '(a <= b)'], ['a > b', '(a > b)'],
     ['a >= b', '(a >= b)'], ['a == b', '(a == b)'], ['a != b', '(a != b)'],
@@ -205,11 +207,7 @@ console.log('== comparison grammar ==');
   check('the chain error names the AND rewrite', isErr('a < b < c', /AND/), shape('a < b < c'));
   check('mixed chain errors too', isErr('1 <= a <= 5', /Chained comparisons/i), shape('1 <= a <= 5'));
 
-  // The "no arithmetic" boundary.
-  check('"-" may not negate a variable', isErr('-a > 0', /no arithmetic/i), shape('-a > 0'));
-  check('subtraction errors', isErr('a - 2 > 0', /no arithmetic/i), shape('a - 2 > 0'));
-  check('a trailing "-" errors', isErr('a AND b - 1', /no arithmetic/i), shape('a AND b - 1'));
-  check('addition is still an unexpected character', isErr('a + 2 > 0', /Unexpected character/i), shape('a + 2 > 0'));
+  // What is no number cannot be compared.
   check('a boolean GROUP cannot be compared', isErr('(a AND b) > 2', /compares numbers/i), shape('(a AND b) > 2'));
   check('a boolean LITERAL cannot be compared', isErr('true > 1', /compares numbers/i), shape('true > 1'));
   check('a three-term chain errors as a chain', isErr('a > b > c', /Chained comparisons/i), shape('a > b > c'));
@@ -233,6 +231,41 @@ console.log('== comparison grammar ==');
   const cmpNamed = M.buildLogicVarMap({ _varName_a: 'n', _varName_b: 'lt' }, 2);
   check('a port may still be named anything non-reserved (e.g. "lt")',
     cmpNamed.errors.length === 0, cmpNamed.errors.join('; '));
+}
+
+// ---------------------------------------------------------------------------
+// 1c. Calculations
+// ---------------------------------------------------------------------------
+console.log('== calculations ==');
+{
+  const parse = (src, names = {}) => M.parseLogicExpression(src, M.buildLogicVarMap(names, 3).map); // a, b, c
+  const num = (n) => ({ num: () => `${n.value}`, var: () => n.portId, neg: () => `-${num(n.operand)}`,
+    bin: () => `(${num(n.left)}${n.op}${num(n.right)})`, call: () => `${n.fn}(${n.args.map(num)})` })[n.kind]();
+  const show = (n) => ({ lit: () => `${n.value}`, var: () => n.portId, not: () => `!${show(n.operand)}`,
+    cmp: () => `[${num(n.left)} ${n.op} ${num(n.right)}]`, bin: () => `(${show(n.left)} ${n.op} ${show(n.right)})` })[n.kind]();
+  const shape = (src, names) => { const r = parse(src, names); return 'error' in r ? `ERR ${r.position}: ${r.error}` : show(r.ast); };
+  for (const [src, want, names] of [
+    ['a + b * c > 2', '[(a+(b*c)) > 2]'], ['(a + b) * c > 2', '[((a+b)*c) > 2]'], ['2 < a - b - c', '[2 < ((a-b)-c)]'], ['a / b * c > a % b', '[((a/b)*c) > (a%b)]'],
+    ['a - (b - c) > 0', '[(a-(b-c)) > 0]'], ['NOT a + b > c AND c', '(![(a+b) > c] and c)'], ['a AND b + 1 > c OR c', '((a and [(b+1) > c]) or c)'],
+    ['-a * b > -2', '[(-a*b) > -2]'], ['a - -2 > - -3', '[(a--2) > 3]'], ['a--b > +c', '[(a--b) > c]'], ['-(a + b) < 0', '[-(a+b) < 0]'], ['-(2) < a', '[-2 < a]'],
+    ['((a + 1)) > ((b))', '[(a+1) > b]'], ['((a + 1) > b)', '[(a+1) > b]'], ['((a) > b) AND (a)', '([a > b] and a)'], ['.5 * a > 1.', '[(0.5*a) > 1]'],
+    ['max(a, b + 1) >= abs(-c)', '[max(a,(b+1)) >= abs(-c)]'], ['sqrt(pow(a, 2) + pow(b, 2)) < 9', '[sqrt((pow(a,2)+pow(b,2))) < 9]'],
+    ['max(max, 2) > max AND max', '([max(a,2) > a] and a)', { _varName_a: 'max' }], ['log AND (log > 1)', '(a and [a > 1])', { _varName_a: 'log' }],
+    ['a ^ b > 2', '(a xor [b > 2])'], ['a XOR 2 < b', '(a xor [2 < b])'],
+  ]) check(`"${src}"`, shape(src, names) === want, shape(src, names));
+  // Each mistake: what is said, and about which place.
+  for (const [src, at, says] of [
+    ['a + b', 0, /number, not yes or no.*compare/], ['a AND b - 1', 6, /not yes or no/], ['a AND -b', 6, /not yes or no/], ['(a + b) OR c', 0, /not yes or no/], ['max(a, b)', 0, /not yes or no/],
+    ['a + foo > 2', 4, /Unknown variable "foo"/], ['(a + foo) * 2 > 2', 5, /Unknown variable "foo"/], ['a > b + foo', 8, /Unknown variable "foo"/],
+    ['a + (b > 2) > 1', 7, /Expected "\)" but found ">"/], ['a > 2 + (b AND c)', 11, /but found "AND"/], ['(a > 1) + 2 > 1', 8, /"\+" calculates with numbers/], ['(a AND b) * 2 > 1', 10, /"\*" calculates/],
+    ['true + 1 > a', 5, /calculates with numbers/], ['a + > 2', 4, /Expected a number.*found ">"/], ['a > 2 *', 7, /Expected a number/], ['* a > 2', 0, /Expected a number/],
+    ['2a > 3', 1, /"\*" is missing between "2" and "a"/], ['a > 3 (b + 1)', 6, /"\*" is missing/], ['foo(a) > 2', 0, /Unknown function "foo"/], ['a(b) > 2', 0, /Unknown function "a"/],
+    ['max(a) > 2', 0, /max\(\) takes 2 arguments, got 1/], ['(max(a)) > 2', 1, /takes 2/], ['abs(a, b) > 2', 0, /takes 1 argument, got 2/], ['sqrt > 2', 0, /"sqrt" is a function/], ['max(a, b > 2', 9, /Expected "\)"/],
+    ['a, b', 1, /Unexpected ","/], ['a ^ 2 > 4', 2, /XOR.*pow\(x, 2\)/], ['a * a + b ^ 2 > 4', 10, /pow\(x, 2\)/], ['log(-1) < a', 0, /no value/], ['pow(10, 99) > a', 0, /no value/], ['a < b + 1 < c', 10, /Chained/],
+  ]) { const r = parse(src); check(`"${src}" is refused at ${at}`, 'error' in r && r.position === at && says.test(r.error), shape(src)); }
+  // Every bracket asks twice what stands in it: that must add up, not multiply.
+  const deep = `${'('.repeat(400)}a + 1 > 2${')'.repeat(400)}`, t0 = performance.now();
+  check('400 nested brackets are read in a moment', !('error' in parse(deep)) && performance.now() - t0 < 3000, `${Math.round(performance.now() - t0)} ms`);
 }
 
 // ---------------------------------------------------------------------------
@@ -604,6 +637,22 @@ if (!wg.error) {
   check('WGSL uses == / != (never ===)', !/===/.test(all), all.slice(0, 200));
 }
 
+{
+  // A shader compiler refuses a constant divided by a constant zero, inside `select` too. The CPU
+  // stand-in for shaders does not, so the text has to say it.
+  const lets = expression => {
+    const g = mkGraph(), step = g.n('step'), le = g.n('logicalExpression', { expression, visibleCount: 1 }), set = g.n('setAttribute', { attributeId: 'out' });
+    g.v(g.n('getCellAttribute', { attributeId: 'a' }), 'value', le, 'a'); g.v(le, 'result', set, 'value'); g.f(step, 'do', set, 'do');
+    const one = { ...model, graphNodes: g.nodes, graphEdges: g.edges }, out = M.compileGraphWebGPU(one.graphNodes, one.graphEdges, one);
+    return out.error ?? (/let\s+_?lexp\w*\s*:\s*bool\s*=\s*([^;]+);/.exec(out.shaderCode)?.[1] ?? '');
+  };
+  for (const [expression, sign] of [['a == 5 / (2 - 2)', '/'], ['a == 5 % 0', '%'], ['a == mod(5, 0 * 3)', '/']]) {
+    const s = lets(expression);
+    check(`WGSL: ${expression} divides by nothing`, s.includes('==') && !s.includes(sign), s);
+  }
+  check('WGSL: a real divisor is divided by', /\/.*!= 0\.0/.test(lets('a == 5 / a')), lets('a == 5 / a'));
+}
+
 // ---------------------------------------------------------------------------
 // 5b. BACKWARDS COMPATIBILITY — a comparison-FREE formula is untouched
 // ---------------------------------------------------------------------------
@@ -844,9 +893,9 @@ console.log('== registration ==');
   const chained = M.detectMissingConfig('logicalExpression', cmpCfg('n < m < 3'), model);
   check('a chained comparison raises a badge naming the AND rewrite',
     chained.some(i => /Chained comparisons/i.test(i) && /AND/.test(i)), chained.join('; '));
-  const arith = M.detectMissingConfig('logicalExpression', cmpCfg('n - 2 > 0'), model);
-  check('arithmetic raises a badge pointing at a port',
-    arith.some(i => /no arithmetic/i.test(i)), arith.join('; '));
+  const lone = M.detectMissingConfig('logicalExpression', cmpCfg('n - 2'), model);
+  check('a calculation that is not compared raises a badge', lone.some(i => /compare it/i.test(i)), lone.join('; '));
+  check('…and one that is compared raises none', M.detectMissingConfig('logicalExpression', cmpCfg('n - 2 > max(m, 0)'), model).length === 0);
 }
 
 rmSync(entryPath, { force: true });

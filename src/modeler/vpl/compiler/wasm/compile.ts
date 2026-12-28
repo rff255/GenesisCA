@@ -1684,6 +1684,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
       (portId) => pushValueAs(
         ctx.emitter, inputs[portId] ?? { inline: true, value: 0, valtype: F64 }, F64,
       ),
+      () => inputs,
     );
   },
 

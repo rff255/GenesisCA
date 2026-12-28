@@ -6,6 +6,8 @@ import { elementName } from './stateMachine';
 
 /** A word of a formula: letters, digits and _, not starting with a digit. */
 const WORD = /[A-Za-z_][A-Za-z0-9_]*/g;
+/** A word that names an input: one before a "(" is a function, as in `max(max, 2)`. */
+const NAME = /[A-Za-z_][A-Za-z0-9_]*\b(?!\s*\()/g;
 /** Words a formula understands itself (`RESERVED_LOGIC` in logicParser.ts). */
 const OWN_WORDS = new Set(['not', 'and', 'xor', 'or', 'true', 'false']);
 
@@ -57,7 +59,7 @@ export function checkText(check: ArrowCheck): string {
 
 /** The inputs no word of the formula names. */
 export function unusedInputs({ inputs, expression }: { inputs: readonly DiagramInput[]; expression: string }): DiagramInput[] {
-  const words = new Set(expression.match(WORD));
+  const words = new Set(expression.match(NAME));
   return inputs.filter(x => !words.has(x.name));
 }
 
@@ -102,7 +104,7 @@ export function renameInput(check: Extract<ArrowCheck, { kind: 'formula' }>, ind
   return {
     ...check,
     inputs: check.inputs.map((x, i) => (i === index ? { ...x, name } : x)),
-    expression: check.expression.replace(WORD, w => (w === old ? name : w)),
+    expression: check.expression.replace(NAME, w => (w === old ? name : w)),
   };
 }
 

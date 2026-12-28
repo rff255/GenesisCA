@@ -141,7 +141,8 @@ Ids of states, groups, arrows, exits, comments and owned graphs are unique in a 
 - A gesture that calls `preventDefault` on `pointerdown` also keeps the focus where it was: `follow` blurs the active field, or a name being typed would stay open.
 - The editor waits with the canvas until its width is known (`narrow === undefined`): React Flow fits the view once, to the room it has at that moment.
 - The text of a formula or a comment is stored 500 ms after the last key or when the field is left ([useDraft.ts](src/modeler/stateMachine/useDraft.ts)). A stored formula recompiles the rule, and in Live it runs; a comment changes nothing there.
-- A formula compares, it does not calculate: `blue > red + waste` is an error, and needs a check drawn as a graph.
+- A formula of an arrow is a Logical Expression node (`formulaCheck`), so what one can say the other can too: `blue > red + waste`, `max(a, b) >= 3`. `^` is XOR, a power is `pow(x, 2)`. Renaming an input leaves the function of the same name alone (`NAME` in [diagramText.ts](src/model/diagramText.ts)).
+- **All inputs of a formula are read whenever its arrow is tested**, also those the answer does not need. With an input at random that draws a number every time, which matters when two rules must draw alike (Kelp War).
 - A formula input that compares a tag must store an option's position; a value that is no option is an error, not a comparison that never holds.
 - The clipboard carries nodes and macros, no attributes: a Run State Machine pasted into another model names an attribute that is not there and gets the amber badge, like any other node. Use a macro file to take the machine along.
 - A node that is grey in Add Node can still be pasted. The compiler refuses it (`stateMachines.ts` reads the same lists).

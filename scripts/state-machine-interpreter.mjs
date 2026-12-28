@@ -73,6 +73,11 @@ function entity(spec, stored, read, write, i, world, out) {
   const others = r => (r.nbr ? world.nbr(i) : r.near ? world.near(i, r.radius) : world.bonded(i));
   const theirs = world.others ?? read;
   const value = r => {
+    if (typeof r === 'number') return r;
+    if (r.calc) {
+      const [op, x, y] = r.calc, a = value(x), b = value(y);
+      return { '+': a + b, '-': a - b, '*': a * b, '/': b === 0 ? 0 : a / b, '%': b === 0 ? 0 : a % b, max: a > b ? a : b }[op];
+    }
     if (typeof r === 'string') return seen(read, r, i);
     if (r.part) return seen(read, `${r.part}_v${'xyz'[r.k]}`, i);
     if (r.model) return 5;

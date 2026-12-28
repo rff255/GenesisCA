@@ -1,24 +1,23 @@
 /**
- * BOOLEAN-expression parser for the Logical Expression node.
+ * BOOLEAN-expression parser for the Logical Expression node, and with it for the
+ * formula of an arrow in a state diagram, which IS that node.
  *
  * The logic sibling of `parser.ts` (the math Expression node): a tokenizer +
  * recursive-descent parser producing a small target-agnostic AST that all six
  * emit surfaces (JS / WASM / WebGPU × cell + agent) walk through their own
  * emitter (`emitLogicJS` / `emitLogicWasm` / `emitLogicWgsl`).
  *
- * THE BOUNDARY BETWEEN THE TWO GRAMMARS IS **ARITHMETIC**, and only arithmetic.
- * This grammar owns the boolean operators AND the COMPARISONS that produce a
- * boolean (`n > 2`, `a == b`) — Compare and Logic are almost always used
- * together, so keeping them apart forced a two-node chain on the most common
- * rule shape there is. What stays out is every way of COMPUTING a number: no
- * `+ - * /`, no functions, not even negation (a `-` is only a sign on a numeric
- * literal). A computed number still arrives through a port — from a wire, or
- * from a nested Expression node. So each parser still owns one job and stays
- * small and independently verifiable; the Expression node has no boolean
- * operators, and this one has no arithmetic.
+ * THE BOUNDARY BETWEEN THE TWO GRAMMARS IS **THE RESULT**: this one answers yes
+ * or no, the math one gives a number. What stands on either side of a comparison
+ * is a CALCULATION, and that is the math grammar's own tree (`ExprAst`), emitted
+ * by the math emitters: the same functions, the same rules (`x / 0` is 0), one
+ * source of truth. (Until 2026-12-28 there was no arithmetic here; an arrow then
+ * needed a graph for `blue > red + waste`.) Two things differ from the math
+ * node's text: `^` is XOR here, a power is `pow(x, 2)`; and there are no
+ * constants `pi` / `e`.
  *
  * No dependencies, no `eval` / `new Function`. Imports nothing from the compiler
- * or the node layer (only the shared input-port pool constants), so it is safe
+ * or the node layer (only the math grammar's tree and tables), so it is safe
  * to import from the modeler UI (nodeValidation, CaNode, the node definition) as
  * well as from the five compilers.
  *
@@ -27,15 +26,17 @@
  *   xorExpr := andExpr ('XOR' andExpr)*
  *   andExpr := unary ('AND' unary)*
  *   unary   := 'NOT' unary | cmp
- *   cmp     := numAtom CMPOP numAtom | primary  -- NON-associative (no chaining)
+ *   cmp     := sum CMPOP sum | primary          -- NON-associative (no chaining)
  *   primary := 'true' | 'false' | '1' | '0' | NAME | '(' expr ')'
- *   numAtom := '-'? NUMBER | NAME | '(' numAtom ')'
+ *   sum     := term (('+' | '-') term)*
+ *   term    := sign (('*' | '/' | '%') sign)*
+ *   sign    := ('-' | '+') sign | atom
+ *   atom    := NUMBER | NAME | FUNCTION '(' sum (',' sum)* ')' | '(' sum ')'
  *
- * Precedence: CMP > NOT > AND > XOR > OR — the comparison tier binds TIGHTEST,
- * Python's rule, so `NOT a > b` is `NOT (a > b)` and `a > 2 AND b < 3` needs no
- * parentheses. All boolean binary operators are left-associative; comparisons do
- * NOT chain (`a < b < c` is a parse error naming the fix, never a silent
- * `(a < b) < c`).
+ * Precedence: * / % > + - > CMP > NOT > AND > XOR > OR — Python's rule, so
+ * `NOT a > b` is `NOT (a > b)` and `a > b + 2 AND c < 3` needs no parentheses.
+ * All binary operators are left-associative; comparisons do NOT chain
+ * (`a < b < c` is a parse error naming the fix, never a silent `(a < b) < c`).
  *
  * Word operators are case-insensitive (`and` ≡ `AND`), as are the literals
  * (`true` ≡ `TRUE`). Symbol forms: `!` = NOT, `&&` (or `&`) = AND, `^` = XOR,
@@ -43,15 +44,17 @@
  * a bare `=` accepted as an alias for `==` (there is no assignment in this
  * grammar, so nothing for it to be confused with).
  *
- * A NAME is dual-role: bare it is TRUTHY-tested (`alive`), as a comparison
- * operand it is the raw number (`energy > 3`). A NUMBER is a comparison operand;
- * only `0` / `1` may also stand as a boolean literal (any other number used as a
- * boolean is a parse error, since there is no arithmetic here for it to be part
- * of). `true` / `false` are booleans only — compare against `1` / `0` instead.
+ * A NAME is dual-role: bare it is TRUTHY-tested (`alive`), in a calculation or a
+ * comparison it is the raw number (`energy > 3`). A NAME is a FUNCTION only with
+ * a `(` right after it, so an input called `max` keeps working beside `max(a, b)`.
+ * Of the NUMBERS only `0` / `1` may also stand as a boolean literal; any other
+ * number, and any calculation, has to be compared. `true` / `false` are booleans
+ * only — compare against `1` / `0` instead.
  */
 
 import type { NodeConfig } from '../../types';
-import { VISIBLE_PORT_IDS, MAX_VISIBLE, clampVisibleCount } from './parser';
+import type { ExprAst, ExprFn } from './parser';
+import { constantOf, FN_ARITY, RESERVED as FUNCTIONS, VISIBLE_PORT_IDS, MAX_VISIBLE, clampVisibleCount } from './parser';
 
 // Re-exported so a consumer of the logic node only needs this one module.
 export { VISIBLE_PORT_IDS, MAX_VISIBLE, clampVisibleCount };
@@ -67,14 +70,12 @@ export type LogicOp = 'and' | 'xor' | 'or';
 export type CmpOp = '<' | '<=' | '>' | '>=' | '==' | '!=';
 
 /**
- * A comparison OPERAND. Deliberately its own type rather than a `LogicAst`
- * variant: a `var` is truthy-tested and a `numvar` is read raw, and giving the
- * two readings separate node kinds is what makes every emitter's job
- * unambiguous — there is no "which sense is this in?" question to get wrong.
+ * A comparison OPERAND: the math grammar's own tree. In it a `var` is the raw
+ * number, while a `var` of the `LogicAst` is truthy-tested; the two never stand in
+ * the same place, so an emitter always knows which reading it has.
+ * A negative number is folded into the constant: `neg` never stands over a `num`.
  */
-export type LogicNumAst =
-  | { kind: 'num'; value: number }
-  | { kind: 'numvar'; portId: string };
+export type LogicNumAst = ExprAst;
 
 export type LogicAst =
   | { kind: 'lit'; value: boolean }
@@ -86,8 +87,9 @@ export type LogicAst =
 /** Words that may not be used as a variable / port name: the operators and the
  *  literals. Compared lower-cased, since both are case-insensitive.
  *
- *  The comparison tier adds NO entry here — every comparison operator is a
- *  SYMBOL, so no existing port name can have been invalidated by it. */
+ *  Comparing and calculating add NO entry here — their operators are SYMBOLS, and
+ *  a function's name counts as one only before a `(` — so no existing port name
+ *  can have been invalidated by them. */
 export const RESERVED_LOGIC: ReadonlySet<string> = new Set<string>([
   'not', 'and', 'xor', 'or', 'true', 'false',
 ]);
@@ -146,12 +148,13 @@ export function buildLogicVarMap(
 // Tokenizer
 // ---------------------------------------------------------------------------
 
-type TokType = 'num' | 'ident' | 'op' | 'lparen' | 'rparen' | 'eof';
+type TokType = 'num' | 'ident' | 'op' | 'lparen' | 'rparen' | 'comma' | 'eof';
 
 interface Token {
   type: TokType;
   /** For an `op` token this is the CANONICAL form: a word operator
-   *  ('not'/'and'/'xor'/'or'), a comparison operator (`CmpOp`), or 'minus'. */
+   *  ('not'/'and'/'xor'/'or'), a comparison operator (`CmpOp`), or one of
+   *  + - * / %. */
   value: string;
   /** The text the user actually wrote (for error messages). */
   text: string;
@@ -160,6 +163,8 @@ interface Token {
 
 const CMP_OPS: ReadonlySet<string> = new Set<string>(['<', '<=', '>', '>=', '==', '!=']);
 const isCmpTok = (t: Token): boolean => t.type === 'op' && CMP_OPS.has(t.value);
+const isOp = (t: Token, ...ops: string[]): boolean => t.type === 'op' && ops.includes(t.value);
+const isCalcTok = (t: Token): boolean => isOp(t, '+', '-', '*', '/', '%');
 
 class LogicParseError extends Error {
   constructor(message: string, public readonly pos: number) {
@@ -167,6 +172,9 @@ class LogicParseError extends Error {
     this.name = 'LogicParseError';
   }
 }
+
+/** `dx ^ 2 < 9` would otherwise be read as `dx XOR (2 < 9)`, without a word. */
+const powerError = (t: Token): LogicParseError => new LogicParseError('"^" means XOR here — write a power as pow(x, 2)', t.pos);
 
 function isDigit(c: string): boolean { return c >= '0' && c <= '9'; }
 function isIdentStart(c: string): boolean {
@@ -192,7 +200,7 @@ function tokenize(src: string): Token[] {
     // `e3`). Whether the value is legal HERE is decided at parse time, not
     // here: `2` is a fine comparison operand and only a bad BOOLEAN, so the
     // "not a boolean" error belongs at the point of use.
-    if (isDigit(c)) {
+    if (isDigit(c) || (c === '.' && isDigit(src[i + 1] ?? ''))) {
       let j = i;
       while (j < n && (isDigit(src[j]!) || src[j] === '.')) j++;
       const text = src.slice(i, j);
@@ -239,7 +247,8 @@ function tokenize(src: string): Token[] {
       i += two ? 2 : 1;
       continue;
     }
-    if (c === '-') { tokens.push({ type: 'op', value: 'minus', text: '-', pos: start }); i++; continue; }
+    if ('+-*/%'.includes(c)) { tokens.push({ type: 'op', value: c, text: c, pos: start }); i++; continue; }
+    if (c === ',') { tokens.push({ type: 'comma', value: c, text: c, pos: start }); i++; continue; }
     if (c === '^') { tokens.push({ type: 'op', value: 'xor', text: '^', pos: start }); i++; continue; }
     if (c === '&') {
       const two = src[i + 1] === '&';
@@ -277,17 +286,7 @@ class Parser {
   parse(): LogicAst {
     const expr = this.parseOr();
     const t = this.peek();
-    if (t.type !== 'eof') {
-      // A trailing `-` is overwhelmingly an attempt at arithmetic (`a - 2`), so
-      // say so rather than the bare "Unexpected".
-      if (t.type === 'op' && t.value === 'minus') {
-        throw new LogicParseError(
-          '"-" may only sign a number — a logical expression has no arithmetic (feed a computed value in through a port)',
-          t.pos,
-        );
-      }
-      throw new LogicParseError(`Unexpected "${t.text}"`, t.pos);
-    }
+    if (t.type !== 'eof') throw new LogicParseError(`Unexpected "${t.text}"`, t.pos);
     return expr;
   }
 
@@ -298,6 +297,7 @@ class Parser {
       const t = this.peek();
       if (t.type !== 'op' || t.value !== op) break;
       this.next();
+      if (t.text === '^' && this.peek().type === 'num' && Number(this.peek().text) > 1) throw powerError(t);
       left = { kind: 'bin', op, left, right: nextTier() };
     }
     return left;
@@ -319,91 +319,119 @@ class Parser {
   /**
    * The COMPARISON tier — tighter than NOT, so `NOT a > b` is `NOT (a > b)`.
    *
-   * A comparison's operands are NUMERIC while everything above this tier is
-   * BOOLEAN, and the two readings share a token (`a` is both a truthy test and a
-   * number). Rather than guess, the left operand is parsed SPECULATIVELY as a
-   * numeric atom and the position restored unless a comparison operator actually
-   * follows — a bounded, one-atom lookahead that keeps `(a) > 2` working while
-   * leaving every boolean form to `parsePrimary` untouched.
+   * What a comparison compares is a NUMBER while everything above this tier is
+   * yes or no, and the two readings share tokens (`a` is both, and `(` opens
+   * both). Rather than guess, a calculation is read first, and the position
+   * restored unless a comparison follows. That keeps `(a + b) * 2 > 3` and
+   * `(a > b) AND c` working with one rule, and it never repeats itself inside a
+   * calculation, so a long formula stays cheap.
    */
   private parseCmp(): LogicAst {
     const save = this.pos;
-    const left = this.tryNumAtom();
-    if (left && isCmpTok(this.peek())) {
-      const opTok = this.next();
-      const right = this.parseNumAtom();
-      const after = this.peek();
-      if (isCmpTok(after)) {
-        throw new LogicParseError(
-          `Chained comparisons are not supported — write "x ${opTok.text} y AND y ${after.text} z"`,
-          after.pos,
+    const start = this.peek();
+    const calls = start.type === 'ident' && this.tokens[this.pos + 1]!.type === 'lparen';
+    let left: LogicNumAst | undefined;
+    let numError: LogicParseError | undefined;
+    try {
+      left = this.parseSum();
+    } catch (e) {
+      if (!(e instanceof LogicParseError)) throw e;
+      // Only a calculation starts with a sign or a function: nothing else to try.
+      if (calls || isCalcTok(start)) throw e;
+      numError = e;
+    }
+
+    if (left) {
+      const opTok = this.peek();
+      if (isCmpTok(opTok)) {
+        this.next();
+        const right = this.parseSum();
+        const after = this.peek();
+        if (isCmpTok(after)) {
+          throw new LogicParseError(
+            `Chained comparisons are not supported — write "x ${opTok.text} y AND y ${after.text} z"`,
+            after.pos,
+          );
+        }
+        return { kind: 'cmp', op: opTok.value as CmpOp, left, right };
+      }
+      if ((left.kind !== 'num' && left.kind !== 'var') || calls || isCalcTok(start)) {
+        throw opTok.text === '^' ? powerError(opTok) : new LogicParseError(
+          'This calculates a number, not yes or no — compare it with something (e.g. "a + b > 2")', start.pos,
         );
       }
-      return { kind: 'cmp', op: opTok.value as CmpOp, left, right };
     }
     this.pos = save;
 
-    const bool = this.parsePrimary();
+    let bool: LogicAst;
+    try {
+      bool = this.parsePrimary();
+    } catch (e) {
+      // Neither reading works: the one that got further says what is wrong.
+      throw numError && e instanceof LogicParseError && numError.pos > e.pos ? numError : e;
+    }
     const t = this.peek();
-    if (isCmpTok(t)) {
+    if (isCmpTok(t) || isCalcTok(t)) {
+      if (numError && numError.pos > t.pos) throw numError;
       throw new LogicParseError(
-        `"${t.text}" compares numbers — each side must be a number or an input variable`,
+        isCmpTok(t) ? `"${t.text}" compares numbers, and what stands before it is yes or no`
+          : `"${t.text}" calculates with numbers, and what stands before it is yes or no`,
         t.pos,
       );
     }
     return bool;
   }
 
-  /** Speculative `parseNumAtom`: returns null (and restores the position) when
-   *  the tokens ahead are not a numeric atom. */
-  private tryNumAtom(): LogicNumAst | null {
-    const save = this.pos;
-    try {
-      return this.parseNumAtom();
-    } catch (e) {
-      this.pos = save;
-      if (e instanceof LogicParseError) return null;
-      throw e;
+  // --- calculations: the same tree as the Math Expression node's --------------
+
+  private parseSum(): LogicNumAst {
+    let left = this.parseTerm();
+    while (isOp(this.peek(), '+', '-')) {
+      const op = this.next().value as '+' | '-';
+      left = { kind: 'bin', op, left, right: this.parseTerm() };
     }
+    return left;
   }
 
-  /** A comparison operand: an optionally-signed NUMBER, a variable, or either of
-   *  those in parentheses. NOT an expression — there is no arithmetic here. */
+  private parseTerm(): LogicNumAst {
+    let left = this.parseSign();
+    while (isOp(this.peek(), '*', '/', '%')) {
+      const op = this.next().value as '*' | '/' | '%';
+      left = { kind: 'bin', op, left, right: this.parseSign() };
+    }
+    return left;
+  }
+
+  private parseSign(): LogicNumAst {
+    if (!isOp(this.peek(), '+', '-')) return this.parseNumAtom();
+    const minus = this.next().value === '-';
+    const operand = this.parseSign();
+    return !minus ? operand : operand.kind === 'num' ? { kind: 'num', value: -operand.value } : { kind: 'neg', operand };
+  }
+
   private parseNumAtom(): LogicNumAst {
     const t = this.next();
+    const after = this.peek();
 
-    if (t.type === 'op' && t.value === 'minus') {
-      const n = this.next();
-      if (n.type !== 'num') {
-        throw new LogicParseError(
-          '"-" may only sign a number — a logical expression has no arithmetic (feed a computed value in through a port)',
-          t.pos,
-        );
+    if (t.type === 'num') {
+      if (after.type === 'ident' || after.type === 'lparen') {
+        throw new LogicParseError(`"*" is missing between "${t.text}" and "${after.text}"`, after.pos);
       }
-      return { kind: 'num', value: -Number(n.text) };
+      return { kind: 'num', value: Number(t.text) };
     }
 
-    if (t.type === 'num') return { kind: 'num', value: Number(t.text) };
-
     if (t.type === 'ident') {
+      if (after.type === 'lparen') return this.parseCall(t);
       const lower = t.value.toLowerCase();
       if (lower === 'true' || lower === 'false') {
         throw new LogicParseError(`"${t.text}" is a boolean, not a number — compare against 1 / 0`, t.pos);
       }
-      const portId = this.varMap.get(t.value);
-      if (portId !== undefined) return { kind: 'numvar', portId };
-      throw new LogicParseError(`Unknown variable "${t.value}" — no input port is named that`, t.pos);
+      return { kind: 'var', portId: this.portOf(t) };
     }
 
     if (t.type === 'lparen') {
-      const inner = this.parseNumAtom();
-      const close = this.peek();
-      if (close.type !== 'rparen') {
-        throw new LogicParseError(
-          `Expected ")"${close.type === 'eof' ? '' : ` but found "${close.text}"`}`, close.pos,
-        );
-      }
-      this.next();
+      const inner = this.parseSum();
+      this.closeParen();
       return inner;
     }
 
@@ -413,13 +441,52 @@ class Parser {
     );
   }
 
+  /** A function, its name just read. */
+  private parseCall(name: Token): LogicNumAst {
+    if (!FUNCTIONS.has(name.value)) throw new LogicParseError(`Unknown function "${name.value}"`, name.pos);
+    const fn = name.value as ExprFn, args: LogicNumAst[] = [];
+    this.next(); // the "("
+    if (this.peek().type !== 'rparen') {
+      do args.push(this.parseSum()); while (this.peek().type === 'comma' && this.next());
+    }
+    this.closeParen();
+    const arity = FN_ARITY[fn];
+    if (args.length !== arity) {
+      throw new LogicParseError(`${fn}() takes ${arity} argument${arity === 1 ? '' : 's'}, got ${args.length}`, name.pos);
+    }
+    const call: LogicNumAst = { kind: 'call', fn, args };
+    // A shader that holds such a constant is refused as a whole. (32-bit, as the card has it.)
+    const value = constantOf(call);
+    if (value !== undefined && !Number.isFinite(Math.fround(value))) {
+      throw new LogicParseError(`This ${fn}() has no value that can be used`, name.pos);
+    }
+    return call;
+  }
+
+  private portOf(t: Token): string {
+    const portId = this.varMap.get(t.value);
+    if (portId !== undefined) return portId;
+    throw new LogicParseError(FUNCTIONS.has(t.value)
+      ? `"${t.value}" is a function — write ${t.value}(...)`
+      : `Unknown variable "${t.value}" — no input port is named that`, t.pos);
+  }
+
+  private closeParen(): void {
+    const close = this.peek();
+    if (close.type !== 'rparen') {
+      throw new LogicParseError(
+        `Expected ")"${close.type === 'eof' ? '' : ` but found "${close.text}"`}`, close.pos,
+      );
+    }
+    this.next();
+  }
+
   private parsePrimary(): LogicAst {
     const t = this.next();
 
     if (t.type === 'num') {
       // Only 0 / 1 double as boolean literals. Any other number reaching a
-      // BOOLEAN position is a mistake — there is no arithmetic to make it part
-      // of an expression, and a comparison would have consumed it above.
+      // BOOLEAN position is a mistake: a comparison would have consumed it above.
       if (t.text === '0' || t.text === '1') return { kind: 'lit', value: t.text === '1' };
       throw new LogicParseError(
         `"${t.text}" is not a boolean — use true/false (or 1/0), or compare it (e.g. "x > ${t.text}")`,
@@ -429,13 +496,7 @@ class Parser {
 
     if (t.type === 'lparen') {
       const inner = this.parseOr();
-      const close = this.peek();
-      if (close.type !== 'rparen') {
-        throw new LogicParseError(
-          `Expected ")"${close.type === 'eof' ? '' : ` but found "${close.text}"`}`, close.pos,
-        );
-      }
-      this.next();
+      this.closeParen();
       return inner;
     }
 
@@ -443,22 +504,10 @@ class Parser {
       const lower = t.value.toLowerCase();
       if (lower === 'true') return { kind: 'lit', value: true };
       if (lower === 'false') return { kind: 'lit', value: false };
-      const portId = this.varMap.get(t.value);
-      if (portId !== undefined) return { kind: 'var', portId };
-      throw new LogicParseError(
-        `Unknown variable "${t.value}" — no input port is named that`, t.pos,
-      );
+      return { kind: 'var', portId: this.portOf(t) };
     }
 
-    if (t.type === 'op') {
-      if (t.value === 'minus') {
-        throw new LogicParseError(
-          '"-" may only sign a number — a logical expression has no arithmetic (feed a computed value in through a port)',
-          t.pos,
-        );
-      }
-      throw new LogicParseError(`"${t.text}" needs a value before it`, t.pos);
-    }
+    if (t.type === 'op') throw new LogicParseError(`"${t.text}" needs a value before it`, t.pos);
 
     throw new LogicParseError(
       `Unexpected ${t.type === 'eof' ? 'end of expression' : `"${t.text}"`}`,

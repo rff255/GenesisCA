@@ -224,7 +224,40 @@
             "id": "state_a5",
             "from": "state_s_red",
             "check": {
-              "kind": "graph"
+              "kind": "formula",
+              "expression": "blue > red + waste",
+              "inputs": [
+                {
+                  "name": "red",
+                  "kind": "neighborCount",
+                  "neighborhoodId": "moore",
+                  "attributeId": "state",
+                  "test": {
+                    "op": "==",
+                    "value": "2"
+                  }
+                },
+                {
+                  "name": "blue",
+                  "kind": "neighborCount",
+                  "neighborhoodId": "moore",
+                  "attributeId": "state",
+                  "test": {
+                    "op": "==",
+                    "value": "3"
+                  }
+                },
+                {
+                  "name": "waste",
+                  "kind": "neighborCount",
+                  "neighborhoodId": "moore",
+                  "attributeId": "state",
+                  "test": {
+                    "op": "==",
+                    "value": "1"
+                  }
+                }
+              ]
             },
             "exits": [
               {
@@ -254,7 +287,40 @@
             "id": "state_a7",
             "from": "state_s_blue",
             "check": {
-              "kind": "graph"
+              "kind": "formula",
+              "expression": "red > 0 AND red + waste > blue",
+              "inputs": [
+                {
+                  "name": "red",
+                  "kind": "neighborCount",
+                  "neighborhoodId": "moore",
+                  "attributeId": "state",
+                  "test": {
+                    "op": "==",
+                    "value": "2"
+                  }
+                },
+                {
+                  "name": "blue",
+                  "kind": "neighborCount",
+                  "neighborhoodId": "moore",
+                  "attributeId": "state",
+                  "test": {
+                    "op": "==",
+                    "value": "3"
+                  }
+                },
+                {
+                  "name": "waste",
+                  "kind": "neighborCount",
+                  "neighborhoodId": "moore",
+                  "attributeId": "state",
+                  "test": {
+                    "op": "==",
+                    "value": "1"
+                  }
+                }
+              ]
             },
             "exits": [
               {
@@ -1565,338 +1631,6 @@
       }
     },
     {
-      "id": "state_a5_check",
-      "name": "State: Red → Blue, check",
-      "nodes": [
-        {
-          "id": "state_a5_check_n0",
-          "type": "caNode",
-          "position": {
-            "x": 820,
-            "y": 0
-          },
-          "data": {
-            "nodeType": "macroInput",
-            "config": {
-              "macroDefId": "state_a5_check"
-            }
-          }
-        },
-        {
-          "id": "state_a5_check_n1",
-          "type": "caNode",
-          "position": {
-            "x": 1360,
-            "y": 20
-          },
-          "data": {
-            "nodeType": "macroOutput",
-            "config": {
-              "macroDefId": "state_a5_check"
-            }
-          }
-        },
-        {
-          "id": "state_a5_check_n2",
-          "type": "caNode",
-          "position": {
-            "x": 0,
-            "y": 160
-          },
-          "data": {
-            "nodeType": "getNeighborsAttribute",
-            "config": {
-              "neighborhoodId": "moore",
-              "attributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a5_check_n3",
-          "type": "caNode",
-          "position": {
-            "x": 0,
-            "y": 300
-          },
-          "data": {
-            "nodeType": "getConstant",
-            "config": {
-              "constType": "tag",
-              "constValue": "2",
-              "tagAttributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a5_check_n4",
-          "type": "caNode",
-          "position": {
-            "x": 280,
-            "y": 140
-          },
-          "data": {
-            "nodeType": "groupCounting",
-            "config": {
-              "operation": "equals"
-            },
-            "label": "Red around"
-          }
-        },
-        {
-          "id": "state_a5_check_n7",
-          "type": "caNode",
-          "position": {
-            "x": 0,
-            "y": 420
-          },
-          "data": {
-            "nodeType": "getNeighborsAttribute",
-            "config": {
-              "neighborhoodId": "moore",
-              "attributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a5_check_n8",
-          "type": "caNode",
-          "position": {
-            "x": 0,
-            "y": 560
-          },
-          "data": {
-            "nodeType": "getConstant",
-            "config": {
-              "constType": "tag",
-              "constValue": "1",
-              "tagAttributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a5_check_n9",
-          "type": "caNode",
-          "position": {
-            "x": 280,
-            "y": 320
-          },
-          "data": {
-            "nodeType": "groupCounting",
-            "config": {
-              "operation": "equals"
-            },
-            "label": "Waste around"
-          }
-        },
-        {
-          "id": "state_a5_check_n12",
-          "type": "caNode",
-          "position": {
-            "x": 540,
-            "y": 140
-          },
-          "data": {
-            "nodeType": "arithmeticOperator",
-            "config": {
-              "operation": "+"
-            },
-            "label": "Red and Waste"
-          }
-        },
-        {
-          "id": "state_a5_check_n15",
-          "type": "caNode",
-          "position": {
-            "x": 280,
-            "y": 480
-          },
-          "data": {
-            "nodeType": "getNeighborsAttribute",
-            "config": {
-              "neighborhoodId": "moore",
-              "attributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a5_check_n16",
-          "type": "caNode",
-          "position": {
-            "x": 280,
-            "y": 620
-          },
-          "data": {
-            "nodeType": "getConstant",
-            "config": {
-              "constType": "tag",
-              "constValue": "3",
-              "tagAttributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a5_check_n17",
-          "type": "caNode",
-          "position": {
-            "x": 540,
-            "y": 320
-          },
-          "data": {
-            "nodeType": "groupCounting",
-            "config": {
-              "operation": "equals"
-            },
-            "label": "Blue around"
-          }
-        },
-        {
-          "id": "state_a5_check_n20",
-          "type": "caNode",
-          "position": {
-            "x": 820,
-            "y": 120
-          },
-          "data": {
-            "nodeType": "statement",
-            "config": {
-              "operation": ">"
-            },
-            "label": "Outnumbered"
-          }
-        },
-        {
-          "id": "state_a5_check_n23",
-          "type": "caNode",
-          "position": {
-            "x": 1080,
-            "y": 0
-          },
-          "data": {
-            "nodeType": "conditional",
-            "config": {}
-          }
-        }
-      ],
-      "edges": [
-        {
-          "id": "state_a5_check_e5",
-          "source": "state_a5_check_n2",
-          "target": "state_a5_check_n4",
-          "sourceHandle": "output_value_values",
-          "targetHandle": "input_value_values"
-        },
-        {
-          "id": "state_a5_check_e6",
-          "source": "state_a5_check_n3",
-          "target": "state_a5_check_n4",
-          "sourceHandle": "output_value_value",
-          "targetHandle": "input_value_compare"
-        },
-        {
-          "id": "state_a5_check_e10",
-          "source": "state_a5_check_n7",
-          "target": "state_a5_check_n9",
-          "sourceHandle": "output_value_values",
-          "targetHandle": "input_value_values"
-        },
-        {
-          "id": "state_a5_check_e11",
-          "source": "state_a5_check_n8",
-          "target": "state_a5_check_n9",
-          "sourceHandle": "output_value_value",
-          "targetHandle": "input_value_compare"
-        },
-        {
-          "id": "state_a5_check_e13",
-          "source": "state_a5_check_n4",
-          "target": "state_a5_check_n12",
-          "sourceHandle": "output_value_count",
-          "targetHandle": "input_value_x"
-        },
-        {
-          "id": "state_a5_check_e14",
-          "source": "state_a5_check_n9",
-          "target": "state_a5_check_n12",
-          "sourceHandle": "output_value_count",
-          "targetHandle": "input_value_y"
-        },
-        {
-          "id": "state_a5_check_e18",
-          "source": "state_a5_check_n15",
-          "target": "state_a5_check_n17",
-          "sourceHandle": "output_value_values",
-          "targetHandle": "input_value_values"
-        },
-        {
-          "id": "state_a5_check_e19",
-          "source": "state_a5_check_n16",
-          "target": "state_a5_check_n17",
-          "sourceHandle": "output_value_value",
-          "targetHandle": "input_value_compare"
-        },
-        {
-          "id": "state_a5_check_e21",
-          "source": "state_a5_check_n17",
-          "target": "state_a5_check_n20",
-          "sourceHandle": "output_value_count",
-          "targetHandle": "input_value_x"
-        },
-        {
-          "id": "state_a5_check_e22",
-          "source": "state_a5_check_n12",
-          "target": "state_a5_check_n20",
-          "sourceHandle": "output_value_result",
-          "targetHandle": "input_value_y"
-        },
-        {
-          "id": "state_a5_check_e24",
-          "source": "state_a5_check_n0",
-          "target": "state_a5_check_n23",
-          "sourceHandle": "output_flow_do",
-          "targetHandle": "input_flow_check"
-        },
-        {
-          "id": "state_a5_check_e25",
-          "source": "state_a5_check_n20",
-          "target": "state_a5_check_n23",
-          "sourceHandle": "output_value_result",
-          "targetHandle": "input_value_condition"
-        },
-        {
-          "id": "state_a5_check_e26",
-          "source": "state_a5_check_n23",
-          "target": "state_a5_check_n1",
-          "sourceHandle": "output_flow_then",
-          "targetHandle": "input_flow_state_a5_x0"
-        }
-      ],
-      "exposedInputs": [
-        {
-          "portId": "do",
-          "label": "DO",
-          "dataType": "any",
-          "category": "flow",
-          "internalNodeId": "state_a5_check_n0",
-          "internalPortId": "do"
-        }
-      ],
-      "exposedOutputs": [
-        {
-          "portId": "state_a5_x0",
-          "label": "Blue",
-          "dataType": "any",
-          "category": "flow",
-          "internalNodeId": "state_a5_check_n1",
-          "internalPortId": "state_a5_x0"
-        }
-      ],
-      "owner": {
-        "attributeId": "state",
-        "elementId": "state_a5",
-        "role": "check"
-      }
-    },
-    {
       "id": "state_a6_check",
       "name": "State: Blue → Empty / Waste, check",
       "nodes": [
@@ -2386,389 +2120,6 @@
       "owner": {
         "attributeId": "state",
         "elementId": "state_a6",
-        "role": "check"
-      }
-    },
-    {
-      "id": "state_a7_check",
-      "name": "State: Blue → Red, check",
-      "nodes": [
-        {
-          "id": "state_a7_check_n0",
-          "type": "caNode",
-          "position": {
-            "x": 1080,
-            "y": 60
-          },
-          "data": {
-            "nodeType": "macroInput",
-            "config": {
-              "macroDefId": "state_a7_check"
-            }
-          }
-        },
-        {
-          "id": "state_a7_check_n1",
-          "type": "caNode",
-          "position": {
-            "x": 1620,
-            "y": 80
-          },
-          "data": {
-            "nodeType": "macroOutput",
-            "config": {
-              "macroDefId": "state_a7_check"
-            }
-          }
-        },
-        {
-          "id": "state_a7_check_n2",
-          "type": "caNode",
-          "position": {
-            "x": 0,
-            "y": 120
-          },
-          "data": {
-            "nodeType": "getNeighborsAttribute",
-            "config": {
-              "neighborhoodId": "moore",
-              "attributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a7_check_n3",
-          "type": "caNode",
-          "position": {
-            "x": 0,
-            "y": 240
-          },
-          "data": {
-            "nodeType": "getConstant",
-            "config": {
-              "constType": "tag",
-              "constValue": "2",
-              "tagAttributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a7_check_n4",
-          "type": "caNode",
-          "position": {
-            "x": 280,
-            "y": 100
-          },
-          "data": {
-            "nodeType": "groupCounting",
-            "config": {
-              "operation": "equals"
-            },
-            "label": "Red around"
-          }
-        },
-        {
-          "id": "state_a7_check_n7",
-          "type": "caNode",
-          "position": {
-            "x": 0,
-            "y": 380
-          },
-          "data": {
-            "nodeType": "getNeighborsAttribute",
-            "config": {
-              "neighborhoodId": "moore",
-              "attributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a7_check_n8",
-          "type": "caNode",
-          "position": {
-            "x": 0,
-            "y": 500
-          },
-          "data": {
-            "nodeType": "getConstant",
-            "config": {
-              "constType": "tag",
-              "constValue": "1",
-              "tagAttributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a7_check_n9",
-          "type": "caNode",
-          "position": {
-            "x": 280,
-            "y": 260
-          },
-          "data": {
-            "nodeType": "groupCounting",
-            "config": {
-              "operation": "equals"
-            },
-            "label": "Waste around"
-          }
-        },
-        {
-          "id": "state_a7_check_n12",
-          "type": "caNode",
-          "position": {
-            "x": 540,
-            "y": 180
-          },
-          "data": {
-            "nodeType": "arithmeticOperator",
-            "config": {
-              "operation": "+"
-            },
-            "label": "Red and Waste"
-          }
-        },
-        {
-          "id": "state_a7_check_n15",
-          "type": "caNode",
-          "position": {
-            "x": 820,
-            "y": 0
-          },
-          "data": {
-            "nodeType": "statement",
-            "config": {
-              "operation": ">",
-              "_port_y": "0"
-            },
-            "label": "Red is near"
-          }
-        },
-        {
-          "id": "state_a7_check_n17",
-          "type": "caNode",
-          "position": {
-            "x": 280,
-            "y": 440
-          },
-          "data": {
-            "nodeType": "getNeighborsAttribute",
-            "config": {
-              "neighborhoodId": "moore",
-              "attributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a7_check_n18",
-          "type": "caNode",
-          "position": {
-            "x": 280,
-            "y": 560
-          },
-          "data": {
-            "nodeType": "getConstant",
-            "config": {
-              "constType": "tag",
-              "constValue": "3",
-              "tagAttributeId": "state"
-            }
-          }
-        },
-        {
-          "id": "state_a7_check_n19",
-          "type": "caNode",
-          "position": {
-            "x": 540,
-            "y": 340
-          },
-          "data": {
-            "nodeType": "groupCounting",
-            "config": {
-              "operation": "equals"
-            },
-            "label": "Blue around"
-          }
-        },
-        {
-          "id": "state_a7_check_n22",
-          "type": "caNode",
-          "position": {
-            "x": 820,
-            "y": 180
-          },
-          "data": {
-            "nodeType": "statement",
-            "config": {
-              "operation": ">"
-            },
-            "label": "Outnumbered"
-          }
-        },
-        {
-          "id": "state_a7_check_n25",
-          "type": "caNode",
-          "position": {
-            "x": 1080,
-            "y": 180
-          },
-          "data": {
-            "nodeType": "logicOperator",
-            "config": {
-              "operation": "AND"
-            }
-          }
-        },
-        {
-          "id": "state_a7_check_n28",
-          "type": "caNode",
-          "position": {
-            "x": 1360,
-            "y": 60
-          },
-          "data": {
-            "nodeType": "conditional",
-            "config": {}
-          }
-        }
-      ],
-      "edges": [
-        {
-          "id": "state_a7_check_e5",
-          "source": "state_a7_check_n2",
-          "target": "state_a7_check_n4",
-          "sourceHandle": "output_value_values",
-          "targetHandle": "input_value_values"
-        },
-        {
-          "id": "state_a7_check_e6",
-          "source": "state_a7_check_n3",
-          "target": "state_a7_check_n4",
-          "sourceHandle": "output_value_value",
-          "targetHandle": "input_value_compare"
-        },
-        {
-          "id": "state_a7_check_e10",
-          "source": "state_a7_check_n7",
-          "target": "state_a7_check_n9",
-          "sourceHandle": "output_value_values",
-          "targetHandle": "input_value_values"
-        },
-        {
-          "id": "state_a7_check_e11",
-          "source": "state_a7_check_n8",
-          "target": "state_a7_check_n9",
-          "sourceHandle": "output_value_value",
-          "targetHandle": "input_value_compare"
-        },
-        {
-          "id": "state_a7_check_e13",
-          "source": "state_a7_check_n4",
-          "target": "state_a7_check_n12",
-          "sourceHandle": "output_value_count",
-          "targetHandle": "input_value_x"
-        },
-        {
-          "id": "state_a7_check_e14",
-          "source": "state_a7_check_n9",
-          "target": "state_a7_check_n12",
-          "sourceHandle": "output_value_count",
-          "targetHandle": "input_value_y"
-        },
-        {
-          "id": "state_a7_check_e16",
-          "source": "state_a7_check_n4",
-          "target": "state_a7_check_n15",
-          "sourceHandle": "output_value_count",
-          "targetHandle": "input_value_x"
-        },
-        {
-          "id": "state_a7_check_e20",
-          "source": "state_a7_check_n17",
-          "target": "state_a7_check_n19",
-          "sourceHandle": "output_value_values",
-          "targetHandle": "input_value_values"
-        },
-        {
-          "id": "state_a7_check_e21",
-          "source": "state_a7_check_n18",
-          "target": "state_a7_check_n19",
-          "sourceHandle": "output_value_value",
-          "targetHandle": "input_value_compare"
-        },
-        {
-          "id": "state_a7_check_e23",
-          "source": "state_a7_check_n12",
-          "target": "state_a7_check_n22",
-          "sourceHandle": "output_value_result",
-          "targetHandle": "input_value_x"
-        },
-        {
-          "id": "state_a7_check_e24",
-          "source": "state_a7_check_n19",
-          "target": "state_a7_check_n22",
-          "sourceHandle": "output_value_count",
-          "targetHandle": "input_value_y"
-        },
-        {
-          "id": "state_a7_check_e26",
-          "source": "state_a7_check_n15",
-          "target": "state_a7_check_n25",
-          "sourceHandle": "output_value_result",
-          "targetHandle": "input_value_a"
-        },
-        {
-          "id": "state_a7_check_e27",
-          "source": "state_a7_check_n22",
-          "target": "state_a7_check_n25",
-          "sourceHandle": "output_value_result",
-          "targetHandle": "input_value_b"
-        },
-        {
-          "id": "state_a7_check_e29",
-          "source": "state_a7_check_n0",
-          "target": "state_a7_check_n28",
-          "sourceHandle": "output_flow_do",
-          "targetHandle": "input_flow_check"
-        },
-        {
-          "id": "state_a7_check_e30",
-          "source": "state_a7_check_n25",
-          "target": "state_a7_check_n28",
-          "sourceHandle": "output_value_result",
-          "targetHandle": "input_value_condition"
-        },
-        {
-          "id": "state_a7_check_e31",
-          "source": "state_a7_check_n28",
-          "target": "state_a7_check_n1",
-          "sourceHandle": "output_flow_then",
-          "targetHandle": "input_flow_state_a7_x0"
-        }
-      ],
-      "exposedInputs": [
-        {
-          "portId": "do",
-          "label": "DO",
-          "dataType": "any",
-          "category": "flow",
-          "internalNodeId": "state_a7_check_n0",
-          "internalPortId": "do"
-        }
-      ],
-      "exposedOutputs": [
-        {
-          "portId": "state_a7_x0",
-          "label": "Red",
-          "dataType": "any",
-          "category": "flow",
-          "internalNodeId": "state_a7_check_n1",
-          "internalPortId": "state_a7_x0"
-        }
-      ],
-      "owner": {
-        "attributeId": "state",
-        "elementId": "state_a7",
         "role": "check"
       }
     },

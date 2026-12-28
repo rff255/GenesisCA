@@ -42,7 +42,7 @@ import type { Attribute, GraphNode, GraphEdge, CAModel } from '../../../../model
 import type { ValueRef, WgslType } from '../webgpu/compile';
 import { castTo, declareCopy, switchNumber, switchTest, WGSL_F32_MAX } from '../webgpu/compile';
 import { emitWgsl, wgslFloatLit } from '../expression/emitWgsl';
-import { buildVarMap, parseExpression, clampVisibleCount } from '../expression/parser';
+import { buildVarMap, parseExpression, clampVisibleCount, VISIBLE_PORT_IDS } from '../expression/parser';
 import { emitLogicWgsl } from '../expression/emitLogic';
 import { buildLogicVarMap, parseLogicExpression } from '../expression/logicParser';
 import { is3dModel } from '../compile';
@@ -1054,14 +1054,12 @@ function compileExpression(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   if (errors.length > 0) throw new Error(`expression: ${errors[0]}`);
   const res = parseExpression(String(cfg['expression'] ?? ''), map);
   if ('error' in res) throw new Error(`expression: ${res.error}`);
-  const inputs: Record<string, ValueRef | undefined> = {};
-  const portIds = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-  for (let i = 0; i < visibleCount && i < portIds.length; i++) {
-    const pid = portIds[i]!;
-    inputs[pid] = resolveValueInput(ctx, node, pid, 0);
-  }
-  const expr = emitWgsl(res.ast, inputs);
-  return emitLet(ctx, 'f32', expr, 'ex');
+  return emitLet(ctx, 'f32', emitWgsl(res.ast, formulaInputs(ctx, node, visibleCount)), 'ex');
+}
+
+/** The visible ports a formula may name (a..h), an unwired one as its inline constant. */
+function formulaInputs(ctx: AgentWgpuCtx, node: GraphNode, visibleCount: number): Record<string, ValueRef | undefined> {
+  return Object.fromEntries(VISIBLE_PORT_IDS.slice(0, visibleCount).map(pid => [pid, resolveValueInput(ctx, node, pid, 0)]));
 }
 
 /** Logical Expression node — parse the formula + emit the AST via the shared
@@ -1081,6 +1079,7 @@ function compileLogicalExpression(ctx: AgentWgpuCtx, node: GraphNode): ValueRef 
     res.ast,
     (portId) => `${inF32(ctx, node, portId, 0)} != 0.0`,
     (portId) => inF32(ctx, node, portId, 0),
+    () => formulaInputs(ctx, node, visibleCount),
   );
   return emitLet(ctx, 'f32', `select(0.0, 1.0, ${cond})`, 'lgx');
 }

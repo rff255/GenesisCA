@@ -3832,7 +3832,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
                 }}
                 rows={3}
                 value={formula}
-                placeholder={isLogic ? 'e.g. a AND NOT b OR c' : 'e.g. a + b*c - pow(d, 2)'}
+                placeholder={isLogic ? 'e.g. a + b > 2 AND NOT c' : 'e.g. a + b*c - pow(d, 2)'}
                 spellCheck={false}
                 onChange={e => {
                   // Latch the editor open for this typing session (see the

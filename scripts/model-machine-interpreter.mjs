@@ -210,11 +210,9 @@ export function randomSpec(seed, shape) {
   const anywhere = a => !a.cell;
   const inMachine = a => !agents || anywhere(a);
   const changes = (most, keep = () => true) => Array.from({ length: next(most + 1) }, change).filter(keep);
-  // An arrow's check: `%` is arithmetic, which a formula of a diagram does not have.
-  const check = () => { const t = test(); return /%/.test(t.e) ? { e: `a > ${next(8)} OR b == ${next(4)}`, a: whole(), b: whole() } : t; };
   for (const m of machines) {
-    for (const x of m.states) m.arrows.push({ from: x.name, to: place(m), if: check(), do: changes(1, inMachine) });
-    for (const g of m.groups) if (next(2)) m.arrows.push({ from: g.name, to: place(m), if: check(), do: changes(1, inMachine) });
+    for (const x of m.states) m.arrows.push({ from: x.name, to: place(m), if: test(), do: changes(1, inMachine) });
+    for (const g of m.groups) if (next(2)) m.arrows.push({ from: g.name, to: place(m), if: test(), do: changes(1, inMachine) });
     if (next(2)) m.arrows.push({ from: one(m.states).name, to: place(m) });
     for (const x of [...m.states, ...m.groups]) for (const role of ['enter', 'while', 'leave']) if (next(4) === 0) m.hooks[`${role} ${x.name}`] = [change()].filter(inMachine);
     for (const g of m.groups) if (next(2)) g.start = one(m.states.filter(x => { for (let y = x.in; y; y = m.groups.find(z => z.name === y)?.in) if (y === g.name) return true; return false; })).name;

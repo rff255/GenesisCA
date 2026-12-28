@@ -628,6 +628,9 @@ function suite(M, sections, log) {
     for (const [source, word] of [['Red cell', 'red_cell'], ['2nd', '_2nd'], ['And', '_and'], ['  é ', 'input'], ['age', 'age3']]) text(`a word for “${source}”`, M.wordFor(source, ['age', 'age2']), word);
     const two = { kind: 'formula', expression: 'age > 3 AND NOT (ages < age)', inputs: [{ name: 'age', kind: 'random', min: '0', max: '1' }, { name: 'ages', kind: 'random', min: '0', max: '1' }] };
     text('renaming an input changes whole words only', M.renameInput(two, 0, 'years').expression, 'years > 3 AND NOT (ages < years)');
+    const calls = { ...two, inputs: two.inputs.map((x, i) => (i === 0 ? { ...x, name: 'max' } : x)), expression: 'max(max, ages) > 2 * max AND max (1, 2) > 0' };
+    text('renaming an input leaves the function of that name', M.renameInput(calls, 0, 'most').expression, 'max(most, ages) > 2 * most AND max (1, 2) > 0');
+    text('a function is no use of an input of that name', M.unusedInputs({ ...calls, expression: 'max(ages, 2) > 1' }).map(x => x.name).join(), 'max');
     check('E a name that is taken renames nothing', M.renameInput(two, 0, 'ages') === two);
     for (const [name, fine] of [['ages', false], ['', false], ['a b', false], ['3a', false], ['OR', false], ['years', true], ['age', true]]) check(`E is “${name}” a name`, (M.wordProblem(two.inputs, 0, name) === undefined) === fine);
     text('an input nothing uses', M.unusedInputs({ ...two, expression: 'ages > 1' }).map(x => x.name).join(), 'age');
@@ -788,7 +791,7 @@ const CONTROLS = [
   breaks('further rows of a node are not looked at', 'D … in a further row', P, "key === 'attributeId' || /^attr_\\d+$/.test(key)", "key === 'attributeId'"),
   breaks('the attribute of another agent is asked of this state', 'D … but not of another agent', P, "nodeType === 'getAgentAttribute') && !agentWired)", "nodeType === 'getAgentAttribute'))"),
   breaks('a check is said to have what the next state has', 'D a check cannot read', E, "if (owner.role !== 'check' && owner.role !== 'action') return", 'if (owner.role === \'check\') return [[0], [1], [2], [3]];\n  if (owner.role !== \'action\') return'),
-  breaks('renaming an input changes parts of words', 'E renaming an input', T, 'check.expression.replace(WORD, w => (w === old ? name : w))', 'check.expression.split(old).join(name)'),
+  breaks('renaming an input changes parts of words', 'E renaming an input', T, 'check.expression.replace(NAME, w => (w === old ? name : w))', 'check.expression.split(old).join(name)'),
   breaks('a name the user gave is thrown away', 'E a name the user gave', T, 'old.name === automaticName(model, old, taken) ?', 'true ?'),
   breaks('a condition the user wrote is thrown away', 'E a condition the user wrote', T, 'return untouched ?', 'return true ?'),
   breaks('a group follows its content', 'E the list of states', S, 'groupPath(d, g.id).length !== depth + 1', 'groupPath(d, g.id).length === depth + 1'),

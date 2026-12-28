@@ -17,6 +17,9 @@
  * conventions just as exactly — f64 operands on the CPU targets, f32 on the GPU
  * ones, with `==` / `!=` an EXACT comparison (no epsilon), so `n > 2` in a
  * formula and a Compare node wired to the same source agree row for row.
+ * What is CALCULATED on a side of a comparison goes to the Math Expression node's
+ * own emitter, so `a + b > c` equals that node wired into a Compare. A lone number
+ * or input stays here: that output is as it was before formulas could calculate.
  *
  * An input therefore has TWO readings, and each is reached through its own
  * accessor: a BOOLEAN one (`pushVarBool` / `varBool`) and a NUMERIC one
@@ -30,8 +33,12 @@
  */
 
 import type { CmpOp, LogicAst, LogicNumAst } from './logicParser';
-import type { LocalRef } from '../wasm/emitter';
+import { emitJS } from './emitJS';
+import { emitWasm } from './emitWasm';
+import { emitWgsl } from './emitWgsl';
+import type { LocalRef, ValueRef } from '../wasm/emitter';
 import { WasmEmitter } from '../wasm/emitter';
+import type { ValueRef as WgslRef } from '../webgpu/compile';
 import {
   I32, OP_I32_EQZ, OP_I32_AND, OP_I32_OR, OP_I32_XOR,
   OP_F64_EQ, OP_F64_NE, OP_F64_LT, OP_F64_GT, OP_F64_LE, OP_F64_GE,
@@ -52,7 +59,7 @@ const JS_CMP: Record<CmpOp, string> = {
 function jsNumLit(v: number): string { return v < 0 ? `(${v})` : String(v); }
 
 function numJS(n: LogicNumAst, inputVars: Record<string, string>): string {
-  return n.kind === 'num' ? jsNumLit(n.value) : `(${inputVars[n.portId] ?? '0'})`;
+  return n.kind === 'num' ? jsNumLit(n.value) : emitJS(n, inputVars);
 }
 
 /**
@@ -114,6 +121,9 @@ const WASM_CMP: Record<CmpOp, Uint8Array> = {
  * comparison operand (cell: `pushValueAs(…, F64)`; agent: `pushValueInputF64`).
  * It is never called for a comparison-free formula.
  *
+ * `inputs()` gives the refs of the node's inputs, as the Math Expression node has
+ * them. Asked only for a calculation, so that nothing else changes what is emitted.
+ *
  * The agent target converts the returned i32 to f64 at the call site (its value
  * refs are uniformly f64), exactly as its `emitLogic` does.
  */
@@ -122,8 +132,14 @@ export function emitLogicWasm(
   em: WasmEmitter,
   pushVarBool: (portId: string) => void,
   pushVarNum: (portId: string) => void,
+  inputs: () => Record<string, ValueRef | undefined>,
 ): LocalRef {
-  return emitNode(ast, em, pushVarBool, pushVarNum);
+  const pushNum = (n: LogicNumAst): void => {
+    if (n.kind === 'num') em.f64Const(n.value);
+    else if (n.kind === 'var') pushVarNum(n.portId);
+    else em.localGet(emitWasm(n, em, inputs()).localIdx);
+  };
+  return emitNode(ast, em, pushVarBool, pushNum);
 }
 
 /** Allocate an i32 local, store the top of the stack into it, return the ref. */
@@ -133,16 +149,11 @@ function store(em: WasmEmitter): LocalRef {
   return { localIdx, valtype: I32 };
 }
 
-function pushNumWasm(n: LogicNumAst, em: WasmEmitter, pushVarNum: (portId: string) => void): void {
-  if (n.kind === 'num') em.f64Const(n.value);
-  else pushVarNum(n.portId);
-}
-
 function emitNode(
   ast: LogicAst,
   em: WasmEmitter,
   pushVarBool: (portId: string) => void,
-  pushVarNum: (portId: string) => void,
+  pushNum: (n: LogicNumAst) => void,
 ): LocalRef {
   switch (ast.kind) {
     case 'lit':
@@ -154,21 +165,21 @@ function emitNode(
       return store(em);
 
     case 'cmp':
-      pushNumWasm(ast.left, em, pushVarNum);
-      pushNumWasm(ast.right, em, pushVarNum);
+      pushNum(ast.left);
+      pushNum(ast.right);
       em.op(WASM_CMP[ast.op]); // f64 compare -> i32 0/1
       return store(em);
 
     case 'not': {
-      const operand = emitNode(ast.operand, em, pushVarBool, pushVarNum);
+      const operand = emitNode(ast.operand, em, pushVarBool, pushNum);
       em.localGet(operand.localIdx);
       em.op(OP_I32_EQZ); // 0 -> 1, non-0 -> 0
       return store(em);
     }
 
     case 'bin': {
-      const l = emitNode(ast.left, em, pushVarBool, pushVarNum);
-      const r = emitNode(ast.right, em, pushVarBool, pushVarNum);
+      const l = emitNode(ast.left, em, pushVarBool, pushNum);
+      const r = emitNode(ast.right, em, pushVarBool, pushNum);
       em.localGet(l.localIdx);
       em.localGet(r.localIdx);
       // Both operands are 0/1, so the bitwise ops ARE the logical ones.
@@ -190,9 +201,7 @@ function wgslNumLit(v: number): string {
   return v < 0 ? `(${s})` : s;
 }
 
-function numWgsl(n: LogicNumAst, varNum: (portId: string) => string): string {
-  return n.kind === 'num' ? wgslNumLit(n.value) : `(${varNum(n.portId)})`;
-}
+type NumWgsl = (n: LogicNumAst) => string;
 
 /**
  * Emit a WGSL **bool** expression. `varBool(portId)` returns the WGSL bool
@@ -202,6 +211,8 @@ function numWgsl(n: LogicNumAst, varNum: (portId: string) => string): string {
  * the agent target the bare `inF32`. Comparisons therefore run in f32 here, the
  * documented WebGPU precision difference the `statement` node already carries.
  *
+ * `inputs()` gives the refs of the node's inputs, for a calculation.
+ *
  * The caller binds the result: the cell target with `emitLet(ctx, 'bool', …)`
  * (matching `logicOperator`), the agent target with
  * `emitLet(ctx, 'f32', select(0.0, 1.0, …))`.
@@ -210,7 +221,13 @@ export function emitLogicWgsl(
   ast: LogicAst,
   varBool: (portId: string) => string,
   varNum: (portId: string) => string,
+  inputs: () => Record<string, WgslRef | undefined>,
 ): string {
+  return boolWgsl(ast, varBool, n => (n.kind === 'num' ? wgslNumLit(n.value)
+    : n.kind === 'var' ? `(${varNum(n.portId)})` : emitWgsl(n, inputs())));
+}
+
+function boolWgsl(ast: LogicAst, varBool: (portId: string) => string, num: NumWgsl): string {
   switch (ast.kind) {
     case 'lit':
       return ast.value ? 'true' : 'false';
@@ -218,12 +235,12 @@ export function emitLogicWgsl(
       return `(${varBool(ast.portId)})`;
     case 'cmp':
       // WGSL spells all six comparison operators exactly as the AST does.
-      return `(${numWgsl(ast.left, varNum)} ${ast.op} ${numWgsl(ast.right, varNum)})`;
+      return `(${num(ast.left)} ${ast.op} ${num(ast.right)})`;
     case 'not':
-      return `!(${emitLogicWgsl(ast.operand, varBool, varNum)})`;
+      return `!(${boolWgsl(ast.operand, varBool, num)})`;
     case 'bin': {
-      const l = emitLogicWgsl(ast.left, varBool, varNum);
-      const r = emitLogicWgsl(ast.right, varBool, varNum);
+      const l = boolWgsl(ast.left, varBool, num);
+      const r = boolWgsl(ast.right, varBool, num);
       // WGSL has no `^^`; on two bools `!=` is xor (the same form
       // `logicOperator`'s WGSL emit uses).
       const op = ast.op === 'and' ? '&&' : ast.op === 'or' ? '||' : '!=';

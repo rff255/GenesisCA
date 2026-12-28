@@ -1731,6 +1731,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
         return castTo(wired ? ref : foldInlineF32ToI32(ref), 'bool');
       },
       (portId) => castTo(inputs[portId] ?? { expr: '0.0', type: 'f32' }, 'f32'),
+      () => inputs,
     );
     return emitLet(ctx, 'bool', expr, 'lexp');
   },

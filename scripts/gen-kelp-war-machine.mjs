@@ -13,8 +13,8 @@
  * RANDOM NUMBERS. For that, a cell must draw as often, and for the same questions, as in the
  * original, or the shared row of random numbers shifts for every cell after it. The inputs of
  * a formula are all read whenever the arrow is tested, so a formula with a random input always
- * draws. Where the original asks for luck only in some cases, the check is drawn as a graph.
- * So are the two that add numbers: a formula compares, it does not calculate.
+ * draws. Where the original asks for luck only in some cases, the check is drawn as a graph;
+ * all the others are formulas.
  *
  * Only the saved start is read from the original, which is never written.
  * Re-run: node scripts/gen-kelp-war-machine.mjs [<file>]    (the thumbnail in the file is kept)
@@ -40,7 +40,7 @@ const count = (g, option, label) => g.get('groupCounting', 'count', { operation:
   values: g.get('getNeighborsAttribute', 'values', { neighborhoodId: MOORE, attributeId: STATE }),
   compare: g.get('getConstant', 'value', { constType: 'tag', constValue: String(option), tagAttributeId: STATE }),
 }, label);
-const redAround = g => count(g, RED, 'Red around'), blueAround = g => count(g, BLUE, 'Blue around'), wasteAround = g => count(g, WASTE, 'Waste around');
+const redAround = g => count(g, RED, 'Red around'), blueAround = g => count(g, BLUE, 'Blue around');
 const compare = (g, x, operation, y, label) => g.get('statement', 'result', { operation, ...(Array.isArray(y) ? {} : { _port_y: String(y) }) }, { x, ...(Array.isArray(y) ? { y } : {}) }, label);
 const logic = (g, a, operation, b, label) => g.get('logicOperator', 'result', { operation }, { a, b }, label);
 const plus = (g, x, y, label) => g.get('arithmeticOperator', 'result', { operation: '+' }, { x, y }, label);
@@ -84,10 +84,7 @@ const rule = diagramOf(STATE, 'State', {
       exit(when(g, crowded, chance(g, 0.5, 'Survives'))[1], 'Empty');
     } },
     // Six red neighbours leave no room for more blue than red: a red cell that survived the check above never gets here.
-    { from: 'Red', to: 'Blue', when: (g, from, exit) => {
-      const others = plus(g, redAround(g), wasteAround(g), 'Red and Waste');
-      exit(when(g, from, compare(g, blueAround(g), '>', others, 'Outnumbered'))[0], 'Blue');
-    } },
+    { from: 'Red', to: 'Blue', when: { formula: 'blue > red + waste', inputs: { red: around(RED), blue: around(BLUE), waste: around(WASTE) } } },
     { from: 'Blue', exits: [{ to: 'Empty' }, { to: 'Waste' }], when: (g, from, exit) => {
       const red = redAround(g), blue = blueAround(g);
       const [crowded, not] = when(g, from, compare(g, plus(g, blue, integer(g, 0, 1, 'Bad luck')), '>', 7, 'Crowded'));
@@ -96,10 +93,7 @@ const rule = diagramOf(STATE, 'State', {
       exit(when(g, safe, logic(g, compare(g, blue, '>', 4), 'AND', chance(g, 0.01, '1 in 100'), 'Rots'))[0], 'Waste');
     } },
     // It needs red, and a crowded blue cell has too few others around it: both checks above cannot have been true.
-    { from: 'Blue', to: 'Red', when: (g, from, exit) => {
-      const red = redAround(g), others = plus(g, red, wasteAround(g), 'Red and Waste');
-      exit(when(g, from, logic(g, compare(g, red, '>', 0, 'Red is near'), 'AND', compare(g, others, '>', blueAround(g), 'Outnumbered')))[0], 'Red');
-    } },
+    { from: 'Blue', to: 'Red', when: { formula: 'red > 0 AND red + waste > blue', inputs: { red: around(RED), blue: around(BLUE), waste: around(WASTE) } } },
     { from: 'Disputed', exits: [{ to: 'Red' }, { to: 'Blue' }, { to: 'Empty' }], when: (g, from, exit) => {
       const red = redAround(g);
       const defence = plus(g, plus(g, blueAround(g), integer(g, 0, 1, 'Luck')), integer(g, 1, 2, 'Home ground'), 'Defence of Blue');

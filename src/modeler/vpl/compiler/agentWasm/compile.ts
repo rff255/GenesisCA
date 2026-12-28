@@ -117,7 +117,7 @@ const AGENT_ADD_FUNC_IDX = NUM_IMPORTED_FUNCS + 2;    // = 9
  *  conditional-arity discipline as `forcePassParamsFor(chargeOn)`. */
 const AGENT_ATAN2_FUNC_IDX = NUM_IMPORTED_FUNCS + 3;  // = 10 (only when imported)
 import { emitWasm } from '../expression/emitWasm';
-import { buildVarMap, parseExpression, clampVisibleCount } from '../expression/parser';
+import { buildVarMap, parseExpression, clampVisibleCount, VISIBLE_PORT_IDS } from '../expression/parser';
 import { emitLogicWasm } from '../expression/emitLogic';
 import { buildLogicVarMap, parseLogicExpression } from '../expression/logicParser';
 import { is3dModel } from '../compile';
@@ -1587,15 +1587,13 @@ function compileExpression(ctx: AgentWasmCtx, node: GraphNode): ValueRef {
   if (errors.length > 0) throw new Error(`expression: ${errors[0]}`);
   const res = parseExpression(String(cfg['expression'] ?? ''), map);
   if ('error' in res) throw new Error(`expression: ${res.error}`);
-  // Resolve the visible ports the AST may reference (a..h). Like the JS path, an
-  // unwired port falls through to its inline-widget constant.
-  const inputs: Record<string, ValueRef | undefined> = {};
-  const portIds = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-  for (let i = 0; i < visibleCount && i < portIds.length; i++) {
-    const pid = portIds[i]!;
-    inputs[pid] = resolveValueInput(ctx, node, pid, 0);
-  }
-  return emitWasm(res.ast, ctx.em, inputs);
+  return emitWasm(res.ast, ctx.em, formulaInputs(ctx, node, visibleCount));
+}
+
+/** The visible ports a formula may name (a..h). Like the JS path, an unwired port
+ *  falls through to its inline-widget constant. */
+function formulaInputs(ctx: AgentWasmCtx, node: GraphNode, visibleCount: number): Record<string, ValueRef | undefined> {
+  return Object.fromEntries(VISIBLE_PORT_IDS.slice(0, visibleCount).map(pid => [pid, resolveValueInput(ctx, node, pid, 0)]));
 }
 
 /** Logical Expression node — parse the formula + emit the AST via the shared
@@ -1621,6 +1619,7 @@ function compileLogicalExpression(ctx: AgentWasmCtx, node: GraphNode): ValueRef 
       em.op(OP_F64_NE);
     },
     (portId) => { pushValueInputF64(ctx, node, portId, 0); },
+    () => formulaInputs(ctx, node, visibleCount),
   );
   em.localGet(bit.localIdx);
   em.op(OP_F64_CONVERT_I32_S);
