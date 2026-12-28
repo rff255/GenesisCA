@@ -20,5 +20,5 @@ export function withStep(nodes: GraphNode[], model: CAModel, kind: 'cells' | 'ag
 export function nothingHappens(model: CAModel): string {
   if (model.topologyMode?.agents || model.topologyMode?.gridCells === false) return '';
   if (model.graphNodes.some(n => n.data.nodeType === 'step')) return '';
-  return model.graphNodes.length === 0 ? 'No nodes in graph.' : 'No Step node found. Add a Step node as the entry point.';
+  return model.graphNodes.length === 0 ? 'No nodes in graph.' : 'No Generation Step node found. Add one: the rules of the cells start there.';
 }

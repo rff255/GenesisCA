@@ -2875,7 +2875,7 @@ export function compileGraph(
 
   const error = asyncValidationError
     ?? variegatedValidationError
-    ?? (!stepNode ? 'No Step node found. Add a Step node as the entry point.' : undefined);
+    ?? (!stepNode ? 'No Generation Step node found. Add one: the rules of the cells start there.' : undefined);
 
   return {
     stepCode, initCode, gridInitCode, gridPeriodicCodes, inputColorCodes, outputMappingCodes, stopMessages, error,

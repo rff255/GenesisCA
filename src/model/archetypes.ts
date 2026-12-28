@@ -217,7 +217,7 @@ export function buildArchetypeModel(id: ArchetypeId): CAModel {
 
   // Agents-only, matching the shipped agent samples (the grid layer is dead
   // weight for a model with no cell rule, and enabling it would surface the
-  // "No Step node" compile error on a freshly-created model).
+  // "No Generation Step node" compile error on a freshly-created model).
   base.topologyMode = { gridCells: false, agents: true };
   base.properties.gridWidth = seed.world.w;
   base.properties.gridHeight = seed.world.h;

@@ -7638,7 +7638,7 @@ export function compileGraphWasm(
   const initNode = graphNodes.find(n => n.data.nodeType === 'initEvent');
 
   if (!stepNode) {
-    return { bytes: new Uint8Array(), minMemoryPages: 1, error: 'no Step node', viewerIds, exports: [] };
+    return { bytes: new Uint8Array(), minMemoryPages: 1, error: 'no Generation Step node', viewerIds, exports: [] };
   }
 
   // Loop-invariant classification — shared with the JS compiler so both

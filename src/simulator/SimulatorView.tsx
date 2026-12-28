@@ -5198,7 +5198,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     const m = withPipelineModel(model);
     const result = safeCompileGraph(m.graphNodes, m.graphEdges, m);
     // Agents-only model (Grid Cells disabled): there is no cell graph, so the cell
-    // compiler's "No nodes / No Step node" error is EXPECTED — suppress it (the
+    // compiler's "No nodes / No Generation Step node" error is EXPECTED — suppress it (the
     // worker skips the cell step via gridCells). Agent compile errors still surface
     // via the worker `error` message.
     const gridOn = model.topologyMode?.gridCells !== false;
