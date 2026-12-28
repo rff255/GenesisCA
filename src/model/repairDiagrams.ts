@@ -44,6 +44,8 @@ function repairedCheck(x: unknown): ArrowCheck {
   return { kind: 'formula', expression: text(formula.expression), inputs: listOf(formula.inputs).flatMap(repairedInput) };
 }
 
+const colorIn = (x: unknown): { color?: string } => (/^#[0-9a-f]{6}$/i.test(text(x)) ? { color: text(x) } : {});
+
 /** `raw` as a diagram over `count` options, one state for each. */
 function repairedDiagram(raw: Loose, count: number): StateDiagram {
   const taken = new Set<string>();
@@ -53,7 +55,9 @@ function repairedDiagram(raw: Loose, count: number): StateDiagram {
     return free;
   };
   // Spread first: a key of a later version of the app is kept.
-  const states: DiagramState[] = listOf(raw.states).slice(0, count).map((s, i) => ({ ...s, id: own(s.id, 'state'), x: at(s.x, 40), y: at(s.y, 40 + 60 * i) }));
+  const states: DiagramState[] = listOf(raw.states).slice(0, count).map(({ color, ...s }, i) => ({
+    ...s, id: own(s.id, 'state'), x: at(s.x, 40), y: at(s.y, 40 + 60 * i), ...colorIn(color),
+  }));
   const groups: DiagramGroup[] = listOf(raw.groups).map(g => ({
     ...g, id: own(g.id, 'group'), name: text(g.name, 'Group'), x: at(g.x, 40), y: at(g.y, 40), w: at(g.w, GROUP_MIN.w), h: at(g.h, GROUP_MIN.h),
   }));
@@ -70,8 +74,9 @@ function repairedDiagram(raw: Loose, count: number): StateDiagram {
   })).filter(a => a.exits.length > 0);
   if (Array.isArray(raw.comments)) d.comments = listOf(raw.comments).map(({ color, ...c }) => ({
     ...c, id: own(c.id, 'comment'), text: text(c.text), x: at(c.x, 40), y: at(c.y, 40), w: at(c.w, COMMENT_SIZE.w), h: at(c.h, COMMENT_SIZE.h),
-    ...(/^#[0-9a-f]{6}$/i.test(text(color)) ? { color: text(color) } : {}),
+    ...colorIn(color),
   }));
+  if (text(raw.colorsOf)) d.colorsOf = text(raw.colorsOf);
   return withoutLost(d);
 }
 

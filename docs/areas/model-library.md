@@ -118,6 +118,7 @@ What must stay true when it is changed:
 - **A comment keeps its size in `data` only.** The generators also wrote it on the node (`width`, `height`, `style`); the canvas removes that, so opening the sample in the Modeler marked it as changed.
 - **The charts are counted on the rules canvas, after the three machines**: Is In State → Update Indicator. (When they were made, a linked indicator counted cells of a grid only. Now one linked to an attribute of agents works too, but it shows the end of a generation and not its start.) "While here" of a state cannot either: it does not run in a generation in which the cell takes an arrow, so the curves jump whenever neurons fire.
 - **The view "Cells" needs its own Agent Output Mapping root**, because a view without one is painted by the first view that has one.
+- The states of each diagram have the colours of the view of that tag (`colorsOf`), so there are no colours to keep in step.
 - Auto runs it on WASM: the model declares nothing, so it counts as Exact.
 
 ---

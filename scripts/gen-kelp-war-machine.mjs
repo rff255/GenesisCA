@@ -60,6 +60,7 @@ const oneOf = (g, from, n, label) => {
 // ---------------------------------------------------------------------------
 const NOTE = { red: '#5a2430', blue: '#22406e', yellow: '#5c5420' };
 const rule = diagramOf(STATE, 'State', {
+  colorsOf: VIEW,
   states: { Empty: { at: [440, 420] }, Waste: { at: [440, 600] }, Red: { at: [40, 240] }, Blue: { at: [840, 240] }, Disputed: { at: [440, 60] } },
   comments: [
     { text: 'Empty water is taken by the kelp that is alone there and has exactly as many neighbours as its Factor says. Where both are near, they fight for it.', box: [130, 450, 250, 100] },

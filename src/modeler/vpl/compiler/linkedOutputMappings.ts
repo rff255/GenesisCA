@@ -223,7 +223,7 @@ function buildGradientStops(m: Mapping, attr: Attribute): ColorStop[] {
 
 /** One color per current tag option; clamps to the LIVE tagOptions length so a
  *  stale override array (too long / too short) can't desync. */
-function buildTagColors(m: Mapping, attr: Attribute): RGB[] {
+export function buildTagColors(m: Mapping, attr: Attribute): RGB[] {
   const n = attr.tagOptions?.length ?? 0;
   const override = m.linkedColors?.tag ?? [];
   const out: RGB[] = [];

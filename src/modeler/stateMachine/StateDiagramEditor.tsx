@@ -6,6 +6,7 @@ import { useModel } from '../../model/ModelContext';
 import {
   addExit, addGraph, addRunNode, attributeOf, openAsGraph, rulesOf, subjectOf,
 } from '../../model/diagramEdits';
+import { stateColors } from '../../model/stateColors';
 import { newId, ownedDef } from '../../model/stateMachine';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { formulaAsGraph } from '../vpl/compiler/stateMachines';
@@ -107,7 +108,7 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
   }, [attrId, open]);
 
   const tools = useMemo((): DiagramTools | null => (attr && d ? {
-    model, attr, d, subject: subjectOf(model, attrId), problems, edit, renaming, setRenaming, open, remove: ids => deleteFrom(attr, ids),
+    model, attr, d, subject: subjectOf(model, attrId), problems, colors: stateColors(model, attr), edit, renaming, setRenaming, open, remove: ids => deleteFrom(attr, ids),
   } : null), [attr, attrId, d, deleteFrom, edit, model, open, problems, renaming]);
   if (!tools || !attr || !d) return null; // the editor leaves a scope that is gone
 

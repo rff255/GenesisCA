@@ -204,6 +204,24 @@ export function addComment(model: CAModel, attrId: string, at: { x: number; y: n
   return edit(model, attrId, d => ({ ...d, comments: [...(d.comments ?? []), { id, text: 'Comment', ...at, ...COMMENT_SIZE }] }));
 }
 
+/** `color`: '#rrggbb', or none. Only the states among `ids` have one. */
+export function colorStates(model: CAModel, attrId: string, ids: readonly string[], color: string | undefined): CAModel {
+  return edit(model, attrId, d => {
+    if (!d.states.some(s => ids.includes(s.id) && s.color !== color)) return d;
+    return { ...d, states: d.states.map(({ color: old, ...s }) => { const c = ids.includes(s.id) ? color : old; return c ? { ...s, color: c } : s; }) };
+  });
+}
+
+/** Draw the states in the colours of a view, or in their own, which they keep meanwhile. */
+export function colorAsView(model: CAModel, attrId: string, mappingId: string | undefined): CAModel {
+  return edit(model, attrId, d => {
+    if (d.colorsOf === mappingId) return d;
+    const next = { ...d };
+    if (mappingId) next.colorsOf = mappingId; else delete next.colorsOf;
+    return next;
+  });
+}
+
 export function changeComment(model: CAModel, attrId: string, id: string, changes: Partial<Omit<DiagramComment, 'id'>>): CAModel {
   return edit(model, attrId, d => {
     const old = d.comments?.find(c => c.id === id);

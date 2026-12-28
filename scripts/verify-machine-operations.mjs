@@ -276,7 +276,7 @@ function copyInPlace(M, model, id) {
   return { copy, model: { ...rest, [key]: [...rest[key], copy], macroDefs: [...rest.macroDefs, ...after.macroDefs.filter(d => d.owner?.attributeId === copy.id)] } };
 }
 
-/** A comment on every diagram of every model. */
+/** A comment and a colour on every diagram of every model, and a view for its colours. */
 const NOTE = { text: 'Why it does that', color: '#804020', x: -300, y: -200, w: 180, h: 90 };
 
 /** Without the number the compiler notes on a Divide Agent node. */
@@ -297,6 +297,7 @@ async function suite(M, entries, sections, log) {
     const f = broken(model);
     check(`${label}: holds together`, f.length === 0, f[0]);
     check(`${label}: keeps the comments`, listOf(model).every(a => !a.diagram || eq(a.diagram.comments?.map(c => ({ ...c, id: '' })), [{ ...NOTE, id: '' }])));
+    check(`${label}: keeps the colours`, listOf(model).every(a => !a.diagram || eq(a.diagram.states.map(s => s.color).filter(Boolean), ['#336699'])));
     const bad = await play(M, model, want);
     check(`${label}: runs as before`, !bad, bad);
     // Where agents are, what they are bonded to and when they divide is another matter in the app.
@@ -319,6 +320,7 @@ async function suite(M, entries, sections, log) {
       if (sections.includes('D')) for (const tag of listOf(loaded).filter(a => a.diagram)) {
         const { copy, model } = copyInPlace(M, loaded, tag.id);
         check(`D ${entry.label}, ${tag.id}: the comments have ids of their own`, copy.diagram.comments?.[0].id !== tag.diagram.comments[0].id);
+        check(`D ${entry.label}, ${tag.id}: the view of the original is not the copy's`, !copy.diagram.colorsOf && tag.diagram.colorsOf === 'view');
         await same('D', { ...entry, label: `${entry.label}, ${tag.id}` }, model, expected(entry, id => (id === tag.id ? copy.id : id)));
       }
       if (!sections.includes('X') && !sections.includes('P')) continue;
@@ -517,6 +519,13 @@ function damage(M, entries, check, done) {
   const NONSENSE = [null, 7, 'nobody', '', [], {}, true, undefined, NaN];
   const withDiagram = entries.filter(e => listOf(e.model).some(a => a.diagram));
   let worst = '', threw = '', changed = '', noticed = 0;
+  {
+    const m = structuredClone(withDiagram[0].model), tag = m => listOf(m).find(a => a.diagram).diagram;
+    Object.assign(tag(m).states[0], { color: 'url(x)' });
+    Object.assign(tag(m), { colorsOf: { id: 'view' } });
+    const fixed = tag(M.repairDiagrams(m).model);
+    check('R a colour that is none goes', !('color' in fixed.states[0]) && !('colorsOf' in fixed));
+  }
   for (let k = 0; k < 1500; k++) {
     const entry = one(withDiagram), m = structuredClone(entry.model), said = [];
     const tags = listOf(m).filter(a => a.diagram), graphs = m.macroDefs.filter(d => d.owner);
@@ -582,6 +591,9 @@ const CONTROLS = [
   breaks('a copy loses its comments', 'D', COPY, '...(d.comments ? {', '...(false ? {'),
   breaks('a comment of a copy keeps its id', 'D', COPY, "[x.id, newId('comment')]", '[x.id, x.id]'),
   breaks('loading loses the comments', 'L', FIX, 'if (Array.isArray(raw.comments)) d.comments =', 'const lost ='),
+  breaks('loading loses the colours', 'L', FIX, '...colorIn(color),\n  }));', '}));'),
+  breaks('loading loses the view of the colours', 'L', FIX, 'if (text(raw.colorsOf)) d.colorsOf', 'const lost'),
+  breaks('any text is a colour', 'R', FIX, '/^#[0-9a-f]{6}$/i.test(text(x))', 'text(x)'),
   breaks('groups in a ring stay in a ring', 'R', FIX, 'if (g.parentId && groupPath(d, g.parentId).includes(g)) delete g.parentId;', ''),
   breaks('a state too few stays a state too few', 'R', FIX, 'while (states.length < count)', 'while (false)'),
   breaks('loading drops the generation from a formula', 'I', FIX, "case 'generation': return [{ name, kind: x.kind }];", ''),
@@ -605,7 +617,7 @@ async function entriesFrom() {
   return readdirSync(from).filter(f => /^state-machines-(A|B-)/.test(f)).flatMap(f => JSON.parse(readFileSync(join(from, f), 'utf8')))
     // A comparison with a number that is written as an object cannot be kept in JSON.
     .map(e => {
-      for (const a of listOf(e.model)) if (a.diagram) a.diagram.comments = [{ id: `note_${a.id}`, ...NOTE }];
+      for (const a of listOf(e.model)) if (a.diagram) Object.assign(a.diagram, { comments: [{ id: `note_${a.id}`, ...NOTE }], colorsOf: 'view', states: a.diagram.states.map((s, i) => (i ? s : { ...s, color: '#336699' })) });
       return { ...e, trail: e.trail.slice(0, 12) };
     });
 }

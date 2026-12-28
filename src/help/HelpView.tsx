@@ -1765,6 +1765,7 @@ export function HelpView() {
             <li><strong>Drag from the edge of a state</strong> to another one to draw an arrow. Drop it on the background to make the state there as well, or on the state it came from for an arrow to itself.</li>
             <li>Put states that share something in a <strong>group</strong> (+ Group, then drag states into it). An arrow from the group applies to every state in it.</li>
             <li><strong>+ Comment</strong> adds a note for whoever reads the diagram, like the comments on the rule graphs. One that lies in a group moves with it, and the simulation never looks at it.</li>
+            <li>States can have a <strong>colour</strong>, to find them faster: select one or several and pick it in the <strong>Diagram</strong> tab. It changes nothing in the simulation. If a view paints this tag, <strong>State colors</strong> (with nothing selected) can use the colours of that view, so that the diagram matches what you see in the simulator.</li>
             <li>Press <strong>Add Run State Machine</strong> above the diagram. Without that node nothing runs it.</li>
           </ol>
           <p className={styles.p}>

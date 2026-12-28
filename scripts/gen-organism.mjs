@@ -122,6 +122,7 @@ const dice = sides => ({ kind: 'random', min: '0', max: String(sides) });
 // Life
 // ---------------------------------------------------------------------------
 const life = diagramOf(LIFE, 'Life', {
+  colorsOf: 'lifeView',
   states: {
     Young: { at: [60, 80], in: 'Alive' },
     Mature: { at: [300, 80], in: 'Alive' },
@@ -165,6 +166,7 @@ const others = (g, radius, option) => {
 };
 
 const type = diagramOf(TYPE, 'Type', {
+  colorsOf: VIEW,
   states: {
     Stem: {
       at: [420, 30],
@@ -256,6 +258,7 @@ const type = diagramOf(TYPE, 'Type', {
 // Metabolism
 // ---------------------------------------------------------------------------
 const metabolism = diagramOf(METABOLISM, 'Metabolism', {
+  colorsOf: 'metabolismView',
   states: {
     Resting: { at: [40, 40] },
     Growing: {

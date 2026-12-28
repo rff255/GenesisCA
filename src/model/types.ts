@@ -852,6 +852,10 @@ export interface StateDiagram {
   arrows: DiagramArrow[];
   /** Notes for whoever reads the diagram. The simulation never sees them. Absent = none. */
   comments?: DiagramComment[];
+  /** The view (a linked mapping of this tag) whose colours the states are drawn in. Absent, or
+   *  not a view of this tag = their own. Only for the reader, like `DiagramState.color`:
+   *  read both through `stateColors`. */
+  colorsOf?: string;
 }
 
 /** A box with text. It is in the groups that its middle lies in; that is not stored. */
@@ -872,6 +876,8 @@ export interface DiagramState {
   groupId?: string;
   x: number;
   y: number;
+  /** '#rrggbb'. Absent = none. */
+  color?: string;
 }
 
 export interface DiagramGroup {

@@ -42,6 +42,7 @@ export { whyNotHere } from './src/modeler/vpl/ownedGraph.ts';
 export { setOpenMacroScope } from './src/modeler/vpl/graphState.ts';
 export { diagramAttrListFor } from './src/modeler/vpl/explicitControls.ts';
 export { freeSpot } from './src/model/diagramGeometry.ts';
+export { stateColors, viewsOf } from './src/model/stateColors.ts';
 export { arrowShapes } from './src/modeler/stateMachine/arrowShapes.ts';
 `;
 
@@ -209,6 +210,20 @@ function suite(M, sections, log) {
       s.edit(x => M.changeComment(x, 'type', 'c', { text: 'Wh' }), { key: 'comment c' });
       s.travel('undo');
       check(`A writing a comment is one step of undo, ${on}`, eq(s.model, noted));
+    }
+    {
+      // Colours are only for the reader. A view of the tag has one for each option already.
+      const RED = '#c0504d', of = x => M.stateColors(x, find(x, 'type')), one = M.colorStates(m, 'type', ['s1', 'g1', 'nobody'], RED);
+      check(`A a state has a colour, and nothing else changes, ${on}`, eq(of(one), d.states.map(s => (s.id === 's1' ? RED : undefined))) && eq(M.colorStates(one, 'type', ['s1'], undefined), m) && !('color' in diagram(M.colorStates(one, 'type', ['s1'], undefined)).states[1]));
+      check(`A the same colour again is no edit, ${on}`, M.colorStates(one, 'type', ['s1'], RED) === one && M.colorStates(one, 'type', ['g1'], RED) === one && M.colorAsView(one, 'type', undefined) === one);
+      check(`A a state keeps its colour when it is moved, renamed, or another one goes, ${on}`, diagram(M.deleteElements(M.renameElement(M.moveElements(one, 'type', { s1: { x: 5, y: 5 } }), 'type', 's1', 'Bone'), 'type', ['s0'])).states[0].color === RED);
+      const list = agents ? 'agentMappings' : 'mappings', view = (id, more) => ({ id, name: id, isAttributeToColor: true, linked: true, linkedAttributeId: 'type', ...more });
+      const viewed = { ...one, [list]: [view('drawn', { linked: false }), view('other', { linkedAttributeId: 'mood' }), view('v', { linkedColors: { tag: [{ r: 0, g: 9, b: 255 }] } })] };
+      const as = M.colorAsView(viewed, 'type', 'v');
+      check(`A only a view that paints this tag has its colours, ${on}`, eq(M.viewsOf(viewed, find(viewed, 'type')).map(x => x.id), ['v']) && eq(of(M.colorAsView(viewed, 'type', 'other')), of(one)));
+      check(`A the diagram takes the colours of the view, also those it never says, ${on}`, of(as)[0] === '#0009ff' && of(as).length === d.states.length && of(as).every(c => /^#[0-9a-f]{6}$/.test(c)) && new Set(of(as)).size === d.states.length, of(as));
+      check(`A they follow the view, ${on}`, of({ ...as, [list]: [view('v', { linkedColors: { tag: [{ r: 255, g: 255, b: 255 }] } })] })[0] === '#ffffff');
+      check(`A without the view, or not asking it, the states have their own again, ${on}`, eq(of({ ...as, [list]: [] }), of(one)) && eq(M.colorAsView(as, 'type', undefined), viewed));
     }
     {
       const a = diagram(M.addArrow(m, 'type', 's3', 's3', 'self')).arrows[2];
@@ -470,6 +485,8 @@ function suite(M, sections, log) {
       comment: id => M.addComment(s.model, id, spot()),
       write: id => M.changeComment(s.model, id, one(dia(id).comments ?? [])?.id, { text: `t${next(9)}`, w: next(400), h: next(300) }),
       moveComment: id => { const c = one(dia(id).comments ?? []); return c ? M.moveElements(s.model, id, { [c.id]: spot() }) : s.model; },
+      color: id => M.colorStates(s.model, id, [place(id), place(id)], one([undefined, '#c0504d', '#4a7fc1'])),
+      asView: id => M.colorAsView(s.model, id, one([undefined, 'v'])),
       start: id => M.startIn(s.model, id, one(dia(id).states)?.id),
       groupStart: id => M.startOfGroup(s.model, id, one(dia(id).groups)?.id, one(dia(id).states)?.id),
       addArrow: id => M.addArrow(s.model, id, place(id), place(id)),
@@ -760,6 +777,9 @@ const CONTROLS = [
   breaks('a group leaves its content behind', 'A a group moves', E, 'if (to) for (const id of [...insideOf(d, g.id),', 'if (to) for (const id of ['),
   breaks('a group can go into itself', 'A a group does not go into itself', E, 'if (target === id || (target && insideOf(out, id).has(target))) continue;', ''),
   breaks('a group leaves its comments behind', 'A a group takes the comments', E, '...insideOf(d, g.id), ...commentsIn(d, g.id)', '...insideOf(d, g.id)'),
+  breaks('a group in the selection makes a colour an edit', 'A the same colour again', E, 'if (!d.states.some(s => ids.includes(s.id) && s.color !== color)) return d;', ''),
+  breaks('a colour goes to every state', 'A a state has a colour', E, 'ids.includes(s.id) ? color : old', 'color'),
+  breaks('any view will do', 'A only a view that paints', 'src/model/stateColors.ts', ' && m.linkedAttributeId === attr.id', ''),
   breaks('new states land on comments', 'A a new state keeps off', G, '...(d.comments ?? []),', ''),
   breaks('the last comment leaves an empty list', 'A deleted comments go', E, 'return left.length > 0 ?', 'return true ?'),
   breaks('the start of a group may be outside', 'A the start of a group', E, '!insideOf(d, g.id).has(g.initialStateId) ?', 'false ?'),

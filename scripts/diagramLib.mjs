@@ -60,13 +60,14 @@ const flowPort = (portId, label, node) => ({ portId, label, dataType: 'any', cat
  *   groups?: { Name: { box: [x, y, w, h], in?: group, start?: state, enter?, while?, leave?, divided? } },
  *   arrows: [{ from, to, when, do? } | { from, exits: [{ to, do? }], when }],
  *   comments?: [{ text, box: [x, y, w, h], color? }],
+ *   colorsOf?: the id of the view whose colours the states get,
  * }
  * An action is (g, from) => {}: it adds nodes to graph `g` after port `from`. `divided` gets
  * the port of the daughter's number as its third argument.
  * `when`: 'always' | { formula, inputs: { name: input } } | (g, from, exit) => {}, a drawn
  * check that wires a flow into `exit('state it goes to')`.
  */
-export function diagramOf(attributeId, tagName, { states, groups = {}, arrows, comments = [] }) {
+export function diagramOf(attributeId, tagName, { states, groups = {}, arrows, comments = [], colorsOf }) {
   const macroDefs = [];
   const elementId = name => (states[name] ? `${attributeId}_s_${idOf(name)}` : groups[name] ? `${attributeId}_g_${idOf(name)}` : (() => { throw new Error(`"${tagName}" has no state or group "${name}"`); })());
   const own = (role, element, name, fill, exits = []) => {
@@ -86,7 +87,7 @@ export function diagramOf(attributeId, tagName, { states, groups = {}, arrows, c
     for (const role in ROLES) if (x[role]) own(role, elementId(name), `${tagName}: ${name}, ${ROLES[role]}`, x[role]);
   }
   const diagram = {
-    states: Object.entries(states).map(([name, s]) => ({ id: elementId(name), x: s.at[0], y: s.at[1], ...(s.in ? { groupId: elementId(s.in) } : {}) })),
+    states: Object.entries(states).map(([name, s]) => ({ id: elementId(name), x: s.at[0], y: s.at[1], ...(s.in ? { groupId: elementId(s.in) } : {}), ...(s.color ? { color: s.color } : {}) })),
     groups: Object.entries(groups).map(([name, x]) => ({
       id: elementId(name), name, x: x.box[0], y: x.box[1], w: x.box[2], h: x.box[3],
       ...(x.in ? { parentId: elementId(x.in) } : {}), ...(x.start ? { initialStateId: elementId(x.start) } : {}),
@@ -107,6 +108,7 @@ export function diagramOf(attributeId, tagName, { states, groups = {}, arrows, c
       return { id, from: elementId(a.from), check, exits: exits.map(({ id: x, to }) => ({ id: x, to })) };
     }),
     ...(comments.length > 0 ? { comments: comments.map(({ text, box: [x, y, w, h], color }, i) => ({ id: `${attributeId}_c${i}`, text, x, y, w, h, ...(color ? { color } : {}) })) } : {}),
+    ...(colorsOf ? { colorsOf } : {}),
   };
   return { tagOptions: Object.keys(states), diagram, macroDefs, elementId };
 }

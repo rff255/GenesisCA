@@ -15,6 +15,7 @@ import { select, useDiagramSelection } from './diagramSelection';
 import { capital, newcomers, nodeLabel, useDiagramTools, whyNoGraph } from './diagramTools';
 import { FormulaEditor } from './FormulaEditor';
 import { NameField } from './NameField';
+import { ColorSource, StateColor } from './StateColor';
 import { StateSelect } from './StateSelect';
 import styles from './StateDiagram.module.css';
 
@@ -79,6 +80,7 @@ function WholePanel({ onRemoveDiagram }: { onRemoveDiagram: () => void }) {
     </div>
     <div className={styles.section}>
       <div className={styles.heading}>Settings</div>
+      <ColorSource />
       <button className={styles.button} onClick={() => openAttribute(attr.id)}>Open the attribute {attr.name}</button>
       <button className={styles.button} onClick={onRemoveDiagram}>Remove diagram…</button>
     </div>
@@ -90,7 +92,7 @@ function CommentPanel({ id }: { id: string }) {
   return (
     <div className={styles.section}>
       <div className={styles.note}>Text for whoever reads the diagram. It changes nothing in the simulation.</div>
-      <div className={styles.note}>Double-click it to write, drag its edges to resize it. The square in its corner is its colour.</div>
+      <div className={styles.note}>Double-click it to write, drag its edges to resize it. The square in its corner is its color.</div>
       <div className={styles.row}>
         <button className={styles.button} onClick={() => setRenaming(id)}>Edit text</button>
         <button className={styles.button} onClick={() => remove([id])}>Delete</button>
@@ -105,12 +107,13 @@ function SeveralPanel({ ids }: { ids: readonly string[] }) {
     const n = list.filter(x => ids.includes(x.id)).length;
     return n === 0 ? [] : [`${n} ${one}${n === 1 ? '' : 's'}`];
   };
-  return (
+  return <>
+    <StateColor ids={ids} />
     <div className={styles.section}>
       <div className={styles.note}>{[...count(d.states, 'state'), ...count(d.groups, 'group'), ...count(d.arrows, 'arrow'), ...count(d.comments ?? [], 'comment')].join(', ')}</div>
       <button className={styles.button} onClick={() => remove(ids)}>Delete…</button>
     </div>
-  );
+  </>;
 }
 
 function ElementPanel({ id }: { id: string }) {
@@ -164,6 +167,7 @@ function ElementPanel({ id }: { id: string }) {
         )}
       </div>
     )}
+    {!group && <StateColor ids={[id]} />}
     <div className={styles.section}>
       <div className={styles.heading}>Settings</div>
       <div className={styles.row}>

@@ -51,13 +51,14 @@ An arrow to a **group** arrives at the group's start state (`initialStateId`, el
 
 ## The schema
 
-[types.ts](src/model/types.ts): `Attribute.diagram?: StateDiagram { states, groups, arrows, comments? }`.
+[types.ts](src/model/types.ts): `Attribute.diagram?: StateDiagram { states, groups, arrows, comments?, colorsOf? }`.
 
 - ⚠ `states` is **parallel to `tagOptions`**: `states[i]` is option `i` and the option's text is its name. Everything else names a state by `id`, which a rename or a reorder never changes. Every edit of the options goes through `applyTagOptionsEdit` ([tagOptionCascade.ts](src/model/tagOptionCascade.ts)), which moves the diagram along (`followTagOptionsInDiagrams`).
 - ⚠ No array in here may be called `nodes`, `edges` or `coords`: the file writer formats arrays by those names.
 - An arrow's `check` is `always`, a `formula` with named inputs, or `graph`. `DiagramTest.value` holds a tag option by POSITION, so it is a holder in tagOptionCascade.ts.
 - **Owned graphs**: a check graph, an action, and the four rules of a state are `MacroDef`s with an `owner { attributeId, elementId, role }`. They have no instances and are never a macro in the palette. The flow input is called `do`; a check has one output per exit, whose `portId` is the exit's id: a flow (first one reached wins) or a yes/no value (first true one wins).
 - **Comments** (`DiagramComment`) are text for the reader. No compiler looks at them, and the list is absent when there is none. Which group one is in is not stored: the middle of its box decides (`commentsIn`), and it moves with that group. A group does not grow for a comment.
+- **Colours of states** are for the reader too. A state has its own (`color`), or none, which is the start; or the diagram follows a view, a linked mapping of this tag (`colorsOf`). ⚠ Read them through `stateColors` ([stateColors.ts](src/model/stateColors.ts)): it checks that the view is still there and still paints this tag, so nothing has to be cleaned up when a view changes or goes. A copy of the diagram keeps the states' colours and not `colorsOf`: that view paints the original. Plan: `docs/PLAN_STATE_COLOURS.md`.
 - An attribute belongs to states through `parentAttributeId` + `parentValues` (options) + `parentGroups` (group ids). See [`cell-features.md`](cell-features.md) § *Attributes that belong to states*.
 
 ## From diagram to nodes (`stateMachines.ts`)
@@ -136,6 +137,7 @@ Ids of states, groups, arrows, exits, comments and owned graphs are unique in a 
 
 ## Traps
 
+- A colour is a stripe and a tint, never the border of a box: borders say what is selected, pointed at and traced. The padding of a coloured box shifts and does not grow, or long names are cut off.
 - React Flow gives the node type `group` its own box: ours is `stateGroup`.
 - States lie above arrows, so the handles of a selected arrow need a layer of their own (`.grips`), or they cannot be grabbed under a state.
 - A gesture that calls `preventDefault` on `pointerdown` also keeps the focus where it was: `follow` blurs the active field, or a name being typed would stay open.

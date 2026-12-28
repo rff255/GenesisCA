@@ -282,7 +282,8 @@
               }
             ]
           }
-        ]
+        ],
+        "colorsOf": "lifeView"
       }
     },
     {
@@ -601,7 +602,8 @@
               }
             ]
           }
-        ]
+        ],
+        "colorsOf": "cellsView"
       },
       "parentAttributeId": "life",
       "parentValues": [],
@@ -716,7 +718,8 @@
               }
             ]
           }
-        ]
+        ],
+        "colorsOf": "metabolismView"
       },
       "parentAttributeId": "life",
       "parentValues": [],

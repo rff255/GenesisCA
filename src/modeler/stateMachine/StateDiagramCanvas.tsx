@@ -111,12 +111,13 @@ function BoxName({ id }: { id: string }) {
 }
 
 function StateBox({ id, data }: NodeProps<Node<BoxData>>) {
-  const { attr, d, subject } = useDiagramTools(), { counts, trace } = useDiagramLive();
+  const { attr, d, subject, colors } = useDiagramTools(), { counts, trace } = useDiagramLive();
+  const color = colors[d.states.findIndex(s => s.id === id)];
   const start = d.states[Number(attr.defaultValue) || 0]?.id === id;
   const of = d.groups.filter(g => g.initialStateId === id).map(g => g.name);
   return (
     <div
-      className={`${styles.state} ${data.hot ? styles.hot : ''}`} data-trace={trace?.at === id ? 'at' : trace?.to === id ? 'to' : undefined}
+      className={`${styles.state} ${color ? styles.colored : ''} ${data.hot ? styles.hot : ''}`} style={{ '--state-color': color } as React.CSSProperties} data-trace={trace?.at === id ? 'at' : trace?.to === id ? 'to' : undefined}
       title={trace?.at === id ? (subject === 'model' ? 'The model is in this state now' : `The traced ${subject} is here`) : trace?.to === id ? `The traced ${subject} comes here in generation ${trace.gen}` : undefined}
     >
       <BreakpointDot id={id} />

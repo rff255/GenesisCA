@@ -40,7 +40,7 @@ function renamedInput(x: DiagramInput, to: Renaming): DiagramInput {
   }
 }
 
-/** The diagram with the ids of `own`. */
+/** The diagram with the ids of `own`. Without `colorsOf`: that view paints the original. */
 export function renamedDiagram(d: StateDiagram, own: ElementIds, to: Renaming): StateDiagram {
   const its = (id: string): string => own.get(id) ?? id;
   return {

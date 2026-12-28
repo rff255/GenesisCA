@@ -72,7 +72,7 @@ genesis-ca/
 │   │   │   ├── StateDiagramEditor.tsx  # The whole screen: banner, canvas, panel or drawer
 │   │   │   ├── StateDiagramCanvas.tsx  # Boxes, arrows and all pointer gestures
 │   │   │   ├── arrowShapes.ts          # Where arrows, diamonds and labels are drawn (pure)
-│   │   │   ├── DiagramPanel.tsx, FormulaEditor.tsx, NameField.tsx, StateSelect.tsx, DiagramMenu.tsx
+│   │   │   ├── DiagramPanel.tsx, FormulaEditor.tsx, NameField.tsx, StateSelect.tsx, StateColor.tsx, DiagramMenu.tsx
 │   │   │   ├── useDraft.ts             # Text of a formula or a comment, stored when the typing pauses
 │   │   │   ├── AttributeStates.tsx     # In the Attributes panel: Add / Open diagram, "Belongs to"
 │   │   │   ├── askedDeletions.tsx, DeletionDialog.tsx  # Every deletion that takes something along
@@ -210,6 +210,7 @@ genesis-ca/
 │   │   ├── tagOptionCascade.ts       # …carried to everything that refers to an option: the ONE inventory of stored tag positions (node settings, wires, elements, presets)
 │   │   ├── stateMachine.ts           # A tag's state diagram: groups, options of a group, the owned graphs, and how it follows an edit of the tag's options
 │   │   ├── diagramEdits.ts           # Every edit of a diagram as model → model; what an attribute belongs to
+│   │   ├── stateColors.ts            # The colours of the states on a diagram: their own, or those of a view of the tag
 │   │   ├── diagramGeometry.ts        # Where states and groups are: absolute boxes, groups that grow, a free spot
 │   │   ├── diagramText.ts            # How inputs, conditions and values of a diagram are written for the user
 │   │   ├── deletion.ts               # What goes along with a deletion, for the dialog: does it on the side and compares

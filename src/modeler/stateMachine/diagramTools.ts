@@ -14,6 +14,8 @@ export interface DiagramTools {
   /** What the diagram runs for. */
   subject: Subject;
   problems: readonly MachineProblem[];
+  /** The colour each state is drawn in, by its place in the diagram. */
+  colors: ReadonlyArray<string | undefined>;
   /** One step of undo. `key`: typing in the same field is one step too. */
   edit: (fn: (m: CAModel) => CAModel, key?: string) => void;
   /** The element whose name is being typed on the canvas. */
