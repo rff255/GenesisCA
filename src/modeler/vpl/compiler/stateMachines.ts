@@ -707,7 +707,8 @@ class Lowering {
     const counted = (values: Port, a: Attribute, t: DiagramTest): Port => {
       option(a, t);
       const operation = { '==': 'equals', '!=': 'notEquals', '>': 'greater', '<': 'lesser', '>=': 'greaterEqual', '<=': 'lesserEqual' }[t.op];
-      const k = b.node('getConstant', readable && a.type === 'tag'
+      // As a drawn check has it: the engines then count once for both (equal nodes are merged).
+      const k = b.node('getConstant', a.type === 'tag'
         ? { constType: 'tag', tagAttributeId: a.id, constValue: fixed(t) } : { constType: 'float', constValue: fixed(t) });
       const id = b.node('groupCounting', { operation });
       b.value(values, id, 'values');
