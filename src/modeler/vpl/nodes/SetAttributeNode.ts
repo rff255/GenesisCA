@@ -63,7 +63,7 @@ export const SetAttributeNode: NodeTypeDef = {
   type: 'setAttribute',
   label: 'Set Attribute',
   description: 'Writes a value to an attribute of the current cell. Extra attribute slots (+ Attribute) write several attributes in slot order, each with its own input port.',
-  agentDescription: "Writes a value to an agent's attribute — Agent empty = the current agent, a scalar id = that agent (signal a neighbour, or configure a Create Agent handle), an id ARRAY (Get Nearby / Bonded / Filter Agents) = every agent in it. Extra attribute slots (+ Attribute) write several attributes through one shared Agent input.",
+  agentDescription: "Writes a value to an agent's attribute — Agent empty = the current agent, a scalar id = that agent (signal a neighbor, or configure a Create Agent handle), an id ARRAY (Get Nearby / Bonded / Filter Agents) = every agent in it. Extra attribute slots (+ Attribute) write several attributes through one shared Agent input.",
   category: 'output',
   color: '#4a148c',
   ports: [

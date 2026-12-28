@@ -39,7 +39,7 @@ import { is3dModelLike } from '../compiler/niCodec';
 export const GridPeriodicEventNode: NodeTypeDef = {
   type: 'gridPeriodic',
   label: 'Grid Periodic Event',
-  description: 'Runs ONCE GLOBALLY (not per cell) every Nth generation — loop here + Set Cell (at Position) to add substrate, or read an indicator and fire a Stop Event. Outputs the grid width / height / depth + Step Index = ⌊generation / Period⌋.',
+  description: 'Runs in every Nth generation, once for the whole grid, not per cell: loop here + Set Cell (at Position) to add something, or read an indicator and fire a Stop Event. Outputs the grid width / height / depth, and the Step Index, which goes up by 1 each time.',
   category: 'event',
   // Event roots are white (the CA-grid standard: Step / Init Event / Grid Init).
   color: '#ffffff',

@@ -34,7 +34,7 @@ import { emitBondRequestJS } from '../compiler/bondRequestEmitJS';
 export const TransferBondNode: NodeTypeDef = {
   type: 'transferBond',
   label: 'Transfer Bond',
-  description: 'Hand this agent\'s bond with Partner over to New Partner, rewriting Partner\'s bond slot IN PLACE so Partner\'s ordering is preserved (Rewire Bond scrambles it). The bond keeps its rest length, stiffness and attributes.',
+  description: "Hands this agent's bond with Partner over to New Partner. The new bond takes the place of the old one in Partner's order (Rewire Bond changes that order), and keeps its rest length, stiffness and attributes.",
   category: 'output',
   color: '#00838f',
   requirements: { bondGraph: true },

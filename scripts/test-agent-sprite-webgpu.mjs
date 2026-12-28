@@ -92,7 +92,7 @@ const ALL_FACETS = {
   _port_frame: '3', _port_speed: '0.5', _port_rotation: '90', _port_dirX: '0', _port_dirY: '0', _port_scale: '2', _port_alpha: '128',
 };
 
-/** A behaviour graph: Behaviour Step → Set Agent Sprite (given config). */
+/** A behaviour graph: Behavior Step → Set Agent Sprite (given config). */
 const spriteModel = (cfg, opts = {}) => {
   const g = mkG();
   const bs = g.n('behaviourStep');

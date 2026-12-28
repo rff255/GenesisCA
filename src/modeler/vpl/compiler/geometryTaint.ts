@@ -272,11 +272,11 @@ const NODE_LABEL: Record<string, string> = {
   getAgentOffset: 'Get Agent Offset', getVelocity: 'Get Velocity',
   getCurvature: 'Get Curvature', getNearbyAgents: 'Get Nearby Agents',
   getAgentsInView: 'Get Agents In View', senseHemifield: 'Sense Hemifield',
-  neighbourDensity: 'Neighbour Density', neighbourCensus: 'Neighbour Census',
+  neighbourDensity: 'Neighbor Density', neighbourCensus: 'Neighbor Census',
   sampleField: 'Sample Field', fieldGradient: 'Field Gradient',
   readCellsUnder: 'Read Cells Under', affectCellsUnder: 'Affect Cells Under',
   secreteToField: 'Secrete To Field', forEachBond: 'For Each Bond',
-  forEachInArray: 'For Each In Array', behaviourStep: 'Behaviour Step',
+  forEachInArray: 'For Each In Array', behaviourStep: 'Behavior Step',
   periodicStep: 'Agent Periodic Step', agentInit: 'Agent Init Event',
   agentPeriodic: 'Population Periodic Event',
   divisionEvent: 'Division Event', agentOutputMapping: 'Agent Output Mapping',
@@ -601,7 +601,7 @@ export function analyzeGeometryTaint(model: CAModel): GeometryTaintResult {
 
   /** Reconstruct the chain of hops from a tainted port back to its source. The
    *  first step names the PORT that made it geometry, so a multi-output node
-   *  (`Behaviour Step · myRadius` vs `· myBondDegree`) is unambiguous. */
+   *  (`Behavior Step · myRadius` vs `· myBondDegree`) is unambiguous. */
   function walkBack(startKey: string | undefined): TaintStep[] {
     const chain: TaintStep[] = [];
     const seen = new Set<string>();

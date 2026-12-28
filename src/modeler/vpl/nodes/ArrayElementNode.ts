@@ -12,7 +12,7 @@ import { INVALID_NI } from '../compiler/niCodec';
 export const ArrayElementNode: NodeTypeDef = {
   type: 'arrayElement',
   label: 'Get Array Element',
-  description: 'Reads the element of an array at the given position (the read counterpart of Set Array Element). Out-of-range yields INVALID_NI for NI arrays, 0 for value arrays.',
+  description: 'Reads one element of an array by its position; 0 is the first (Set Array Element writes one). Outside the array it gives 0, or “no neighbor” for an array of neighbor indexes.',
   category: 'data',
   color: '#b71c1c',
   ports: [

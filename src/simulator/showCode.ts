@@ -108,7 +108,7 @@ function encodingNote(a: Attribute): string {
     case 'tag': return `index into [${(a.tagOptions ?? []).join(', ')}]`;
     case 'integer': return 'signed 32-bit integer';
     case 'float': return 'IEEE-754 double';
-    case 'neighborIndex': return 'packed (dr,dc[,dl]) — see NEIGHBOUR INDEX CODEC';
+    case 'neighborIndex': return 'packed (dr,dc[,dl]) — see NEIGHBOR INDEX CODEC';
     default: return a.type;
   }
 }
@@ -132,7 +132,7 @@ function describeParam(name: string, model: CAModel): string {
     WH: 'W*H, precomputed for the 3D index decode',
     modelAttrs: 'Record<string, number> — the model-attribute values (see MODEL ATTRIBUTES)',
     colors: 'Uint8ClampedArray, 4 bytes RGBA per cell; write at colorIdx = idx*4',
-    activeViewer: 'string — the id of the Attribute→Colour mapping currently displayed',
+    activeViewer: 'string — the id of the Attribute→Color mapping currently displayed',
     _indicators: 'Float64Array, one slot per indicator (see INDICATORS for the slot order)',
     _linkedResults: 'plain object — the compiled step writes linked-indicator aggregates here',
     _rngState: 'Uint32Array(1) — the SHARED xorshift32 stream (see RANDOM NUMBERS)',
@@ -161,12 +161,12 @@ function describeParam(name: string, model: CAModel): string {
   if (name.startsWith('nIdx_')) {
     const id = name.slice(5);
     const n = model.neighborhoods.find(x => x.id === id);
-    return `Int32Array(total * nSz_${id}) — neighbour cell indices for "${n?.name ?? id}"; neighbour k of cell idx is nIdx_${id}[idx * nSz_${id} + k]`;
+    return `Int32Array(total * nSz_${id}) — neighbor cell indices for "${n?.name ?? id}"; neighbor k of cell idx is nIdx_${id}[idx * nSz_${id} + k]`;
   }
   if (name.startsWith('nSz_')) {
     const id = name.slice(4);
     const n = model.neighborhoods.find(x => x.id === id);
-    return `neighbour count for "${n?.name ?? id}" (the table stride)`;
+    return `neighbor count for "${n?.name ?? id}" (the table stride)`;
   }
   return '(engine-supplied)';
 }
@@ -195,10 +195,10 @@ function inputChannelBlock(mapping: Mapping | undefined, model: CAModel): string
   const rows = resolved.channels.map((c, i) => {
     const owner = resolved.params.find(p => p.channels.includes(c))?.param;
     const kind = owner ? owner.type : 'color';
-    return [String(i), c.argName, `${c.label} — ${kind}${resolved.legacy ? ' (the brush colour, 0-255)' : ''}`];
+    return [String(i), c.argName, `${c.label} — ${kind}${resolved.legacy ? ' (the brush color, 0-255)' : ''}`];
   });
   const out = ['', resolved.legacy
-    ? 'brush arguments, LEADING the list below (the legacy colour mapping):'
+    ? 'brush arguments, LEADING the list below (the legacy color mapping):'
     : 'brush arguments (this mapping\'s declared PARAMETERS), LEADING the list below:'];
   if (rows.length === 0) {
     out.push('  (none — this mapping declares no parameters; the function takes only the arguments below)');
@@ -326,7 +326,7 @@ function sectionCellAttributes(model: CAModel): string {
   ];
   if (constant) {
     lines.push(
-      'CONSTANT-BOUNDARY SENTINEL: every out-of-grid neighbour lookup resolves to it,',
+      'CONSTANT-BOUNDARY SENTINEL: every out-of-grid neighbor lookup resolves to it,',
       'and it holds the "boundary" column above. Nothing ever writes it during a step.',
     );
   }
@@ -372,7 +372,7 @@ function sectionModelAttributes(model: CAModel, opts: DocOptions): string {
     banner('MODEL ATTRIBUTES  — the `modelAttrs` parameter'),
     comment([
       'Global read-only parameters every cell can read. The compiled code indexes',
-      'this object BY THE KEY in the first column. A colour model attribute splits',
+      'this object BY THE KEY in the first column. A color model attribute splits',
       'into four numeric slots (_r/_g/_b/_a) — that split is part of the contract.',
       '',
       ...table(['modelAttrs key', 'name', 'type', 'current value'], rows),
@@ -417,14 +417,14 @@ function sectionNeighborhoods(model: CAModel): string {
   const is3d = is3dModel(model);
   const torus = model.properties.boundaryTreatment === 'torus';
   const lines: string[] = [
-    'Each neighbourhood is a list of OFFSETS from the centre cell. The engine',
+    'Each neighborhood is a list of OFFSETS from the center cell. The engine',
     'pre-computes a per-cell index table ONCE at init; the compiled code only ever',
     'reads `nIdx_<id>[idx * nSz_<id> + k]`.',
   ];
   for (const n of model.neighborhoods) {
     const coords: readonly (readonly number[])[] = (n.coords3d as readonly number[][] | undefined) ?? n.coords;
     const size = coords.length;
-    lines.push('', `--- ${n.name}  (id: ${n.id}, nSz = ${size}${n.includeCentralCell ? ', includes the centre cell' : ''}) ---`);
+    lines.push('', `--- ${n.name}  (id: ${n.id}, nSz = ${size}${n.includeCentralCell ? ', includes the center cell' : ''}) ---`);
     if (n.description) lines.push(`${n.description}`);
     const fmt = (c: readonly number[]) => is3d
       ? `(${c[0] ?? 0},${c[1] ?? 0},${c[2] ?? 0})`
@@ -459,7 +459,7 @@ function sectionNeighborhoods(model: CAModel): string {
       ? '      table[idx * nSz + k] = (nLayer * H + nRow) * W + nCol;'
       : '      table[idx * nSz + k] = nRow * W + nCol;',
   );
-  return [banner('NEIGHBOURHOODS  — the `nIdx_*` / `nSz_*` parameters'), comment(lines)].join('\n');
+  return [banner('NEIGHBORHOODS  — the `nIdx_*` / `nSz_*` parameters'), comment(lines)].join('\n');
 }
 
 function sectionNeighborIndexCodec(model: CAModel): string {
@@ -469,32 +469,32 @@ function sectionNeighborIndexCodec(model: CAModel): string {
   if (!usesNI && !usesNodes) return '';
   const is3d = is3dModel(model);
   return [
-    banner('NEIGHBOUR INDEX CODEC'),
+    banner('NEIGHBOR INDEX CODEC'),
     comment(is3d
       ? [
-          'A "neighbour index" (NI) is a RELATIVE offset packed into one i32:',
+          'A "neighbor index" (NI) is a RELATIVE offset packed into one i32:',
           '',
           '    NI = (dr << 20) | (dc << 10) | dl        // three SIGN-EXTENDED 10-bit fields',
           '    dr = (NI << 2)  >> 22                    // range +-511 per axis',
           '    dc = (NI << 12) >> 22',
           '    dl = (NI << 22) >> 22',
           '',
-          '    INVALID_NI = 0x80000000                  // "no neighbour"; compare the bit pattern',
+          '    INVALID_NI = 0x80000000                  // "no neighbor"; compare the bit pattern',
           '',
           'Resolve an NI to a cell: apply (dr, dc, dl) to the cell\'s own (row, col, layer)',
-          'and wrap/sentinel exactly as the neighbourhood table build does.',
+          'and wrap/sentinel exactly as the neighborhood table build does.',
         ]
       : [
-          'A "neighbour index" (NI) is a RELATIVE offset packed into one i32:',
+          'A "neighbor index" (NI) is a RELATIVE offset packed into one i32:',
           '',
           '    NI = (dr << 16) | (dc & 0xffff)          // two SIGN-EXTENDED 16-bit halves',
           '    dr = NI >> 16',
           '    dc = (NI << 16) >> 16',
           '',
-          '    INVALID_NI = 0x80000000                  // "no neighbour"; compare the bit pattern',
+          '    INVALID_NI = 0x80000000                  // "no neighbor"; compare the bit pattern',
           '',
           'Resolve an NI to a cell: apply (dr, dc) to the cell\'s own (row, col) and',
-          'wrap/sentinel exactly as the neighbourhood table build does.',
+          'wrap/sentinel exactly as the neighborhood table build does.',
         ]),
   ].join('\n');
 }
@@ -607,18 +607,18 @@ function sectionColorAndViewers(model: CAModel, opts: DocOptions): string {
     '',
     '    const colorIdx = idx * 4;',
     '',
-    'Colour passes are guarded on `activeViewer` (the id of the mapping being',
+    'Color passes are guarded on `activeViewer` (the id of the mapping being',
     'displayed) so one graph can serve several views.',
   ];
   if (oms.length) {
-    lines.push('', 'Attribute -> Colour mappings (output; pass the chosen id as `activeViewer`):');
-    for (const m of oms) lines.push(`  ${m.id}${opts.activeViewer === m.id ? '  <- currently displayed' : ''}   ${m.name}${m.linked ? '  [linked — the colour pass below is auto-generated]' : ''}`);
+    lines.push('', 'Attribute -> Color mappings (output; pass the chosen id as `activeViewer`):');
+    for (const m of oms) lines.push(`  ${m.id}${opts.activeViewer === m.id ? '  <- currently displayed' : ''}   ${m.name}${m.linked ? '  [linked — the color pass below is auto-generated]' : ''}`);
   }
   if (ins.length) {
-    lines.push('', 'Colour -> Attribute mappings (input; the brush — one call PER PAINTED CELL):');
+    lines.push('', 'Color -> Attribute mappings (input; the brush — one call PER PAINTED CELL):');
     for (const m of ins) lines.push(`  ${m.id}   ${m.name}`);
   }
-  return [banner('COLOURS & VIEWERS  — the `colors` / `activeViewer` parameters'), comment(lines)].join('\n');
+  return [banner('COLORS & VIEWERS  — the `colors` / `activeViewer` parameters'), comment(lines)].join('\n');
 }
 
 function sectionVariegation(model: CAModel): string {
@@ -670,7 +670,7 @@ function sectionAgents(model: CAModel): string {
     ['maxBonds / agent', String(maxBonds) + (maxBonds === 0 ? '  (no bond store allocated)' : '')],
     ['bond request depth', String(resolveBondRequestDepth(cfg))],
     ['force iterations / gen', String(layoutIterationsOf(cfg))],
-    ['neighbour query radius', num(cbNum(cfg, 'neighbourQueryRadius'))],
+    ['neighbor query radius', num(cbNum(cfg, 'neighbourQueryRadius'))],
     ['interaction range', num(cbNum(cfg, 'interactionRange')) + ' x contact distance'],
     ['repulsion mu_R', num(cbNum(cfg, 'repulsionStiffness'))],
     ['adhesion mu_A', num(cbNum(cfg, 'adhesionStiffness'))],
@@ -703,7 +703,7 @@ function sectionAgents(model: CAModel): string {
   ];
   if (gates.targetRadius) soa.push(['targetRadius', 'Float64Array', 'growth ramp target']);
   if (gates.age) soa.push(['age', 'Float64Array', 'generations alive (+1 per generation)']);
-  if (gates.density) soa.push(['density', 'Float64Array', 'neighbour density (engine reduction, one generation stale)']);
+  if (gates.density) soa.push(['density', 'Float64Array', 'neighbor density (engine reduction, one generation stale)']);
   if (maxBonds > 0) {
     soa.push(['bondPartner[i*maxBonds+k]', 'Int32Array', 'ragged bond list — partner slot id']);
     soa.push(['bondPartnerEpoch', 'Int32Array', 'partner epoch stamped at form time']);
@@ -768,7 +768,7 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
     L.push(isAsync
       ? '  //    ASYNC: read and write are the SAME array (single buffer).'
       : '  //    SYNC: allocate a second WRITE array per attribute (double buffer).');
-    L.push('  // 2. Build the neighbour index tables (see NEIGHBOURHOODS).');
+    L.push('  // 2. Build the neighbor index tables (see NEIGHBORHOODS).');
     L.push('  // 3. Allocate colors = Uint8ClampedArray(total * 4).');
     if (variegated) L.push('  //    Allocate the orientation read/write arrays (Int32Array, filled 0).');
   }
@@ -892,7 +892,7 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
   if (agents) {
     L.push((model.agentMappings ?? []).length > 0
       ? 'agentColorPass();  // ONE call; loops every agent and writes the per-agent RGBA'
-      : '// This model has no Agent Output Mapping: the behaviour writes agent colours');
+      : '// This model has no Agent Output Mapping: the behavior writes agent colors');
     if ((model.agentMappings ?? []).length === 0) L.push('// directly (Set Cell Looks), or they stay at the default.');
   }
   if (stops || model.properties.endConditions?.enabled) {
@@ -902,7 +902,7 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
     L.push('');
     L.push('// ---- PAINTING (user input, not part of a generation) ----------------');
     L.push('// The input-mapping function is PER CELL: call it once for each painted cell');
-    L.push('// with that cell\'s idx and the brush colour, then copy the written values');
+    L.push('// with that cell\'s idx and the brush color, then copy the written values');
     L.push('// back into the read buffers so the next generation sees them.');
   }
 
@@ -936,11 +936,11 @@ function sectionAgentDriver(model: CAModel): string {
   L.push('  //    NB the loop bound is `highWater` (slots may be holes) — `liveCount` is a');
   L.push('  //    display tally, never a loop bound. Skip a slot when alive[i] === 0.');
   L.push(N() + ' BUILD THE SPATIAL HASH — uniform bins, CSR (binStart[nBins+1] prefix sums');
-  L.push('  //    + binAgents[] grouped by bin). ONCE per generation, before the behaviour,');
-  L.push('  //    so the rule\'s neighbour queries and the force pass share it.');
+  L.push('  //    + binAgents[] grouped by bin). ONCE per generation, before the behavior,');
+  L.push('  //    so the rule\'s neighbor queries and the force pass share it.');
   L.push('  //      maxR    = max(defaultRadius, max radius over live agents)');
   L.push(`  //      binEdge = max(interactionRange*2*maxR, neighbourQueryRadius${charge && !usesGlobalCharge(cfg) ? ', chargeMaxDist' : ''})`);
-  L.push(`  //    Every neighbour query sweeps the ${stencil} bin stencil around the agent, so`);
+  L.push(`  //    Every neighbor query sweeps the ${stencil} bin stencil around the agent, so`);
   L.push('  //    the bin edge MUST cover the widest force reach — otherwise far pairs are');
   L.push('  //    silently invisible (wrong physics, no error).');
   L.push('  //    Fewer than 3 bins on any axis ⇒ no hash; fall back to an all-pairs loop.');
@@ -948,12 +948,12 @@ function sectionAgentDriver(model: CAModel): string {
     L.push('  //    Also BUILD THE BARNES-HUT OCTREE (global charge), once per generation,');
     L.push('  //    from the same positions the hash saw.');
   }
-  if (sync) L.push(N() + ' SYNC agent attributes: copy read -> write before the behaviour runs.');
+  if (sync) L.push(N() + ' SYNC agent attributes: copy read -> write before the behavior runs.');
   L.push(N() + ' THE RULE — ONE call per generation; the per-agent loop is INSIDE.');
   L.push('  agentBehaviourFn(...agentLoopArgs);');
   if (sync) L.push('  //    SYNC: swap the agent attribute read/write buffers now.');
   if (fieldAttrs.length) {
-    L.push('  //    FIELD BRIDGE: field READS inside the behaviour sample the cell arrays as');
+    L.push('  //    FIELD BRIDGE: field READS inside the behavior sample the cell arrays as');
     L.push('  //    of the PREVIOUS cell step (a step-start snapshot); field WRITES deposit');
     L.push('  //    into the cell READ arrays, which the cell step below then consumes.');
   }
@@ -965,7 +965,7 @@ function sectionAgentDriver(model: CAModel): string {
   L.push('      // ^ the graph-authored force (Apply Force), NOT cleared between iterations:');
   L.push('      //   it is a constant external force for this generation.');
   if (soft || (charge && !usesGlobalCharge(cfg))) {
-    L.push(`      for each neighbour j in the ${stencil} stencil:`);
+    L.push(`      for each neighbor j in the ${stencil} stencil:`);
     L.push('        (dx, dy' + (is3dWorld ? ', dz' : '') + ') = p_j - p_i;' + foldNote);
     L.push('        d2 = dx*dx + dy*dy' + (is3dWorld ? ' + dz*dz' : '') + ';');
   }
@@ -982,7 +982,7 @@ function sectionAgentDriver(model: CAModel): string {
     L.push('        s    = radius[i] + radius[j];         // the PAIR contact distance');
     L.push(`        rmax = ${num(cbNum(cfg, 'interactionRange'))} * s;                        // interactionRange * s`);
     L.push('        if (d2 === 0 || d2 >= rmax*rmax) continue;');
-    L.push('        density[i]++;                          // the engine "neighbour density" reduction');
+    L.push('        density[i]++;                          // the engine "neighbor density" reduction');
     L.push('        d = sqrt(d2);');
     L.push(`        mu = (d < s) ? ${num(cbNum(cfg, 'repulsionStiffness'))} : ${num(cbNum(cfg, 'adhesionStiffness'))};      // mu_R below contact, mu_A above`);
     L.push('        F += (mu * (d - s) / d) * (dx, dy' + (is3dWorld ? ', dz' : '') + ');   // i.e. mu * (d - s) * rhat');
@@ -990,7 +990,7 @@ function sectionAgentDriver(model: CAModel): string {
   if (charge && usesGlobalCharge(cfg)) {
     const R = chargeGlobalMaxDistOf(cfg);
     L.push('      // CHARGE (GLOBAL): sum EVERY pair through the Barnes-Hut octree. A node is');
-    L.push(`      // treated as ONE body at its centre of mass when  extent^2 < ${num(chargeThetaOf(cfg))}^2 * d^2,`);
+    L.push(`      // treated as ONE body at its center of mass when  extent^2 < ${num(chargeThetaOf(cfg))}^2 * d^2,`);
     L.push('      // otherwise descend; at a leaf, sum its points individually.');
     L.push(Number.isFinite(R)
       ? `      //   term = mass * (1/(1 + d2) - 1/(1 + R*R)),  R = ${num(R)}   // truncated`
@@ -1106,13 +1106,13 @@ function describeAgentParam(name: string, model: CAModel): string {
     _agentVX: 'Float64Array — velocity x',
     _agentVY: 'Float64Array — velocity y',
     _agentVZ: 'Float64Array — velocity z',
-    _agentForceX: 'Float64Array — force accumulator x (ZEROED before the behaviour runs)',
+    _agentForceX: 'Float64Array — force accumulator x (ZEROED before the behavior runs)',
     _agentForceY: 'Float64Array — force accumulator y',
     _agentForceZ: 'Float64Array — force accumulator z',
     _agentRadius: 'Float64Array — current radius',
     _agentTargetRadius: 'Float64Array — the growth-ramp target',
     _agentAge: 'Float64Array — generations alive',
-    _agentDensity: 'Float64Array — neighbour density (engine reduction, one generation stale)',
+    _agentDensity: 'Float64Array — neighbor density (engine reduction, one generation stale)',
     _agentLineage: 'Int32Array — lineage id',
     _agentEpoch: 'Int32Array — bumped on slot reuse (stale-bond detection)',
     _bondCount: 'Int32Array — live bond count per agent',
@@ -1157,7 +1157,7 @@ function describeAgentParam(name: string, model: CAModel): string {
     _stopFlag: 'Uint32Array(1) — first-match-wins stop-event index',
     _lookupTables: 'Record<tableId, Float64Array> — see LOOKUP TABLES',
     activeViewer: 'string — the agent view currently displayed',
-    colorIdx: 'this agent\'s colour byte offset (idx * 4)',
+    colorIdx: 'this agent\'s color byte offset (idx * 4)',
     idx: 'this agent\'s slot index',
   };
   if (fixed[name]) return fixed[name]!;
@@ -1197,7 +1197,7 @@ function sectionAgentCompiled(model: CAModel, agent: AgentCodeBundle): string {
     parts.push(['', banner(title), comment(params ? agentSignatureBlock('arguments, in order:', params, model).concat(['', ...note]) : note), code].join('\n'));
   };
   if (agent.behaviourCode) {
-    add('Agent Behaviour Step — the agent rule, once per generation',
+    add('Agent Behavior Step — the agent rule, once per generation',
       ['The per-agent loop is INSIDE. Skip a slot when _alive[idx] === 0.'],
       buildAgentAbiParams('loop', shape), agent.behaviourCode);
   }
@@ -1209,7 +1209,7 @@ function sectionAgentCompiled(model: CAModel, agent: AgentCodeBundle): string {
   }
   for (const p of agent.periodicCodes ?? []) {
     add(`Population Periodic Event - ONCE globally, when generation % ${p.period} === ${p.phase}`,
-      ['Runs at the TOP of the generation, before the per-agent behaviour. No self:',
+      ['Runs at the TOP of the generation, before the per-agent behavior. No self:',
         'it takes the Agent Init Event ABI (Create Agent -> Add Agent To World).',
         'The WORKER tests the cadence, so the function itself is unconditional.'],
       buildAgentAbiParams('init', shape), p.code);
@@ -1221,7 +1221,7 @@ function sectionAgentCompiled(model: CAModel, agent: AgentCodeBundle): string {
   }
   for (const om of agent.outputMappingCodes ?? []) {
     const m = (model.agentMappings ?? []).find(x => x.id === om.mappingId);
-    add(`Agent Output Mapping (colour pass): ${m?.name || om.mappingId}`,
+    add(`Agent Output Mapping (color pass): ${m?.name || om.mappingId}`,
       ['Writes the per-agent RGBA buffer. Runs on the CPU on every compile target.'],
       buildAgentAbiParams('loop', shape), om.code);
   }
@@ -1310,7 +1310,7 @@ function sectionCompiled(model: CAModel, result: CompileResult): string {
     const m = model.mappings.find(mp => mp.id === omc.mappingId);
     parts.push([
       '',
-      banner(`Output Mapping (colour pass): ${m?.name || omc.mappingId}`),
+      banner(`Output Mapping (color pass): ${m?.name || omc.mappingId}`),
       comment(signatureBlock('arguments, in order:', om, model)),
       omc.code,
     ].join('\n'));

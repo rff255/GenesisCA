@@ -22,7 +22,7 @@ export const GetAgentPositionNode: NodeTypeDef = {
   type: 'getAgentPosition',
   label: 'Get Agent Position',
   agentLabel: 'Get Position (by ID)',
-  description: "Outputs an agent's (X, Y, Z) — absolute (SELF when the Agent input is empty, else that agent by id), or (relative mode) the torus-shortest vector from a reference agent (default self).",
+  description: "Outputs an agent's position (X, Y, Z). Agent empty = this agent, else the one with that id. Relative: the shortest way to it from a reference agent (this one, if none is wired).",
   category: 'data',
   color: '#5e35b1',
   requirements: { bondGraph: true },

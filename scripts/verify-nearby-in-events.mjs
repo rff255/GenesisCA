@@ -5,7 +5,7 @@
 // agents that were moved by hand, or by an earlier call of the same event, must be found where
 // they are now.
 //
-//   Get Nearby Agents, Get Agents In View, Sense Hemifield and Neighbour Density with a Radius,
+//   Get Nearby Agents, Get Agents In View, Sense Hemifield and Neighbor Density with a Radius,
 //   run by the simulation worker itself, compared with a plain loop over all agents: JS and
 //   WASM, synchronous and asynchronous, 2D and 3D, torus and bounded; events that leave the
 //   agents where they are, that move them, and that make new ones.

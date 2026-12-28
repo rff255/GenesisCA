@@ -3,7 +3,7 @@ import type { NodeTypeDef } from '../types';
 export const PickRandomNeighborNode: NodeTypeDef = {
   type: 'pickRandomNeighbor',
   label: 'Pick Random Neighbor',
-  description: 'Picks one element at random from a NeighborIndex array (e.g. the result of Filter Neighbors). Returns INVALID_NI (0x80000000) if the array is empty.',
+  description: 'Picks one element at random from an array of neighbor indexes (e.g. from Filter Neighbors). An empty array gives “no neighbor”: reading it gives 0, writing to it does nothing.',
   category: 'aggregation',
   color: '#e65100',
   ports: [

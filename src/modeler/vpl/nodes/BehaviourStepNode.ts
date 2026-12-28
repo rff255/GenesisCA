@@ -2,7 +2,7 @@ import type { NodeTypeDef } from '../types';
 import { is3dModelLike } from '../compiler/niCodec';
 import { resolveAgentProfile } from '../../../model/agentCapabilities';
 
-/** Behaviour Step — the agent-world per-agent update entry point (Bond-Graph
+/** Behavior Step — the agent-world per-agent update entry point (Bond-Graph
  *  Agents). The agent analogue of the lattice `Generation Step`: the compiler
  *  loops `idx < highWater` over the agent SoA (skipping dead slots) and runs the
  *  DO flow chain once per live agent each generation. The agent loop variable is
@@ -26,7 +26,7 @@ import { resolveAgentProfile } from '../../../model/agentCapabilities';
  *  palette / harness can see the root before the engine exists. */
 export const BehaviourStepNode: NodeTypeDef = {
   type: 'behaviourStep',
-  label: 'Behaviour Step',
+  label: 'Behavior Step',
   description: 'Agent entry point that runs once per agent each generation. Root of the Bond-Graph Agents update flow. Outputs the agent’s own geometry/identity.',
   category: 'event',
   // Event roots are white (the CA-grid standard: Step / Init / Output Mapping).

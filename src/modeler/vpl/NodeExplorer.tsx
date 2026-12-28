@@ -7,6 +7,7 @@ import { attributeOf } from '../../model/diagramEdits';
 import { arrowName, elementName, outline } from '../../model/stateMachine';
 import { useModel } from '../../model/ModelContext';
 import { select } from '../stateMachine/diagramSelection';
+import { searchable } from './nodeSearch';
 import styles from './NodeExplorer.module.css';
 
 export interface NodeExplorerHandle {
@@ -56,7 +57,7 @@ export const NodeExplorer = forwardRef<NodeExplorerHandle>(function NodeExplorer
   const nodes = useStore(selectExplorerNodes, sameExplorerNodes);
 
   const filtered = useMemo(() => {
-    const q = search.toLowerCase();
+    const q = searchable(search);
     return nodes
       .filter(n => {
         if (n.type === 'groupNode' || n.type === 'commentNode') return false;
@@ -66,7 +67,7 @@ export const NodeExplorer = forwardRef<NodeExplorerHandle>(function NodeExplorer
         const def = getNodeDef(nodeType);
         const typeName = (def ? displayNodeLabel(def) : '') || nodeType;
         if (!q) return true;
-        return typeName.toLowerCase().includes(q) || userLabel.toLowerCase().includes(q) || nodeType.toLowerCase().includes(q);
+        return searchable(typeName).includes(q) || searchable(userLabel).includes(q) || searchable(nodeType).includes(q);
       })
       .map(n => {
         const nodeData = n.data as Record<string, unknown>;
@@ -98,7 +99,7 @@ export const NodeExplorer = forwardRef<NodeExplorerHandle>(function NodeExplorer
     ...outline(attr.diagram).map(l => ({ id: l.id, name: elementName(attr, l.id), what: l.group ? 'Group' : 'State', depth: l.depth })),
     ...attr.diagram.arrows.map(a => ({ id: a.id, name: arrowName(attr, a).slice(1, -1), what: 'Arrow', depth: 0 })),
     ...(attr.diagram.comments ?? []).map(c => ({ id: c.id, name: c.text.trim().replace(/\s+/g, ' ') || 'Comment', what: 'Comment', depth: 0 })),
-  ].filter(e => e.name.toLowerCase().includes(search.toLowerCase()));
+  ].filter(e => searchable(e.name).includes(searchable(search)));
 
   return (
     <div className={styles.explorer}>

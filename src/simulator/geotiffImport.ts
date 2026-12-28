@@ -566,7 +566,7 @@ export async function openGeoTiff(buffer: ArrayBuffer): Promise<GeoTiffFile> {
     warnings.push(`The file has ${bandCount} bands; the first ${GEOTIFF_MAX_BANDS} are offered.`);
   }
   if (width * height > GEOTIFF_MAX_PIXELS) {
-    warnings.push(`The raster is ${width.toLocaleString()}×${height.toLocaleString()} — larger than one import can read, so the crop box opens on a centred ${GEOTIFF_MAX_PIXELS.toLocaleString()}-pixel window. Move or resize it to pick the area you want.`);
+    warnings.push(`The raster is ${width.toLocaleString()}×${height.toLocaleString()} — larger than one import can read, so the crop box opens on a centered ${GEOTIFF_MAX_PIXELS.toLocaleString()}-pixel window. Move or resize it to pick the area you want.`);
   }
 
   // --- pick the image the crop preview decodes ------------------------------

@@ -235,7 +235,7 @@ console.log('\n== the Periodic Step lowering ==');
     check('no Periodic Step ⇒ the same arrays (hot-path no-op)', out.nodes === g.nodes && out.edges === g.edges);
   }
 
-  // ONE Periodic Step, no Behaviour Step: a behaviourStep is synthesized, and the
+  // ONE Periodic Step, no Behavior Step: a behaviourStep is synthesized, and the
   // single branch wires directly (no Sequence needed).
   {
     const g = mkGraph(); const ps = g.n('periodicStep', { period: '10', phase: '0' });
@@ -250,7 +250,7 @@ console.log('\n== the Periodic Step lowering ==');
     check('the chain hangs off the gate THEN', out.edges.some(e => e.source === ifNode.id && e.sourceHandle === 'output_flow_then' && e.target === s.id));
   }
 
-  // An EXISTING Behaviour Step is REUSED (still exactly one) and its unconditional
+  // An EXISTING Behavior Step is REUSED (still exactly one) and its unconditional
   // chain runs FIRST, ahead of the periodic gates.
   {
     const g = mkGraph();
@@ -421,7 +421,7 @@ console.log('\n== cadence by value (agent JS behaviour loop) ==');
   }
 }
 {
-  // Multiplicity: 3 gates + an unconditional Behaviour Step chain, all together.
+  // Multiplicity: 3 gates + an unconditional Behavior Step chain, all together.
   const g = mkGraph();
   const gg = g.n('getGeneration');
   const bs = g.n('behaviourStep');
@@ -481,7 +481,7 @@ console.log('\n== init / division semantics ==');
   const gg2 = g.n('getGeneration');
   const setD = g.n('setAttribute', { attributeId: 'gd' });
   g.f(de, 'do', setD, 'do'); g.v(gg2, 'value', setD, 'value');
-  // A Behaviour Step so the model has a root the compilers expect.
+  // A Behavior Step so the model has a root the compilers expect.
   const bs = g.n('behaviourStep');
   const noop = g.n('setAttribute', { attributeId: 'g0' });
   g.f(bs, 'do', noop, 'do');

@@ -78,7 +78,7 @@ function graph() {
 }
 const W = 40, H = 30, DEEP = 20;
 const CAPS = { motion: 'force', body: true, collision: 'off', bonds: 'off', autoBond: false, growth: false, division: true, lifespan: false, populationBirth: true, populationDeath: true };
-/** `start`: the agents as they are at first. `rule(g, at)` draws the Behaviour Step. */
+/** `start`: the agents as they are at first. `rule(g, at)` draws the Behavior Step. */
 function modelOf({ rule, start, caps = {}, set = {}, d3 = false, torus = false }) {
   const g = graph(), init = [g.node('agentInit'), 'do'];
   for (const { x, y, z = 0, radius = 1 } of start) { const made = g.run(init, 'createAgent', {}, { x, y, z, radius }); g.run(init, 'addAgentToWorld', {}, { handle: [made, 'handle'] }); }
@@ -257,7 +257,7 @@ const breaks = (what, hits, file, from, to) => ({ what, hits, edits: [{ file, fr
 sections.B = async (M, report) => {
   for (const d3 of [false, true]) for (const [what, { start, bonds, count, caps = {}, set = {}, torus = false, want, dies, asJs }] of Object.entries(SPRINGS(d3))) {
     const spec = { start, d3, torus, caps: { bonds: 'physics', ...caps }, set, rule: (g, f) => {
-      const [branch] = f; // both hang on the Behaviour Step: what makes the bonds, and what ends an agent later
+      const [branch] = f; // both hang on the Behavior Step: what makes the bonds, and what ends an agent later
       const both = g.node('sequence', { extraCount: 0 });
       g.edges.push({ id: 'both', source: branch, sourceHandle: 'output_flow_do', target: both, targetHandle: 'input_flow_do' });
       bonding(bonds)(g, [both, 'first']);

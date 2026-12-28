@@ -136,6 +136,10 @@ export const engines: Topic = {
       The chip with the gear, at the lower right of the simulation, shows what is running. If it is <b>orange</b>, it is not the one you asked for; rest the pointer on it to see why.
       The model still runs correctly.
     </p>
+    <p>
+      On a computer without a graphics card that can be used, <Ui>Auto</Ui> takes another engine by itself, and a model that is set to <Ui>WebGPU</Ui> runs on WebAssembly. The setting in the model stays as
+      it is, for computers that can.
+    </p>
 
     <H at="gpu">Why not on the graphics card?</H>
     <p>

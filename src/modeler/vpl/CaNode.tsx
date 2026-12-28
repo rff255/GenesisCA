@@ -909,7 +909,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
     outputPorts = [...outputPorts, ...extraSlots.outputs];
   }
 
-  // Neighbour Census: one integer output per state value of the chosen tag/bool
+  // Neighbor Census: one integer output per state value of the chosen tag/bool
   // agent attribute, labelled with the option name, BEFORE the static Total.
   // ONE shared builder with effectivePorts.ts (buildCensusPorts) so the render
   // and the drag/drop port model can't drift. See censusExpand.ts.
@@ -1785,13 +1785,15 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       };
       collapsedLabel = attr ? `${opLabels[op] ?? op} ${attr.name}` : displayNodeLabel(def);
     } else if (nodeData.nodeType === 'getNeighborsAttribute' || nodeData.nodeType === 'getNeighborAttributeByIndex' || nodeData.nodeType === 'getNeighborsAttrByIndexes') {
+      // The two "by index" nodes have no neighborhood: their indexes say which neighbors.
       const attr = model.attributes.find(a => a.id === nodeData.config.attributeId);
-      const nbr = model.neighborhoods.find(n => n.id === nodeData.config.neighborhoodId);
-      collapsedLabel = attr && nbr ? `${nbr.name}[${attr.name}]` : displayNodeLabel(def);
+      const nbr = model.neighborhoods.find(n => n.id === nodeData.config.neighborhoodId)?.name;
+      const of = nodeData.nodeType === 'getNeighborsAttribute' ? nbr : nodeData.nodeType === 'getNeighborAttributeByIndex' ? 'Neighbor' : 'Neighbors';
+      collapsedLabel = attr && of ? `${of}[${attr.name}]` : displayNodeLabel(def);
     } else if (nodeData.nodeType === 'setNeighborhoodAttribute' || nodeData.nodeType === 'setNeighborAttributeByIndex') {
       const attr = model.attributes.find(a => a.id === nodeData.config.attributeId);
-      const nbr = model.neighborhoods.find(n => n.id === nodeData.config.neighborhoodId);
-      collapsedLabel = attr && nbr ? `Set ${nbr.name}[${attr.name}]` : displayNodeLabel(def);
+      const of = nodeData.nodeType === 'setNeighborAttributeByIndex' ? 'Neighbor' : model.neighborhoods.find(n => n.id === nodeData.config.neighborhoodId)?.name;
+      collapsedLabel = attr && of ? `Set ${of}[${attr.name}]` : displayNodeLabel(def);
     } else if (nodeData.nodeType === 'sampleField' || nodeData.nodeType === 'fieldGradient'
       || nodeData.nodeType === 'readCellsUnder' || nodeData.nodeType === 'affectCellsUnder'
       || nodeData.nodeType === 'secreteToField') {
@@ -1908,10 +1910,11 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
         greaterEqual: '>=', lesserEqual: '<=',
       };
       const cmpConn = connectedInputHandles.has(handleId({ id: 'compare', kind: 'input', category: 'value' }));
-      const cmpVal = cmpConn ? '?' : ((nodeData.config._port_compare as string) ?? '0');
+      // Neither port has a field of its own: without a wire the count compares with 0.
+      const cmpVal = cmpConn ? '?' : '0';
       if (op === 'between' || op === 'notBetween') {
         const highConn = connectedInputHandles.has(handleId({ id: 'compareHigh', kind: 'input', category: 'value' }));
-        const highVal = highConn ? '?' : ((nodeData.config._port_compareHigh as string) ?? '0');
+        const highVal = highConn ? '?' : '0';
         const verb = op === 'notBetween' ? 'out' : 'in';
         collapsedLabel = `Count ${verb} [${cmpVal}..${highVal}]`;
       } else {
@@ -1940,13 +1943,12 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       collapsedLabel = `Prop Map · ${INTERPOLATION_SHORT_LABELS[m] ?? m}`;
     } else if (nodeData.nodeType === 'filterNeighbors') {
       const attr = model.attributes.find(a => a.id === nodeData.config.attributeId);
-      const nbr = model.neighborhoods.find(n => n.id === nodeData.config.neighborhoodId);
       const op = (nodeData.config.operation as string) || 'equals';
       const opSymbols: Record<string, string> = {
         equals: '==', notEquals: '!=', greater: '>', lesser: '<',
         greaterEqual: '>=', lesserEqual: '<=',
       };
-      collapsedLabel = attr && nbr ? `Filter ${nbr.name}[${attr.name}] ${opSymbols[op] ?? op}` : displayNodeLabel(def);
+      collapsedLabel = attr ? `Filter Neighbors[${attr.name}] ${opSymbols[op] ?? op}` : displayNodeLabel(def);
     } else if (nodeData.nodeType === 'joinNeighbors') {
       const op = (nodeData.config.operation as string) || 'intersection';
       collapsedLabel = op === 'union' ? 'Join (OR)' : 'Join (AND)';
@@ -2364,7 +2366,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
           );
         })()}
 
-        {/* Neighbour Census (Graph-Rewriting Automata): the tag/bool AGENT attribute
+        {/* Neighbor Census (Graph-Rewriting Automata): the tag/bool AGENT attribute
             whose state values become the output ports, plus the neighbour SOURCE
             (the bonded 1-ring, or a proximity radius). Changing the attribute
             re-derives the ports via buildCensusPorts. */}
@@ -2382,7 +2384,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
               value={(nodeData.config.source as string) || 'bonded'}
               onChange={e => updateConfig('source', e.target.value)}
             >
-              <option value="bonded">Bonded neighbours (1-ring)</option>
+              <option value="bonded">Bonded neighbors (1-ring)</option>
               <option value="nearby">Nearby agents (radius)</option>
             </select>
           </>
@@ -3238,7 +3240,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
                 </select>
               )}
               {cbx('setScale', 'Set scale', !!nodeData.config.setScale, 'Set the sprite size multiplier per agent (the Scale input)')}
-              {cbx('setAlpha', 'Set alpha', !!nodeData.config.setAlpha, 'Set the agent colour’s alpha byte (0–255, the Alpha input) — the sprite render multiplies by it, so this fades/hides the sprite. A colour pass that writes the agent colour afterwards overrides it.')}
+              {cbx('setAlpha', 'Set alpha', !!nodeData.config.setAlpha, 'Set the agent color’s alpha byte (0–255, the Alpha input) — the sprite render multiplies by it, so this fades/hides the sprite. A color pass that writes the agent color afterwards overrides it.')}
             </>
           );
         })()}
@@ -3584,7 +3586,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
               {rType === 'vector' && (
                 <select data-ctl-key="refSource"
                   className={styles.select}
-                  title="Where the random direction is centred: a compass Angle° (0° = north / up, 90° = east) or a wired reference direction."
+                  title="Where the random direction is centered: a compass Angle° (0° = north / up, 90° = east) or a wired reference direction."
                   value={(nodeData.config.refSource as string) || 'angle'}
                   onChange={e => updateConfig('refSource', e.target.value)}
                 >

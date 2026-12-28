@@ -1671,13 +1671,13 @@ function whenDivided(M, check) {
   const rows = defs.map(d => [d.type, d, configOf(d)]);
   rows.push(['neighbourDensity with a Radius', defs.find(d => d.type === 'neighbourDensity'), { ...configOf({ type: 'neighbourDensity' }), _port_radius: '2' }]);
   for (const [name, def, config] of rows) {
-    const plain = runs(inEvent(def, config)), broken = plain === `Division Event: "${def.label}" does not work right after a division. Use it in the Behaviour Step.`;
+    const plain = runs(inEvent(def, config)), broken = plain === `Division Event: "${def.label}" does not work right after a division. Use it in the Behavior Step.`;
     if (plain && !broken) { check(`D under a Division Event: ${name}`, false, plain); continue; }
     if (broken) refusedOnes++;
     const marked = badge(inEvent(def, config), 'probe');
     check(`D the editor marks ${name} under a Division Event as the compiler refuses it`, marked === plain.replace('Division Event: ', ''), marked || 'no mark');
     const painted = runs(inEvent(def, config, 'agentInputMapping'), 'input');
-    check(`D under an Input Mapping: ${name}`, painted === (INPUT_REFUSES.has(def.type) ? `agent input mapping "paint": "${def.label}" does not work in an Input Mapping. Use it in the Behaviour Step.` : ''), painted || 'accepted');
+    check(`D under an Input Mapping: ${name}`, painted === (INPUT_REFUSES.has(def.type) ? `agent input mapping "paint": "${def.label}" does not work in an Input Mapping. Use it in the Behavior Step.` : ''), painted || 'accepted');
     const inInput = badge(inEvent(def, config, 'agentInputMapping'), 'probe');
     check(`D the editor marks ${name} under an Input Mapping as the compiler refuses it`, inInput === painted.replace('agent input mapping "paint": ', ''), inInput || 'no mark');
     for (const [element, where, deep] of [['m_s_A', 'state "A"', false], ['m_g_G', 'group "G"', true]]) {
@@ -1689,7 +1689,7 @@ function whenDivided(M, check) {
   const kill = defs.find(d => d.type === 'killAgent'), canvas = make(), graph = { nodes: canvas.agentGraphNodes, edges: canvas.agentGraphEdges };
   twoDeep(canvas, graph, graph.nodes.find(n => n.data.nodeType === 'divisionEvent').id, kill, configOf(kill));
   const onMacro = badge(canvas, 'deep');
-  check('D the editor marks a macro that has such a node in it, two macros deep', onMacro === `"${kill.label}" does not work right after a division. Use it in the Behaviour Step.`, onMacro || 'no mark');
+  check('D the editor marks a macro that has such a node in it, two macros deep', onMacro === `"${kill.label}" does not work right after a division. Use it in the Behavior Step.`, onMacro || 'no mark');
   for (const [scope, id, want] of [[['outer'], 'm', onMacro], [['outer', 'inner'], 'probe', onMacro], [['outer'], 'probe', ''], [[], 'probe', '']]) {
     M.setOpenMacroScope(['root', ...scope]);
     const said = badge(canvas, id);
@@ -1698,7 +1698,7 @@ function whenDivided(M, check) {
   M.setOpenMacroScope([]);
   const free = make();
   place({ nodes: free.agentGraphNodes, edges: free.agentGraphEdges }, free.agentGraphNodes.find(n => n.data.nodeType === 'behaviourStep').id, kill, configOf(kill));
-  check('D the editor does not mark it in the Behaviour Step', badge(free, 'probe') === '', badge(free, 'probe'));
+  check('D the editor does not mark it in the Behavior Step', badge(free, 'probe') === '', badge(free, 'probe'));
   check('D "when divided": some nodes run there and some do not', refusedOnes === 7 && rows.length - refusedOnes >= 70, `${refusedOnes} of ${rows.length}`);
 }
 

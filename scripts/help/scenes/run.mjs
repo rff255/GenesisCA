@@ -151,7 +151,7 @@ export default [
     },
   },
   {
-    id: 'live-edit', clip: true, shows: ['src/live/LiveSplitter.tsx', 'src/modeler/vpl/CaNode.tsx'], size: [1300, 640],
+    id: 'live-edit', clip: true, shows: ['src/live/LiveSplitter.tsx', 'src/simulator/SimulatorView.tsx', 'src/modeler/vpl/CaNode.tsx'], size: [1300, 640],
     async run(app) {
       await board(app, 80, 80, true);
       await app.mode('Live');

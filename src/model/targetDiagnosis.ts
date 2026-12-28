@@ -381,7 +381,7 @@ function diagnoseAgents(model: CAModel, saved: CAModel): LayerDiagnosis {
   const noBehaviourRoot = !(model.agentGraphNodes ?? []).some(
     n => n.data.nodeType === 'behaviourStep' || n.data.nodeType === 'periodicStep');
   const emptyGraphReason = () => R('fastpath',
-    'The Agents graph has no Behaviour Step (or Periodic Step) yet, so there is no per-agent rule to compile. Add one and this re-evaluates.');
+    'The Agents graph has no Behavior Step (or Periodic Step) yet, so there is no per-agent rule to compile. Add one and this re-evaluates.');
 
   const js: EngineVerdict = {
     engine: 'js', ok: true, blockers: [],

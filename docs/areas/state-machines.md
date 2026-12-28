@@ -80,7 +80,7 @@ An arrow to a **group** arrives at the group's start state (`initialStateId`, el
 - `ALLOWED_IN_CHECK` is an **allowlist**: a check only reads. A new node is refused in a check until somebody adds it; the harness fails when a node that only reads is missing.
 - `NEEDS_THE_STEP.division` ([agentAbi.ts](src/modeler/vpl/compiler/agentAbi.ts)) lists what the Division Event cannot do: forces, and creating, dividing or killing agents. The editor and the compiler read the same list. The harness runs every agent node there.
 - A new arrow has **no condition yet**. That is an error, never an arrow that always fires.
-- Run State Machine works under Generation Step, Behaviour Step, Agent Periodic Step and Division Event only, that of a machine of the model under a Grid or Population Periodic Event only; a machine cannot run itself.
+- Run State Machine works under Generation Step, Behavior Step, Agent Periodic Step and Division Event only, that of a machine of the model under a Grid or Population Periodic Event only; a machine cannot run itself.
 
 ## Editing: pure functions, one history
 

@@ -37,7 +37,7 @@ export function inputText(model: CAModel, attrId: string, x: DiagramInput): stri
     case 'random': return `random, ${x.min} to ${x.max}`;
     case 'neighborCount': {
       const a = attributeOf(model, x.attributeId);
-      return `neighbours in ${model.neighborhoods.find(n => n.id === x.neighborhoodId)?.name ?? '(deleted)'} where ${name(a)}${testText(a, x.test)}`;
+      return `neighbors in ${model.neighborhoods.find(n => n.id === x.neighborhoodId)?.name ?? '(deleted)'} where ${name(a)}${testText(a, x.test)}`;
     }
     case 'agentCount': {
       const a = x.attributeId ? attributeOf(model, x.attributeId) : undefined;
@@ -79,7 +79,7 @@ export function automaticName(model: CAModel, x: DiagramInput, taken: readonly s
       case 'indicator': return model.indicators?.find(i => i.id === x.indicatorId)?.name;
       case 'random': return 'luck';
       case 'generation': return 'generation';
-      case 'neighborCount': return 'neighbours';
+      case 'neighborCount': return 'neighbors';
       case 'agentCount': return x.among;
       case 'state': return 'in_state';
     }

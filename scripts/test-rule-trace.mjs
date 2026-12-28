@@ -1639,7 +1639,7 @@ section('J. VALUES (P5) — raw writes back into the sentences the panel shows')
     const L = (k) => M.traceRootLabel(k, names);
     check('the root vocabulary names every shipped root',
       L('step') === 'Step' && L('init') === 'Init' && L('gridInit') === 'Grid Init'
-      && L('agentBehaviour') === 'Behaviour' && L('agentInit') === 'Agent Init'
+      && L('agentBehaviour') === 'Behavior' && L('agentInit') === 'Agent Init'
       && L('agentDivision') === 'Division'
       && L('outputMapping:m1') === 'Output Mapping (Heat)'
       && L('inputColor:m1') === 'Brush (Heat)'

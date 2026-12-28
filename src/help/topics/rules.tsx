@@ -208,7 +208,7 @@ export const rules: Topic = {
       A random start: each cell is sand with a chance of 30 percent.
     </Graph>
     <Graph of={seeds} alt="Grid Init Event leads to a Loop with 20 rounds. Its body runs Set Cell (at Position), with x and y from two Get Random nodes.">
-      Exactly 20 grains. An event that runs <b>once</b> has no cell of its own, so it says which one it means.
+      Exactly 20 grains. An event that runs <b>once</b> has no cell of its own, so it says which one it means. A node that needs one, such as <Node type="getCellAttribute" />, gets a sign there with what to use instead.
     </Graph>
     <p>
       <Node type="gridPeriodic" /> runs before the rule of the same generation. It can also change the <To topic="attributes">attributes of the model</To> with <Node type="setAttribute" />: a

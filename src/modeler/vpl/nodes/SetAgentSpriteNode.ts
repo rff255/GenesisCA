@@ -49,7 +49,7 @@ export const SetAgentSpriteNode: NodeTypeDef = {
   type: 'setAgentSprite',
   label: 'Set Agent Sprite',
   agentLabel: 'Set Sprite',
-  description: 'Control the agent’s sprite exhibition: change the sprite, set the frame, playback speed (frames/step; negative = reverse), rotation (an angle or a direction vector to align to), and size. Scale is read through the sprite asset’s Size mode — a multiple of the agent diameter, or (Absolute) a world-unit size that ignores the agent’s radius; 0 = use the asset’s own size. Tick only the facets you want to change. Leave Agent unwired for the current agent (Output Mapping / Behaviour graph), or wire a Create Agent handle to target a spawned agent in the Init Event.',
+  description: 'Control the agent’s sprite exhibition: change the sprite, set the frame, playback speed (frames/step; negative = reverse), rotation (an angle or a direction vector to align to), and size. Scale is read through the sprite asset’s Size mode — a multiple of the agent diameter, or (Absolute) a world-unit size that ignores the agent’s radius; 0 = use the asset’s own size. Tick only the facets you want to change. Leave Agent unwired for the current agent (Output Mapping / Behavior graph), or wire a Create Agent handle to target a spawned agent in the Init Event.',
   category: 'color',
   color: '#8e24aa',
   requirements: { bondGraph: true },

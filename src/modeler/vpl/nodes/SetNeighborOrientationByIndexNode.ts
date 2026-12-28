@@ -8,7 +8,7 @@ import { niCellExprStmts, INVALID_NI } from '../compiler/niCodec';
 export const SetNeighborOrientationByIndexNode: NodeTypeDef = {
   type: 'setNeighborOrientationByIndex',
   label: 'Set Neighbor Orientation By Index',
-  description: "Writes a value to one neighbour's orientation at the given NeighborIndex (packed dr/dc). Accepts an array of indices to write to multiple neighbours. Async-only; wraps the value via &amp; 3.",
+  description: 'Writes the orientation of one neighbor, given by its neighbor index, or of several, given by an array. Other numbers than 0-3 go around: 4 is 0 again. Async-only.',
   category: 'output',
   color: '#1976d2',
   requirements: { async: true, variegated: true },

@@ -137,7 +137,7 @@ function warnings(model: CAModel, attr: Attribute): MachineProblem[] {
     const places = [empty.id, ...groupPath(d, empty.groupId).map(g => g.id)];
     const why = 'Cells in it are skipped while all cells around them are empty (“Skip Isolated Empty Cells”)';
     if (places.some(id => ownedDef(model, attr.id, 'while', id)?.edges.length)) warn(`“while here” does not run for all of them. ${why}.`, empty.id);
-    for (const a of d.arrows) if (places.includes(a.from) && !looksAround(model, attr, a)) warn(`it can fire without a neighbour, but not everywhere. ${why}.`, a.id);
+    for (const a of d.arrows) if (places.includes(a.from) && !looksAround(model, attr, a)) warn(`it can fire without a neighbor, but not everywhere. ${why}.`, a.id);
   }
   return out;
 }

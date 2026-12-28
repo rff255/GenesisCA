@@ -11,7 +11,7 @@ import type { NodeTypeDef } from '../types';
 export const GetFacingOrientationNode: NodeTypeDef = {
   type: 'getFacingOrientation',
   label: 'Get Facing Orientation',
-  description: "Reads the orientation of the neighbour touching this cell in a fixed direction (N/E/S/W/diagonals). Does not use a neighborhood.",
+  description: "Reads the orientation of the neighbor touching this cell in a fixed direction (N/E/S/W/diagonals). Does not use a neighborhood.",
   category: 'data',
   color: '#1976d2',
   requirements: { variegated: true },

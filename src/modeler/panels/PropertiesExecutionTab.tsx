@@ -102,7 +102,7 @@ export function PropertiesExecutionTab() {
   const agentWebgpuSupported = topo.agents && isAgentGraphWebGPUSupported(model);
   const agentGraphEmpty = !(model.agentGraphNodes ?? []).some(
     n => n.data.nodeType === 'behaviourStep' || n.data.nodeType === 'periodicStep');
-  const noRuleYetHint = 'The Agents graph has no Behaviour Step (or Agent Periodic Step) yet, so there is no per-agent rule to compile. Add one and this re-evaluates.';
+  const noRuleYetHint = 'The Agents graph has no Behavior Step (or Agent Periodic Step) yet, so there is no per-agent rule to compile. Add one and this re-evaluates.';
 
   // Skip Isolated Empty Cells — opt-in large-grid optimization (CA-grid only).
   const cellAttrs = model.attributes.filter(a => !a.isModelAttribute);
@@ -216,7 +216,7 @@ export function PropertiesExecutionTab() {
                 auto: 'Picks the fastest engine this model can use, and re-picks as you edit. Never picks an engine the model cannot run on.',
                 wasm: 'Hand-compiled WebAssembly — typically several times faster than JS on dense neighborhoods, and exact: f64 math on one shared seeded stream, bit-identical to the JS reference.',
                 webgpu: 'WGSL compute shaders on the GPU — for very large grids and math-heavy per-cell work. Runs parallel rules only (synchronous update mode) and needs a browser with WebGPU. Statistical parity: f32 math + a per-cell RNG.'
-                  + (is3d ? ' In 3D the GPU runs the simulation while the voxel renderer reads colours back each step.' : ''),
+                  + (is3d ? ' In 3D the GPU runs the simulation while the voxel renderer reads colors back each step.' : ''),
                 js: 'The readable semantic reference — breakpointable in devtools and the source Show Code displays, but the slowest engine.',
               }}
               advanced={(
@@ -252,18 +252,18 @@ export function PropertiesExecutionTab() {
                 a full reinit (it's in needsFullInit). */}
             <Field
               label="Agent update mode"
-              title="Independent of the grid's update mode. Positions are snapshot-integrated in both modes; this governs attribute read/write visibility between agents. Asynchronous (sequential): single-buffered — a Set Attribute aimed at a neighbour is visible to a later agent this step; a cross-agent write needs a CPU engine. Synchronous (parallel): double-buffered — every agent reads the previous step; writes land at the step's end. All three agent engines honour both."
+              title="Separate from the update mode of the grid. Asynchronous: the agents run one after another, and what one changes, those after it already see in this generation. Synchronous: every agent reads how things were after the generation before. Positions change together at the end in both. All three engines can run both modes, with one exception: a rule that overwrites the state of another agent needs Asynchronous, on WebAssembly or JavaScript."
             >
               <Segmented
                 ariaLabel="Agent update mode"
                 value={cb?.agentUpdateMode ?? 'async'}
                 onChange={v => updateCenterBased({ agentUpdateMode: v as 'async' | 'sync' })}
                 options={[
-                  { value: 'async', label: 'Asynchronous', title: 'Sequential — single-buffered attributes; a neighbour write is visible to later agents this step. A cross-agent write needs a CPU engine.' },
-                  { value: 'sync', label: 'Synchronous', title: 'Parallel — double-buffered attributes; every agent reads the previous step. Runs on all engines.' },
+                  { value: 'async', label: 'Asynchronous', title: 'Sequential — what an agent changes, later agents see in this generation. Runs on all engines, but a rule that overwrites another agent needs WebAssembly or JavaScript.' },
+                  { value: 'sync', label: 'Synchronous', title: 'Parallel — every agent reads how things were after the generation before. Runs on all engines, but a rule cannot overwrite another agent.' },
                 ]}
               />
-              <Hint>{(cb?.agentUpdateMode ?? 'async') === 'sync' ? 'Parallel — every agent reads the previous step.' : 'Sequential — a neighbour write is visible to later agents this step.'}</Hint>
+              <Hint>{(cb?.agentUpdateMode ?? 'async') === 'sync' ? 'Parallel — every agent reads the previous step.' : 'Sequential — what an agent changes, later agents see in this generation.'}</Hint>
             </Field>
             <EngineSegment
               label="Agent engine"
@@ -272,11 +272,11 @@ export function PropertiesExecutionTab() {
               hints={{
                 auto: 'Picks the fastest agent engine this graph can use, and re-picks as you edit the agent rule.',
                 wasm: agentWasmSupported
-                  ? 'This agent graph runs on WebAssembly with JS bit-parity (the whole node catalogue is supported). Typically 2–5× faster than JS for heavy per-agent rules.'
+                  ? 'This agent graph runs on WebAssembly with JS bit-parity (the whole node catalog is supported). Typically 2–5× faster than JS for heavy per-agent rules.'
                   : agentGraphEmpty ? noRuleYetHint
                   : 'Selectable, but this graph has too many simultaneous Get-Nearby-Agents producers for the WASM scratch budget, so it falls back to JS.',
                 webgpu: agentWebgpuSupported
-                  ? 'This agent graph runs on WebGPU — behaviour + force passes dispatch on the GPU. Custom-force, async, bond-free models (the Particle Life / Boids class) run whole frames RESIDENT on the GPU; others pay a CPU↔GPU round-trip per generation, sized by the live population. Below a few thousand agents JS/WASM is usually faster. Statistical parity: f32 + a per-agent RNG.'
+                  ? 'This agent graph runs on WebGPU — behavior + force passes dispatch on the GPU. Custom-force, async, bond-free models (the Particle Life / Boids class) run whole frames RESIDENT on the GPU; others pay a CPU↔GPU round-trip per generation, sized by the live population. Below a few thousand agents JS/WASM is usually faster. Statistical parity: f32 + a per-agent RNG.'
                     + ((model.bondAttributes?.length ?? 0) > 0
                       ? ' Bond attributes run on the GPU too; when BOTH endpoints write the same attribute in the SAME step, which write lands is order-undefined there — write from one side, or make the rule symmetric.'
                       : '')
@@ -324,19 +324,19 @@ export function PropertiesExecutionTab() {
                 )}
               </Field>
             )}
-            <Field label="Processing range" title="An empty cell is ACTIVE (still processed) when a non-empty cell lies within this range. It must cover every neighbourhood the rule reads.">
+            <Field label="Processing range" title="An empty cell is ACTIVE (still processed) when a non-empty cell lies within this range. It must cover every neighborhood the rule reads.">
               <Segmented
                 ariaLabel="Processing range kind"
                 value={rangeKind}
                 onChange={v => patchSie({ rangeKind: v as 'neighborhood' | 'radius' })}
                 options={[
-                  { value: 'neighborhood', label: 'Neighbourhood', title: 'Use one of the model’s neighbourhoods as the range (symmetrized).' },
+                  { value: 'neighborhood', label: 'Neighborhood', title: 'Use one of the model’s neighborhoods as the range (symmetrized).' },
                   { value: 'radius', label: 'Distance', title: 'A radius + metric.' },
                 ]}
               />
             </Field>
             {rangeKind === 'neighborhood' ? (
-              <Field label="Range neighbourhood" title="The neighbourhood whose extent defines the active range.">
+              <Field label="Range neighborhood" title="The neighborhood whose extent defines the active range.">
                 <select className={styles.selectInput} value={sie?.neighborhoodId ?? ''} onChange={e => patchSie({ neighborhoodId: e.target.value })}>
                   <option value="">— select —</option>
                   {model.neighborhoods.map(n => <option key={n.id} value={n.id}>{n.name}</option>)}
@@ -359,7 +359,7 @@ export function PropertiesExecutionTab() {
                 </Field>
               </div>
             )}
-            <Hint>Isolated empty cells keep their state and colour and are not processed. Make sure the range covers your rule’s neighbourhood reads.</Hint>
+            <Hint>Isolated empty cells keep their state and color and are not processed. Make sure the range covers your rule’s neighborhood reads.</Hint>
           </ToggleCard>
         </Section>
       )}

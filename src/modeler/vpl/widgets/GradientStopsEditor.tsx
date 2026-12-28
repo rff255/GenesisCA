@@ -204,7 +204,7 @@ export function GradientStopsEditor({ stops, onChange }: { stops: GradStop[]; on
                 : { r: n.r, g: n.g, b: n.b, a: n.a });
             }}
             style={{ height: 24, flex: 1 }}
-            title={`Stop colour — ${rgbaToHex(selStop)}`}
+            title={`Stop color — ${rgbaToHex(selStop)}`}
           />
           <button
             onClick={() => deleteStop(safeIdx)}

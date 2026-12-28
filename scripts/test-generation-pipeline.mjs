@@ -334,7 +334,7 @@ const EXPECTED_ORDER_BOTH = [
   ok(new Set(phases.map(p => p.id)).size === phases.length, 'phase ids are unique');
   ok(phases.every(p => p.active || p.capability), 'every INACTIVE phase names what turns it on');
   // C8 (P9) now WRITES `presentation`, but only on the mover phases and only when
-  // the taint check passes. `both` has a bare Behaviour Step with no geometry read,
+  // the taint check passes. `both` has a bare Behavior Step with no geometry read,
   // so it IS presentational — the invariant that must hold either way is that no
   // phase OUTSIDE the mover set is ever marked (the cell half especially).
   ok(phases.every(p => p.presentation === undefined || M.PRESENTATION_PHASE_IDS.has(p.id)),
@@ -348,7 +348,7 @@ const EXPECTED_ORDER_BOTH = [
   ok(phases.filter(p => p.tempo === 'frame').every(p => idx[p.id] > idx['cell.step']),
     'frame-tempo phases come last');
   eq(byId(phases)['agent.divisionEvent'].tempo, 'event', 'the Division Event is EVENT tempo');
-  eq(byId(phases)['agent.behaviour'].owner, 'graph', 'the Behaviour Step is the USER\'s');
+  eq(byId(phases)['agent.behaviour'].owner, 'graph', 'the Behavior Step is the USER\'s');
   eq(byId(phases)['agent.integrate'].owner, 'engine', 'integration is the ENGINE\'s');
 }
 

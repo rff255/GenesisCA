@@ -303,7 +303,7 @@ const cellSettings = {
   'Affect Cells Under (set)': setting('agentGraphNodes', 'affectCellsUnder', '_port_value', { attributeId: 'cTag', op: 'set' }),
   'Overseer Set Model Attribute': setting('overseerGraphNodes', 'ovSetModelAttribute', '_port_value', { attributeId: 'cTag' }, isModelTag),
 };
-/** `count_<i>` output handles of a Neighbour Census: a WIRE holds the position.
+/** `count_<i>` output handles of a Neighbor Census: a WIRE holds the position.
  *  A deleted option's wire is DROPPED (never re-aimed), the others follow. */
 const censusWires = graph => ({
   fixed: true,
@@ -448,8 +448,8 @@ const HOLDERS = {
     'input parameter default': param('agentMappings', { tagAttributeId: 'aTag' }),
     'linked colours': colours('agentMappings', 'aTag'),
     'Update Attribute wrap count': wrapCount('agentGraphNodes', 'aTag'),
-    'Neighbour Census wires': censusWires('graph'),
-    'Neighbour Census wires inside a macro': censusWires('macro'),
+    'Neighbor Census wires': censusWires('graph'),
+    'Neighbor Census wires inside a macro': censusWires('macro'),
   },
   bond: {
     'the default value': own('bondAttributes', 'bTag', 'defaultValue'),
@@ -757,7 +757,7 @@ function run(M, log) {
   {
     // Wires: a census wired option by option, 'Waste' (1) deleted.
     const m = fixture();
-    HOLDERS.agent['Neighbour Census wires'].build(m);
+    HOLDERS.agent['Neighbor Census wires'].build(m);
     const base = m.agentGraphEdges, next = reduce(m, 'agent', OPTS.filter((_, i) => i !== 1)).agentGraphEdges;
     const adopt = M.adoptModelEdges;
     const canvas = base.map(e => ({ ...e, style: { strokeWidth: 2 }, selected: true }));
@@ -867,8 +867,8 @@ const CONTROLS = [
   forgets('agent input parameter default', 'agentMappings: after.agentMappings.map(x => remapMapping(x, attrId, edit))', ''),
   { ...forgets('linked colours', 'agentMappings: after.agentMappings.map(x => remapMapping(x, attrId, edit))', ''), hits: 'H agent | linked colours |' },
   forgets('Update Attribute wrap count', "if (nt === 'updateAttribute' &&", 'if (false &&'),
-  forgets('Neighbour Census wires', 'mapEdges(agentNodes, model.agentGraphEdges ?? [])', 'model.agentGraphEdges'),
-  forgets('Neighbour Census wires inside a macro', 'edges = mapEdges(d.nodes, d.edges)', 'edges = d.edges'),
+  forgets('Neighbor Census wires', 'mapEdges(agentNodes, model.agentGraphEdges ?? [])', 'model.agentGraphEdges'),
+  forgets('Neighbor Census wires inside a macro', 'edges = mapEdges(d.nodes, d.edges)', 'edges = d.edges'),
   forgets('preset: the parameter value', "['modelAttrs', 'startModelAttrs'] as const", "['startModelAttrs'] as const"),
   forgets('preset: the value a run starts from', "['modelAttrs', 'startModelAttrs'] as const", "['modelAttrs'] as const"),
   forgets('preset: a multi-axis table', "tableValues: undefined, tableData: v }).tableData", "tableValues: undefined, tableData: v }) && v"),

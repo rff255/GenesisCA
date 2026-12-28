@@ -141,7 +141,7 @@ export function detectMissingConfig(
       typeof id === 'string' && !!id &&
       [...model.attributes, ...(model.agentAttributes ?? [])].some(x => x.id === id && x.type === 'vector');
     if (isVectorAttrId(config.attributeId)) {
-      issues.push('This node can’t read/write a Vector attribute — read it via Get (Self) Attribute + Break Vector (or Get Neighbor Attr / Get Agent Attribute for a neighbour/agent), then wire the components.');
+      issues.push('This node can’t read/write a Vector attribute — read it via Get (Self) Attribute + Break Vector (or Get Neighbor Attr / Get Agent Attribute for a neighbor/agent), then wire the components.');
     }
   }
 

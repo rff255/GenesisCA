@@ -285,7 +285,7 @@ export function InfoPanelContent(_props: PanelContentProps = {}) {
             <span style={{ color: '#8090a0', fontSize: '0.62rem' }}>
               {BACKDROP_FORMATS_LABEL} — up to 4 MB. Stretched to the whole world rect and
               drawn UNDER the cells in the 2D simulator (opacity + Show live there). Cells
-              painted fully opaque hide it — give the Output Mapping colours some alpha, or
+              painted fully opaque hide it — give the Output Mapping colors some alpha, or
               hide the CA Grid layer, to let the map show through.
             </span>
             {backdropError && (

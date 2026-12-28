@@ -13,7 +13,7 @@ import { niCellExprStmts, INVALID_NI } from '../compiler/niCodec';
 export const GetNeighborOrientationByIndexNode: NodeTypeDef = {
   type: 'getNeighborOrientationByIndex',
   label: 'Get Neighbor Orientation By Index',
-  description: "Reads one neighbour's orientation at the given NeighborIndex (packed dr/dc). If given an array of indices, reads the first one. Returns 0 when the index is the INVALID_NI sentinel.",
+  description: 'Reads the orientation of one neighbor, given by its neighbor index. From an array it takes the first. Gives 0 for “no neighbor”.',
   category: 'data',
   color: '#1976d2',
   requirements: { variegated: true },

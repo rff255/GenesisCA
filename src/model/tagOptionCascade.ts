@@ -138,7 +138,7 @@ function remapNode(n: GraphNode, h: Holders): GraphNode {
   return changed ? { ...n, data: { ...n.data, config: next } } : n;
 }
 
-/** A Neighbour Census has one output PER OPTION, so its wires hold positions too.
+/** A Neighbor Census has one output PER OPTION, so its wires hold positions too.
  *  The wire of a deleted option is dropped, never re-aimed: another option's
  *  count would be a silently wrong number (the reducer's own edge rule). Edge ids
  *  are kept — the canvas matches wires by id. */

@@ -6,7 +6,7 @@ import type { NodeTypeDef } from '../types';
 export const BreakColorNode: NodeTypeDef = {
   type: 'breakColor',
   label: 'Break Color',
-  description: 'Split a colour value back into its R / G / B / A channels.',
+  description: 'Split a color value back into its R / G / B / A channels.',
   category: 'color',
   color: '#c2185b',
   ports: [

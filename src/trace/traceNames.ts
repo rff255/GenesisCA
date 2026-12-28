@@ -57,7 +57,7 @@ export function resolveLabel(
   model: CAModel, loweredId: string, kind: TraceGraphKind,
 ): { label: string; macroName?: string; nodeId: string; portId?: string } {
   const o = resolveRecordOrigin(loweredId, kind);
-  if (o.nodeId.startsWith('linked:')) return { label: 'a linked colour pass', nodeId: o.nodeId };
+  if (o.nodeId.startsWith('linked:')) return { label: 'a linked color pass', nodeId: o.nodeId };
   const defPath = macroDefPath(o.macroPath ?? []);
   const macroName = graphName(model, defPath[defPath.length - 1]);
   return {

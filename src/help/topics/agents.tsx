@@ -98,7 +98,7 @@ export const census = example({
 export const agentsTopic: Topic = {
   id: 'agents', title: 'Agents: the basics',
   lead: 'Things that move freely, instead of sitting in a grid: birds, cells of a tissue, particles, the nodes of a network.',
-  words: 'bond graph center based off lattice behaviour step capability capabilities profile preset population seed agents tab attribute by id',
+  words: 'bond graph center based off lattice behavior step capability capabilities profile preset population seed agents tab attribute by id',
   body: () => <>
     <Pic id="agents-boids" alt="Hundreds of small agents in the Simulator. They start in all directions, and soon fly together in flocks.">
       <Model>Boids - Flocking</Model>: every agent looks at its neighbors, and a flock appears.
@@ -214,7 +214,7 @@ export const motion: Topic = {
       Lists of agents can be worked with: <Node type="filterAgents" agents />, <Node type="joinAgents" agents />, <Node type="pickRandomAgent" agents />. <Node type="getAgentsAttribute" agents /> reads one
       attribute of all of them, ready to be added up or counted.
     </p>
-    <Tip care>Set <Ui>Neighbour query radius</Ui> at least as large as the largest radius you use, or some neighbors are not found. But no larger, as that makes it slow.</Tip>
+    <Tip care>Set <Ui>Neighbor query radius</Ui> at least as large as the largest radius you use, or some neighbors are not found. But no larger, as that makes it slow.</Tip>
 
     <H at="physics">Forces that come built in</H>
     <table>

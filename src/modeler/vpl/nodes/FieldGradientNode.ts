@@ -10,7 +10,7 @@ export const FieldGradientNode: NodeTypeDef = {
   type: 'fieldGradient',
   label: 'Field Gradient',
   agentLabel: 'Field Gradient (CA Grid)',
-  description: "The (∂x, ∂y) gradient of a cell attribute (the field) at the agent's position — for chemotaxis.",
+  description: "In which direction, and how steeply, a cell attribute (the field) rises at the agent's place. Move that way to climb toward more of it (chemotaxis).",
   category: 'data',
   color: '#00695c',
   requirements: { bondGraph: true },

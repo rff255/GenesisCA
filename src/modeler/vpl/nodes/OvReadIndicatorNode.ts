@@ -10,7 +10,7 @@ import type { NodeTypeDef } from '../types';
 export const OvReadIndicatorNode: NodeTypeDef = {
   type: 'ovReadIndicator',
   label: 'Read Indicator',
-  description: 'Reads the current value of an indicator (the measurement layer). For frequency indicators, pick the category to read. Always reads the latest simulated value.',
+  description: 'Reads the current value of an indicator. Of a frequency indicator, pick the category to read. It is always the latest simulated value.',
   category: 'data',
   color: '#00838f',
   requirements: { overseer: true },

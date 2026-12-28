@@ -82,7 +82,7 @@ export function expandPeriodicSteps(
   const periodicIds = new Set(periodics.map(n => n.id));
   const origin: TraceOriginMap = new Map();   // Rule Trace (S2)
 
-  // The root every gate hangs off: the user's Behaviour Step when present (its
+  // The root every gate hangs off: the user's Behavior Step when present (its
   // own chain keeps running unconditionally), else a synthesized one. Either way
   // exactly ONE ends up in the output, so `nodes.find(behaviourStep)` in the
   // three agent compilers still resolves to a single root.

@@ -94,7 +94,7 @@ export const MODEL_ARCHETYPES: ModelArchetype[] = [
   },
   {
     id: 'empty', label: 'Empty',
-    description: "Today's New, unchanged — a bare 2D grid with nothing seeded.",
+    description: 'An empty 2D grid with nothing on it, for a rule of your own.',
     tags: ['grid', '2D'],
   },
 ];

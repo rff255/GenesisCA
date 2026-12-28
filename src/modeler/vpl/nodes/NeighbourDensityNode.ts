@@ -1,6 +1,6 @@
 import type { NodeTypeDef } from '../types';
 
-/** Neighbour Density — how many OTHER agents are near this one (Bond-Graph
+/** Neighbor Density — how many OTHER agents are near this one (Bond-Graph
  *  Agents). A FIRST-CLASS local-density measure, distinct from bond degree (a
  *  free-floating agent has density but no bonds). Drives crowding rules (divide
  *  when uncrowded, jam when packed, differential adhesion).
@@ -16,11 +16,11 @@ import type { NodeTypeDef } from '../types';
  *     target compiles into `Get Nearby Agents(radius) → Array Length`
  *     (`densityExpand.ts`), so it runs on JS / WASM / WebGPU with zero per-target
  *     emit and costs one spatial-hash query. Keep the radius ≤ the model's
- *     Neighbour Query Radius (Properties › Motion): the hash stencil is sized to
+ *     Neighbor Query Radius (Properties › Motion): the hash stencil is sized to
  *     that, so a larger radius silently under-counts. */
 export const NeighbourDensityNode: NodeTypeDef = {
   type: 'neighbourDensity',
-  label: 'Neighbour Density',
+  label: 'Neighbor Density',
   description: 'Outputs how many other agents are nearby (local crowding). Radius unwired/0 = the engine’s interaction range (free, one generation stale); wire or type a Radius for a fresh count at that absolute distance.',
   category: 'data',
   color: '#5e35b1',

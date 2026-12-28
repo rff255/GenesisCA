@@ -234,6 +234,7 @@ import type { QuickAddPayload } from './graphState';
 import { detectEdgeHazard, isNodeAvailable } from './nodes/nodeValidation';
 import { ownedGraph, whoHas, whyNotHere } from './ownedGraph';
 import { bestMatch, usableFrom } from './quickAddPick';
+import { searchable } from './nodeSearch';
 import { ownedGraphName } from '../../model/stateMachine';
 import { StateDiagramEditor } from '../stateMachine/StateDiagramEditor';
 import { setShowAllAttributes, useShowAllAttributes } from '../stateMachine/attributeScope';
@@ -3532,7 +3533,7 @@ export function GraphEditorInner() {
       const def = getNodeDef(nodeType);
       if (!def || whyNotHere(nodeType, modelRef.current)) return null;
       // Singleton event roots — only one per graph (the compiler takes the first;
-      // a duplicate Behaviour Step would be silently dead).
+      // a duplicate Behavior Step would be silently dead).
       if (SINGLETON_NODE_TYPES.has(nodeType)) {
         const dup = nodesRef.current.some(
           n => (n.data as Record<string, unknown>)?.nodeType === nodeType,
@@ -5911,9 +5912,9 @@ export function GraphEditorInner() {
     const origin = target && (target.type === 'connection-drop' || target.type === 'link-splice')
       ? target.origin
       : null;
-    const q = dropMenuSearch.trim().toLowerCase();
+    const q = searchable(dropMenuSearch.trim());
     const textMatch = (label: string, desc?: string): boolean =>
-      !q || label.toLowerCase().includes(q) || (desc ?? '').toLowerCase().includes(q);
+      !q || searchable(label).includes(q) || searchable(desc ?? '').includes(q);
     const items: DropMenuItem[] = [];
     if (origin && origin.kind === 'output' && textMatch('Reroute', 'relay')) {
       items.push({ key: '__reroute', label: 'Reroute', kind: 'reroute' });
@@ -6898,7 +6899,7 @@ export function GraphEditorInner() {
             <button
               className={`${styles.graphTab} ${activeGraph === 'agents' ? styles.graphTabActive : ''}`}
               onClick={() => setActiveGraph('agents')}
-              title="The off-lattice agent behaviour rule (Bond-Graph Agents)"
+              title="The off-lattice agent behavior rule (Bond-Graph Agents)"
             >
               <span className={styles.graphTabDot} style={{ background: '#7e57c2' }} />
               Agents

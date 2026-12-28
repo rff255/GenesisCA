@@ -47,9 +47,9 @@ function whyNotUnder(root: GraphNode, n: GraphNode, model: CAModel, wired: (id: 
     case 'initEvent': case 'inputColor': case 'outputMapping':
       return type === 'markCellUpdated' ? 'here. It tells a running generation to leave a cell out, so use it in the Generation Step.' : '';
     case 'divisionEvent':
-      return NEEDS_THE_STEP.division.has(type) ? 'right after a division. Use it in the Behaviour Step.' : '';
+      return NEEDS_THE_STEP.division.has(type) ? 'right after a division. Use it in the Behavior Step.' : '';
     case 'agentInputMapping':
-      return NEEDS_THE_STEP.input.has(type) ? 'in an Input Mapping. Use it in the Behaviour Step.' : '';
+      return NEEDS_THE_STEP.input.has(type) ? 'in an Input Mapping. Use it in the Behavior Step.' : '';
   }
   return '';
 }

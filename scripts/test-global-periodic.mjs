@@ -110,14 +110,14 @@ section('A. Editor surface + the rename');
   const ap = M.getNodeDef('agentPeriodic');
   check('periodicStep KEEPS its type id', !!ps && ps.type === 'periodicStep');
   check('periodicStep label is "Agent Periodic Step"', ps?.label === 'Agent Periodic Step', ps?.label);
-  check('periodicStep description leads with PER AGENT', /runs\s+PER\s+AGENT/i.test(ps?.description ?? ''), ps?.description?.slice(0, 60));
+  check('periodicStep description leads with EVERY agent', /^Runs for EVERY agent/.test(ps?.description ?? ''), ps?.description?.slice(0, 60));
   check('gridPeriodic registered', !!gp);
   check('agentPeriodic registered', !!ap);
   check('gridPeriodic label', gp?.label === 'Grid Periodic Event', gp?.label);
   check('agentPeriodic label', ap?.label === 'Population Periodic Event', ap?.label);
   // A GLOBAL root must say so, or it is the very confusion this feature fixes.
-  check('gridPeriodic description says GLOBALLY', /GLOBALLY/.test(gp?.description ?? ''));
-  check('agentPeriodic description says GLOBALLY', /GLOBALLY/.test(ap?.description ?? ''));
+  check('gridPeriodic description says once for the whole grid', /once for the whole grid, not per cell/.test(gp?.description ?? ''));
+  check('agentPeriodic description says once for the whole model', /once for the whole model, not per agent/.test(ap?.description ?? ''));
   check('both are event roots (white)', gp?.category === 'event' && ap?.category === 'event' && gp?.color === '#ffffff' && ap?.color === '#ffffff');
 
   // NOT singletons — several cadences per graph is the point (as for periodicStep).
@@ -402,7 +402,7 @@ const agentModelWith = (nodes, edges, cb = {}) => M.migrateForHarness({
 const SPAWN_N = 3;
 const buildSpawnModel = (period, phase, count = SPAWN_N) => {
   const g = mkGraph();
-  g.n('behaviourStep');            // the agent graph still needs its Behaviour Step
+  g.n('behaviourStep');            // the agent graph still needs its Behavior Step
   const ap = g.n('agentPeriodic', { period, phase });
   const loop = g.n('loop', { mode: 'count' });
   const cnt = g.n('getConstant', { constType: 'number', constValue: String(count) });

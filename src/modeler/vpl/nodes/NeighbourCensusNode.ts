@@ -1,7 +1,7 @@
 import type { NodeTypeDef } from '../types';
 
 /** Neighbour State Census — the multiset of neighbour states as ONE node with
- *  one labelled INTEGER output per state value of a tag/bool agent attribute,
+ *  one labelled INTEGER output per state value of a tag or binary agent attribute,
  *  plus a `Total` (the live neighbour count).
  *
  *  This is the only legal input to a HOMOGENEOUS graph rule: a node cannot name
@@ -19,8 +19,8 @@ import type { NodeTypeDef } from '../types';
  *  `expandForceToAgents` pattern) and needs no entry in any supported-types set. */
 export const NeighbourCensusNode: NodeTypeDef = {
   type: 'neighbourCensus',
-  label: 'Neighbour Census',
-  description: 'Counts the neighbours in each state of a tag/bool agent attribute — one output port per state value, plus the total. The input a graph rule reads.',
+  label: 'Neighbor Census',
+  description: 'Counts the neighbors in each state of a tag or binary agent attribute — one output port per state value, plus the total. The input a graph rule reads.',
   category: 'aggregation',
   color: '#5e35b1',
   requirements: { bondGraph: true },

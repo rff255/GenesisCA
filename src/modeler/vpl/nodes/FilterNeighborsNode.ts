@@ -13,7 +13,7 @@ import { niCellExprStmts } from '../compiler/niCodec';
 export const FilterNeighborsNode: NodeTypeDef = {
   type: 'filterNeighbors',
   label: 'Filter Neighbors',
-  description: 'Keeps NeighborIndices whose attribute passes the comparison. Outputs both the filtered NI array and its element count. Requires an Indexes input (e.g., from Get All Neighbor Indexes).',
+  description: 'Keeps the neighbors whose attribute passes the comparison. Outputs their neighbor indexes and how many there are. Needs Indexes to choose from (e.g. from Get All Neighbor Indexes).',
   category: 'aggregation',
   color: '#e65100',
   ports: [

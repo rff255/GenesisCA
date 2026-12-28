@@ -89,6 +89,7 @@ genesis-ca/
 │   │       ├── graphHistory.ts         # One undo history for the rules, macros, state diagrams and their graphs
 │   │       ├── ownedGraph.ts           # The graph of a check or an action on the canvas: which nodes work there, which attributes its state has
 │   │       ├── quickAddPick.ts         # Which entry Enter takes in the two lists that add a node
+│   │       ├── nodeSearch.ts           # searchable(): one spelling for every search over nodes
 │   │       ├── adoptModelConfigs.ts    # Three-way merge that brings reducer rewrites of node settings and wires onto the canvas's own copy (and its undo stacks)
 │   │       ├── alignmentSnap.ts        # Pure Ctrl-drag alignment-guide geometry (computeAlignmentSnap + sameGuides)
 │   │       ├── autoLayout.ts           # "Organize": the DOM-free auto-layout (computeAutoLayout + STYLE_PADDING + clusterByX + rectContainsCentre, the ONE group-containment predicate GraphEditor's group drag also uses)
@@ -130,8 +131,8 @@ genesis-ca/
 │   │           ├── multiAttrExpand.ts # Pre-compile pass: expands multi-slot Get/Set Attribute nodes (extraCount + attr_N slots) into single-slot primitives (gets split per slot, sets become a flow splice) — all 6 front-ends; also exports the editor slot-port builder
 │   │           ├── storedKinds.ts    # Pre-compile pass: what a rule stores fits its place: Binary is Yes when not 0, whole numbers are cut, alike on every engine
 │   │           ├── expandComposites.ts # Pre-compile pass: lowers vector/color Make/Break/Vector-Op (+ Apply Force vector mode) to scalar arithmeticOperator/getConstant nodes — so all 3 targets run composites natively
-│   │           ├── censusExpand.ts    # Pre-compile pass (GRA P1): lowers Neighbour Census to the gather + one Count Matching per CONSUMED state port (+ Array Length for Total) in all 3 agent front-ends — zero per-target emit; also exports the editor count-port builder
-│   │           ├── densityExpand.ts   # Pre-compile pass: an ACTIVE Radius on Neighbour Density lowers it to Get Nearby Agents + Array Length in all 3 agent front-ends (zero per-target emit); also owns the activation predicate + `agentGraphReadsEngineDensity`, THE shared engine-density-consumer gate
+│   │           ├── censusExpand.ts    # Pre-compile pass (GRA P1): lowers Neighbor Census to the gather + one Count Matching per CONSUMED state port (+ Array Length for Total) in all 3 agent front-ends — zero per-target emit; also exports the editor count-port builder
+│   │           ├── densityExpand.ts   # Pre-compile pass: an ACTIVE Radius on Neighbor Density lowers it to Get Nearby Agents + Array Length in all 3 agent front-ends (zero per-target emit); also owns the activation predicate + `agentGraphReadsEngineDensity`, THE shared engine-density-consumer gate
 │   │           ├── bondRequestQueue.ts # GRA P4/P4b: the per-agent STRUCTURAL REQUEST QUEUE shape (slots/base/overflow bucket, the +2 lane encoding, the NEGATIVE-break-lane Form-Between op kind, the usage gate) — the ONE definition the 4 consumers derive from
 │   │           ├── bondRequestEmitJS.ts # GRA P4/P4b: the ONE JS emitter for Form / Break / Rewire / Form-Between Bond (one queue entry carries both sides, so a rewire is atomic by construction; a NEGATIVE break lane marks Form Between)
 │   │           ├── dividePartition.ts # GRA P5: the DIVISION BOND PARTITION — the spec (tension / alternate / byBondAttribute + the D4 daughter-bond policy), the MODEL-derived key-sorted TABLE + the idempotent code assignment all 3 agent front-ends call, consumed by the engine's divideAgent
@@ -233,6 +234,8 @@ genesis-ca/
 │   │   ├── macroReferences.ts        # M1: which MODEL ELEMENTS a macro's subgraph names (config values, ids embedded in KEYS + edge HANDLES, the transitive closure) → the `.gcamacro` `references` bundle
 │   │   ├── defaultModel.ts           # EMPTY_MODEL (for New + the initial state on every app load)
 │   │   ├── archetypes.ts             # C7 (P6): MODEL_ARCHETYPES + buildArchetypeModel — the New-model seeds (pure)
+│   │   ├── gpuAvailability.ts        # Is there a graphics card for WebGPU on this computer? Asked at the start, corrected by the worker
+│   │   ├── useGpuAvailable.ts        # The same for React components
 │   │   ├── agentCapabilities.ts      # Agent Capability Profiles: presets + dependency closure + node→capability table + usage-widened migration inference + footprint estimate (the single source of truth)
 │   │   ├── fileOperations.ts         # .gcaproj save/load/download + .gcastate serialization
 │   │   ├── agentTypeRemovalMigration.ts # Strips the removed built-in agent `type` from legacy files (setAgentType nodes, createAgent _port_type, behaviourStep myType edges); wired into LOAD_MODEL + macroImport + the dev harness
@@ -255,7 +258,7 @@ genesis-ca/
 │   ├── help/                         # For help-pictures: scenes/ (one per picture), the browser, the pointer, animated WebP
 │   ├── gen-cubic-gra.mjs             # the cubic triangle-split automaton — RETIRED from the shipped library (generator kept; regenerates public/models/Cubic GRA.gcaproj)
 │   ├── gen-sdca.mjs                  # GRA flagship: Ilachinski-Halpern dual coupling + the hysteresis band
-│   ├── gen-life-on-bonds.mjs         # GRA: Conway via the Neighbour Census over a bonded Moore ring (the O7 differential oracle)
+│   ├── gen-life-on-bonds.mjs         # GRA: Conway via the Neighbor Census over a bonded Moore ring (the O7 differential oracle)
 │   ├── gen-graph-metrics-sweep.mjs   # GRA: the measurement half — six graph indicators + the Overseer sweep protocol
 │   ├── gen-growing-graphs.mjs        # GRA: Cousin's binary cubic GRA, ported from znah's demo (topology AND physics)
 │   ├── gen-organism.mjs              # Organism: the sample for state machines (stem cells → blood, nerves, skin, sperm line), written with diagramLib.mjs
@@ -273,6 +276,7 @@ genesis-ca/
 │   ├── code-features.mjs            # Shared: what the code emitted for a test case has that no other has (lines of JS / WGSL, rows of WASM instructions), and the choice of the cases that are needed
 │   ├── pick-gpu-models.mjs          # Of the models that harnesses wrote with --write <dir>, those a real graphics card must run: one per construct; --machines: which random machines verify-state-machines.mjs runs (state-machines-random.json)
 │   ├── verify-generation-loop.mjs    # What one generation is, in the real worker on every pair of engines: small models against values worked out by hand; source-mutation controls
+│   ├── verify-app-simulator.mjs      # The Simulator in the real app, in a browser without a graphics card
 │   ├── verify-model-machines.mjs     # State machines of the whole model, rules that set model attributes, and the order inside a generation: the real worker through random scripts against model-machine-interpreter.mjs; --write <dir> for model-machine-gpu-page.mjs. All three drive a worker through model-machine-follow.mjs
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --full for all random machines; --write <dir> for pick-gpu-models.mjs and then state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
 │   ├── verify-live-diagram.mjs       # The real worker: counts per state, state breakpoints, brush and ownership, an empty graph; source-mutation controls

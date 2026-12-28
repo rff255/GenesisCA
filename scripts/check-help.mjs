@@ -7,7 +7,8 @@
 //   • a <Node>, <Model>, <Pic> or <To> names something that does not exist, or the app links to a missing page,
 //   • an example graph has a node or port that is gone (it stops while it is loaded),
 //   • a picture is missing in a theme, has no text for those who cannot see it, or is on no page,
-//   • the text has words the app does not use (bool, float, colour, neighbour …).
+//   • the text has words the app does not use (bool, float, colour, neighbour …),
+//   • a text of the APP has British spelling, or the sentence of a node has "&deg;" or a word of the code in it.
 // Pictures whose files changed since they were taken are only listed: `npm run help:pictures -- --stale`
 // takes them again, and leaves alone what still looks the same.
 //
@@ -36,6 +37,7 @@ await build({
     export { Graph } from './src/help/Graph.tsx';
     export { PICTURES } from './src/help/pictures.gen.ts';
     export { getNodeDef, getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
+    export { bestMatch } from './src/modeler/vpl/quickAddPick.ts';
     export { createElement } from 'react';`, resolveDir: ROOT, loader: 'ts' },
   bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'error', jsx: 'automatic',
   define: { 'import.meta.env.BASE_URL': '"/"', 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true', 'import.meta.env': '{}' },
@@ -46,7 +48,7 @@ await build({
     b.onLoad({ filter: /.*/, namespace: 'none' }, () => ({ contents: 'export default "";', loader: 'js' }));
   } }],
 });
-const { TOPICS, kit, Graph, PICTURES, getNodeDef, getAllNodeDefs, createElement } = await import(pathToFileURL(out).href);
+const { TOPICS, kit, Graph, PICTURES, getNodeDef, getAllNodeDefs, bestMatch, createElement } = await import(pathToFileURL(out).href);
 rmSync(dir, { recursive: true, force: true });
 
 // --- every text of the app, without comments ----------------------------------------------------
@@ -123,6 +125,28 @@ function faultsOf(topics, all, shown = new Set()) {
   return faults;
 }
 
+// --- the app's own texts ------------------------------------------------------------------------
+const BRITISH = /(?<![\w$.])(\w*(?:colour|neighbour|behaviour|honour)\w*|centre[ds]?|catalogues?|cancell(?:ed|ing)|(?:re)?(?:initial|normal|raster|vector|material|organ|optim|summar)is(?:e[sd]?|ing|ation))(?![\w$])/i;
+/** Sentences and labels; not one word alone (mostly an id) and not a piece of GPU code. */
+const isRead = t => t.includes(' ') && !/@group|@vertex|@fragment|#version|\b[fiu]32\b|\bvec[234]\b/.test(t);
+/** Without namesInTheCode, which Show Code quotes. */
+const british = t => BRITISH.exec(t.replace(/\w*[a-z][A-Z]\w*/g, ''))?.[0];
+const CODE = /&#?\w+;|INVALID_NI|\bdr\/dc|\bsplat\b|⇒|\b(?:bool|float)\b/;
+const faultsOfTexts = (texts, defs) => [
+  ...texts.filter(t => isRead(t) && british(t)).map(t => `the app says "${british(t)}" (American spelling, please): …${t.slice(0, 70)}`),
+  ...defs.flatMap(d => [d.label, d.description, d.agentLabel, d.agentDescription].filter(t => t && (CODE.test(t) || british(t))).map(t => `the node ${d.type} says "${CODE.exec(t)?.[0] ?? british(t)}"`)),
+];
+if (faultsOfTexts(['Count of neighbours', 'behaviourStep', 'let colour : f32 = 1.0;', 'max(1, neighbourQueryRadius)'], [{ type: 'x', label: 'X', description: 'Turn by 90&deg;' }, { type: 'y', label: 'Neighbor' }]).length !== 2) {
+  console.error('The check of the texts of the app is itself broken.'); process.exit(1);
+}
+
+// Whoever types the old spelling of a node, or a part of it, still finds it.
+const labels = getAllNodeDefs().map(d => ({ label: d.label }));
+for (const [typed, label] of [['behaviour', 'Behavior Step'], ['Neighbou', 'Neighbor'], ['neighbour census', 'Neighbor Census'], ['colour sc', 'Color Scale'], ['color sc', 'Color Scale']]) {
+  const got = labels[bestMatch(labels, typed)].label;
+  if (!got.startsWith(label)) { console.error(`Typing "${typed}" finds "${got}" instead of "${label}".`); process.exit(1); }
+}
+
 // --- a page that is wrong in every way ----------------------------------------------------------
 const h = createElement;
 const wrong = { id: 'wrong', title: 'Wrong', lead: 'A colour', body: () => [
@@ -133,7 +157,7 @@ const found = faultsOf([wrong], [wrong]).length;
 if (found !== 10) { console.error(`The check itself is broken: it found ${found} of the 10 faults of the wrong page.`); process.exit(1); }
 
 // --- the real ones ------------------------------------------------------------------------------
-const shown = new Set(), faults = faultsOf(TOPICS, TOPICS, shown), where = places(TOPICS);
+const shown = new Set(), faults = [...faultsOf(TOPICS, TOPICS, shown), ...faultsOfTexts([...said], getAllNodeDefs())], where = places(TOPICS);
 for (const id of Object.keys(PICTURES)) if (!shown.has(id)) faults.push(`the picture ${id} is on no page`);
 for (const l of appLinks) if (l.title) { if (!TOPICS.some(t => t.title === l.title)) faults.push(`${l.file} says "See Help › ${l.title}", and no page has that title`); }
 else if (!where.has(l.topic) || (l.at && !where.get(l.topic).has(l.at))) faults.push(`${l.file} links to "${l.topic}${l.at ? `, ${l.at}` : ''}", which does not exist`);

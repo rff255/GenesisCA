@@ -261,7 +261,7 @@ async function runSuite(M, { quiet = false, showWitness = false } = {}) {
       node('r', 'behaviourStep'), node('n', 'neighbourCensus', { attributeId: 'a', source }),
       node('s', 'setAttribute', { attributeId: 'a' }),
     ], [fEdge('r', 'do', 's', 'do'), vEdge('n', 'count_1', 's', 'value')]);
-    eq(V(m), expected, `Neighbour Census over '${source}' → attribute must be ${expected ? 'clean' : 'tainted'}`);
+    eq(V(m), expected, `Neighbor Census over '${source}' → attribute must be ${expected ? 'clean' : 'tainted'}`);
   }
 
   // 2h. FIELD DEPOSITS taint unconditionally — the LOCATION is the position.

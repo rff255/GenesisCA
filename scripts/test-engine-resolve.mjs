@@ -269,7 +269,7 @@ for (const [f, contract, expect, why] of AUTO_AGENT_CASES) {
 {
   const m = migrateForHarness(load('Boids - Flocking.gcaproj'));
   const bs = m.agentGraphNodes.find(n => n.data?.nodeType === 'behaviourStep');
-  ok(!!bs, 'capacity case: the sample has a Behaviour Step root');
+  ok(!!bs, 'capacity case: the sample has a Behavior Step root');
   // Chain N forEach flow nodes off the root, each fed by its OWN nearby query,
   // so every producer is behaviour-REACHABLE (the gates walk that cone).
   let prev = bs, prevPort = 'output_flow_do';

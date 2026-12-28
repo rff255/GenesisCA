@@ -159,7 +159,7 @@ function KeySourceField({ label, value, model, onChange }: {
           <NumberField className={styles.numberInput} value={intRange.max} integer
             onNumber={n => onChange({ kind: 'intRange', min: Math.min(intRange.min, Math.floor(n)), max: Math.floor(n) })}
             style={{ width: 52, height: 20 }} noSpinner />
-          <span style={{ color: '#556' }} title="Axis labels are the integers min..max — the natural axis for neighbour-count rule tables">
+          <span style={{ color: '#556' }} title="Axis labels are the integers min..max — the natural axis for neighbor-count rule tables">
             ({Math.max(0, intRange.max - intRange.min) + 1} values)
           </span>
         </div>
@@ -711,7 +711,7 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
                     }}
                     title={isMulti && (selected.axes?.length ?? 0) !== 2
                       ? 'Switching back to rows × columns needs exactly 2 axes'
-                      : 'Rows × columns (classic), or up to 6 positional axes (N-D rule tables — e.g. state × face/edge/corner neighbour counts)'}
+                      : 'Rows × columns (classic), or up to 6 positional axes (N-D rule tables — e.g. state × face/edge/corner neighbor counts)'}
                   >
                     <option value="legacy">Rows × columns (2-axis)</option>
                     <option value="multi">Multi-axis (up to {MAX_LOOKUP_AXES})</option>
@@ -880,7 +880,7 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
                   value={selected.defaultValue || '#808080'}
                   onChange={hex => updateAttribute(selected.id, { defaultValue: hex })}
                   style={{ width: '100%', height: 30 }}
-                  title="Default colour — alpha is exposed to the graph via Get Model Attribute's A output"
+                  title="Default color — alpha is exposed to the graph via Get Model Attribute's A output"
                 />
               ) : selected.type === 'tag' ? (
                 <select

@@ -142,7 +142,7 @@ export function MacroImportDialog({ plan, model, onImport, onCancel }: Props) {
             <div className={`${shared.meta} ${shared.warn}`}>⚠ {row.inertWarning}</div>
           )}
           {row.action === 'discard' && row.carried && (
-            <div className={shared.meta}>discarded — nodes naming it will reference nothing (today’s behaviour)</div>
+            <div className={shared.meta}>discarded — nodes naming it will reference nothing (today’s behavior)</div>
           )}
           {live.map((w, i) => (
             <div key={i} className={`${shared.meta} ${shared.warn}`}>⚠ {w}</div>

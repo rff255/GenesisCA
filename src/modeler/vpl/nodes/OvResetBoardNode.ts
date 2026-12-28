@@ -7,7 +7,7 @@ import type { NodeTypeDef } from '../types';
 export const OvResetBoardNode: NodeTypeDef = {
   type: 'ovResetBoard',
   label: 'Reset Board',
-  description: 'Resets the simulation like the transport Reset: defaults + Init Events, generation back to 0, indicators re-initialised. Typically the first step of each run.',
+  description: 'Resets the simulation like the transport Reset: defaults + Init Events, generation back to 0, indicators re-initialized. Typically the first step of each run.',
   category: 'output',
   color: '#3949ab',
   requirements: { overseer: true },

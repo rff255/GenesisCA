@@ -123,6 +123,15 @@ state it was."**
 
 ---
 
+## ⚠ A WORKER WITHOUT ITS GRAPHICS CARD CANNOT GO ON
+
+`gpuGone { lost, why }` is not a fallback. What the CPU engines need was never built (`nbrTableDropped`,
+`attrWriteAliased`), or the board was only in the memory of the card. So the page starts a **new** worker
+(`onGpuGone` in SimulatorView): on the card if it is back, otherwise on another engine
+([`engines-and-targets.md`](engines-and-targets.md) § *The computer counts too*). A card that is lost again within 20
+seconds of the start is not tried again, because the model itself may be what stops it. A card that only DREW the agents is no
+reason to restart: the page draws them from then on. A message from a worker that was already replaced is ignored.
+
 ## LIVE mode adds NO worker message (2026-09-07)
 
 **Live** (the split workspace — see [`simulator-ui.md`](simulator-ui.md)) is layout, mounting and input

@@ -100,13 +100,13 @@ export function PropertiesAgentsTab() {
             <Hint warn>Bonds are on but the ceiling is 0, so no bond store exists and nothing can bond — set Max bonds / agent to 1 or more.</Hint>
           )}
           <SubLabel>Seeding</SubLabel>
-          <Field label="Seed pattern" title="How the Reset population is laid out. Compact = a centred packed blob (the tissue start). Scatter = uniformly random across the world (flocking / chemotaxis). None = no automatic seeding — spawn via the Agent Init Event or the Add brush; Reset leaves the world empty.">
+          <Field label="Seed pattern" title="How the Reset population is laid out. Compact = a centered packed blob (the tissue start). Scatter = uniformly random across the world (flocking / chemotaxis). None = no automatic seeding — spawn via the Agent Init Event or the Add brush; Reset leaves the world empty.">
             <Segmented
               ariaLabel="Seed pattern"
               value={seedPattern}
               onChange={v => updateCenterBased({ seedPattern: v as 'compact' | 'scatter' | 'none' })}
               options={[
-                { value: 'compact', label: 'Compact', title: 'Centred packed blob — the morphogenesis / tissue start.' },
+                { value: 'compact', label: 'Compact', title: 'Centered packed blob — the morphogenesis / tissue start.' },
                 { value: 'scatter', label: 'Scatter', title: 'Uniformly random across the world — dispersed flocking / chemotaxis populations.' },
                 { value: 'none', label: 'None', title: 'No automatic seeding — spawn via the Agent Init Event or the Add brush. Reset leaves the world empty.' },
               ]}

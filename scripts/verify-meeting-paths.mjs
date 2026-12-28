@@ -17,7 +17,7 @@
 //   B — random rules, fixed seed.
 //       A and B under every root a rule can start from, cells and agents, synchronous
 //       and asynchronous, 2D and 3D, on JS and, where the root runs on it, WASM and
-//       WebGPU (Generation Step, Behaviour Step). The shader runs in Node, by a
+//       WebGPU (Generation Step, Behavior Step). The shader runs in Node, by a
 //       translation (wgsl-on-cpu.mjs); on a real card with --write.
 //   C — chance: a rule with a meeting point against the same rule drawn out by hand, same
 //       seed. Set Indicator + Get Indicator too: whatever they do, they do it alike.

@@ -6,7 +6,7 @@ import type { NodeTypeDef } from '../types';
  *  ## PER AGENT, not global — and the label says so
  *  It lowers to a gate INSIDE the per-agent behaviour loop, so its chain runs
  *  once per live agent on a firing generation, with a `self` exactly like the
- *  Behaviour Step. The GLOBAL counterpart — "run this ONCE per firing generation
+ *  Behavior Step. The GLOBAL counterpart — "run this ONCE per firing generation
  *  to add substrate / spawn agents / test an indicator" — is a different root:
  *  **Population Periodic Event** on the Agents graph, **Grid Periodic Event** on
  *  the Cells graph. The unqualified name "Periodic Step" read as global to users,
@@ -19,7 +19,7 @@ import type { NodeTypeDef } from '../types';
  *  mistake easy and invisible. As a root, the cadence is a property of the whole
  *  chain hanging off it.
  *
- *  **Multiple Periodic Steps are allowed per graph** (unlike Behaviour Step) —
+ *  **Multiple Periodic Steps are allowed per graph** (unlike Behavior Step) —
  *  that is the point. Two at `period 2`, phases 0 and 1, reproduce the classic
  *  alternating "states on even ticks, rewrites on odd" scheme; three at 1 / 5 /
  *  50 give a fast, a medium and a slow clock in one model.
@@ -45,9 +45,9 @@ import type { NodeTypeDef } from '../types';
 export const PeriodicStepNode: NodeTypeDef = {
   type: 'periodicStep',
   label: 'Agent Periodic Step',
-  description: 'Runs PER AGENT — its chain runs for EVERY agent, but only every Nth generation (generation % Period === Phase). Several are allowed per graph — e.g. two at Period 2, phases 0 and 1, alternate state updates and rewrites. Outputs Step Index = ⌊generation / Period⌋. For a GLOBAL periodic event (once per firing generation, no self — add substrate, spawn agents, test an indicator) use Population Periodic Event instead.',
+  description: 'Runs for EVERY agent, but only in every Nth generation; Phase says in which of them. A graph may have several: two with Period 2 and the phases 0 and 1 take turns. Outputs the Step Index, which goes up by 1 each time. For something that happens once, not per agent, use Population Periodic Event.',
   category: 'event',
-  // Event roots are white (the CA-grid standard: Step / Init / Behaviour Step).
+  // Event roots are white (the CA-grid standard: Step / Init / Behavior Step).
   color: '#ffffff',
   requirements: { bondGraph: true },
   ports: [

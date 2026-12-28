@@ -2792,7 +2792,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // the per-session toast de-dupe: one toast per distinct message, however many
   // times the worker re-reports it.
   const [runtimeFallbackCount, setRuntimeFallbackCount] = useState(0);
-  const showAgentNoticeRef = useRef<(message: string, severity?: NoticeSeverity) => void>(() => {});
+  const showAgentNoticeRef = useRef<(message: string, severity?: NoticeSeverity, ms?: number) => void>(() => {});
   const runtimeFallbackSeen = useRef<Set<string>>(new Set());
   useEffect(() => {
     setRuntimeFallbackCount(0);
@@ -2800,7 +2800,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   }, [modelVersion]);
   // Once per model. Auto says nothing: it promised the fastest engine there is, and keeps it.
   const { noGpu } = compileTargetInfo;
-  useEffect(() => { if (noGpu) showAgentNoticeRef.current(noGpu); }, [noGpu, modelVersion]);
+  useEffect(() => { if (noGpu) showAgentNoticeRef.current(noGpu, 'warning', 8000); }, [noGpu, modelVersion]);
   useEffect(() => {
     if (overlayPopup !== 'diagnostics') return;
     const ask = () => workerRef.current?.postMessage({ type: 'getDiagnostics' });
@@ -7823,10 +7823,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // and guidance. The test is simply "did something go wrong or get skipped?".
   const [agentNotice, setAgentNotice] = useState<{ message: string; severity: NoticeSeverity } | null>(null);
   const agentNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const showAgentNotice = useCallback((message: string, severity: NoticeSeverity = 'warning') => {
+  const showAgentNotice = useCallback((message: string, severity: NoticeSeverity = 'warning', ms = 3500) => {
     setAgentNotice({ message, severity });
     if (agentNoticeTimer.current) clearTimeout(agentNoticeTimer.current);
-    agentNoticeTimer.current = setTimeout(() => setAgentNotice(null), Math.max(3500, message.length * 60));
+    agentNoticeTimer.current = setTimeout(() => setAgentNotice(null), ms);
   }, []);
   showAgentNoticeRef.current = showAgentNotice;
   const evalEndConditions = useCallback((gen: number, indicatorValues: Record<string, number | Record<string, number> | Record<string, number[]>>): string | null => {
@@ -8778,7 +8778,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     const again = lost && performance.now() - workerStartedAt.current > 20_000 && await probeGpu();
     if (workerRef.current !== from) return;   // another model was opened meanwhile
     if (again) handleRecompile(); else setGpuAvailable(false);
-    if (lost) showAgentNotice(`The graphics card stopped working for this page. The simulation was started again${again ? '' : ' without it'}, from generation 0.`);
+    if (lost) showAgentNotice(`The graphics card stopped working for this page. The simulation was started again${again ? '' : ' without it'}, from generation 0.`, 'warning', 8000);
   };
 
   // Reusable worker initializer (used by structural effect and dimension/image apply)

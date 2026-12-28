@@ -3,7 +3,7 @@ import type { NodeTypeDef } from '../types';
 export const PickNRandomNeighborsNode: NodeTypeDef = {
   type: 'pickNRandomNeighbors',
   label: 'Pick N Random Neighbors',
-  description: 'Picks N distinct elements at random from a NeighborIndex array (without replacement). Returns at most min(N, input.length) NIs.',
+  description: 'Picks N different elements at random from an array of neighbor indexes; all of them if there are fewer.',
   category: 'aggregation',
   color: '#e65100',
   ports: [

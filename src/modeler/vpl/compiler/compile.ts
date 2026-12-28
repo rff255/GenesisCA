@@ -851,7 +851,7 @@ function compileRoot(
   /** Every VALUE OUTPUT port a node declares RIGHT NOW — the static `def.ports`
    *  outputs plus the DYNAMIC builders the editor itself renders from
    *  (`buildExtraSlotPorts` for the five multi-attr accessors, `buildCensusPorts`
-   *  for Neighbour Census, `buildInputParamPorts` for the input-mapping roots).
+   *  for Neighbor Census, `buildInputParamPorts` for the input-mapping roots).
    *  Reusing the editor's builders is what stops the compiler drifting from what
    *  the canvas draws (the `buildBondAttrPorts` discipline at the flow-node emit).
    *  `buildBondAttrPorts` itself contributes nothing here — its ports are INPUTS. */
@@ -3178,13 +3178,13 @@ export function compileAgentGraph(
   // port (+ Array Length for `total`), so it reuses the existing emitters on every
   // target (no new emit). See censusExpand.ts.
   { const r = expandNeighbourCensus(agentNodes, agentEdges, model); agentNodes = r.nodes; agentEdges = r.edges; fold(r.origin); }
-  // Neighbour Density with an ACTIVE Radius -> Get Nearby Agents(radius) + Array
+  // Neighbor Density with an ACTIVE Radius -> Get Nearby Agents(radius) + Array
   // Length, so an absolute-radius density reuses the existing emitters on every
   // target (no new emit). Radius unwired/0 keeps the engine reduction, so this is
   // a no-op for every existing model. See densityExpand.ts.
   { const r = expandDensityRadius(agentNodes, agentEdges, model); agentNodes = r.nodes; agentEdges = r.edges; fold(r.origin); }
   // Periodic Step roots → Get Generation + Math(%) + Compare + If/Then hung off
-  // the single Behaviour Step, sequenced. Zero per-target emit — see
+  // the single Behavior Step, sequenced. Zero per-target emit — see
   // periodicExpand.ts. No-op when the graph has no Periodic Step.
   { const r = expandPeriodicSteps(agentNodes, agentEdges, model); agentNodes = r.nodes; agentEdges = r.edges; fold(r.origin); }
   // Apply Force To Agents (array broadcast) → For Each In Array → Apply Force To
@@ -3292,7 +3292,7 @@ export function compileAgentGraph(
 
   const behaviourNode = agentNodes.find(n => n.data.nodeType === 'behaviourStep');
   if (!behaviourNode) {
-    return { behaviourCode: '', initCode: '', periodicCodes: [], divisionCode: '', stopMessages, outputMappingCodes: [], inputMappingCodes: [], dividePartitions, error: 'No Behaviour Step node in the agent graph.' };
+    return { behaviourCode: '', initCode: '', periodicCodes: [], divisionCode: '', stopMessages, outputMappingCodes: [], inputMappingCodes: [], dividePartitions, error: 'No Behavior Step node in the agent graph.' };
   }
 
   const { nodeMap, inputToSource, inputToSources, flowOutputToTargets } = buildAdjacency(agentNodes, agentEdges);

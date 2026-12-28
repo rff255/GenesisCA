@@ -763,7 +763,7 @@ export async function createAgentWebGPURuntime(
       const errs = info.messages.filter(m => m.type === 'error');
       if (errs.length > 0) {
         // eslint-disable-next-line no-console
-        console.warn(`[agents/webgpu] OM "${input.mappingId}" WGSL compile error (colour pass disabled): ` +
+        console.warn(`[agents/webgpu] OM "${input.mappingId}" WGSL compile error (color pass disabled): ` +
           errs.map(m => `line ${m.lineNum}: ${m.message}`).join('; '));
         continue;
       }
@@ -804,7 +804,7 @@ export async function createAgentWebGPURuntime(
       omPipelines.set(input.mappingId, { pipeline: omPipeline, bindGroup: omBindGroup });
     } catch (e) {
       // eslint-disable-next-line no-console
-      console.warn(`[agents/webgpu] OM "${input.mappingId}" pipeline build failed (colour pass disabled): ` + ((e as Error)?.message || e));
+      console.warn(`[agents/webgpu] OM "${input.mappingId}" pipeline build failed (color pass disabled): ` + ((e as Error)?.message || e));
     }
   }
 
@@ -4752,7 +4752,7 @@ ${RESIDENT_IDX}
   // generation counter. ONE invocation writes it (no race), and it runs BEFORE the
   // highWater guard so an empty population still advances the clock. WebGPU's
   // implicit inter-pass ordering makes the bump visible to the NEXT generation's
-  // behaviour pass — which is what lets a rule reading Get Generation observe N
+  // behavior pass — which is what lets a rule reading Get Generation observe N
   // distinct values across an N-generation batch instead of one frozen value.
   if (i == 0u) { genCounter[0] = genCounter[0] + 1u; }
   if (i >= hp.highWater) { return; }

@@ -96,7 +96,7 @@ export function getEffectivePorts(
     outputs = [...outputs, ...extra.outputs];
   }
 
-  // Neighbour Census: one integer output per state value of the chosen tag/bool
+  // Neighbor Census: one integer output per state value of the chosen tag/bool
   // agent attribute, labelled with the option name, BEFORE the static Total.
   // Built by the shared helper so this file + CaNode can't drift (the
   // buildExtraSlotPorts dual-consumption pattern). See censusExpand.ts.

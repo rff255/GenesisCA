@@ -20,7 +20,7 @@ import { lookupNodeDims, lookupNodeMins } from './LookupInteractionNode';
 export const InteractionTableMapNode: NodeTypeDef = {
   type: 'interactionTableMap',
   label: 'Table Map',
-  description: 'Vectorised Table Lookup: indexes a Lookup Table model attribute by two parallel index arrays (rows + cols), returns an array of the looked-up values (numbers matching the table’s value type).',
+  description: 'Table Lookup for whole arrays: takes the row from one array and the column from the other, and outputs an array of the values found in a Lookup Table model attribute (numbers matching the table’s value type).',
   category: 'data',
   color: '#1976d2',
   ports: [

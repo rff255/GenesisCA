@@ -54,7 +54,7 @@ const sameWire = (a: EdgeLike, b: EdgeLike): boolean =>
 
 /**
  * The wire half of the same rule: a cascade can DROP a wire (its port is gone) or
- * move it to another port of the same node (a Neighbour Census has one output per
+ * move it to another port of the same node (a Neighbor Census has one output per
  * tag option). Matched by id, and only where the editor still holds the wire the
  * model started from. Wires the model ADDS are not adopted — no cascade does.
  */

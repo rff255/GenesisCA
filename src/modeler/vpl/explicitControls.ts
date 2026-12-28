@@ -741,7 +741,7 @@ export const SCALAR_CONFIG_KEYS: ReadonlyMap<string, ReadonlyMap<string, ScalarK
     ['daughterBond', sel('Daughter bond', [opt('auto', 'A-B bond: when mother was bonded'), opt('always', 'A-B bond: always'), opt('never', 'A-B bond: never')], 'auto')],
     ['conserve', sel('Conserve', [opt('area', 'Conserve: area (πr²)'), opt('volume', 'Conserve: volume (4/3·πr³)')], 'area')],
   ])],
-  ['neighbourCensus', new Map([['source', sel('Source', [opt('bonded', 'Bonded neighbours (1-ring)'), opt('nearby', 'Nearby agents (radius)')], 'bonded')]])],
+  ['neighbourCensus', new Map([['source', sel('Source', [opt('bonded', 'Bonded neighbors (1-ring)'), opt('nearby', 'Nearby agents (radius)')], 'bonded')]])],
   ['readCellsUnder', new Map([['reduce', sel('Reduce', [opt('mean', 'Mean'), opt('sum', 'Sum'), opt('max', 'Max'), opt('min', 'Min')], 'mean')]])],
   ['affectCellsUnder', new Map([['op', sel('Operation', [opt('set', 'Set'), opt('add', 'Add'), opt('subtract', 'Subtract'), opt('max', 'Max'), opt('min', 'Min')], 'set')]])],
   ['groupCounting', new Map<string, ScalarKeySpec>([
@@ -825,12 +825,12 @@ export const SCALAR_CONFIG_KEYS: ReadonlyMap<string, ReadonlyMap<string, ScalarK
   ['getAgentsInView', new Map<string, ScalarKeySpec>([
     ['halfAngle', num('Half-angle°', '60')],
     ['headingSource', sel('Heading', HEADING_SOURCES, 'velocity')],
-    ['visionColor', { label: 'Cone colour', kind: 'color', defaultValue: '' }],
+    ['visionColor', { label: 'Cone color', kind: 'color', defaultValue: '' }],
   ])],
   ['senseHemifield', new Map<string, ScalarKeySpec>([
     ['halfAngle', num('Half-angle°', '90')],
     ['headingSource', sel('Heading', HEADING_SOURCES, 'velocity')],
-    ['visionColor', { label: 'Cone colour', kind: 'color', defaultValue: '' }],
+    ['visionColor', { label: 'Cone color', kind: 'color', defaultValue: '' }],
   ])],
   ['stopEvent', new Map([['message', txt('Stop message')]])],
   ['ovLog', new Map([['text', txt('Message')]])],
@@ -1247,7 +1247,7 @@ export const FACET_SPECS: ReadonlyMap<string, ReadonlyMap<string, FacetSpec>> = 
       (v.widget === 'palette' ? writeCategoricalPalette(config as Cfg, v.entries, v.fallback) as NodeConfig : config),
   }]])],
   ['getColorConstant', new Map([['colorConstant', {
-    label: 'Colour',
+    label: 'Color',
     widget: 'color' as const,
     read: (config: NodeConfig): FacetValue => ({ widget: 'color', color: readColorConstant(config as Cfg) }),
     write: (config: NodeConfig, v: FacetValue): NodeConfig =>

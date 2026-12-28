@@ -6,7 +6,7 @@ import { niCellExprStmts } from '../compiler/niCodec';
 export const GetNeighborsAttrByIndexesNode: NodeTypeDef = {
   type: 'getNeighborsAttrByIndexes',
   label: 'Get Neighbors Attr By Indexes',
-  description: 'Reads neighbor attribute values for a provided list of NeighborIndexes (each a packed dr/dc offset).',
+  description: 'Reads an attribute of several neighbors, given by an array of their neighbor indexes.',
   category: 'data',
   color: '#b71c1c',
   ports: [

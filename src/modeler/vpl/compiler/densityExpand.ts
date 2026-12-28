@@ -1,5 +1,5 @@
 /**
- * Neighbour Density — the optional **Radius** override, as a target-independent
+ * Neighbor Density — the optional **Radius** override, as a target-independent
  * pre-compile graph transform.
  *
  * `neighbourDensity` normally reads the ENGINE's per-agent reduction
@@ -35,7 +35,7 @@
  *    spatial-hash query (the same one `Get Nearby Agents` costs).
  *
  * TWO CAVEATS INHERITED FROM `getNearbyAgents`, both stated on the node:
- *  - the query radius should be ≤ the model's **Neighbour Query Radius**
+ *  - the query radius should be ≤ the model's **Neighbor Query Radius**
  *    (Properties › Motion) — the hash's 3×3(×3) stencil is sized to that, so a
  *    larger radius silently UNDER-counts;
  *  - the lowering consumes ONE agent-array-producer slot of the per-target budget

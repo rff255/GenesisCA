@@ -16,7 +16,7 @@ import { niCellExprStmts } from '../compiler/niCodec';
 export const MarkCellUpdatedNode: NodeTypeDef = {
   type: 'markCellUpdated',
   label: 'Mark Cell Updated',
-  description: 'Marks the cell at the given NeighborIndex as already-updated for the rest of this generation, so the async scheduler skips it. Accepts an array of NeighborIndices to mark multiple cells at once. Async-only.',
+  description: 'Leaves the neighbor with the given neighbor index out for the rest of this generation: its rule does not run any more. Takes an array for several at once. Async-only.',
   category: 'output',
   color: '#4a148c',
   requirements: { async: true },

@@ -342,7 +342,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
       capability: 'a Population Periodic Event node in the Agents graph',
       detail: content.agentCadences.length > 0
         ? `runs ONCE globally (not per agent) on ${describeCadences(content.agentCadences)}${setsNote}`
-        : 'runs ONCE globally (not per agent) every Nth generation — before the behaviour',
+        : 'runs ONCE globally (not per agent) every Nth generation — before the behavior',
     });
   }
   if (agentsOn) {
@@ -375,7 +375,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
     push({
       id: 'agent.spatialHash', title: 'Build spatial hash', owner: 'engine', tempo: 'generation',
       active: true,
-      detail: `neighbour queries up to radius ${num(cbNum(cfg, 'neighbourQueryRadius'))}${
+      detail: `neighbor queries up to radius ${num(cbNum(cfg, 'neighbourQueryRadius'))}${
         scan && chargeCutoff ? ` (widened to the charge cutoff ${num(chargeMaxDistOf(cfg))})` : ''
       } · O(N), not O(N²)`,
     });
@@ -383,7 +383,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
       id: 'agent.primeAttrs', title: 'Prime synchronous attribute buffer', owner: 'engine', tempo: 'generation',
       active: syncAttrs,
       capability: 'Agent Update Mode = Synchronous',
-      detail: 'clone read → write, so the behaviour reads the PREVIOUS generation',
+      detail: 'clone read → write, so the behavior reads the PREVIOUS generation',
     });
 
     const cadence = content.cadences.length > 0
@@ -397,9 +397,9 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
       ? ' · reads/writes the cell field here — your deposit is what the cell step below then sees'
       : '';
     push({
-      id: 'agent.behaviour', title: 'Your Behaviour Step graph', owner: 'graph', tempo: 'generation',
+      id: 'agent.behaviour', title: 'Your Behavior Step graph', owner: 'graph', tempo: 'generation',
       active: hasAny(content.agent, 'behaviourStep', 'periodicStep'),
-      capability: 'a Behaviour Step (or Periodic Step) node in the Agents graph',
+      capability: 'a Behavior Step (or Periodic Step) node in the Agents graph',
       detail: `runs once per agent · ${syncAttrs ? 'synchronous (parallel reads)' : 'asynchronous (sequential — a write is visible to a later agent this generation)'}${cadence}${fieldNote}`,
     });
     push({
@@ -556,7 +556,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
     const oms = (model.mappings ?? []).filter(m => m.isAttributeToColor);
     const linked = oms.filter(m => m.linked).length;
     push({
-      id: 'color.cells', title: 'Colour pass — cells (A→C)', owner: oms.length > linked ? 'graph' : 'engine',
+      id: 'color.cells', title: 'Color pass — cells (A→C)', owner: oms.length > linked ? 'graph' : 'engine',
       tempo: 'frame', active: oms.length > 0, capability: 'an Attribute→Color mapping',
       detail: oms.length > 0
         ? `${oms.length} view${oms.length === 1 ? '' : 's'}${linked === oms.length ? ' (all auto-generated from an attribute)' : ''}`
@@ -568,10 +568,10 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
     // INPUT mappings, which run on a user PAINT gesture, not per generation.
     const ams = (model.agentMappings ?? []).filter(m => m.isAttributeToColor);
     push({
-      id: 'color.agents', title: 'Colour pass — agents (A→C)', owner: 'engine', tempo: 'frame',
+      id: 'color.agents', title: 'Color pass — agents (A→C)', owner: 'engine', tempo: 'frame',
       active: ams.length > 0, capability: 'an Agent Output Mapping',
       detail: ams.length > 0
-        ? `${ams.length} agent view${ams.length === 1 ? '' : 's'} — otherwise agents are coloured by Set Cell Looks in the behaviour`
+        ? `${ams.length} agent view${ams.length === 1 ? '' : 's'} — otherwise agents are colored by Set Cell Looks in the behavior`
         : undefined,
     });
   }

@@ -7,7 +7,7 @@ import { niDrExpr, niDcExpr, niDlExpr, niPackExpr } from '../compiler/niCodec';
 export const FlipNeighborIndexNode: NodeTypeDef = {
   type: 'flipNeighborIndex',
   label: 'Flip Neighbor Index',
-  description: 'Mirrors a NeighborIndex horizontally (negates dCol), vertically (negates dRow), or both (180° rotation). In 3D the layer offset is preserved.',
+  description: 'Mirrors a neighbor index left to right, top to bottom, or both (a half turn). In 3D the layer stays the same.',
   category: 'data',
   color: '#b71c1c',
   ports: [

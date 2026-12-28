@@ -3,7 +3,7 @@ import type { NodeTypeDef } from '../types';
 export const ValueSwitchNode: NodeTypeDef = {
   type: 'valueSwitch',
   label: 'Value Switch',
-  description: 'Ternary value selector: returns If when Condition is truthy (nonzero), else Else. Both inputs always evaluate — use a flow Conditional for short-circuit. Relays SHAPE as well as value: wire two arrays and it selects an array; wire two vectors (or two colours) and it selects that composite component by component.',
+  description: 'Outputs If when Condition is true (not 0), else Else. Works for numbers, vectors, colors and whole arrays. Both inputs are always computed; to skip the work of one, use If / Then / Else.',
   category: 'logic',
   color: '#b8860b',
   ports: [

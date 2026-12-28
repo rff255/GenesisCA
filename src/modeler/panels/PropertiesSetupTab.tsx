@@ -50,7 +50,7 @@ export function PropertiesSetupTab({ onOpenAgentsTab }: { onOpenAgentsTab: () =>
           disabled={onlyGrid}
           disabledReason="At least one layer must stay enabled."
           line="The classic lattice cellular automaton — a cell at every point of the Space below, each running the Generation Step."
-          unlocks={<>the <b>Cells</b> graph · the <b>Neighborhoods</b> panel · the lattice node catalogue · the grid engine + Variegated Cells</>}
+          unlocks={<>the <b>Cells</b> graph · the <b>Neighborhoods</b> panel · the lattice node catalog · the grid engine + Variegated Cells</>}
         />
         <ToggleCard
           title="Bond-Graph Agents"
@@ -59,7 +59,7 @@ export function PropertiesSetupTab({ onOpenAgentsTab }: { onOpenAgentsTab: () =>
           disabled={onlyAgents}
           disabledReason="At least one layer must stay enabled."
           line="Off-lattice agents moving in continuous coordinates over the same Space: forces, bonds, growth and division, sharing the grid as a field."
-          unlocks={<>the <b>Agents</b> graph (the pill above the canvas) · the <b>Agents</b> tab of this panel · Agent Attributes, Views and Sprites · the agent node catalogue</>}
+          unlocks={<>the <b>Agents</b> graph (the pill above the canvas) · the <b>Agents</b> tab of this panel · Agent Attributes, Views and Sprites · the agent node catalog</>}
         >
           <div className={styles.rowSplit}>
             <span className={`${styles.rowLabel} ${styles.rowLabelMuted}`}>Capability profile (each capability with its knobs), population and motion</span>
@@ -99,14 +99,14 @@ export function PropertiesSetupTab({ onOpenAgentsTab }: { onOpenAgentsTab: () =>
             />
           </Field>
           <div className={styles.fieldRow}>
-            <Field label="Width" title={`${unitNoun} along X (columns). A change reinitialises the simulator.`}>
+            <Field label="Width" title={`${unitNoun} along X (columns). A change reinitializes the simulator.`}>
               <NumberField className={styles.numberInput} value={properties.gridWidth} min={1} integer onNumber={n => updateProperties({ gridWidth: n })} />
             </Field>
-            <Field label="Height" title={`${unitNoun} along Y (rows). A change reinitialises the simulator.`}>
+            <Field label="Height" title={`${unitNoun} along Y (rows). A change reinitializes the simulator.`}>
               <NumberField className={styles.numberInput} value={properties.gridHeight} min={1} integer onNumber={n => updateProperties({ gridHeight: n })} />
             </Field>
             {is3d && (
-              <Field label="Depth" title={`${unitNoun} along Z (layers). 1 = still a flat 2D frame; 2 or more makes the volume. A change reinitialises the simulator.`}>
+              <Field label="Depth" title={`${unitNoun} along Z (layers). 1 = still a flat 2D frame; 2 or more makes the volume. A change reinitializes the simulator.`}>
                 <NumberField className={styles.numberInput} value={properties.gridDepth ?? 1} min={1} integer onNumber={n => updateProperties({ gridDepth: n })} />
               </Field>
             )}
@@ -122,7 +122,7 @@ export function PropertiesSetupTab({ onOpenAgentsTab }: { onOpenAgentsTab: () =>
           )}
           <Field
             label="Boundary"
-            title={`What happens at the edge of the frame. Torus wraps every axis${bothLayers ? ' — cells see the opposite edge and agents cross it' : topo.gridCells ? ' — the edge neighbours the opposite edge' : ' — agents cross the edge and reappear opposite'}. Constant${topo.gridCells ? ' makes cells past the edge read a fixed per-attribute boundary value (set on each cell attribute)' : ''}${bothLayers ? ' and' : ''}${agentsOn ? ' clamps agents at the edge (a walled box)' : ''}.`}
+            title={`What happens at the edge of the frame. Torus wraps every axis${bothLayers ? ' — cells see the opposite edge and agents cross it' : topo.gridCells ? ' — the edge neighbors the opposite edge' : ' — agents cross the edge and reappear opposite'}. Constant${topo.gridCells ? ' makes cells past the edge read a fixed per-attribute boundary value (set on each cell attribute)' : ''}${bothLayers ? ' and' : ''}${agentsOn ? ' clamps agents at the edge (a walled box)' : ''}.`}
           >
             <Segmented
               ariaLabel="Boundary treatment"
@@ -142,7 +142,7 @@ export function PropertiesSetupTab({ onOpenAgentsTab }: { onOpenAgentsTab: () =>
             />
             <Hint>
               {properties.boundaryTreatment === 'torus'
-                ? (bothLayers ? 'Wraps on every axis — cells see the opposite edge, agents cross it.' : agentsOn ? 'Wraps on every axis — agents crossing an edge reappear opposite.' : 'Wraps on every axis — the edge neighbours the opposite edge.')
+                ? (bothLayers ? 'Wraps on every axis — cells see the opposite edge, agents cross it.' : agentsOn ? 'Wraps on every axis — agents crossing an edge reappear opposite.' : 'Wraps on every axis — the edge neighbors the opposite edge.')
                 : (bothLayers ? 'Cells read their per-attribute boundary value past the edge; agents are clamped at the edge.' : agentsOn ? 'Agents are clamped at the edge (walls).' : 'Cells past the edge hold their per-attribute boundary value.')}
             </Hint>
           </Field>

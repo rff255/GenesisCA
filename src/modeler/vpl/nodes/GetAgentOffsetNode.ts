@@ -12,7 +12,7 @@ export const GetAgentOffsetNode: NodeTypeDef = {
   type: 'getAgentOffset',
   label: 'Get Agent Offset',
   agentLabel: 'Get Offset (by ID)',
-  description: 'Torus-shortest (dX, dY) and Distance from this agent to a target — for wrap-correct neighbour vectors.',
+  description: 'The way from this agent to another one: dX and dY (in 3D also dZ), and the Distance. Where the world wraps around, it is the shortest way.',
   category: 'data',
   color: '#5e35b1',
   requirements: { bondGraph: true },

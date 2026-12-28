@@ -51,7 +51,7 @@ const CHIP: Record<LiveRuleStatus, { dot: string; label: string; cls: string; hi
   },
   rebuild: {
     dot: '⟳', label: 'Rebuild needed', cls: 'chipRebuild',
-    hint: 'A structural change (grid size, attributes, neighbourhoods, capabilities…) needs the '
+    hint: 'A structural change (grid size, attributes, neighborhoods, capabilities…) needs the '
       + 'world rebuilt, which re-seeds the board. Nothing has been applied yet.',
   },
 };

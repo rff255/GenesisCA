@@ -96,7 +96,7 @@ export function CaptureReviewDialog({ capture, onSave, onCopy, onCancel, onFinis
     // Cancelled / failed: the bytes are still here, so stay put and say so
     // rather than silently discarding what the user just asked to keep.
     setNote(result === 'cancelled'
-      ? 'Save was cancelled — the capture is still here.'
+      ? 'Save was canceled — the capture is still here.'
       : 'Save failed — the capture is still here, try again.');
   };
 
@@ -164,7 +164,7 @@ export function CaptureReviewDialog({ capture, onSave, onCopy, onCancel, onFinis
           <div className={styles.hint}>
             Nothing has been written yet. <strong>Save</strong> opens the usual file dialog
             {kind === 'png' ? ', or copy the image straight to the clipboard' : ''}.
-            {kind !== 'png' && ' Cancelling discards the recording — it cannot be recovered.'}
+            {kind !== 'png' && ' Canceling discards the recording — it cannot be recovered.'}
           </div>
           {note && <div className={styles.note}>{note}</div>}
         </div>

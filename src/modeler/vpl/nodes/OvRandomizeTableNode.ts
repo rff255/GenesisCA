@@ -12,7 +12,7 @@ import type { NodeTypeDef } from '../types';
 export const OvRandomizeTableNode: NodeTypeDef = {
   type: 'ovRandomizeTable',
   label: 'Randomize Table',
-  description: "Re-rolls a Lookup Table's values from a seed at a chosen density for the running simulation (runtime-only, like the editor's Randomize block — never edits the model). The rule-space-search primitive; the journal records each seed.",
+  description: "Fills a Lookup Table with new random values from a seed, at a chosen density, for the running simulation (like the editor's Randomize; the model itself does not change). For searching through many rules: the journal notes each seed.",
   category: 'output',
   color: '#3949ab',
   requirements: { overseer: true },

@@ -8,7 +8,7 @@ import { is3dModelLike } from '../compiler/niCodec';
  *  Agents graph (the agent world size — the agent world IS the cell grid, 1:1,
  *  so the two report the same numbers). It reads no per-cell / per-agent state,
  *  so it works in EVERY event on both graphs (Step / Init / Grid Init / Input
- *  Mapping / Output Mapping — Behaviour Step / Agent Init / Division Event /
+ *  Mapping / Output Mapping — Behavior Step / Agent Init / Division Event /
  *  Agent Output Mapping).
  *
  *  Why it exists: a rule that wants to be grid-size INDEPENDENT (seed the middle,
@@ -42,9 +42,9 @@ import { is3dModelLike } from '../compiler/niCodec';
 export const GetGridDimensionsNode: NodeTypeDef = {
   type: 'getGridDimensions',
   label: 'Get Grid Dimensions',
-  description: 'Outputs the size of the world — grid Width, Height (and Depth in 3D) — so a rule can be written independently of the grid size (centre-relative seeding, normalised coordinates, edge distance). Optionally also outputs the grid centre (⌊size/2⌋ per axis).',
+  description: 'Outputs the size of the world — grid Width, Height (and Depth in 3D) — so a rule can be written independently of the grid size (center-relative seeding, normalized coordinates, edge distance). Optionally also outputs the grid center (⌊size/2⌋ per axis).',
   agentLabel: 'Get World Dimensions',
-  agentDescription: "Outputs the size of the agent world — Width, Height (and Depth in 3D). The agent world IS the cell grid, so these are the grid's dimensions. Optionally also outputs the world centre (⌊size/2⌋ per axis).",
+  agentDescription: "Outputs the size of the agent world — Width, Height (and Depth in 3D). The agent world IS the cell grid, so these are the grid's dimensions. Optionally also outputs the world center (⌊size/2⌋ per axis).",
   category: 'data',
   color: '#1565c0',
   ports: [

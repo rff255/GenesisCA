@@ -396,7 +396,7 @@ export async function setupBuffersAndPipelines(rt: WebGPURuntime): Promise<void>
     const fmt = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
     const msgs = offenders.map(o => `${o.name} needs ${fmt(o.bytes)}`).join('; ');
     throw new Error(
-      `Grid is too large for WebGPU on this device (max storage buffer ${fmt(limit)}). ${msgs}. Try reducing grid size, simplifying neighbourhoods, or switching to JavaScript / WebAssembly target.`,
+      `Grid is too large for WebGPU on this device (max storage buffer ${fmt(limit)}). ${msgs}. Try reducing grid size, simplifying neighborhoods, or switching to JavaScript / WebAssembly target.`,
     );
   }
 

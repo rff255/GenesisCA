@@ -15,7 +15,7 @@ import { is3dModelLike } from '../compiler/niCodec';
 export const CreateAgentNode: NodeTypeDef = {
   type: 'createAgent',
   label: 'Create Agent',
-  description: 'Allocate a staged agent (in the Agent Init Event) and return its handle — set its attributes, then Add Agent To World.',
+  description: 'Prepares a new agent and outputs its id (the handle). Set its attributes, then use Add Agent To World.',
   category: 'output',
   color: '#4527a0',
   requirements: { bondGraph: true },

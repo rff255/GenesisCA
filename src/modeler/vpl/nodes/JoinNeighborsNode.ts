@@ -7,7 +7,7 @@ import type { NodeTypeDef } from '../types';
 export const JoinNeighborsNode: NodeTypeDef = {
   type: 'joinNeighbors',
   label: 'Join Neighbors',
-  description: 'Combines two neighbor index arrays via intersection or union. Outputs both the joined NI array and its element count.',
+  description: 'Combines two arrays of neighbor indexes: those in both (intersection), or those in either (union). Outputs the array and how many there are.',
   category: 'aggregation',
   color: '#e65100',
   ports: [

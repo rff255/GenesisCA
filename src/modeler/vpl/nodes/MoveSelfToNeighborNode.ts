@@ -37,7 +37,7 @@ import { niCellExprStmts } from '../compiler/niCodec';
 export const MoveSelfToNeighborNode: NodeTypeDef = {
   type: 'moveSelfToNeighbor',
   label: 'Transfer Cell Attributes to Neighbor',
-  description: 'Copy/move/swap the current values of chosen cell attributes (and optionally orientation) between this cell and a target neighbour. Async-only.',
+  description: 'Copy/move/swap the current values of chosen cell attributes (and optionally orientation) between this cell and a target neighbor. Async-only.',
   category: 'output',
   color: '#4a148c',
   requirements: { async: true, variegated: false }, // variegated only required when includeOrientation

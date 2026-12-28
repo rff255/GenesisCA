@@ -6,7 +6,7 @@ import type { NodeTypeDef } from '../types';
  *  each via Get Agent Position / Get Agent Attribute / Get Agent Radius, form/
  *  break bonds to, apply forces from (flocking), etc. Queried against the
  *  engine's per-step uniform spatial hash (O(N)); the query radius should be
- *  ≤ the model's Neighbour Query Radius (Properties › Forces) so the hash bins
+ *  ≤ the model's Neighbor Query Radius (Properties › Forces) so the hash bins
  *  cover it. Per-agent (never hoisted). */
 export const GetNearbyAgentsNode: NodeTypeDef = {
   type: 'getNearbyAgents',

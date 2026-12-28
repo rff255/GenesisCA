@@ -716,7 +716,7 @@ class Lowering {
       return { node: id, port: 'count' };
     };
     const only = (kind: MachineGraphKind): void => {
-      if (this.kind !== kind) no(`it counts ${kind === 'cells' ? 'neighbouring cells' : 'agents'}, which ${this.kind} cannot do.`);
+      if (this.kind !== kind) no(`it counts ${kind === 'cells' ? 'neighboring cells' : 'agents'}, which ${this.kind} cannot do.`);
     };
     switch (x.kind) {
       case 'attribute': {

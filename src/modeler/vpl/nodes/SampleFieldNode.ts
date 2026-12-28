@@ -11,7 +11,7 @@ export const SampleFieldNode: NodeTypeDef = {
   type: 'sampleField',
   label: 'Sample Field',
   agentLabel: 'Sample Field (CA Grid)',
-  description: "Bilinearly read a cell attribute (the field) at the agent's continuous position.",
+  description: "Reads a cell attribute (the field) at the agent's place, blended from the cells closest to it.",
   category: 'data',
   color: '#00695c',
   requirements: { bondGraph: true },

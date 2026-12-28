@@ -58,7 +58,7 @@ type AgentGraphModel = Pick<CAModel, 'agentGraphNodes' | 'agentGraphEdges' | 'ma
 
 /** The nodes that run when `roots` run, in one node/edge set. Flow edges OUT of a
  *  reached node + value edges INTO one; following value edges OUTWARD would be
- *  wrong (a value producer shared with the Behaviour Step would drag that
+ *  wrong (a value producer shared with the Behavior Step would drag that
  *  separately-compiled subtree in). */
 export function nodesRunBy(
   roots: ReadonlyArray<GraphNode>,

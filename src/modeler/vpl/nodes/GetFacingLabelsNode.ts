@@ -22,7 +22,7 @@ import type { NodeTypeDef } from '../types';
 export const GetFacingLabelsNode: NodeTypeDef = {
   type: 'getFacingLabels',
   label: 'Get Facing Labels',
-  description: 'Resolves the two face labels touching at a 1-step neighbour encounter in a fixed direction (N/E/S/W/diagonals) — accounts for both cells’ orientations and face patterns. Does not use a neighborhood.',
+  description: 'Resolves the two face labels touching at a 1-step neighbor encounter in a fixed direction (N/E/S/W/diagonals) — accounts for both cells’ orientations and face patterns. Does not use a neighborhood.',
   category: 'data',
   color: '#1976d2',
   requirements: { variegated: true },

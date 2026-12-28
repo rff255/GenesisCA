@@ -55,7 +55,7 @@ export function formatNumber(v: number): string {
  *  dimension's own codec (2D packs two 16-bit offsets, 3D three 10-bit ones). */
 export function formatNI(n: number, is3d: boolean): string {
   const packed = n | 0;
-  if (packed === INVALID_NI) return 'no neighbour';
+  if (packed === INVALID_NI) return 'no neighbor';
   if (is3d) {
     const { dr, dc, dl } = unpackNI3(packed);
     return `(${dr}, ${dc}, ${dl})`;
@@ -260,7 +260,7 @@ export function traceRootLabel(root: TraceRootKey, names: TraceRootNames = {}): 
       case 'step': return 'Step';
       case 'init': return 'Init';
       case 'gridInit': return 'Grid Init';
-      case 'agentBehaviour': return 'Behaviour';
+      case 'agentBehaviour': return 'Behavior';
       case 'agentInit': return 'Agent Init';
       case 'agentDivision': return 'Division';
       default: return root;
@@ -483,7 +483,7 @@ function buildCellExtraRows(input: TraceRowsInput, ctx: RowCtx): void {
     // 0 rather than inventing a value the trace never saw.
     const rgb: [number, number, number] = [cr?.value ?? 0, cg?.value ?? 0, cb?.value ?? 0];
     rows.push({
-      key: 'colour', name: 'Colour', next: { kind: 'hex', rgb }, changed: true,
+      key: 'colour', name: 'Color', next: { kind: 'hex', rgb }, changed: true,
       note: 'Output Mapping',
     });
   }
@@ -499,7 +499,7 @@ function buildCellExtraRows(input: TraceRowsInput, ctx: RowCtx): void {
   const gcol = take('glyphColors', idx);
   if (gcol) {
     rows.push({
-      key: 'glyphColour', name: 'Glyph colour',
+      key: 'glyphColour', name: 'Glyph color',
       next: { kind: 'number', v: gcol.value }, changed: true,
     });
   }
@@ -709,7 +709,7 @@ function buildAgentExtraRows(input: TraceRowsInput, ctx: RowCtx): void {
   take('colors', base4 + 3);
   if (cr || cg || cb) {
     rows.push({
-      key: 'colour', name: 'Colour',
+      key: 'colour', name: 'Color',
       next: { kind: 'hex', rgb: [cr?.value ?? 0, cg?.value ?? 0, cb?.value ?? 0] },
       changed: true, note: 'Agent View',
     });
@@ -810,7 +810,7 @@ export function approximateReason(opts: {
     case 'agentIndicators': return 'approximate — agents change an indicator that this rule reads, after this trace';
     case 'agentField': return 'approximate — agents deposit into the field after this trace';
     case 'periodicEvents': return 'approximate — a periodic event of this generation changes something after this trace';
-    case 'staleAgentHash': return 'approximate — the neighbour hash was built a generation ago';
+    case 'staleAgentHash': return 'approximate — the neighbor hash was built a generation ago';
     case 'rng': return 'approximate — the rule draws random numbers';
     default: break;
   }

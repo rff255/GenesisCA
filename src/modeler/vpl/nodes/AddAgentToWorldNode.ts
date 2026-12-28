@@ -9,7 +9,7 @@ export const AddAgentToWorldNode: NodeTypeDef = {
   type: 'addAgentToWorld',
   label: 'Add Agent To World',
   agentLabel: 'Add To World',
-  description: 'Commit a staged agent (from Create Agent) — marks it live so the simulation processes it.',
+  description: 'Puts an agent made by Create Agent into the world. From here on the simulation runs it.',
   category: 'output',
   color: '#4527a0',
   requirements: { bondGraph: true },

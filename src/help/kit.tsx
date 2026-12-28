@@ -84,10 +84,9 @@ export function To({ topic, at, children }: { topic: string; at?: string; childr
   return <button type="button" className={styles.link} onClick={() => openHelp(topic, at)}>{children}</button>;
 }
 
-const SIGNS: Record<string, string> = { deg: '°', amp: '&', lt: '<', gt: '>', times: '×', minus: '−', rarr: '→', mdash: '—', ndash: '–', middot: '·', pi: 'π' };
 /** The sentence that the catalogue has for a node. */
 export function nodeSays(def: { description?: string; agentDescription?: string }, agents?: boolean): string {
-  return ((agents && def.agentDescription) || def.description || '').replace(/&(\w+);/g, (all, name: string) => SIGNS[name] ?? all);
+  return (agents && def.agentDescription) || def.description || '';
 }
 
 /** Words that come from the app itself while the page is drawn, and not from its author. */

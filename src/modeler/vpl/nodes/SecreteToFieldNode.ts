@@ -10,7 +10,7 @@ export const SecreteToFieldNode: NodeTypeDef = {
   type: 'secreteToField',
   label: 'Secrete To Field',
   agentLabel: 'Secrete To Field (CA Grid)',
-  description: "Deposit a rate into a cell attribute at the agent's position (bilinear splat; negative = consume).",
+  description: "Adds an amount to a cell attribute at the agent's place, shared between the cells closest to it. A negative amount takes away.",
   category: 'output',
   color: '#00695c',
   requirements: { bondGraph: true },

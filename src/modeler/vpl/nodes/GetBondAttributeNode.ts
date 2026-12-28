@@ -16,7 +16,7 @@ import type { NodeTypeDef } from '../types';
 export const GetBondAttributeNode: NodeTypeDef = {
   type: 'getBondAttribute',
   label: 'Get Bond Attribute',
-  description: "Read a bond's attribute by partner id (per-EDGE state). No bond with that partner ⇒ the attribute's default.",
+  description: "Reads an attribute of the bond with a partner, given by its id. If there is no such bond, it gives the attribute's default.",
   category: 'data',
   color: '#5e35b1',
   requirements: { bondGraph: true },

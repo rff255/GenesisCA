@@ -338,7 +338,7 @@ export class WebMStreamEncoder {
   /** Flush the encoder, finalize the container and hand back the file. Rejects
    *  with the encoder's error if one occurred at any point during the recording. */
   async finish(): Promise<Blob> {
-    if (this.cancelled) throw new Error('Recording was cancelled');
+    if (this.cancelled) throw new Error('Recording was canceled');
     if (this.finished) throw new Error('Recording already finished');
     this.finished = true;
     await this.encoder.flush();

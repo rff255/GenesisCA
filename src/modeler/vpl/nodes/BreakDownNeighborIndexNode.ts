@@ -7,7 +7,7 @@ import { niDrExpr, niDcExpr, niDlExpr, is3dModelLike } from '../compiler/niCodec
 export const BreakDownNeighborIndexNode: NodeTypeDef = {
   type: 'breakDownNeighborIndex',
   label: 'Break Down Neighbor Index',
-  description: 'Unpacks a NeighborIndex into its (dRow, dCol[, dLayer]) offset components. The dl output appears in 3D models.',
+  description: 'Splits a neighbor index into how far away that neighbor is: rows (dr) and columns (dc), and layers (dl) in 3D models.',
   category: 'data',
   color: '#b71c1c',
   ports: [

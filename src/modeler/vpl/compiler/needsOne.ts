@@ -51,7 +51,7 @@ export const AGENT_SELF_ONLY_TYPES = new Set<string>([
   // field bridge (sampled/deposited at the SELF position)
   'sampleField', 'fieldGradient', 'readCellsUnder', 'affectCellsUnder', 'secreteToField',
   // universal self-attribute nodes (on the agent SoA at idx) — valid in the
-  // Behaviour Step, invalid in the Init Event. `setAttribute` is CONDITIONAL —
+  // Behavior Step, invalid in the Init Event. `setAttribute` is CONDITIONAL —
   // see AGENT_SELF_ONLY_WHEN_UNWIRED (wired, it is a by-id setter).
   'getCellAttribute', 'updateAttribute', 'isInState', 'runStateMachine', 'setCellLooks',
 ]);

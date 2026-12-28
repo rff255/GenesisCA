@@ -36,7 +36,7 @@ export const GROUPS: { title: string; rows: Row[]; wide?: boolean }[] = [
       ['Ctrl + drag', 'Align while dragging'],
       ['O', 'Organize (auto-layout) — the selection, or the whole graph'],
       ['Right-click', 'Context / add-node menu'],
-      ['Press-hold on a wire', 'Drop a reroute point'],
+      ['Press-hold on a wire', 'Insert a node there; Reroute is the first in the menu'],
     ],
   },
   {

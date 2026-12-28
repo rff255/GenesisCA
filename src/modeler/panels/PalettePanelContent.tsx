@@ -10,6 +10,7 @@ import { subscribeActiveGraphKind, getActiveGraphKind, displayNodeLabel, display
 import type { NodeTypeDef } from '../vpl/types';
 import type { GraphNode } from '../../model/types';
 import { NodePreview, MacroPreview } from './NodePreview';
+import { searchable } from '../vpl/nodeSearch';
 import styles from './PalettePanelContent.module.css';
 
 interface DefaultMacroEntry {
@@ -178,10 +179,10 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
   // `activeGraphKind` is read here only to re-run the memo on a sub-tab swap.
   const hiddenBySetup = useMemo(() => countNodesHiddenBySetup(model), [model, activeGraphKind]);
 
-  const q = search.trim().toLowerCase();
+  const q = searchable(search.trim());
   const matches = (hay: string | undefined): boolean => {
     if (!q) return true;
-    return !!hay && hay.toLowerCase().includes(q);
+    return !!hay && searchable(hay).includes(q);
   };
   const itemMatches = (name: string, description?: string) => matches(name) || matches(description);
 

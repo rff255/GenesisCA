@@ -46,9 +46,9 @@ import { is3dModelLike } from '../compiler/niCodec';
 export const AgentPeriodicEventNode: NodeTypeDef = {
   type: 'agentPeriodic',
   label: 'Population Periodic Event',
-  description: 'Runs ONCE GLOBALLY (not per agent, no self) every Nth generation — spawn agents with Create Agent → Add Agent To World, sweep the population, or read an indicator and fire a Stop Event. Outputs the world size + Step Index = ⌊generation / Period⌋. For a rule that runs FOR EVERY agent on those generations use Agent Periodic Step instead.',
+  description: 'Runs in every Nth generation, once for the whole model, not per agent: create agents with Create Agent → Add Agent To World, or read an indicator and fire a Stop Event. Outputs the world size and the Step Index, which goes up by 1 each time. For a rule that runs FOR EVERY agent in those generations, use Agent Periodic Step.',
   category: 'event',
-  // Event roots are white (the CA-grid standard: Behaviour Step / Agent Init).
+  // Event roots are white (the CA-grid standard: Behavior Step / Agent Init).
   color: '#ffffff',
   requirements: { bondGraph: true },
   ports: [

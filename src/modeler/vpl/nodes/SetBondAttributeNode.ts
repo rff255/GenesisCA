@@ -33,7 +33,7 @@ import type { NodeTypeDef } from '../types';
 export const SetBondAttributeNode: NodeTypeDef = {
   type: 'setBondAttribute',
   label: 'Set Bond Attribute',
-  description: "Write a bond's attribute by partner id. Writes BOTH endpoints (bonds are symmetric). No such bond ⇒ no-op. On WebGPU, if BOTH endpoints write the same bond in one step the winner is order-undefined — write from one side, or keep the rule symmetric.",
+  description: 'Writes an attribute of the bond with a partner, given by its id. Both ends see it; if there is no such bond, nothing happens. On WebGPU, if both ends write the same bond in one step, either value may stay: write from one side, or let both write the same.',
   category: 'output',
   color: '#4527a0',
   requirements: { bondGraph: true },

@@ -270,7 +270,7 @@ export function CsvImportDialog({
       const outCell = fit === 'resample' && world.w > 0
         ? (primaryAsc.cellSize * primaryAsc.ncols) / world.w
         : primaryAsc.cellSize;
-      parts.push(`cell size ${outCell} · origin (${primaryAsc.xllcorner}, ${primaryAsc.yllcorner})${primaryAsc.centerOrigin ? ' — converted from a centre origin' : ''}`);
+      parts.push(`cell size ${outCell} · origin (${primaryAsc.xllcorner}, ${primaryAsc.yllcorner})${primaryAsc.centerOrigin ? ' — converted from a center origin' : ''}`);
       if (g.nodataCells) parts.push(`${g.nodataCells} NODATA cell${g.nodataCells === 1 ? '' : 's'} (${primaryAsc.nodataValue}) → default`);
       const declared = primaryAsc.ncols * primaryAsc.nrows;
       if (primaryAsc.tokenCount !== declared) parts.push(`header declares ${declared} values, the body holds ${primaryAsc.tokenCount}`);

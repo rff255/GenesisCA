@@ -8,7 +8,7 @@ import { niPackExpr, is3dModelLike } from '../compiler/niCodec';
 export const NeighborIndexFromOffsetNode: NodeTypeDef = {
   type: 'neighborIndexFromOffset',
   label: 'Neighbor Index (from Offset)',
-  description: 'Builds a NeighborIndex from a (dRow, dCol[, dLayer]) offset from the centre cell. Offsets can be wired or set via inline number widgets. The dLayer port appears in 3D models.',
+  description: 'Makes a neighbor index from how many rows and columns (in 3D also layers) that neighbor is away from the center cell. Wire the numbers, or type them on the node.',
   category: 'data',
   color: '#b71c1c',
   ports: [

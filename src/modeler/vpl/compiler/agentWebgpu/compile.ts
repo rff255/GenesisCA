@@ -905,7 +905,7 @@ function emitBehaviourStep(ctx: AgentWgpuCtx, portId: string): ValueRef {
     case 'myX': return emitLet(ctx, 'f32', f32At(ctx, 'x', 'idx'), 'myX');
     case 'myY': return emitLet(ctx, 'f32', f32At(ctx, 'y', 'idx'), 'myY');
     // `myZ` exists only in a 3D world (the `z` SoA run is appended only then, and
-    // the port is hidden in 2D). Without this case a 3D Behaviour Step → Z wire
+    // the port is hidden in 2D). Without this case a 3D Behavior Step → Z wire
     // silently read 0.0 on WebGPU while JS/WASM read `_agentZ[idx]`.
     case 'myZ': return ctx.is3d
       ? emitLet(ctx, 'f32', f32At(ctx, 'z', 'idx'), 'myZ')
@@ -3992,13 +3992,13 @@ function flattenAgentGraph(nodes: GraphNode[], edges: GraphEdge[], model: CAMode
   // already supported, so the gate + emitter never see the census node and it runs
   // on WebGPU with zero per-target emit. See censusExpand.ts.
   ({ nodes: n, edges: e } = expandNeighbourCensus(n, e, model));
-  // Neighbour Density with an ACTIVE Radius -> Get Nearby Agents(radius) + Array
+  // Neighbor Density with an ACTIVE Radius -> Get Nearby Agents(radius) + Array
   // Length, so an absolute-radius density reuses the existing emitters on every
   // target (no new emit). Radius unwired/0 keeps the engine reduction, so this is
   // a no-op for every existing model. See densityExpand.ts.
   ({ nodes: n, edges: e } = expandDensityRadius(n, e, model));
   // Periodic Step roots → Get Generation + Math(%) + Compare + If/Then hung off the
-  // single Behaviour Step, sequenced — all already supported, so the gate + emitter
+  // single Behavior Step, sequenced — all already supported, so the gate + emitter
   // never see the periodicStep node. See periodicExpand.ts.
   ({ nodes: n, edges: e } = expandPeriodicSteps(n, e, model));
   // Apply Force To Agents (array broadcast) → For Each In Array → Apply Force To
@@ -4398,7 +4398,7 @@ export function compileAgentGraphWebGPU(
   preResolveIndicators(nodes, model);
 
   const behaviourNode = nodes.find(n => n.data.nodeType === 'behaviourStep');
-  if (!behaviourNode) return empty('No Behaviour Step node in the agent graph.');
+  if (!behaviourNode) return empty('No Behavior Step node in the agent graph.');
 
   // Gate (defensive — the caller already checked isAgentGraphWebGPUSupported).
   // ONLY the behaviour-reachable nodes are emitted; the divisionEvent / agentInit

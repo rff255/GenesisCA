@@ -8,7 +8,7 @@ import type { NodeTypeDef } from '../types';
 export const SetOrientationNode: NodeTypeDef = {
   type: 'setOrientation',
   label: 'Set Orientation',
-  description: "Writes the current cell's orientation (0-3 = 0/90/180/270&deg; clockwise). Values outside 0-3 are wrapped via &amp; 3.",
+  description: "Writes the current cell's orientation (0-3 = 0/90/180/270° clockwise). Other numbers go around: 4 is 0 again.",
   category: 'output',
   color: '#1976d2',
   requirements: { variegated: true },

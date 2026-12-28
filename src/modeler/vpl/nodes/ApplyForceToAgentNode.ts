@@ -19,7 +19,7 @@ export const ApplyForceToAgentNode: NodeTypeDef = {
   type: 'applyForceToAgent',
   label: 'Apply Force To Agent',
   agentLabel: 'Apply Force (by ID)',
-  description: 'Add a force vector to another agent by id (commutative — safe in both update modes). Newton\'s 3rd law, custom pairwise forces.',
+  description: 'Adds a force to another agent, given by its id. Works in both update modes, as forces add up. For forces between pairs, where each pushes the other.',
   category: 'output',
   color: '#5e35b1',
   requirements: { bondGraph: true },

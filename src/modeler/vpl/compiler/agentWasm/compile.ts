@@ -5724,13 +5724,13 @@ function flattenAgentGraph(nodes: GraphNode[], edges: GraphEdge[], model: CAMode
   // already supported, so the gate + emitter never see the census node and it runs
   // on WASM with zero per-target emit. See censusExpand.ts.
   ({ nodes: n, edges: e } = expandNeighbourCensus(n, e, model));
-  // Neighbour Density with an ACTIVE Radius -> Get Nearby Agents(radius) + Array
+  // Neighbor Density with an ACTIVE Radius -> Get Nearby Agents(radius) + Array
   // Length, so an absolute-radius density reuses the existing emitters on every
   // target (no new emit). Radius unwired/0 keeps the engine reduction, so this is
   // a no-op for every existing model. See densityExpand.ts.
   ({ nodes: n, edges: e } = expandDensityRadius(n, e, model));
   // Periodic Step roots → Get Generation + Math(%) + Compare + If/Then hung off the
-  // single Behaviour Step, sequenced — all already supported, so the gate + emitter
+  // single Behavior Step, sequenced — all already supported, so the gate + emitter
   // never see the periodicStep node. See periodicExpand.ts.
   ({ nodes: n, edges: e } = expandPeriodicSteps(n, e, model));
   // Apply Force To Agents (array broadcast) → For Each In Array → Apply Force To
@@ -5865,7 +5865,7 @@ export function compileAgentGraphWasm(
   model = flat.model;  // component-expanded (vector agent attrs → scalar floats)
 
   const behaviourNode = nodes.find(n => n.data.nodeType === 'behaviourStep');
-  if (!behaviourNode) return empty('No Behaviour Step node in the agent graph.');
+  if (!behaviourNode) return empty('No Behavior Step node in the agent graph.');
 
   // Pre-resolve indicator ids → numeric indices over the agent graph (mirrors
   // compileAgentGraph's FIX 2). Without it get/set/update Indicator emit index -1.

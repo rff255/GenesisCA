@@ -5,7 +5,7 @@ import type { NodeTypeDef } from '../types';
 export const NeighborIndexFromTagNode: NodeTypeDef = {
   type: 'neighborIndexFromTag',
   label: 'Neighbor Index (from Tag)',
-  description: 'Builds a NeighborIndex pointing at the slot of the neighborhood tagged with the given name.',
+  description: 'Outputs the neighbor index of the neighbor that has the given tag in the neighborhood.',
   category: 'data',
   color: '#b71c1c',
   ports: [

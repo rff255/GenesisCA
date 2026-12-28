@@ -7,7 +7,7 @@ import type { NodeTypeDef } from '../types';
 export const OvSeriesStatNode: NodeTypeDef = {
   type: 'ovSeriesStat',
   label: 'Series Statistic',
-  description: 'A statistic over a sample series: mean, std, min, max, median, sum, count, or the 95% CI half-width. The aggregation half of Collect Sample.',
+  description: 'A statistic of the values that Collect Sample gathered: mean, std, min, max, median, sum, count, or the half-width of the 95% confidence interval.',
   category: 'aggregation',
   color: '#6a1b9a',
   requirements: { overseer: true },

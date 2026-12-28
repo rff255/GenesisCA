@@ -8,7 +8,7 @@ import type { NodeTypeDef } from '../types';
 export const MakeColorNode: NodeTypeDef = {
   type: 'makeColor',
   label: 'Make Color',
-  description: 'Bundle R / G / B / A channels into a single colour value.',
+  description: 'Bundle R / G / B / A channels into a single color value.',
   category: 'color',
   color: '#c2185b',
   ports: [

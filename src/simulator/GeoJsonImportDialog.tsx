@@ -293,7 +293,7 @@ export function GeoJsonImportDialog({
             {showTargetSwitch && (
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
                 <span style={{ fontSize: 12, color: '#8090a0' }}>Target</span>
-                <button style={effTarget === 'grid' ? btnOn : btn} onClick={() => setTarget('grid')}>Rasterise onto an attribute</button>
+                <button style={effTarget === 'grid' ? btnOn : btn} onClick={() => setTarget('grid')}>Rasterize onto an attribute</button>
                 <button style={effTarget === 'agents' ? btnOn : btn} onClick={() => setTarget('agents')}>Create agents from points</button>
               </div>
             )}
@@ -303,7 +303,7 @@ export function GeoJsonImportDialog({
               <div style={{ flex: '1 1 380px', minWidth: 0 }}>
                 <div style={{ fontSize: 11, color: '#8090a0', marginBottom: 4 }}>
                   {effTarget === 'grid'
-                    ? `Coverage on the ${world.w}×${world.h} grid — colour per value`
+                    ? `Coverage on the ${world.w}×${world.h} grid — color per value`
                     : 'Points become agents at their projected positions'}
                 </div>
                 {effTarget === 'grid' ? (
@@ -427,7 +427,7 @@ export function GeoJsonImportDialog({
                     )}
                     <div style={note}>
                       Only the <b>covered</b> cells are written — everything else keeps its value (unlike a raster
-                      import, which replaces the whole board). A cell is inside a polygon when its <b>centre</b> is;
+                      import, which replaces the whole board). A cell is inside a polygon when its <b>center</b> is;
                       a width-1 line takes every cell it passes through. Overlapping features: the LAST one wins.
                       {is3d && ' A flat vector layer cannot fill a volume, so it writes ONE layer.'}
                     </div>

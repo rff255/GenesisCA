@@ -110,7 +110,7 @@ function kindsFor(model: CAModel, subject: Subject): Array<{ kind: Kind; text: s
     ...(subject === 'model' ? [] : subject === 'agent' ? [
       { kind: 'agentCount' as const, text: 'Count of nearby agents' },
       { kind: 'bonded' as const, text: 'Count of bonded agents', off: resolveMaxBonds(model.centerBased) > 0 ? undefined : model.centerBased?.agentCapabilities?.bonds === 'off' ? 'bonds are off' : 'Max bonds is 0' },
-    ] : [{ kind: 'neighborCount' as const, text: 'Count of neighbours', off: model.neighborhoods.length ? undefined : 'there is no neighborhood' }]),
+    ] : [{ kind: 'neighborCount' as const, text: 'Count of neighbors', off: model.neighborhoods.length ? undefined : 'there is no neighborhood' }]),
     { kind: 'state', text: 'Is in state' },
   ];
 }

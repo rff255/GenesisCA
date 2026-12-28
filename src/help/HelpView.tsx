@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { GROUPS, TOPICS } from './topics';
 import { partsOf, type Part, type Topic } from './kit';
 import { helpPlace, openHelp, OPEN_HELP_EVENT } from './openHelp';
+import { searchable } from '../modeler/vpl/nodeSearch';
 import styles from './HelpView.module.css';
 
 interface Hit { topic: Topic; part: Part; score: number; before: string; found: string; after: string }
@@ -16,7 +17,7 @@ const allPages = (): Array<{ topic: Topic; parts: Part[] }> => (index ??= TOPICS
 
 /** All words must be in one part of a page. A title counts more than the text under it. */
 function search(query: string): Hit[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchable(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   const hits: Hit[] = [];
   for (const { topic, parts } of allPages()) {

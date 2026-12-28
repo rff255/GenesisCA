@@ -8,7 +8,7 @@ import { is3dModelLike } from '../compiler/niCodec';
 export const GetVelocityNode: NodeTypeDef = {
   type: 'getVelocity',
   label: 'Get Velocity',
-  description: "An agent's velocity (Vx, Vy) — self if the Agent input is empty, else a neighbour's (for flocking alignment).",
+  description: "An agent's velocity (Vx, Vy) — self if the Agent input is empty, else a neighbor's (for flocking alignment).",
   category: 'data',
   color: '#5e35b1',
   requirements: { bondGraph: true },

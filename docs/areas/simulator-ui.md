@@ -208,7 +208,12 @@ sprite's ALPHA exactly as it always did. **Zero compiler impact** (`git status` 
   `drawImage` into a 0-width canvas THROWS (`InvalidStateError`), unmounting React. Toggling colorize
   from the Modeler did exactly that via the metaball goo path. **Every draw call added outside the
   step loop must be `visibleRef.current`-gated**; the pre-existing unguarded `drawRef.current()` in
-  the registry's `onReady` is gated now too.
+  the registry's `onReady` is gated now too. The way INTO the Modeler had the same hole: the resize to
+  0×0 redrew with "Fuse agents into blobs" on. The resize now does nothing while the board has no room.
+- **⚠ `gen` can go DOWN** (Reset, an experiment that sets the board back for its next run), so a rate is
+  never `gen - last`: the speed counts what was computed (`verify-app-simulator.mjs`).
+- **A lookup table in the Settings panel has its own line** under its name, and in `compact` its cells get
+  smaller before the table scrolls. Side by side with the name, the last columns were cut off.
 - **Verified by pixels on all three paths** (real UI, a throwaway model whose agents carry six
   saturated colours and a WHITE sprite, so the multiply is decisive): CPU overlay + worker billboard
   + 3D each render the six agent colours where the art is white; **black art stays black**; and — the
@@ -746,8 +751,8 @@ non-structural edit → still `rebuild`, still nothing posted (the Trap-C regres
 while in Live raised *"Preset import failed: …"* on the red banner with the chip still `● Synced`.
 **Simulator tab:** switching there with a broken graph flushed the deferral (1 `recompile`) and showed
 the red banner; the chip is absent.
-**Particle Life (2D agents, GPU-resident)** — deleting the **Behaviour Step** node gave
-`[agents] No Behaviour Step node in the agent graph.`, chip `● Stale`, **0 posts**, and the **agents kept
+**Particle Life (2D agents, GPU-resident)** — deleting the **Behavior Step** node gave
+`[agents] No Behavior Step node in the agent graph.`, chip `● Stale`, **0 posts**, and the **agents kept
 moving** on the last good behaviour; `Ctrl+Z` restored it and the chip returned to `● Synced`.
 **Life3D (3D voxel)** — the same last-good-rule result (chip stale, gen 554 → 606, 0 posts) and the same
 rebuild prompt, applied with `Ctrl+Enter` → one `terminate`, gen 0, voxels rendering correctly.

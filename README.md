@@ -116,7 +116,7 @@ Build a model's update rule as a node graph, wire reads, math, conditions and wr
 
 ### Define the whole model, not just the rule
 
-Cells carry as many attributes as you like (binary, integer, decimal, tag, colour, vector, neighbour handle). Neighbourhoods are generated parametrically from a named shape (Moore, von Neumann, disk, ring, range-N) in both 2D and 3D, or drawn by hand on a grid, and colour mappings translate state into pixels and pixels back into state, either auto-generated from a single attribute or authored as their own graph.
+Cells carry as many attributes as you like (binary, integer, decimal, tag, color, vector, neighbor handle). Neighborhoods are generated parametrically from a named shape (Moore, von Neumann, disk, ring, range-N) in both 2D and 3D, or drawn by hand on a grid, and color mappings translate state into pixels and pixels back into state, either auto-generated from a single attribute or authored as their own graph.
 
 ### Three engines, one choice
 
@@ -160,7 +160,7 @@ Indicators turn a running model into numbers: counts, totals, distributions, spa
 
 ### Interact while it runs
 
-Paint with a shaped brush, inspect any cell or agent, copy and paste regions, drop an image, a CSV file or real GIS data (Esri ASCII grids, GeoTIFF layers, GeoJSON vectors — with a georeferenced backdrop map) onto the grid — or export the board or the agent population back out as CSV or `.asc` — and retune global parameters live without recompiling. Named presets snapshot parameter sets (and optionally the board itself), so one model can carry many behaviours. **Live mode** goes one step further and puts the rule graph itself beside the running simulation, so you can rewire the model while it plays: a half-wired graph keeps the last rule that compiled running instead of stopping the world, and a change that would need a fresh board asks first. In Live, **Rule Trace** lets you pick one cell or one agent and watch its rule execute through the graph, node by node — the path it took lights up, hovering shows the values it carried, and breakpoints pause the run before a generation is applied.
+Paint with a shaped brush, inspect any cell or agent, copy and paste regions, drop an image, a CSV file or real GIS data (Esri ASCII grids, GeoTIFF layers, GeoJSON vectors — with a georeferenced backdrop map) onto the grid — or export the board or the agent population back out as CSV or `.asc` — and retune global parameters live without recompiling. Named presets snapshot parameter sets (and optionally the board itself), so one model can carry many behaviors. **Live mode** goes one step further and puts the rule graph itself beside the running simulation, so you can rewire the model while it plays: a half-wired graph keeps the last rule that compiled running instead of stopping the world, and a change that would need a fresh board asks first. In Live, **Rule Trace** lets you pick one cell or one agent and watch its rule execute through the graph, node by node — the path it took lights up, hovering shows the values it carried, and breakpoints pause the run before a generation is applied.
 
 ### Capture and share
 
@@ -181,7 +181,7 @@ Install it from the browser as a standalone desktop app, or download the portabl
 
 ## Documentation
 
-- [Node Reference](docs/NODES_REFERENCE.md): full catalogue of all 155 node types (including the Bond-Graph Agents and Overseer families), port schemas, and compile-time semantics, with Mermaid diagrams of common patterns.
+- [Node Reference](docs/NODES_REFERENCE.md): full catalog of all 155 node types (including the Bond-Graph Agents and Overseer families), port schemas, and compile-time semantics, with Mermaid diagrams of common patterns.
 - [CA Literature Review](docs/CA_LITERATURE_REVIEW.md): a survey of ~70 canonical cellular-automata models across physics, chemistry, biology, ecology, sociology, transport, earth sciences, CS theory and cryptography, with a shortlist driving GenesisCA's feature roadmap.
 
 ---

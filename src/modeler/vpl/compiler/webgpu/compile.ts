@@ -2582,7 +2582,7 @@ function materialiseFoldInput(
   const firstSrc = sources[0]!;
   if (sources.length === 1 && !isNbrPath && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)) {
     const ar = compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId);
-    if (!ar) { ctx.errors.push(`${op}: array source ${firstSrc.nodeId} did not materialise`); return null; }
+    if (!ar) { ctx.errors.push(`${op}: array source ${firstSrc.nodeId} did not materialize`); return null; }
     if (op !== 'median') return ar;
     // Sorted in place, so in a copy: the list may be a variable, or be read again.
     const tmp = allocArray(ctx, 'f32', 'fldAr', ar.maxLen), k = fresh(ctx, 'fldAk');

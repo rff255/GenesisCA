@@ -175,7 +175,7 @@ function SpriteBgPicker({ sprite, onPick }: { sprite: SpriteAsset; onPick: (hex:
     <canvas
       ref={canvasRef}
       onClick={pick}
-      title="Click a pixel to pick it as the background colour to remove"
+      title="Click a pixel to pick it as the background color to remove"
       style={{ border: '1px solid #2a3a50', cursor: 'crosshair', imageRendering: 'pixelated', maxWidth: 120, display: ready ? 'block' : 'none', background: 'repeating-conic-gradient(#1a1c22 0% 25%, #24262e 0% 50%) 50% / 12px 12px' }}
     />
   );
@@ -425,7 +425,7 @@ function ParamDefaultWidget({ param, options, onChange }: {
  * (the milestone's cells-and-agents-must-be-consistent constraint).
  *
  * ⚠ MATERIALISATION. A LEGACY mapping (`parameters` absent) is shown as the one
- * row the resolver mints — `Brush colour · Color`. The FIRST edit writes that
+ * row the resolver mints — `Brush color · Color`. The FIRST edit writes that
  * list back explicitly. That is safe ONLY because the legacy parameter's key is
  * RESERVED (`inputMappingParams.LEGACY_COLOR_PARAM_KEY`), so it re-resolves to
  * the SAME `r`/`g`/`b` ports: adding a second parameter cannot break the wires
@@ -481,7 +481,7 @@ function InputParamsEditor({ mapping, update, model }: {
       </span>
       {resolved.legacy && (
         <span style={{ ...hintStyle, marginTop: 0, marginBottom: 5, fontStyle: 'italic' }}>
-          This mapping still uses the built-in brush colour. Editing here declares its
+          This mapping still uses the built-in brush color. Editing here declares its
           parameters explicitly — the R/G/B ports and every wire out of them are preserved.
         </span>
       )}
@@ -980,7 +980,7 @@ export function MappingsPanelContent({ mode = 'list' }: PanelContentProps = {}) 
         <div className={styles.section}>
           <div className={styles.sectionTitle}>Agent Output Mappings (A&rarr;C)</div>
           <span style={{ color: '#888', fontSize: '0.66rem', display: 'block', margin: '0 0 6px' }}>
-            Each is a colour view of the agents, picking an agent attribute → colour.
+            Each is a color view of the agents, picking an agent attribute → color.
             Switch between them from the viewer control on the simulator&apos;s transport bar
             (the <em>Agents</em> group of its popup).
           </span>
@@ -1261,7 +1261,7 @@ export function MappingsPanelContent({ mode = 'list' }: PanelContentProps = {}) 
               <span style={{ color: '#888', fontSize: '0.66rem', marginTop: 3, display: 'block' }}>
                 {selectedAgent.linked === false
                   ? 'You build this view by hand on the Agents graph (Agent Output Mapping → … → Set Cell Looks / Set Agent Sprite).'
-                  : 'Auto-generates the colour from a chosen agent attribute. If you also add an Agent Output Mapping node for this view, the auto pass runs first as a background and your graph overrides it (special colours, sprites).'}
+                  : 'Auto-generates the color from a chosen agent attribute. If you also add an Agent Output Mapping node for this view, the auto pass runs first as a background and your graph overrides it (special colors, sprites).'}
               </span>
             </div>
             {selectedAgent.linked !== false && (
@@ -1338,11 +1338,11 @@ export function MappingsPanelContent({ mode = 'list' }: PanelContentProps = {}) 
                   coloured population. */}
               <label
                 style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', marginTop: 4 }}
-                title="Multiply every pixel by the agent's colour, leaving alpha alone: white art becomes exactly the agent's colour, black stays black and shading survives. One white/grayscale sprite then serves a whole coloured population (a species tag, an Output Mapping colour ramp)."
+                title="Multiply every pixel by the agent's color, leaving alpha alone: white art becomes exactly the agent's color, black stays black and shading survives. One white/grayscale sprite then serves a whole colored population (a species tag, an Output Mapping color ramp)."
               >
                 <input type="checkbox" checked={!!s.colorize}
                   onChange={e => updateSprite(s.id, { colorize: e.target.checked })} />
-                Colorize by agent colour
+                Colorize by agent color
               </label>
               {/* CROP — non-sheet assets only: a sheet is trimmed through its grid,
                   so offering both would be two ways to say one thing. */}
@@ -1356,7 +1356,7 @@ export function MappingsPanelContent({ mode = 'list' }: PanelContentProps = {}) 
                         : 'whole image'}
                     </span>
                     <button className={styles.addButton} onClick={() => setCropEditId(s.id)}
-                      title="Trim every frame to a rectangle of the source image (applied when the sprite is decoded, before the background-colour removal)">
+                      title="Trim every frame to a rectangle of the source image (applied when the sprite is decoded, before the background-color removal)">
                       Crop…
                     </button>
                     {s.crop && (
@@ -1413,7 +1413,7 @@ export function MappingsPanelContent({ mode = 'list' }: PanelContentProps = {}) 
               {/* Chroma key — remove a background colour (magenta / green screen). */}
               <div className={styles.field}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}
-                  title="Make pixels matching a background colour transparent (for traditional sprites on a solid magenta/green background).">
+                  title="Make pixels matching a background color transparent (for traditional sprites on a solid magenta/green background).">
                   <input type="checkbox" checked={s.removeBgColor !== undefined}
                     onChange={e => updateSprite(s.id, e.target.checked ? { removeBgColor: '#ff00ff', removeBgTolerance: s.removeBgTolerance ?? 24 } : { removeBgColor: undefined })} />
                   Remove background color
@@ -1423,7 +1423,7 @@ export function MappingsPanelContent({ mode = 'list' }: PanelContentProps = {}) 
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <input type="color" value={/^#[0-9a-f]{6}$/i.test(s.removeBgColor) ? s.removeBgColor : '#ff00ff'}
                         style={{ width: 32, height: 20, padding: 0, border: '1px solid #2a3a50', borderRadius: 3, background: 'none', cursor: 'pointer' }}
-                        onChange={e => updateSprite(s.id, { removeBgColor: e.target.value })} title="Background colour to remove" />
+                        onChange={e => updateSprite(s.id, { removeBgColor: e.target.value })} title="Background color to remove" />
                       <span style={{ color: '#7a8a9a', fontSize: '0.62rem' }}>tolerance</span>
                       <NumberField className={styles.textInput} style={{ width: 56 }} integer min={0} max={255} value={s.removeBgTolerance ?? 24}
                         onNumber={n => updateSprite(s.id, { removeBgTolerance: Math.max(0, Math.min(255, Math.round(n))) })} title="Per-channel tolerance (0–255)" />

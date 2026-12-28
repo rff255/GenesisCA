@@ -129,7 +129,7 @@ export function sanitiseParamKey(key: string): string {
  *  parameters existed. */
 export const LEGACY_PARAM: InputMappingParam = {
   key: LEGACY_COLOR_PARAM_KEY,
-  name: 'Brush colour',
+  name: 'Brush color',
   type: 'color',
   defaultValue: '#4cc9f0',
 };

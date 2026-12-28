@@ -254,7 +254,7 @@ export function Neighborhood3DEditor({
               onClick={() => setMirrors(s => ({ ...s, l: !s.l }))} title="Mirror across layers (dl → −dl)">⇕ L</button>
           </div>
           <div className={styles.shapeToolHint}>
-            Editing layer {sliceLayer > 0 ? `+${sliceLayer}` : sliceLayer}. Click a cell to {paintMode}; right-click an active cell to tag it. The centre dot (only on layer 0) toggles the central cell.
+            Editing layer {sliceLayer > 0 ? `+${sliceLayer}` : sliceLayer}. Click a cell to {paintMode}; right-click an active cell to tag it. The center dot (only on layer 0) toggles the central cell.
           </div>
 
           <div className={styles.grid} style={{ gridTemplateColumns: `repeat(${gridSize}, 1fr)` }}>
@@ -286,7 +286,7 @@ export function Neighborhood3DEditor({
                       }
                     }}
                     title={isCenter
-                      ? (selected.includeCentralCell ? 'Centre — included (click to exclude)' : 'Centre — click to include')
+                      ? (selected.includeCentralCell ? 'Center — included (click to exclude)' : 'Center — click to include')
                       : tagName ? `[${dr},${dc},${dl}] tag: "${tagName}"`
                       : isActive ? `[${dr},${dc},${dl}] (right-click to tag)` : `[${dr},${dc},${dl}]`}
                   >

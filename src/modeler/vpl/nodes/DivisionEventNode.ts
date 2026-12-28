@@ -14,7 +14,7 @@ import { is3dModelLike } from '../compiler/niCodec';
  *  `axisDefaultX`/`axisDefaultY` (the engine's chosen division axis), `myArea`
  *  (the dimension's own extent — πr² disc in 2D, 4πr² sphere surface in 3D) and,
  *  in a 3D model, `myVolume` ((4/3)πr³). Singleton (one per Agents graph, like
- *  Behaviour Step).
+ *  Behavior Step).
  *
  *  D4 — the four bond verbs (Form / Break / Rewire / Transfer Bond) are valid
  *  here: the requests they queue are drained by a SECOND structural pass right
@@ -45,7 +45,7 @@ export const DivisionEventNode: NodeTypeDef = {
   // division-fn params), it is NOT a param — the compiler emits its
   // `_v<id>_axisDefaultZ` preamble by reading the `_divideAxisZ[idx]` buffer
   // (compile.ts ~:2207), gated on `is3d`. `myVolume` is 3D-only for the same
-  // reason its Behaviour Step twin is: (4/3)πr³ is a 3D quantity.
+  // reason its Behavior Step twin is: (4/3)πr³ is a 3D quantity.
   hiddenPorts: (_config, model) => (is3dModelLike(model) ? [] : ['axisDefaultZ', 'myVolume']),
   defaultConfig: {},
   compile: () => '', // Root — the agent compiler emits the single-agent division function.

@@ -24,7 +24,7 @@ import type { NodeTypeDef } from '../types';
 export const AgentInputMappingNode: NodeTypeDef = {
   type: 'agentInputMapping',
   label: 'Agent Input Mapping (C→A)',
-  description: 'Entry point for an agent colour-to-attribute mapping. Fires once per agent when the user paints agents with this mapping selected.',
+  description: 'Entry point for an agent color-to-attribute mapping. Fires once per agent when the user paints agents with this mapping selected.',
   category: 'event',
   color: '#ffffff',
   requirements: { bondGraph: true },

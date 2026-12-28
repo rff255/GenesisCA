@@ -6,7 +6,7 @@ import type { NodeTypeDef } from '../types';
 export const GetOrientationNode: NodeTypeDef = {
   type: 'getOrientation',
   label: 'Get Orientation',
-  description: "Reads the current cell's orientation (0-3 = 0/90/180/270&deg; clockwise rotation).",
+  description: "Reads the current cell's orientation (0-3 = 0/90/180/270° clockwise).",
   category: 'data',
   color: '#1976d2',
   requirements: { variegated: true },

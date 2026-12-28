@@ -127,7 +127,7 @@ async function run(opts, positions) {
   seedAgents(A, seedSpecs, 0.5); seedAgents(B, seedSpecs, 0.5);
 
   // The bin edge the WORKER computes (max of the soft-sphere cutoff and the
-  // model's Neighbour Query Radius) — reproduced here, not invented.
+  // model's Neighbor Query Radius) — reproduced here, not invented.
   const binEdge = Math.max(1e-3, 1.5 * 2 * 0.5, nqr);
   const reserve = computeAgentMaxHashBins(W, H, D, 1.5, 0.5, nqr);
   const hash = buildSpatialHash(A, binEdge, W, H, D, torus, reserve);

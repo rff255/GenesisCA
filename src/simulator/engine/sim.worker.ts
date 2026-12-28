@@ -1869,7 +1869,7 @@ function runAgentColorPass(): void {
     // themselves) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â runAgentColorPass runs on every sendColors, so a throwing fn
     // would otherwise spam one error post per step of play.
     agentOutputMappingFns = agentOutputMappingFns.filter(f => f !== om);
-    self.postMessage({ type: 'error', message: `[agents] colour pass "${om.mappingId}" failed (disabled until recompile): ` + ((e as Error)?.message || e) });
+    self.postMessage({ type: 'error', message: `[agents] color pass "${om.mappingId}" failed (disabled until recompile): ` + ((e as Error)?.message || e) });
   }
 }
 
@@ -2662,7 +2662,7 @@ function runAgentStep(): void {
         fpBinSizeX = binSizeX; fpBinSizeY = binSizeY; fpBinSizeZ = binSizeZ;
         fpOriginX = originX; fpOriginY = originY; fpOriginZ = originZ;
       } catch (e) {
-        postFallback('[agents] WASM behaviour run failed, falling back to JS: ' + agentWasmFailure(e));
+        postFallback('[agents] WASM behavior run failed, falling back to JS: ' + agentWasmFailure(e));
         agentBehaviourWasmFn = null;
         agentForcePassWasmFn = null;  // W1 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â drop the force pass too; this step runs fully on JS
         if (agentBehaviourFn) { try { runBehaviourJs(); ranWasm = true; } catch { agentBehaviourFn = null; } }
@@ -2673,7 +2673,7 @@ function runAgentStep(): void {
     try {
       runBehaviourJs();
     } catch (e) {
-      self.postMessage({ type: 'error', message: '[agents] behaviour run failed: ' + ((e as Error)?.message || e) });
+      self.postMessage({ type: 'error', message: '[agents] behavior run failed: ' + ((e as Error)?.message || e) });
       agentBehaviourFn = null;
     }
   }
@@ -3794,7 +3794,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
       self.postMessage({ type: 'error', message: '[agents][gpu] dispatch validation error: ' + dispatchErr.message });
     }
     const rb = await readbackAgentStep(rt, s, gpuMotionMode !== 0);   // x/y (from xNext/yNext) + vx/vy/radius/density/age + attrsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢attrWrite + requests + colours + spawn reconcile + stop
-    if (rb.spawnOverflow) self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached during a Behaviour spawn (maxAgents=${s.maxAgents}). Some Create Agent calls were skipped.` });
+    if (rb.spawnOverflow) self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached during a Behavior spawn (maxAgents=${s.maxAgents}). Some Create Agent calls were skipped.` });
     // Merge the GPU Stop Event into the shared stopFlag (first-match); drainAgentStop
     // in the batch loop reads stopFlag[0] BEFORE the cell step resets it.
     if (rb.agentStop !== 0 && (stopFlag[0] ?? 0) === 0) stopFlag[0] = rb.agentStop;
@@ -6258,7 +6258,7 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
   try {
     // eslint-disable-next-line no-eval
     agentBehaviourFn = behaviourCode ? (eval(behaviourCode) as Function) : null;
-  } catch (e) { agentBehaviourFn = null; self.postMessage({ type: 'error', message: '[agents] behaviour compile failed: ' + ((e as Error)?.message || e) }); }
+  } catch (e) { agentBehaviourFn = null; self.postMessage({ type: 'error', message: '[agents] behavior compile failed: ' + ((e as Error)?.message || e) }); }
   // Agent Output Mappings ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â compile each linked agent mapping's per-agent colour pass.
   agentOutputMappingFns = [];
   for (const om of (outputMappingCodes || [])) {
@@ -6316,7 +6316,7 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
     if (agentBehaviourFn) {
       const want = buildAgentLoopArgs(s).length;
       if (!arityOk(agentBehaviourFn.length, want)) {
-        self.postMessage({ type: 'error', message: `[agents] ABI ARITY DESYNC: behaviour fn declares ${agentBehaviourFn.length} params but buildAgentLoopArgs passes ${want} (buildAgentLoopParamsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬ÂbuildAgentLoopArgs out of lockstep ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the B1 hazard).` });
+        self.postMessage({ type: 'error', message: `[agents] ABI ARITY DESYNC: behavior fn declares ${agentBehaviourFn.length} params but buildAgentLoopArgs passes ${want} (buildAgentLoopParamsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬ÂbuildAgentLoopArgs out of lockstep ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the B1 hazard).` });
       }
     }
     if (agentDivisionFn) {
@@ -8469,7 +8469,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
             + ((e as Error)?.message || e)
             + '. The simulation memory is one WebAssembly.Memory backing store shared by ALL compile targets (hard cap 4 GiB). '
             + (gridCellsEnabled
-              ? 'Per-cell storage scales with W*H*D: cell attributes + colours + engine buffers, and neighbour tables add x neighbourhood-size (the dominant cost on a large 3D grid).'
+              ? 'Per-cell storage scales with W*H*D: cell attributes + colors + engine buffers, and neighbor tables add x neighborhood-size (the dominant cost on a large 3D grid).'
               : 'With the CA grid off, per-cell storage is the CELL ATTRIBUTES only (agents read/deposit fields through them) - delete unused cell attributes or reduce the world dimensions.'),
         });
         break;
@@ -9441,7 +9441,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           nbrTableDroppedErrorPosted = true;
           self.postMessage({
             type: 'error',
-            message: 'This edit added a neighbour read to the Init / Grid Init / brush of a large WebGPU model whose per-cell neighbour table was dropped for memory. Reload the model to apply it.',
+            message: 'This edit added a neighbor read to the Init / Grid Init / brush of a large WebGPU model whose per-cell neighbor table was dropped for memory. Reload the model to apply it.',
           });
         }
       }

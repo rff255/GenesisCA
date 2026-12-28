@@ -192,7 +192,7 @@ export function StyleReferenceView() {
         {/* ----- 1. Token swatches ----- */}
         <Section title="1. Tokens" caption="The atomic values everything else is built from.">
           <div className={styles.subsection}>
-            <div className={styles.subsectionTitle}>Colours</div>
+            <div className={styles.subsectionTitle}>Colors</div>
             <div className={styles.swatchGrid}>
               {colorTokens.map(t => (
                 <div className={styles.swatchRow} key={t.name}>
@@ -427,12 +427,12 @@ export function StyleReferenceView() {
             <div className={styles.subsection}>
               <div className={styles.subsectionTitle}>Popover</div>
               <UsedIn>
-                Brush colour picker, context menu —{' '}
+                Brush color picker, context menu —{' '}
                 <code>src/simulator/BrushColorPopover.module.css</code>
               </UsedIn>
               <div className={styles.demoPopover}>
                 A floating box pinned to a trigger element. Has shadow and an
-                accent-coloured border.
+                accent-colored border.
               </div>
             </div>
             <div className={styles.subsection}>
@@ -443,7 +443,7 @@ export function StyleReferenceView() {
               </UsedIn>
               <div className={styles.demoCard}>
                 A neutral container for grouping related content. Same surface
-                colour as panels but with subtler chrome.
+                color as panels but with subtler chrome.
               </div>
             </div>
           </div>

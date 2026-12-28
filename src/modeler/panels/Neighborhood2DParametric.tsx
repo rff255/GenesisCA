@@ -70,7 +70,7 @@ export function Neighborhood2DParametric({
     <div className={styles.fieldGroup} style={{ marginBottom: 8 }}>
       <div className={styles.fieldLabel}>Parametric shape</div>
       <span style={{ color: '#888', fontSize: '0.66rem', lineHeight: 1.3, display: 'block', marginBottom: 4 }}>
-        Generate a named neighbourhood in one click. The grid below stays available for
+        Generate a named neighborhood in one click. The grid below stays available for
         hand-tuning (editing it clears the stored shape).
       </span>
 
@@ -136,7 +136,7 @@ export function Neighborhood2DParametric({
       </button>
       <div className={styles.shapeToolHint}>
         {preview.length} cell{preview.length === 1 ? '' : 's'} &middot; replaces the current cells and
-        clears tags. The centre cell is unaffected (use the grid to toggle it).
+        clears tags. The center cell is unaffected (use the grid to toggle it).
         {selected.shape ? ` Current: ${describeShape2d(selected.shape)}.` : ' Current: custom.'}
       </div>
     </div>

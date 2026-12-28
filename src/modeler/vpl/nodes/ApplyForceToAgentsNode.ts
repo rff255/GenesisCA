@@ -15,7 +15,7 @@ import { is3dModelLike } from '../compiler/niCodec';
 export const ApplyForceToAgentsNode: NodeTypeDef = {
   type: 'applyForceToAgents',
   label: 'Apply Force To Agents',
-  description: 'Add the same force vector to every agent in an id array (broadcast — commutative, safe in both update modes).',
+  description: 'Adds the same force to every agent of an array of ids. Works in both update modes, as forces add up.',
   category: 'output',
   color: '#5e35b1',
   requirements: { bondGraph: true },

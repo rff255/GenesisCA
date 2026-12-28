@@ -6,7 +6,7 @@ import type { NodeTypeDef } from '../types';
 export const GetAllNeighborIndexesNode: NodeTypeDef = {
   type: 'getAllNeighborIndexes',
   label: 'Get All Neighbor Indexes',
-  description: 'Returns the full NeighborIndex array of a neighborhood — every slot as a packed (dr, dc). Bootstrap for filterNeighbors / forEachInArray chains without needing tags.',
+  description: 'Outputs the neighbor index of every neighbor in a neighborhood, as an array. A start for Filter Neighbors or For Each In Array that needs no tags.',
   category: 'data',
   color: '#b71c1c',
   ports: [

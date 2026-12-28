@@ -12,7 +12,7 @@ import { niCellExprStmts, INVALID_NI } from '../compiler/niCodec';
 export const GetNeighborAttributeByIndexNode: NodeTypeDef = {
   type: 'getNeighborAttributeByIndex',
   label: 'Get Neighbor Attr By Index',
-  description: 'Reads one neighbor’s attribute given a NeighborIndex (a packed dr/dc offset). If given an array of indices, reads the first one. Returns 0 when the index is the INVALID_NI sentinel.',
+  description: 'Reads an attribute of one neighbor, given by its neighbor index. From an array it takes the first. Gives 0 for “no neighbor”.',
   category: 'data',
   color: '#b71c1c',
   ports: [

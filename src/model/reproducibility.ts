@@ -105,8 +105,8 @@ export function contractViolationFor(
 /** The short amber headline for the same condition (chip tooltips, panel notes). */
 export function contractViolationHeadline(layer: 'grid' | 'agents'): string {
   return layer === 'agents'
-    ? 'Agents run on WebGPU, which cannot honour the declared Exact contract.'
-    : 'This layer cannot honour the declared Exact contract.';
+    ? 'Agents run on WebGPU, which cannot honor the declared Exact contract.'
+    : 'This layer cannot honor the declared Exact contract.';
 }
 
 // ---------------------------------------------------------------------------

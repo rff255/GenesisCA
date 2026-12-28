@@ -777,7 +777,7 @@ export function ModelsLibrary({ onLoadModel }: Props) {
     <div className={styles.layout} onScroll={handleScroll}>
       <h1 className={styles.title}>Models Library</h1>
       <p className={styles.subtitle}>
-        Explore pre-made cellular automata models. Click one to load it in the Modeler.
+        Explore pre-made cellular automata models. Click one to open it in the Simulator.
       </p>
 
       {loading && <p className={styles.loading}>Loading library...</p>}

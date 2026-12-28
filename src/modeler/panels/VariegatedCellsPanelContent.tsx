@@ -180,7 +180,7 @@ function FacePalettesEditor({
       <div className={styles.fieldGroup}>
         <span style={{ fontSize: 'var(--font-2xs)', color: 'var(--color-text-tertiary)', lineHeight: 1.4 }}>
           Each palette is an independent set of face labels. A face pattern draws its slot
-          labels from one palette; Lookup Tables can be keyed by any palette. The implicit
+          labels from one palette; Lookup Tables can be keyed by any palette. The implicit{' '}
           <code>none</code> label is always present at index&nbsp;0.
         </span>
         {palettes.map((pal, pi) => (
@@ -401,7 +401,7 @@ function FacePatternEditor({
                 padding: 'var(--space-2)',
                 textAlign: 'center',
               }}
-              title="Cell centre"
+              title="Cell center"
             >
               {pattern.name || 'pattern'}
             </div>

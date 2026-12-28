@@ -7,7 +7,7 @@ import type { NodeTypeDef } from '../types';
 export const OvSetModelAttributeNode: NodeTypeDef = {
   type: 'ovSetModelAttribute',
   label: 'Set Model Attribute',
-  description: 'Sets a global model attribute for the running simulation (like the simulator sliders — runtime-only, never edits the model definition). The parameter-sweep primitive.',
+  description: 'Sets a model attribute for the running simulation, like the sliders in the Simulator; the model itself does not change. Use it to try one value after another.',
   category: 'output',
   color: '#3949ab',
   requirements: { overseer: true },

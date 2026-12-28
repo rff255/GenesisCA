@@ -103,7 +103,7 @@ export function residencyModelBlockers(
   //    on a ragged store (per-agent capacity, free list, swap-with-last
   //    compaction that rewrites BOTH endpoints), so it is CPU on every target.
   if (!facts.residencyClean) {
-    out.push({ key: 'structural', text: 'the behaviour graph rewrites structure (Divide / Form / Break / Rewire / Kill Agent, or a radius write) — the structural phase is CPU work between generations on every engine' });
+    out.push({ key: 'structural', text: 'the behavior graph rewrites structure (Divide / Form / Break / Rewire / Kill Agent, or a radius write) — the structural phase is CPU work between generations on every engine' });
   }
   // 2. A bond STORE at all: partner / restLength are CPU-owned, so they would
   //    need uploading + reading back each generation regardless.
@@ -135,13 +135,13 @@ export function residencyModelBlockers(
   }
   // 7-9. Per-generation CPU reconcile / drain / sync.
   if (facts.usesSpawn) {
-    out.push({ key: 'spawn', text: 'the behaviour graph spawns agents (Create Agent) — newborns are reconciled on the CPU each generation' });
+    out.push({ key: 'spawn', text: 'the behavior graph spawns agents (Create Agent) — newborns are reconciled on the CPU each generation' });
   }
   if (facts.usesStop || facts.hasStopMessages) {
     out.push({ key: 'stop', text: 'the model has a Stop Event — the stop flag is drained on the CPU each generation' });
   }
   if (facts.usesIndicators) {
-    out.push({ key: 'indicators', text: 'the behaviour graph reads or writes indicators — accumulators are synced per generation' });
+    out.push({ key: 'indicators', text: 'the behavior graph reads or writes indicators — accumulators are synced per generation' });
   }
   if (facts.cellsReadGraph) {
     out.push({ key: 'cellsReadGraph', text: 'a rule reads a measure of the bond graph, and the grid runs beside the agents — the cells need the agents of every generation' });
@@ -150,7 +150,7 @@ export function residencyModelBlockers(
     out.push({ key: 'agentsCounted', text: 'an indicator that counts agents is read by a rule or adds up over the generations — the agents are counted on the CPU after every generation' });
   }
   if (facts.usesSpriteWrite) {
-    out.push({ key: 'sprites', text: 'the behaviour graph sets agent sprites — the engine advances sprite frames on the CPU once per generation, so the batch cannot run without a per-generation touch point' });
+    out.push({ key: 'sprites', text: 'the behavior graph sets agent sprites — the engine advances sprite frames on the CPU once per generation, so the batch cannot run without a per-generation touch point' });
   }
   if (facts.usesPeriodicEvents) {
     out.push({ key: 'periodicEvents', text: 'the model has a global periodic event (Grid Periodic Event / Population Periodic Event) — it runs on the CPU at the top of every firing generation, which a whole-batch submit has no point to interleave' });

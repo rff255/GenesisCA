@@ -318,7 +318,7 @@ export function SpriteCropDialog({ frameUrls, initial, title = 'Crop sprite', on
             )}
 
             <div style={{ ...hint, marginTop: 12 }}>
-              The crop is applied when the sprite is decoded, before the background-colour
+              The crop is applied when the sprite is decoded, before the background-color
               removal — so every render path (2D, 3D and the GPU billboards) shows the same
               trimmed art.
             </div>

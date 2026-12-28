@@ -26,7 +26,7 @@ export function getAllFacingLabelsLen(config: Record<string, unknown>): 8 | 4 {
 export const GetAllFacingLabelsNode: NodeTypeDef = {
   type: 'getAllFacingLabels',
   label: 'Get All Facing Labels',
-  description: 'Produces two parallel arrays of face labels at each 1-step neighbour encounter — by default 8 slots (Moore order N/NE/E/SE/S/SW/W/NW) or 4 slots (cardinal order N/E/S/W) when "Cardinals only" is checked. Pair with Aggregate for energy sums, or with For Each In Array for per-direction logic.',
+  description: 'Produces two parallel arrays of face labels at each 1-step neighbor encounter — by default 8 slots (Moore order N/NE/E/SE/S/SW/W/NW) or 4 slots (cardinal order N/E/S/W) when "Cardinals only" is checked. Pair with Aggregate for energy sums, or with For Each In Array for per-direction logic.',
   category: 'data',
   color: '#1976d2',
   requirements: { variegated: true },

@@ -204,7 +204,7 @@ Both JS and WASM compilers emit a per-cell conditional copy at the top of the st
 
 ### Agents
 
-An agent's step may start in a state that something else gave it (another agent, the brush, the Division Event). So `Lowering.clearAtStart` ([stateMachines.ts](src/modeler/vpl/compiler/stateMachines.ts)) puts ordinary nodes at the very start of the Behaviour Step: every attribute the agent does not have gets its default. All three engines follow from that. An agent that runs only a Periodic Step gets a Behaviour Step for it.
+An agent's step may start in a state that something else gave it (another agent, the brush, the Division Event). So `Lowering.clearAtStart` ([stateMachines.ts](src/modeler/vpl/compiler/stateMachines.ts)) puts ordinary nodes at the very start of the Behavior Step: every attribute the agent does not have gets its default. All three engines follow from that. An agent that runs only a Periodic Step gets a Behavior Step for it.
 
 - A named agent (`Get Agent Attribute`) without the attribute gives `undefinedValue`, else the default, also before that agent has cleaned up: the guard looks at its state, not at the stored value. An invalid id still gives 0.
 - **Known limits**: a value written where it does not belong, followed by an outside change of state before the agent's (or cell's) next step, can show that value. An agent that reads a cell attribute through the field reads what is stored.

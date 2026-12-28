@@ -9,7 +9,7 @@ import type { NodeTypeDef } from '../types';
 export const SetFacingOrientationNode: NodeTypeDef = {
   type: 'setFacingOrientation',
   label: 'Set Facing Orientation',
-  description: "Writes a value to the orientation of the neighbour touching this cell in a fixed direction. Async-only; wraps the value via &amp; 3.",
+  description: 'Writes the orientation of the neighbor touching this cell in a fixed direction. Other numbers than 0-3 go around: 4 is 0 again. Async-only.',
   category: 'output',
   color: '#1976d2',
   requirements: { async: true, variegated: true },

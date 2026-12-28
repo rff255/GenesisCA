@@ -89,7 +89,7 @@ function buildModel({ kind, wired, root = 'behaviourStep', is3d = false }) {
     aE(rootNode, 'do', set, 'do', 'flow');
   } else {
     // SELFLESS ROOT. Two fixture rules, both load-bearing:
-    //  1. `compileAgentGraph` REQUIRES a Behaviour Step root, so add a trivial
+    //  1. `compileAgentGraph` REQUIRES a Behavior Step root, so add a trivial
     //     reader-free one — without it the whole compile errors and every
     //     assertion on `initCode` is vacuously true over an empty string.
     //  2. The consumer must be the canonical spawn idiom (Create Agent → set BY

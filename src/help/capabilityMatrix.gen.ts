@@ -184,7 +184,7 @@ export const AGENT_NODE_MATRIX: CapabilityNodeRow[] = [
   },
   {
     "type": "behaviourStep",
-    "label": "Behaviour Step",
+    "label": "Behavior Step",
     "category": "event",
     "capability": null,
     "capabilityLabel": null,
@@ -562,7 +562,7 @@ export const AGENT_NODE_MATRIX: CapabilityNodeRow[] = [
   },
   {
     "type": "neighbourCensus",
-    "label": "Neighbour Census",
+    "label": "Neighbor Census",
     "category": "aggregation",
     "capability": "bondsOrSensing",
     "capabilityLabel": "Bonds or Sensing",
@@ -576,7 +576,7 @@ export const AGENT_NODE_MATRIX: CapabilityNodeRow[] = [
   },
   {
     "type": "neighbourDensity",
-    "label": "Neighbour Density",
+    "label": "Neighbor Density",
     "category": "data",
     "capability": "sensingOrCollision",
     "capabilityLabel": "Collision or Sensing",
@@ -844,13 +844,13 @@ export const CAPACITY_LIMITS: CapacityLimit[] = [
     "key": "AGENT_WEBGPU_NEARBY_SLOTS",
     "label": "Array-producer slots (WebGPU agents)",
     "value": 6,
-    "note": "Arrays that one agent needs at the same time: those in different branches share a slot. A Neighbour Census emits two, so roughly three census nodes fit side by side. Above this the agent loop falls back to a CPU engine."
+    "note": "Arrays that one agent needs at the same time: those in different branches share a slot. A Neighbor Census emits two, so roughly three census nodes fit side by side. Above this the agent loop falls back to a CPU engine."
   },
   {
     "key": "AGENT_GPU_ARRAY_CAP",
     "label": "Members per array (WebGPU agents)",
     "value": 2048,
-    "note": "WGSL zero-initialises per-thread arrays, so these scratch buffers are capped rather than sized by Max Agents. A query returning more members is truncated."
+    "note": "WGSL zero-initializes per-thread arrays, so these scratch buffers are capped rather than sized by Max Agents. A query returning more members is truncated."
   },
   {
     "key": "BOND_REQUEST_DEPTH_DEFAULT",
@@ -874,7 +874,7 @@ export const CAPACITY_LIMITS: CapacityLimit[] = [
     "key": "AGENT_HASH_BIN_CAP",
     "label": "Spatial-hash bins",
     "value": 65536,
-    "note": "The neighbour hash coarsens its bin edge rather than exceeding this, so per-generation cost tracks the agent population, not the world size."
+    "note": "The neighbor hash coarsens its bin edge rather than exceeding this, so per-generation cost tracks the agent population, not the world size."
   },
   {
     "key": "MAX_LOOKUP_AXES",
@@ -924,7 +924,7 @@ export const AGENT_CAPABILITY_LIST: Array<{
   {
     "key": "collision",
     "label": "Collision",
-    "description": "Volume exclusion. Soft-sphere = a springy repulsion force (transient overlap; tune Repulsion Stiffness; needs Motion=Force). Positional = a rigid no-overlap constraint (billiard-ball; works under any Motion). Unlocks Neighbour Density.",
+    "description": "Volume exclusion. Soft-sphere = a springy repulsion force (transient overlap; tune Repulsion Stiffness; needs Motion=Force). Positional = a rigid no-overlap constraint (billiard-ball; works under any Motion). Unlocks Neighbor Density.",
     "requires": "Body"
   },
   {
@@ -966,8 +966,8 @@ export const AGENT_CAPABILITY_LIST: Array<{
   {
     "key": "populationBirth",
     "label": "Population — Birth",
-    "description": "Spawn agents mid-step (eggs / projectiles / offspring). Unlocks Spawn Agent + the Spawn Event root.",
-    "requires": "Motion"
+    "description": "Creating agents while the model runs (eggs, projectiles, offspring). It unlocks nothing: Create Agent and Add Agent To World work in every agent model.",
+    "requires": ""
   },
   {
     "key": "populationDeath",
@@ -978,7 +978,7 @@ export const AGENT_CAPABILITY_LIST: Array<{
   {
     "key": "sensing",
     "label": "Sensing",
-    "description": "The spatial hash + neighbour queries. Unlocks Get Nearby Agents + Get Agents In View (directional vision cone).",
+    "description": "The spatial hash + neighbor queries. Unlocks Get Nearby Agents + Get Agents In View (directional vision cone).",
     "requires": ""
   },
   {

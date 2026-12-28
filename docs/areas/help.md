@@ -97,6 +97,10 @@ example with a port or a field that is gone; a picture that is missing, on no pa
 does not use; a "?" or a "See Help › …" in the app that leads nowhere. It first reads a page that is wrong in all these
 ways, and stops if it misses one. A new kind of mark needs its fault on that page.
 
+It reads **the texts of the app** too: British spelling in what the user reads, and in the descriptions of nodes also
+HTML codes (`&deg;`) and words from the code (`INVALID_NI`, *splat*, *bool*). It also types an old spelling and expects
+the node to be found. Names in the code (`neighbourQueryRadius`) are left out: they are what files contain.
+
 ⚠ `<Ui>` passes if the words stand **anywhere** in the source of the app. A name that moved to another panel, or a
 common word such as *Size*, is not noticed.
 

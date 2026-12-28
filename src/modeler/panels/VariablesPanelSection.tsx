@@ -97,8 +97,8 @@ export function VariablesPanelSection({ mode = 'list', selectedId, onSelect }: {
       <div className={styles.sectionTitle}>{agentMode ? 'Agent Variables' : 'Local Variables'}</div>
       <div className={styles.sectionHelp}>
         {agentMode
-          ? "Per-agent scratch storage referenced by Get / Set Variable nodes. Each agent sees a fresh copy initialised to the variable's Initial Value at the start of every step — not persisted between steps or shared across agents."
-          : "Per-cell scratch storage referenced by Get / Set Variable nodes. Each cell sees a fresh copy initialised to the variable's Initial Value at the start of every step — not persisted between steps or shared across cells."}
+          ? "Per-agent scratch storage referenced by Get / Set Variable nodes. Each agent sees a fresh copy initialized to the variable's Initial Value at the start of every step — not persisted between steps or shared across agents."
+          : "Per-cell scratch storage referenced by Get / Set Variable nodes. Each cell sees a fresh copy initialized to the variable's Initial Value at the start of every step — not persisted between steps or shared across cells."}
       </div>
 
       <div className={styles.list} data-reorder-list>

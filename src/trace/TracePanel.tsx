@@ -489,7 +489,7 @@ export function TracePanel() {
               className={styles.badgeWarn}
               title={'This trace is a re-evaluation, not a recording of the engine’s own run: '
                 + 'random draws come from the trace’s own stream, asynchronous updates make the '
-                + 'neighbour state order-dependent, a periodic event may change the board first, WebGPU computes in 32-bit, and an indicator '
+                + 'neighbor state order-dependent, a periodic event may change the board first, WebGPU computes in 32-bit, and an indicator '
                 + 'accumulates across every element. '
                 + 'See Help › Trace a rule.'}
             >approximate</span>

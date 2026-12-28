@@ -17,7 +17,7 @@ import type { NodeTypeDef } from '../types';
 export const AgentOutputMappingNode: NodeTypeDef = {
   type: 'agentOutputMapping',
   label: 'Agent Output Mapping (A→C)',
-  description: 'Entry point for an agent attribute-to-colour view. Runs after the behaviour/division step to paint (and optionally sprite) each agent.',
+  description: 'Entry point for an agent attribute-to-color view. Runs after the behavior/division step to paint (and optionally sprite) each agent.',
   category: 'event',
   color: '#ffffff',
   requirements: { bondGraph: true },

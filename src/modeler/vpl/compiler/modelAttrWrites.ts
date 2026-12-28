@@ -27,7 +27,7 @@ export const ONLY_IN_PERIODIC_EVENTS =
 /** Why no rule can set `attr`, wherever the node is. */
 export function modelAttrWriteBlocker(attr: Attribute): string | null {
   if (attr.type === 'lookupTable') return 'is a Lookup Table, which a rule cannot set';
-  if (attr.type === 'color') return 'is a colour, which a rule cannot set';
+  if (attr.type === 'color') return 'is a color, which a rule cannot set';
   return null;
 }
 

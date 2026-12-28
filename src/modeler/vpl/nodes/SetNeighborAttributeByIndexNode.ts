@@ -6,7 +6,7 @@ import { niCellExprStmts } from '../compiler/niCodec';
 export const SetNeighborAttributeByIndexNode: NodeTypeDef = {
   type: 'setNeighborAttributeByIndex',
   label: 'Set Neighbor Attr By Index',
-  description: 'Writes a value to one neighbor’s attribute at the given NeighborIndex (a packed dr/dc offset). Accepts an array of indices to write to multiple neighbors. Async-only.',
+  description: 'Writes a value to an attribute of one neighbor, given by its neighbor index, or of several, given by an array. Async-only.',
   category: 'output',
   color: '#4a148c',
   requirements: { async: true },

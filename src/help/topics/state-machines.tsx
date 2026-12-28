@@ -13,7 +13,7 @@ export const run = example({
 export const stateMachines: Topic = {
   id: 'state-machines', title: 'State machines',
   lead: 'Draw a rule as boxes and arrows: what can a cell be, and when does it become something else?',
-  words: 'state diagram tag formula arrow group colour color comment',
+  words: 'state diagram tag formula arrow group color comment',
   body: () => <>
     <p>
       Many rules are easiest to say as “a tree catches fire, fire turns to ash, ash grows a tree again”. For

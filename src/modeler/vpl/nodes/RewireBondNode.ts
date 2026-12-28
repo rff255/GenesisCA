@@ -18,7 +18,7 @@ import { emitBondRequestJS } from '../compiler/bondRequestEmitJS';
 export const RewireBondNode: NodeTypeDef = {
   type: 'rewireBond',
   label: 'Rewire Bond',
-  description: 'Atomically move one of this agent\'s bonds from one partner to another (break + form as ONE operation, applied after the step). Nothing is applied if the move cannot be completed.',
+  description: "Moves one of this agent's bonds from one partner to another, as one operation after the step. If it cannot be done completely, nothing changes.",
   category: 'output',
   color: '#00838f',
   requirements: { bondGraph: true },
