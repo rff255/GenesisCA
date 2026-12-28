@@ -58,7 +58,7 @@ import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { computeVolatileHoist, computeVolatileValueClosure, sharedPlainInputs } from '../volatileHoist';
 import { makeProducesArray } from '../arrayRelay';
 import { subAttrInfo, subAttributesOf, type AttrOwner } from '../subAttribute';
-import { emitWgsl, wgslFloatLit } from '../expression/emitWgsl';
+import { emitWgsl, wgslFloatLit, withPower } from '../expression/emitWgsl';
 import { buildVarMap, parseExpression, clampVisibleCount } from '../expression/parser';
 import { emitLogicWgsl } from '../expression/emitLogic';
 import { buildLogicVarMap, parseLogicExpression } from '../expression/logicParser';
@@ -1632,7 +1632,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
       case 'ceil': expr = `ceil(${x})`; break;
       // floor(x + 0.5) — NOT WGSL round() (banker's), matching JS/WASM.
       case 'round': expr = `floor((${x}) + 0.5)`; break;
-      case 'pow': expr = `pow(${x}, ${y})`; break;
+      case 'pow': expr = `power(${x}, ${y})`; break;
       case 'exp': expr = `exp(${x})`; break;
       case 'log': expr = `log(${x})`; break;
       case 'sin': expr = `sin(${x})`; break;
@@ -4381,7 +4381,7 @@ export function compileGraphWebGPU(
 
   return {
     ...baseResult,
-    shaderCode: sections.join('\n'),
+    shaderCode: withPower(sections.join('\n')),
     entryPoints: { step: 'step', outputMappings, init: initEntryName },
   };
 }

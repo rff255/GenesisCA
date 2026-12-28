@@ -21,6 +21,7 @@ export const GroupStatementNode: NodeTypeDef = {
     { id: 'indexes', label: 'Positions', kind: 'output', category: 'value', dataType: 'integer', isArray: true },
   ],
   defaultConfig: { operation: 'allIs' },
+  // The answer is 1 or 0, as on the other engines: with `true`, `answer == 1` would never hold.
   compile: (nodeId, config, inputs) => {
     const values = inputs['values'] || '[]';
     const x = inputs['x'] || '0';
@@ -45,7 +46,7 @@ export const GroupStatementNode: NodeTypeDef = {
       return [
         `_v${nodeId}_indexes.length = 0; let _v${nodeId}_indexesLen = 0;`,
         `for (let ${gi} = 0; ${gi} < ${values}.length; ${gi}++) { if (${cond}) _v${nodeId}_indexes[_v${nodeId}_indexesLen++] = ${gi}; }`,
-        `const _v${nodeId}_result = ${resultExpr};`,
+        `const _v${nodeId}_result = ${resultExpr} ? 1 : 0;`,
       ].join(' ') + '\n';
     }
 
@@ -61,6 +62,6 @@ export const GroupStatementNode: NodeTypeDef = {
       case 'anyLesser':  expr = `${values}.some(v => v < ${x})`; break;
       default:           expr = `${values}.every(v => v === ${x})`; break;
     }
-    return `const _v${nodeId}_result = ${expr};\n`;
+    return `const _v${nodeId}_result = ${expr} ? 1 : 0;\n`;
   },
 };

@@ -54,6 +54,23 @@ export function emitWgsl(
   }
 }
 
+/** What `pow` of WGSL leaves open: a negative number, and 0 to the 0. A card gives NaN for both, the
+ *  other engines `(-1.5)^2 = 2.25` and `0^0 = 1`. */
+const POWER = `
+fn power(x: f32, y: f32) -> f32 {
+  if (y == 0.0) { return 1.0; }
+  if (y == 2.0) { return x * x; }
+  if (x < 0.0 && floor(y) == y) {
+    let p = pow(-x, y);
+    return select(p, -p, floor(y * 0.5) * 2.0 != y);
+  }
+  return pow(x, y);
+}
+`;
+
+/** A shader that calculates a power, with the function for it. */
+export const withPower = (shader: string): string => (/\bpower\(/.test(shader) ? shader + POWER : shader);
+
 function emitWgslCall(fn: ExprFn, a: string[]): string {
   switch (fn) {
     case 'sqrt':  return `sqrt(${a[0]})`;
@@ -63,7 +80,7 @@ function emitWgslCall(fn: ExprFn, a: string[]): string {
     case 'round': return `floor((${a[0]}) + 0.5)`;
     case 'min':   return `min(${a[0]}, ${a[1]})`;
     case 'max':   return `max(${a[0]}, ${a[1]})`;
-    case 'pow':   return `pow(${a[0]}, ${a[1]})`;
+    case 'pow':   return `power(${a[0]}, ${a[1]})`;
     case 'mod':   return `select(0.0, ((${a[0]}) - trunc((${a[0]}) / (${a[1]})) * (${a[1]})), (${a[1]} != 0.0))`;
     case 'exp':   return `exp(${a[0]})`;
     case 'log':   return `log(${a[0]})`;

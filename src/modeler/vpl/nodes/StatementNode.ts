@@ -16,6 +16,7 @@ export const StatementNode: NodeTypeDef = {
   // The second bound Y₂ is only used by the between-family ops.
   hiddenPorts: (config) =>
     (config.operation === 'between' || config.operation === 'notBetween') ? [] : ['y2'],
+  // The answer is 1 or 0, as on the other engines: with `true`, `answer == 1` would never hold.
   compile: (nodeId, config, inputs) => {
     const x = inputs['x'] || '0';
     const y = inputs['y'] || '0';
@@ -25,7 +26,7 @@ export const StatementNode: NodeTypeDef = {
       const lo = config.lowOp === '>' ? '>' : '>=';
       const hi = config.highOp === '<' ? '<' : '<=';
       const inside = `((${x} ${lo} ${y}) && (${x} ${hi} ${y2}))`;
-      return `const _v${nodeId} = ${op === 'notBetween' ? `!${inside}` : inside};\n`;
+      return `const _v${nodeId} = ${inside} ? ${op === 'notBetween' ? '0 : 1' : '1 : 0'};\n`;
     }
     let jsOp: string;
     switch (op) {
@@ -36,6 +37,6 @@ export const StatementNode: NodeTypeDef = {
       case '<=': jsOp = '<='; break;
       default:   jsOp = '==='; break;
     }
-    return `const _v${nodeId} = (${x} ${jsOp} ${y});\n`;
+    return `const _v${nodeId} = (${x} ${jsOp} ${y}) ? 1 : 0;\n`;
   },
 };

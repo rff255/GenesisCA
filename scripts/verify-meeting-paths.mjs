@@ -35,7 +35,8 @@
 //       the two Filters, over whole numbers and decimals, compared with either; the result and
 //       the Positions; lists of an attribute that only some have.
 //   K — decimals where a node asks for Yes or No, or adds to a whole number.
-//   M — formulas that calculate: every operator and function of a Logical Expression.
+//   M — formulas that calculate: every operator and function of a Logical Expression; and
+//       the answer of a Compare or a Group Assert used as the number 1 or 0.
 //   L — lists and single numbers wired into one input; Group Reduce of nothing; places that are decimals.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
@@ -198,7 +199,9 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.len) return value(e.len).length;
     if (e.at !== undefined) return arr[Math.trunc(value(e.at))];
     if (e.logic) return +LOGIC[e.logic](...e.of.map(x => Boolean(value(x))));
-    if (e.formula) return +!!(FORMULAS[e.formula] ?? CALCULATING[e.formula])(...e.of.map(value));
+    if (e.formula) return +!!(e.means ?? FORMULAS[e.formula] ?? CALCULATING[e.formula])(...e.of.map(value));
+    if (e.than) return +(COMPARE[e.than[0]] ?? PASSES[e.than[0]])(...e.than.slice(1).map(value));
+    if (e.power) return Math.pow(...e.power.map(value));
     if (e.minus) return value(e.minus[0]) - value(e.minus[1]);
     const sum = value(e.sum[0]) + value(e.sum[1]);
     largest = Math.max(largest, Math.abs(sum));
@@ -294,6 +297,7 @@ const CALCULATING = {
   '-b * 2 > a AND NOT -b == 1': (a, b) => -2 * b > a && b !== -1, '1 - -b > a': (a, b) => 1 + b > a, '((a + b) * 2 > 1 OR b) XOR a < 1': (a, b) => (2 * a + 2 * b > 1 || b !== 0) !== a < 1,
   'min(a, b) < -0.5': (a, b) => b < -0.5, 'max(a, 1) == 1': a => a <= 1, 'abs(b) == a': (a, b) => Math.abs(b) === a, 'sqrt(a + 3) >= 2': a => a >= 1, 'floor(b) == -1': (a, b) => b >= -1 && b < 0,
   'ceil(b) == 0': (a, b) => b > -1 && b <= 0, 'round(b) == 0': (a, b) => b >= -0.5 && b < 0.5, 'pow(b, 2) == 1': (a, b) => b * b === 1, 'pow(b, 3) < 0': (a, b) => b < 0, 'pow(2, b) < 0.6': (a, b) => b < -0.7,
+  'pow(b, a * 2) == 1 OR pow(b, a * 2) < -0.4': a => a < 0.7, 'pow(a, a) == 1': a => a === 0 || a === 1, // of negative numbers and of 0, with an exponent only known in the run
   'exp(b) > 0.9': (a, b) => b >= 0, 'log(a + 1) > 0.5': a => a >= 1, 'sin(b) < 0': (a, b) => b < 0, 'cos(a) < 0.6': a => a >= 1, 'tan(b) > -0.1': (a, b) => b >= 0, 'tanh(a) > 0.5': a => a >= 1,
   '5 / (2 - 2) == mod(a, 0) AND a': a => a !== 0,
 };
@@ -403,6 +407,11 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
     }
     if (e.count) return [output(g, e.count)[0], 'count'];
     if (e.placeOf) return [output(g, e.placeOf)[0], 'index'];
+    if (e.than) {
+      const config = { compareType: 'numerical', ...withOp(e.than[0]) }, id = g.node('statement', config);
+      e.than.slice(1).forEach((x, k) => value(g, x, id, ['x', 'y', 'y2'][k], config));
+      return [id, 'result'];
+    }
     if (e.logic || e.formula) {
       const config = e.logic ? { operation: e.logic } : { expression: e.formula, visibleCount: e.of.length }, id = g.node(e.logic ? 'logicOperator' : 'logicalExpression', config);
       e.of.forEach((x, k) => g.wire('value', output(g, x), [id, e.logic ? 'ab'[k] : 'ab'[k]]));
@@ -432,7 +441,7 @@ function modelOf(program, { root, sync, d3, cells = sync, full = false }) {
       value(g, e.at, id, 'position', config);
       return [id, 'value'];
     }
-    const config = { operation: e.sum ? '+' : e.half ? '/' : e.times ? '*' : '-' }, id = g.node('arithmeticOperator', config), [x, y] = e.sum ?? e.minus ?? e.times ?? [e.half, 2];
+    const config = { operation: e.sum ? '+' : e.half ? '/' : e.times ? '*' : e.power ? 'pow' : '-' }, id = g.node('arithmeticOperator', config), [x, y] = e.sum ?? e.power ?? e.minus ?? e.times ?? [e.half, 2];
     value(g, x, id, 'x', config);
     value(g, y, id, 'y', config);
     return [id, 'result'];
@@ -1058,6 +1067,11 @@ const PICKED = none => {
   return { 'one picked of an array': off(ARR), 'one picked of one': plus(pick({ these: [plus(A_, 1)] }), { placeOf: pick({ these: [plus(A_, 1)] }) }), ...(none && { 'one picked of nothing': plus(pick(none), { placeOf: pick(none) }) }), ...(none?.around && { 'is there anything to pick of what only some neighbours have': { fold: 'aggregate', op: 'min', of: { these: [{ placeOf: pick({ held: 'hood', of: 'd' }) }, 0] } } }) };
 };
 const TO_B = x => [['set', 'b', x]], HALF = half(A_), PART = { minus: [HALF, 1] }; // 0, 0.5, 1, 1.5 and one less
+/** A yes or no from every node that does not calculate it with 1 and 0 itself. */
+const ANSWERS = {
+  'Compare': { than: ['>', A_, 0] }, 'Compare in a range': { than: ['between >= <', A_, 1, 3] }, 'Compare outside a range': { than: ['notBetween >= <', A_, 1, 3] },
+  'Group Assert': { fold: 'groupStatement', op: 'hasA', of: ARR, is: plus(A_, 1) }, 'Group Assert with its Positions': one('n', { fold: 'groupStatement', op: 'hasA', of: ARR, is: plus(A_, 1) }),
+};
 /** Decimals where a Yes or No, a whole number or a count is asked for. */
 const DECIMALS = {
   'a Conditional': [['yes', HALF, TO_B(1), TO_B(2)]], 'a Conditional on a negative one': [['yes', PART, TO_B(1), TO_B(2)]], 'a Value Switch': TO_B({ choose: [HALF, 1, 2] }),
@@ -1168,6 +1182,14 @@ const RULES_OF = {
     for (const f of Object.keys(CALCULATING)) yield { rule: f, program: TO_B({ formula: f, of: [HALF, PART] }), card: true };
     // A whole number and a yes or no as the inputs: other types on two of the engines.
     yield { rule: 'a + b == 1, of a whole number and a yes or no', program: TO_B({ formula: 'a + b == 1', of: [A_, { logic: 'NOT', of: [A_, A_] }] }), card: true };
+    yield { rule: 'the powers of a Math node', program: TO_B({ formula: 'a == 1 OR a < -0.4', means: a => a === 1 || a < -0.4, of: [{ power: [PART, A_] }] }), card: true };
+    const answers = { ...ANSWERS, ...(ROOTS[o.root].kind === 'cells' && Object.fromEntries(['hasA', 'allLesser'].map(op => [`Group Assert of the neighbours, ${op}`, { fold: 'groupStatement', op, of: { held: 'ring' }, is: plus(A_, 1) }]))) };
+    for (const [name, x] of Object.entries(answers)) for (const [use, program] of Object.entries({
+      'a formula compares it with 1': TO_B({ formula: 'a == 1', means: a => a === 1, of: [x] }), 'a formula divides by it': TO_B({ formula: '2 / a == 0', means: a => a === 0, of: [x] }),
+      'a Compare compares it with 1': TO_B({ than: ['==', x, 1] }), 'a Compare compares it with another': TO_B({ than: ['==', x, { than: ['>', 1, 0] }] }),
+      'counted in a list': [['arr', 0, x], ...TO_B({ fold: 'groupCounting', op: 'equals', of: ARR, is: 1 })],
+      'a Switch looks for 1': [['casesOf', x, [1], [TO_B(7)], TO_B(5)]],
+    })) yield { rule: `${name}: ${use}`, program: [...FILL, ...program], card: true };
   },
   *L(o) { for (const [rule, program] of Object.entries(listRules(o))) yield { rule, program: [...FILL, ...program], card: !rule.includes('random') }; },
 };
@@ -1353,6 +1375,12 @@ const IN = 'unshareFlow.ts', WHEN = 'readWhenUsed.ts';
 const CONTROLS = [
   breaks('a - b - c is a - (b - c)', 'M', 'expression/logicParser.ts', 'left = { kind: \'bin\', op, left, right: this.parseTerm() };', 'left = { kind: \'bin\', op, left, right: this.parseSum() };'),
   breaks('a sum is worked out before a product', 'M', 'expression/logicParser.ts', "while (isOp(this.peek(), '*', '/', '%')) {", "while (isOp(this.peek(), '*', '/', '%', '+')) {"),
+  { what: 'Compare gives true: JS', hits: 'M', edits: [{ file: 'nodes/StatementNode.ts', from: '${y}) ? 1 : 0;', to: '${y});' }] },
+  { what: 'Compare in a range gives true: JS', hits: 'M', edits: [{ file: 'nodes/StatementNode.ts', from: "${op === 'notBetween' ? '0 : 1' : '1 : 0'}", to: "${op !== 'notBetween'} : ${op === 'notBetween'}" }] },
+  { what: 'Group Assert gives true: JS', hits: 'M', edits: [{ file: 'nodes/GroupStatementNode.ts', from: '${expr} ? 1 : 0;', to: '${expr};' }] },
+  breaks('Group Assert of the neighbours gives true: JS', 'M', 'compile.ts', "case 'hasA':\n      return `${head} let ${result} = 0; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} === ${xVar}) { ${result} = 1;", "case 'hasA':\n      return `${head} let ${result} = 0; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} === ${xVar}) { ${result} = true;"),
+  breaks('a power as WGSL has it', 'M', 'expression/emitWgsl.ts', "`power(${a[0]}, ${a[1]})`", "`pow(${a[0]}, ${a[1]})`"),
+  ...['webgpu', 'agentWebgpu'].map(engine => breaks(`a power as WGSL has it, of a Math node: ${engine}`, 'M', `${engine}/compile.ts`, 'expr = `power(', 'expr = `pow(')),
   breaks('minus before an input is lost', 'M', 'expression/logicParser.ts', "{ kind: 'neg', operand };", 'operand;'),
   breaks('a formula calculates without its inputs: WASM cells', 'M', 'wasm/compile.ts', '      () => inputs,\n', '      () => ({}),\n'),
   breaks('a formula calculates without its inputs: WebGPU cells', 'M', 'webgpu/compile.ts', '      () => inputs,\n', '      () => ({}),\n'),

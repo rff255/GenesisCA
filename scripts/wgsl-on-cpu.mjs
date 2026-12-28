@@ -20,8 +20,9 @@ const HELPERS = {
   addTo: (list, i, by) => { const old = list[i]; list[i] += by; return old; },
   orTo: (list, i, by) => { const old = list[i]; list[i] |= by; return old; }, andTo: (list, i, by) => { const old = list[i]; list[i] &= by; return old; },
   swapIf: (list, i, was, now) => { const old_value = list[i], exchanged = old_value === was; if (exchanged) list[i] = now; return { old_value, exchanged }; },
+  pow: (x, y) => (x < 0 || (x === 0 && y === 0) ? NaN : Math.pow(x, y)), // as a card gives it; WGSL leaves it open
   fract: x => x - Math.floor(x), copy: x => (ArrayBuffer.isView(x) ? x.slice() : x),
-  ...Object.fromEntries(['abs', 'min', 'max', 'floor', 'ceil', 'trunc', 'sqrt', 'sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'atan2', 'sign'].map(f => [f, Math[f]])),
+  ...Object.fromEntries(['abs', 'min', 'max', 'floor', 'ceil', 'trunc', 'sqrt', 'sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'atan2', 'sign'].map(f => [f, Math[f]])),
 };
 
 /** `entry` of `shader` as a JavaScript function of its buffers, `gid.x` and `gid.y`. `buffers`:

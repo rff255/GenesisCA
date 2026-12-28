@@ -41,7 +41,7 @@
 import type { Attribute, GraphNode, GraphEdge, CAModel } from '../../../../model/types';
 import type { ValueRef, WgslType } from '../webgpu/compile';
 import { castTo, declareCopy, switchNumber, switchTest, WGSL_F32_MAX } from '../webgpu/compile';
-import { emitWgsl, wgslFloatLit } from '../expression/emitWgsl';
+import { emitWgsl, wgslFloatLit, withPower } from '../expression/emitWgsl';
 import { buildVarMap, parseExpression, clampVisibleCount, VISIBLE_PORT_IDS } from '../expression/parser';
 import { emitLogicWgsl } from '../expression/emitLogic';
 import { buildLogicVarMap, parseLogicExpression } from '../expression/logicParser';
@@ -979,7 +979,7 @@ function emitArithmetic(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
     case 'max': expr = `max(${x()}, ${y()})`; break;
     case 'min': expr = `min(${x()}, ${y()})`; break;
     case 'mean': expr = `((${x()} + ${y()}) * 0.5)`; break;
-    case 'pow': expr = `pow(${x()}, ${y()})`; break;
+    case 'pow': expr = `power(${x()}, ${y()})`; break;
     case 'exp': expr = `exp(${x()})`; break;
     case 'log': expr = `log(${x()})`; break;
     case 'sin': expr = `sin(${x()})`; break;
@@ -4726,7 +4726,7 @@ ${ctx.lines.join('\n')}
 `;
 
   return {
-    shaderCode, usesI32Write: ctx.usesI32Write,
+    shaderCode: withPower(shaderCode), usesI32Write: ctx.usesI32Write,
     usesBondStore: hasBondStore, usesBondStoreWrite: hasBondStore && ctx.usesBondStoreWrite,
     usesIndicators: hasIndicators, usesAux: hasAux,
     usesSpawn: hasSpawn, usesStop: hasStop, usesForceScatter: hasForceScatter,

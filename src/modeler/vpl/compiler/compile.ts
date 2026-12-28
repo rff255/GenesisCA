@@ -394,25 +394,25 @@ function buildFusedGroupStatementJS(
   const i = `_gi${nodeId}`;
   const elem = `r_${attrId}[nIdx_${nbrId}[${nb} + ${i}]]`;
   const result = `_v${nodeId}_result`;
-  // every-style: start true, first failure → false + break
-  // some-style: start false, first match → true + break
+  // every-style: start 1, first failure → 0 + break
+  // some-style: start 0, first match → 1 + break
   switch (op) {
     case 'allIs':
-      return `${head} let ${result} = true; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} !== ${xVar}) { ${result} = false; break; }`;
+      return `${head} let ${result} = 1; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} !== ${xVar}) { ${result} = 0; break; }`;
     case 'noneIs':
-      return `${head} let ${result} = true; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} === ${xVar}) { ${result} = false; break; }`;
+      return `${head} let ${result} = 1; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} === ${xVar}) { ${result} = 0; break; }`;
     case 'hasA':
-      return `${head} let ${result} = false; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} === ${xVar}) { ${result} = true; break; }`;
+      return `${head} let ${result} = 0; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} === ${xVar}) { ${result} = 1; break; }`;
     case 'allGreater':
-      return `${head} let ${result} = true; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (!(${elem} > ${xVar})) { ${result} = false; break; }`;
+      return `${head} let ${result} = 1; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (!(${elem} > ${xVar})) { ${result} = 0; break; }`;
     case 'anyGreater':
-      return `${head} let ${result} = false; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} > ${xVar}) { ${result} = true; break; }`;
+      return `${head} let ${result} = 0; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} > ${xVar}) { ${result} = 1; break; }`;
     case 'allLesser':
-      return `${head} let ${result} = true; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (!(${elem} < ${xVar})) { ${result} = false; break; }`;
+      return `${head} let ${result} = 1; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (!(${elem} < ${xVar})) { ${result} = 0; break; }`;
     case 'anyLesser':
-      return `${head} let ${result} = false; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} < ${xVar}) { ${result} = true; break; }`;
+      return `${head} let ${result} = 0; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} < ${xVar}) { ${result} = 1; break; }`;
     default: // fallback to allIs
-      return `${head} let ${result} = true; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} !== ${xVar}) { ${result} = false; break; }`;
+      return `${head} let ${result} = 1; for (let ${i} = 0; ${i} < ${sz}; ${i}++) if (${elem} !== ${xVar}) { ${result} = 0; break; }`;
   }
 }
 
