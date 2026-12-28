@@ -40,6 +40,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `check-agent-wasm-gate.mjs` | DEV check — for each agent sample model: gate (isAgentGraphWasmSupported) + |
 | `check-compile-identity.mjs` | Cross-target compile BYTE-IDENTITY regression tool. |
 | `check-claude-md-budget.mjs` | CLAUDE.md stays small: 600 lines / 60 KB, because every session loads it. |
+| `check-help.mjs` | THE HELP SAYS WHAT THE APP SAYS (`npm run help:check`) — names, links, nodes, ports and pictures of the Help that are gone from the app; lists the pictures to take again. Run it after any change of the UI. See [`help.md`](help.md). |
 | `check-no-unseeded-random.mjs` | C7 (P7) — DETERMINISM GATE. |
 
 ## Verifiers — structural / invariant harnesses

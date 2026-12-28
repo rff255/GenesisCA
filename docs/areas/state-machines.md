@@ -5,7 +5,7 @@
 > attributes can belong to some states. This doc covers what a diagram means, how it becomes ordinary
 > nodes before any compiler sees it, and the editor that draws it.
 >
-> **Also read** — a change here usually reaches [`cell-features.md`](cell-features.md) (attributes that belong to a tag) ·
+> **Also read** — a change here usually reaches [`help.md`](help.md) (text and pictures of what changes on the screen) · [`cell-features.md`](cell-features.md) (attributes that belong to a tag) ·
 > [`compiler-core.md`](compiler-core.md) · [`agent-compilers.md`](agent-compilers.md) (lists of agents) ·
 > [`macros.md`](macros.md) (the graphs a diagram owns are `MacroDef`s) · [`modeler-ui.md`](modeler-ui.md) (tag option edits, undo, the canvas) ·
 > [`io-and-formats.md`](io-and-formats.md) (what loading repairs) · [`rule-trace.md`](rule-trace.md) § *State machines* · [`testing-harnesses.md`](testing-harnesses.md).

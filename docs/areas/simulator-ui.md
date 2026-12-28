@@ -2,7 +2,7 @@
 
 > Area doc for **GenesisCA**. SimulatorView: rendering, the transport bar, capture (screenshot/recording), the cursor overlay, panel layout and resize.
 >
-> **Also read** — a change here usually reaches [`simulation-engine.md`](simulation-engine.md) · [`agent-render.md`](agent-render.md) · [`agent-brush-ui.md`](agent-brush-ui.md) · [`grid-3d.md`](grid-3d.md) · [`io-and-formats.md`](io-and-formats.md) · [`rule-trace.md`](rule-trace.md) · and, since **Live** mode puts this view beside the graph editor in one workspace, [`modeler-ui.md`](modeler-ui.md).
+> **Also read** — a change here usually reaches [`help.md`](help.md) (text and pictures of what changes on the screen) · [`simulation-engine.md`](simulation-engine.md) · [`agent-render.md`](agent-render.md) · [`agent-brush-ui.md`](agent-brush-ui.md) · [`grid-3d.md`](grid-3d.md) · [`io-and-formats.md`](io-and-formats.md) · [`rule-trace.md`](rule-trace.md) · and, since **Live** mode puts this view beside the graph editor in one workspace, [`modeler-ui.md`](modeler-ui.md).
 > Keep following those onward until a pass turns up nothing new; the reading is not done at the first
 > doc that answers your question. See *Read to CLOSURE, not to the first hit* in `../../CLAUDE.md`.
 >

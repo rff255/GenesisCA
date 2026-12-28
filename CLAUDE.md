@@ -104,7 +104,10 @@ full precisely because they are the part no session should have to go looking fo
   - **TEMPORARILY unavailable, or one setting away in an adjacent control ⇒ DISABLE IN PLACE with the reason in the tooltip.** Examples: capture settings while recording (locked for the run) · infinity canvas on a non-torus boundary (Boundary is right there in the Settings panel) · the WebM-only Quality / overload rows under GIF (a format choice away) · the Overseer's Run button mid-experiment · the WebGPU stop-check interval on a non-WebGPU model.
   - **A hidden control needs its STATE handled too, not just its markup**: coerce a stranded selection when the model changes (the agent brush falls back to `add`; the CSV `none` delimiter falls back to `auto`), and drop it from any keyboard / wheel CYCLE (Alt+wheel steps `agentBrushModesRef.current`, never the full `AGENT_BRUSH_MODES`). A cycle that lands on a hidden mode is the same bug wearing a different hat.
   - **Do NOT hide on a state the user just set in the same panel** (Show-agents off, a colour mapping not selected) — the causal link is visible, and hiding half a panel per checkbox is worse than the disease.
-- **Type-name display convention:** the UI never shows the raw type ids `bool` / `float` — they render as **Binary** / **Decimal** (general-public vocabulary). Route every user-visible type name through `typeDisplayName()` in [typeLabels.ts](src/model/typeLabels.ts) (badges, dropdowns showing `name (type)`, hints); `<option value>` keeps the internal id, only the option TEXT uses the display name. Prose in HelpView/README/NODES_REFERENCE says binary/decimal too (NODES_REFERENCE's port-type table maps id → UI name). Internal ids in schema/configs/compilers/`.gcaproj` are NEVER renamed.
+- **Type-name display convention:** the UI never shows the raw type ids `bool` / `float` — they render as **Binary** / **Decimal** (general-public vocabulary). Route every user-visible type name through `typeDisplayName()` in [typeLabels.ts](src/model/typeLabels.ts) (badges, dropdowns showing `name (type)`, hints); `<option value>` keeps the internal id, only the option TEXT uses the display name. Prose in the Help/README/NODES_REFERENCE says binary/decimal too (NODES_REFERENCE's port-type table maps id → UI name). Internal ids in schema/configs/compilers/`.gcaproj` are NEVER renamed.
+- **WHO CHANGES THE UI UPDATES ITS HELP, in the same change (user rule, 2026-12-28).** For anything the user sees or
+  does: read the Help page about it (`src/help/topics/`) and correct it, `npm run help:check` must pass, and
+  `npm run help:pictures -- --stale` takes the affected pictures again; look at the new ones. → `docs/areas/help.md`
 - **Illustrated plans (HTML mockups) — required for UI / behavior changes:** Whenever a plan involves a non-trivial UI change OR any change in behavior, produce a self-contained HTML representation of the plan (inline CSS + inline SVG, no external assets) saved alongside the plan `.md` file, IN ADDITION to the written markdown plan. Use visual mockups to illustrate the proposal — before/after states, interaction gestures/sequences, and data-/control-flow diagrams — so the user can SEE the change, not just read it. **Exempt (trivial):** renames, color tweaks, minor repositioning, copy edits, and pure-internal refactors with no observable behavior change.
 
 ## Process & judgment
@@ -131,8 +134,8 @@ full precisely because they are the part no session should have to go looking fo
   agreeing. Update: (1) the **code itself** — structure + the comments/docstrings near what you changed;
   (2) **`docs/areas/<area>.md`** — the subsystem doc for what you touched (find it in the routing table below);
   add the invariant, the gotcha and the trap, not the run log; (3) **`docs/PROJECT_STRUCTURE` entry** — i.e.
-  `docs/areas/project-structure.md` — when files are added or moved; (4) `src/help/HelpView.tsx` (in-app Help
-  tab); (5) the root `README.md` (whose `## Features` section is DELIBERATELY high-level — short product-page
+  `docs/areas/project-structure.md` — when files are added or moved; (4) the in-app Help (`src/help/topics/`, text
+  **and** pictures, see `docs/areas/help.md`); (5) the root `README.md` (whose `## Features` section is DELIBERATELY high-level — short product-page
   groups, no per-node/per-target inventories; a new feature belongs there only if it changes one of those
   one-to-three-sentence summaries); (6) for node-system changes (new nodes, port types, redundancies) also
   `docs/NODES_REFERENCE.md` (table + node count + Mermaid diagrams). Drift between any of these silently
@@ -179,6 +182,7 @@ Browsable index with sizes: [`docs/areas/README.md`](docs/areas/README.md).
 | `src/simulator/engine/agentWebgpuRuntime.ts` render paths, `drawAgentsOverlay` | `docs/areas/agent-render.md` |
 | `src/simulator/SimulatorView.tsx` — canvas, transport, capture, panels | `docs/areas/simulator-ui.md` |
 | `src/live/**`, `src/simulator/simLayoutState.ts` — **Live** mode (the split workspace) | `docs/areas/simulator-ui.md` § *LIVE mode*, then `modeler-ui.md` § *LIVE mode* |
+| `src/help/**`, `scripts/help/**`, `public/help/**` — or anything on the screen that the **Help** shows or names | `docs/areas/help.md` |
 | `src/trace/**`, `src/simulator/engine/traceRunner.ts`, `traceProtocol.ts`, `simTransportState.ts`, the `trace` option in `compile.ts` | `docs/areas/rule-trace.md` |
 | the agent brush inside `SimulatorView.tsx` | `docs/areas/agent-brush-ui.md` |
 | `src/simulator/render/gl3d.ts`, the voxel renderer, the 3D viewport | `docs/areas/grid-3d.md` |
@@ -241,7 +245,7 @@ subagent for a summary in place of reading the area doc yourself.
 | touches an **agent node** | `agent-nodes.md` → `agent-compilers.md` (three emitters) → `agent-capabilities.md` (does it need a capability? an ABI field?) → `agent-engine.md` (does the engine read what it writes?) |
 | touches the **agent SoA, a memory layout, or an ABI** | `agent-capabilities.md` (the descriptor + the gates), `agent-compilers.md` (every mirror), `agent-render.md` (the snapshot and the GPU round-trip). A missed mirror shifts every later field silently. |
 | touches **any per-cell or per-agent geometry** | `grid-3d.md` — 2D and 3D are one code path plus a layer axis, and fixing one while regressing the other is the most common defect in this repo |
-| adds or changes a **UI control** | `modeler-ui.md` or `simulator-ui.md` for the doctrine (hide vs grey vs tooltip), **plus** the area doc for whatever the control actually resolves |
+| adds or changes a **UI control** | `modeler-ui.md` or `simulator-ui.md` for the doctrine (hide vs grey vs tooltip), **plus** `help.md` (its text and pictures) and the area doc for whatever the control actually resolves |
 | changes **what a model can declare** (`types.ts`) | `architecture.md`, then every area that READS the new field — a resolver has one home and many callers |
 | **deletes or renames** a model element | the element's own area doc for the `ModelContext` cascade, **and** `macros.md` (element references travel inside `.gcamacro`) |
 | changes a **worker message** | `simulation-engine.md`, `agent-render.md` (staleness + defer sets), and `io-and-formats.md` if the payload can be serialised |

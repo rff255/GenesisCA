@@ -2,7 +2,7 @@
 
 > Area doc for **GenesisCA**. React Flow graph editor, CaNode, panels, reroutes, the cross-tab clipboard, and the large "Key Patterns" catalogue of editor gotchas. Read before touching src/modeler/**.
 >
-> **Also read** — a change here usually reaches [`compiler-core.md`](compiler-core.md) · [`macros.md`](macros.md) · [`state-machines.md`](state-machines.md) · [`agent-nodes.md`](agent-nodes.md) · [`project-structure.md`](project-structure.md) · [`rule-trace.md`](rule-trace.md) · and, since **Live** mode puts this editor beside the running simulation in one workspace, [`simulator-ui.md`](simulator-ui.md).
+> **Also read** — a change here usually reaches [`help.md`](help.md) (text and pictures of what changes on the screen) · [`compiler-core.md`](compiler-core.md) · [`macros.md`](macros.md) · [`state-machines.md`](state-machines.md) · [`agent-nodes.md`](agent-nodes.md) · [`project-structure.md`](project-structure.md) · [`rule-trace.md`](rule-trace.md) · and, since **Live** mode puts this editor beside the running simulation in one workspace, [`simulator-ui.md`](simulator-ui.md).
 > Keep following those onward until a pass turns up nothing new; the reading is not done at the first
 > doc that answers your question. See *Read to CLOSURE, not to the first hit* in `../../CLAUDE.md`.
 >
