@@ -948,26 +948,40 @@
   ],
   "indicators": [
     {
-      "id": "typeCount",
-      "name": "Cells by Type",
-      "kind": "linked",
-      "dataType": "tag",
-      "linkedAttributeId": "cellType",
-      "linkedAggregation": "frequency",
+      "id": "redCells",
+      "name": "Red Cells",
+      "kind": "standalone",
+      "dataType": "integer",
       "defaultValue": "0",
       "accumulationMode": "per-generation",
       "watched": true
     },
     {
-      "id": "lifeCount",
-      "name": "Cells by Life",
-      "kind": "linked",
-      "dataType": "tag",
-      "linkedAttributeId": "life",
-      "linkedAggregation": "frequency",
+      "id": "neurons",
+      "name": "Neurons",
+      "kind": "standalone",
+      "dataType": "integer",
       "defaultValue": "0",
       "accumulationMode": "per-generation",
-      "watched": false
+      "watched": true
+    },
+    {
+      "id": "skinCells",
+      "name": "Skin Cells",
+      "kind": "standalone",
+      "dataType": "integer",
+      "defaultValue": "0",
+      "accumulationMode": "per-generation",
+      "watched": true
+    },
+    {
+      "id": "spermLine",
+      "name": "Sperm Line",
+      "kind": "standalone",
+      "dataType": "integer",
+      "defaultValue": "0",
+      "accumulationMode": "per-generation",
+      "watched": true
     }
   ],
   "graphNodes": [
@@ -991,7 +1005,7 @@
       "type": "caNode",
       "position": {
         "x": 0,
-        "y": 0
+        "y": 60
       },
       "data": {
         "nodeType": "behaviourStep",
@@ -1003,7 +1017,7 @@
       "type": "caNode",
       "position": {
         "x": 280,
-        "y": 0
+        "y": 60
       },
       "data": {
         "nodeType": "runStateMachine",
@@ -1017,7 +1031,7 @@
       "type": "caNode",
       "position": {
         "x": 540,
-        "y": 0
+        "y": 60
       },
       "data": {
         "nodeType": "runStateMachine",
@@ -1031,7 +1045,7 @@
       "type": "caNode",
       "position": {
         "x": 820,
-        "y": 0
+        "y": 60
       },
       "data": {
         "nodeType": "runStateMachine",
@@ -1045,7 +1059,7 @@
       "type": "commentNode",
       "position": {
         "x": 1100,
-        "y": 0
+        "y": 60
       },
       "width": 300,
       "height": 119,
@@ -1063,8 +1077,199 @@
       "id": "organism_n8",
       "type": "caNode",
       "position": {
+        "x": 820,
+        "y": 180
+      },
+      "data": {
+        "nodeType": "isInState",
+        "config": {
+          "attributeId": "cellType",
+          "stateId": "cellType_s_red_cell"
+        }
+      }
+    },
+    {
+      "id": "organism_n9",
+      "type": "caNode",
+      "position": {
+        "x": 1080,
+        "y": 60
+      },
+      "data": {
+        "nodeType": "conditional",
+        "config": {}
+      }
+    },
+    {
+      "id": "organism_n12",
+      "type": "caNode",
+      "position": {
+        "x": 1360,
+        "y": 0
+      },
+      "data": {
+        "nodeType": "updateIndicator",
+        "config": {
+          "indicatorId": "redCells",
+          "operation": "increment",
+          "_port_value": "1"
+        }
+      }
+    },
+    {
+      "id": "organism_c14",
+      "type": "commentNode",
+      "position": {
+        "x": 1640,
+        "y": 0
+      },
+      "width": 300,
+      "height": 119,
+      "style": {
+        "width": 300,
+        "height": 119
+      },
+      "data": {
+        "text": "For the charts: every cell adds 1 to the indicator of its kind, and all four start at 0 in every generation. Linked indicators would not do, they count cells of a grid.",
+        "width": 300,
+        "height": 119
+      }
+    },
+    {
+      "id": "organism_n15",
+      "type": "caNode",
+      "position": {
+        "x": 1080,
+        "y": 200
+      },
+      "data": {
+        "nodeType": "isInState",
+        "config": {
+          "attributeId": "cellType",
+          "stateId": "cellType_g_neuron"
+        }
+      }
+    },
+    {
+      "id": "organism_n16",
+      "type": "caNode",
+      "position": {
+        "x": 1360,
+        "y": 140
+      },
+      "data": {
+        "nodeType": "conditional",
+        "config": {}
+      }
+    },
+    {
+      "id": "organism_n19",
+      "type": "caNode",
+      "position": {
+        "x": 1620,
+        "y": 80
+      },
+      "data": {
+        "nodeType": "updateIndicator",
+        "config": {
+          "indicatorId": "neurons",
+          "operation": "increment",
+          "_port_value": "1"
+        }
+      }
+    },
+    {
+      "id": "organism_n21",
+      "type": "caNode",
+      "position": {
+        "x": 1360,
+        "y": 280
+      },
+      "data": {
+        "nodeType": "isInState",
+        "config": {
+          "attributeId": "cellType",
+          "stateId": "cellType_s_skin"
+        }
+      }
+    },
+    {
+      "id": "organism_n22",
+      "type": "caNode",
+      "position": {
+        "x": 1620,
+        "y": 220
+      },
+      "data": {
+        "nodeType": "conditional",
+        "config": {}
+      }
+    },
+    {
+      "id": "organism_n25",
+      "type": "caNode",
+      "position": {
+        "x": 1900,
+        "y": 160
+      },
+      "data": {
+        "nodeType": "updateIndicator",
+        "config": {
+          "indicatorId": "skinCells",
+          "operation": "increment",
+          "_port_value": "1"
+        }
+      }
+    },
+    {
+      "id": "organism_n27",
+      "type": "caNode",
+      "position": {
+        "x": 1620,
+        "y": 360
+      },
+      "data": {
+        "nodeType": "isInState",
+        "config": {
+          "attributeId": "cellType",
+          "stateId": "cellType_g_sperm_line"
+        }
+      }
+    },
+    {
+      "id": "organism_n28",
+      "type": "caNode",
+      "position": {
+        "x": 1900,
+        "y": 300
+      },
+      "data": {
+        "nodeType": "conditional",
+        "config": {}
+      }
+    },
+    {
+      "id": "organism_n31",
+      "type": "caNode",
+      "position": {
+        "x": 2160,
+        "y": 320
+      },
+      "data": {
+        "nodeType": "updateIndicator",
+        "config": {
+          "indicatorId": "spermLine",
+          "operation": "increment",
+          "_port_value": "1"
+        }
+      }
+    },
+    {
+      "id": "organism_n33",
+      "type": "caNode",
+      "position": {
         "x": 0,
-        "y": 240
+        "y": 520
       },
       "data": {
         "nodeType": "divisionEvent",
@@ -1072,11 +1277,11 @@
       }
     },
     {
-      "id": "organism_n9",
+      "id": "organism_n34",
       "type": "caNode",
       "position": {
         "x": 280,
-        "y": 240
+        "y": 520
       },
       "data": {
         "nodeType": "runStateMachine",
@@ -1086,11 +1291,11 @@
       }
     },
     {
-      "id": "organism_n11",
+      "id": "organism_n36",
       "type": "caNode",
       "position": {
         "x": 540,
-        "y": 240
+        "y": 520
       },
       "data": {
         "nodeType": "runStateMachine",
@@ -1100,11 +1305,11 @@
       }
     },
     {
-      "id": "organism_c13",
+      "id": "organism_c38",
       "type": "commentNode",
       "position": {
         "x": 820,
-        "y": 240
+        "y": 520
       },
       "width": 300,
       "height": 62,
@@ -1119,11 +1324,11 @@
       }
     },
     {
-      "id": "organism_n14",
+      "id": "organism_n39",
       "type": "caNode",
       "position": {
         "x": 0,
-        "y": 500
+        "y": 780
       },
       "data": {
         "nodeType": "agentInit",
@@ -1131,11 +1336,11 @@
       }
     },
     {
-      "id": "organism_n15",
+      "id": "organism_n40",
       "type": "caNode",
       "position": {
         "x": 280,
-        "y": 500
+        "y": 780
       },
       "data": {
         "nodeType": "loop",
@@ -1146,11 +1351,11 @@
       }
     },
     {
-      "id": "organism_n17",
+      "id": "organism_n42",
       "type": "caNode",
       "position": {
         "x": 540,
-        "y": 520
+        "y": 800
       },
       "data": {
         "nodeType": "createAgent",
@@ -1160,11 +1365,11 @@
       }
     },
     {
-      "id": "organism_n19",
+      "id": "organism_n44",
       "type": "caNode",
       "position": {
         "x": 280,
-        "y": 640
+        "y": 920
       },
       "data": {
         "nodeType": "getRandom",
@@ -1177,11 +1382,11 @@
       }
     },
     {
-      "id": "organism_n21",
+      "id": "organism_n46",
       "type": "caNode",
       "position": {
         "x": 280,
-        "y": 820
+        "y": 1100
       },
       "data": {
         "nodeType": "getRandom",
@@ -1194,11 +1399,11 @@
       }
     },
     {
-      "id": "organism_n23",
+      "id": "organism_n48",
       "type": "caNode",
       "position": {
         "x": 540,
-        "y": 700
+        "y": 960
       },
       "data": {
         "nodeType": "getRandom",
@@ -1211,11 +1416,11 @@
       }
     },
     {
-      "id": "organism_n24",
+      "id": "organism_n49",
       "type": "caNode",
       "position": {
         "x": 820,
-        "y": 520
+        "y": 800
       },
       "data": {
         "nodeType": "setAttribute",
@@ -1225,11 +1430,11 @@
       }
     },
     {
-      "id": "organism_n28",
+      "id": "organism_n53",
       "type": "caNode",
       "position": {
         "x": 1080,
-        "y": 520
+        "y": 800
       },
       "data": {
         "nodeType": "addAgentToWorld",
@@ -1237,11 +1442,11 @@
       }
     },
     {
-      "id": "organism_c31",
+      "id": "organism_c56",
       "type": "commentNode",
       "position": {
         "x": 1360,
-        "y": 520
+        "y": 800
       },
       "width": 300,
       "height": 62,
@@ -1256,11 +1461,11 @@
       }
     },
     {
-      "id": "organism_n32",
+      "id": "organism_n57",
       "type": "caNode",
       "position": {
         "x": 0,
-        "y": 1200
+        "y": 1480
       },
       "data": {
         "nodeType": "agentOutputMapping",
@@ -1270,11 +1475,11 @@
       }
     },
     {
-      "id": "organism_n33",
+      "id": "organism_n58",
       "type": "caNode",
       "position": {
         "x": 0,
-        "y": 1320
+        "y": 1600
       },
       "data": {
         "nodeType": "isInState",
@@ -1285,11 +1490,11 @@
       }
     },
     {
-      "id": "organism_n34",
+      "id": "organism_n59",
       "type": "caNode",
       "position": {
         "x": 280,
-        "y": 1200
+        "y": 1480
       },
       "data": {
         "nodeType": "conditional",
@@ -1297,11 +1502,11 @@
       }
     },
     {
-      "id": "organism_n37",
+      "id": "organism_n62",
       "type": "caNode",
       "position": {
         "x": 280,
-        "y": 1020
+        "y": 1300
       },
       "data": {
         "nodeType": "colorScale",
@@ -1320,11 +1525,11 @@
       }
     },
     {
-      "id": "organism_n38",
+      "id": "organism_n63",
       "type": "caNode",
       "position": {
         "x": 0,
-        "y": 1020
+        "y": 1300
       },
       "data": {
         "nodeType": "getCellAttribute",
@@ -1334,11 +1539,11 @@
       }
     },
     {
-      "id": "organism_n40",
+      "id": "organism_n65",
       "type": "caNode",
       "position": {
         "x": 540,
-        "y": 1020
+        "y": 1300
       },
       "data": {
         "nodeType": "setCellLooks",
@@ -1351,11 +1556,11 @@
       }
     },
     {
-      "id": "organism_n45",
+      "id": "organism_n70",
       "type": "caNode",
       "position": {
         "x": 280,
-        "y": 1380
+        "y": 1660
       },
       "data": {
         "nodeType": "isInState",
@@ -1366,11 +1571,11 @@
       }
     },
     {
-      "id": "organism_n46",
+      "id": "organism_n71",
       "type": "caNode",
       "position": {
         "x": 540,
-        "y": 1380
+        "y": 1660
       },
       "data": {
         "nodeType": "conditional",
@@ -1378,11 +1583,11 @@
       }
     },
     {
-      "id": "organism_n49",
+      "id": "organism_n74",
       "type": "caNode",
       "position": {
         "x": 540,
-        "y": 1540
+        "y": 1820
       },
       "data": {
         "nodeType": "colorScale",
@@ -1401,11 +1606,11 @@
       }
     },
     {
-      "id": "organism_n50",
+      "id": "organism_n75",
       "type": "caNode",
       "position": {
         "x": 280,
-        "y": 1540
+        "y": 1820
       },
       "data": {
         "nodeType": "getCellAttribute",
@@ -1415,11 +1620,11 @@
       }
     },
     {
-      "id": "organism_n52",
+      "id": "organism_n77",
       "type": "caNode",
       "position": {
         "x": 820,
-        "y": 1500
+        "y": 1780
       },
       "data": {
         "nodeType": "setCellLooks",
@@ -1432,11 +1637,11 @@
       }
     },
     {
-      "id": "organism_n57",
+      "id": "organism_n82",
       "type": "caNode",
       "position": {
         "x": 540,
-        "y": 1260
+        "y": 1520
       },
       "data": {
         "nodeType": "isInState",
@@ -1447,11 +1652,11 @@
       }
     },
     {
-      "id": "organism_n58",
+      "id": "organism_n83",
       "type": "caNode",
       "position": {
         "x": 820,
-        "y": 1280
+        "y": 1560
       },
       "data": {
         "nodeType": "conditional",
@@ -1459,11 +1664,11 @@
       }
     },
     {
-      "id": "organism_n61",
+      "id": "organism_n86",
       "type": "caNode",
       "position": {
         "x": 820,
-        "y": 1700
+        "y": 1960
       },
       "data": {
         "nodeType": "colorScale",
@@ -1486,11 +1691,11 @@
       }
     },
     {
-      "id": "organism_n62",
+      "id": "organism_n87",
       "type": "caNode",
       "position": {
         "x": 540,
-        "y": 1720
+        "y": 1980
       },
       "data": {
         "nodeType": "getCellAttribute",
@@ -1500,11 +1705,11 @@
       }
     },
     {
-      "id": "organism_n64",
+      "id": "organism_n89",
       "type": "caNode",
       "position": {
         "x": 1080,
-        "y": 1360
+        "y": 1640
       },
       "data": {
         "nodeType": "setCellLooks",
@@ -1517,11 +1722,11 @@
       }
     },
     {
-      "id": "organism_n69",
+      "id": "organism_n94",
       "type": "caNode",
       "position": {
         "x": 820,
-        "y": 1160
+        "y": 1420
       },
       "data": {
         "nodeType": "isInState",
@@ -1532,11 +1737,11 @@
       }
     },
     {
-      "id": "organism_n70",
+      "id": "organism_n95",
       "type": "caNode",
       "position": {
         "x": 1080,
-        "y": 1200
+        "y": 1480
       },
       "data": {
         "nodeType": "conditional",
@@ -1544,11 +1749,11 @@
       }
     },
     {
-      "id": "organism_n73",
+      "id": "organism_n98",
       "type": "caNode",
       "position": {
         "x": 1360,
-        "y": 1220
+        "y": 1500
       },
       "data": {
         "nodeType": "setCellLooks",
@@ -1564,11 +1769,11 @@
       }
     },
     {
-      "id": "organism_c75",
+      "id": "organism_c100",
       "type": "commentNode",
       "position": {
         "x": 1640,
-        "y": 1220
+        "y": 1500
       },
       "width": 300,
       "height": 100,
@@ -1607,246 +1812,330 @@
     },
     {
       "id": "organism_e10",
+      "source": "organism_n5",
+      "target": "organism_n9",
+      "sourceHandle": "output_flow_next",
+      "targetHandle": "input_flow_check"
+    },
+    {
+      "id": "organism_e11",
       "source": "organism_n8",
       "target": "organism_n9",
-      "sourceHandle": "output_flow_do",
-      "targetHandle": "input_flow_do"
+      "sourceHandle": "output_value_result",
+      "targetHandle": "input_value_condition"
     },
     {
-      "id": "organism_e12",
+      "id": "organism_e13",
       "source": "organism_n9",
-      "target": "organism_n11",
-      "sourceHandle": "output_flow_next",
+      "target": "organism_n12",
+      "sourceHandle": "output_flow_then",
       "targetHandle": "input_flow_do"
     },
     {
-      "id": "organism_e16",
-      "source": "organism_n14",
-      "target": "organism_n15",
-      "sourceHandle": "output_flow_do",
-      "targetHandle": "input_flow_do"
+      "id": "organism_e17",
+      "source": "organism_n9",
+      "target": "organism_n16",
+      "sourceHandle": "output_flow_next",
+      "targetHandle": "input_flow_check"
     },
     {
       "id": "organism_e18",
       "source": "organism_n15",
-      "target": "organism_n17",
+      "target": "organism_n16",
+      "sourceHandle": "output_value_result",
+      "targetHandle": "input_value_condition"
+    },
+    {
+      "id": "organism_e20",
+      "source": "organism_n16",
+      "target": "organism_n19",
+      "sourceHandle": "output_flow_then",
+      "targetHandle": "input_flow_do"
+    },
+    {
+      "id": "organism_e23",
+      "source": "organism_n16",
+      "target": "organism_n22",
+      "sourceHandle": "output_flow_next",
+      "targetHandle": "input_flow_check"
+    },
+    {
+      "id": "organism_e24",
+      "source": "organism_n21",
+      "target": "organism_n22",
+      "sourceHandle": "output_value_result",
+      "targetHandle": "input_value_condition"
+    },
+    {
+      "id": "organism_e26",
+      "source": "organism_n22",
+      "target": "organism_n25",
+      "sourceHandle": "output_flow_then",
+      "targetHandle": "input_flow_do"
+    },
+    {
+      "id": "organism_e29",
+      "source": "organism_n22",
+      "target": "organism_n28",
+      "sourceHandle": "output_flow_next",
+      "targetHandle": "input_flow_check"
+    },
+    {
+      "id": "organism_e30",
+      "source": "organism_n27",
+      "target": "organism_n28",
+      "sourceHandle": "output_value_result",
+      "targetHandle": "input_value_condition"
+    },
+    {
+      "id": "organism_e32",
+      "source": "organism_n28",
+      "target": "organism_n31",
+      "sourceHandle": "output_flow_then",
+      "targetHandle": "input_flow_do"
+    },
+    {
+      "id": "organism_e35",
+      "source": "organism_n33",
+      "target": "organism_n34",
+      "sourceHandle": "output_flow_do",
+      "targetHandle": "input_flow_do"
+    },
+    {
+      "id": "organism_e37",
+      "source": "organism_n34",
+      "target": "organism_n36",
+      "sourceHandle": "output_flow_next",
+      "targetHandle": "input_flow_do"
+    },
+    {
+      "id": "organism_e41",
+      "source": "organism_n39",
+      "target": "organism_n40",
+      "sourceHandle": "output_flow_do",
+      "targetHandle": "input_flow_do"
+    },
+    {
+      "id": "organism_e43",
+      "source": "organism_n40",
+      "target": "organism_n42",
       "sourceHandle": "output_flow_body",
       "targetHandle": "input_flow_do"
     },
     {
-      "id": "organism_e20",
-      "source": "organism_n19",
-      "target": "organism_n17",
+      "id": "organism_e45",
+      "source": "organism_n44",
+      "target": "organism_n42",
       "sourceHandle": "output_value_value",
       "targetHandle": "input_value_x"
     },
     {
-      "id": "organism_e22",
-      "source": "organism_n21",
-      "target": "organism_n17",
+      "id": "organism_e47",
+      "source": "organism_n46",
+      "target": "organism_n42",
       "sourceHandle": "output_value_value",
       "targetHandle": "input_value_y"
     },
     {
-      "id": "organism_e25",
-      "source": "organism_n17",
-      "target": "organism_n24",
+      "id": "organism_e50",
+      "source": "organism_n42",
+      "target": "organism_n49",
       "sourceHandle": "output_flow_next",
       "targetHandle": "input_flow_do"
     },
     {
-      "id": "organism_e26",
-      "source": "organism_n17",
-      "target": "organism_n24",
+      "id": "organism_e51",
+      "source": "organism_n42",
+      "target": "organism_n49",
       "sourceHandle": "output_value_handle",
       "targetHandle": "input_value_agentId"
     },
     {
-      "id": "organism_e27",
-      "source": "organism_n23",
-      "target": "organism_n24",
+      "id": "organism_e52",
+      "source": "organism_n48",
+      "target": "organism_n49",
       "sourceHandle": "output_value_value",
       "targetHandle": "input_value_value"
     },
     {
-      "id": "organism_e29",
-      "source": "organism_n24",
-      "target": "organism_n28",
+      "id": "organism_e54",
+      "source": "organism_n49",
+      "target": "organism_n53",
       "sourceHandle": "output_flow_next",
       "targetHandle": "input_flow_do"
     },
     {
-      "id": "organism_e30",
-      "source": "organism_n17",
-      "target": "organism_n28",
+      "id": "organism_e55",
+      "source": "organism_n42",
+      "target": "organism_n53",
       "sourceHandle": "output_value_handle",
       "targetHandle": "input_value_handle"
     },
     {
-      "id": "organism_e35",
-      "source": "organism_n32",
-      "target": "organism_n34",
+      "id": "organism_e60",
+      "source": "organism_n57",
+      "target": "organism_n59",
       "sourceHandle": "output_flow_do",
       "targetHandle": "input_flow_check"
     },
     {
-      "id": "organism_e36",
-      "source": "organism_n33",
-      "target": "organism_n34",
-      "sourceHandle": "output_value_result",
-      "targetHandle": "input_value_condition"
-    },
-    {
-      "id": "organism_e39",
-      "source": "organism_n38",
-      "target": "organism_n37",
-      "sourceHandle": "output_value_value",
-      "targetHandle": "input_value_t"
-    },
-    {
-      "id": "organism_e41",
-      "source": "organism_n34",
-      "target": "organism_n40",
-      "sourceHandle": "output_flow_then",
-      "targetHandle": "input_flow_do"
-    },
-    {
-      "id": "organism_e42",
-      "source": "organism_n37",
-      "target": "organism_n40",
-      "sourceHandle": "output_value_r",
-      "targetHandle": "input_value_r"
-    },
-    {
-      "id": "organism_e43",
-      "source": "organism_n37",
-      "target": "organism_n40",
-      "sourceHandle": "output_value_g",
-      "targetHandle": "input_value_g"
-    },
-    {
-      "id": "organism_e44",
-      "source": "organism_n37",
-      "target": "organism_n40",
-      "sourceHandle": "output_value_b",
-      "targetHandle": "input_value_b"
-    },
-    {
-      "id": "organism_e47",
-      "source": "organism_n34",
-      "target": "organism_n46",
-      "sourceHandle": "output_flow_next",
-      "targetHandle": "input_flow_check"
-    },
-    {
-      "id": "organism_e48",
-      "source": "organism_n45",
-      "target": "organism_n46",
-      "sourceHandle": "output_value_result",
-      "targetHandle": "input_value_condition"
-    },
-    {
-      "id": "organism_e51",
-      "source": "organism_n50",
-      "target": "organism_n49",
-      "sourceHandle": "output_value_value",
-      "targetHandle": "input_value_t"
-    },
-    {
-      "id": "organism_e53",
-      "source": "organism_n46",
-      "target": "organism_n52",
-      "sourceHandle": "output_flow_then",
-      "targetHandle": "input_flow_do"
-    },
-    {
-      "id": "organism_e54",
-      "source": "organism_n49",
-      "target": "organism_n52",
-      "sourceHandle": "output_value_r",
-      "targetHandle": "input_value_r"
-    },
-    {
-      "id": "organism_e55",
-      "source": "organism_n49",
-      "target": "organism_n52",
-      "sourceHandle": "output_value_g",
-      "targetHandle": "input_value_g"
-    },
-    {
-      "id": "organism_e56",
-      "source": "organism_n49",
-      "target": "organism_n52",
-      "sourceHandle": "output_value_b",
-      "targetHandle": "input_value_b"
-    },
-    {
-      "id": "organism_e59",
-      "source": "organism_n46",
-      "target": "organism_n58",
-      "sourceHandle": "output_flow_next",
-      "targetHandle": "input_flow_check"
-    },
-    {
-      "id": "organism_e60",
-      "source": "organism_n57",
-      "target": "organism_n58",
-      "sourceHandle": "output_value_result",
-      "targetHandle": "input_value_condition"
-    },
-    {
-      "id": "organism_e63",
-      "source": "organism_n62",
-      "target": "organism_n61",
-      "sourceHandle": "output_value_value",
-      "targetHandle": "input_value_t"
-    },
-    {
-      "id": "organism_e65",
+      "id": "organism_e61",
       "source": "organism_n58",
-      "target": "organism_n64",
-      "sourceHandle": "output_flow_then",
-      "targetHandle": "input_flow_do"
+      "target": "organism_n59",
+      "sourceHandle": "output_value_result",
+      "targetHandle": "input_value_condition"
+    },
+    {
+      "id": "organism_e64",
+      "source": "organism_n63",
+      "target": "organism_n62",
+      "sourceHandle": "output_value_value",
+      "targetHandle": "input_value_t"
     },
     {
       "id": "organism_e66",
-      "source": "organism_n61",
-      "target": "organism_n64",
+      "source": "organism_n59",
+      "target": "organism_n65",
+      "sourceHandle": "output_flow_then",
+      "targetHandle": "input_flow_do"
+    },
+    {
+      "id": "organism_e67",
+      "source": "organism_n62",
+      "target": "organism_n65",
       "sourceHandle": "output_value_r",
       "targetHandle": "input_value_r"
     },
     {
-      "id": "organism_e67",
-      "source": "organism_n61",
-      "target": "organism_n64",
+      "id": "organism_e68",
+      "source": "organism_n62",
+      "target": "organism_n65",
       "sourceHandle": "output_value_g",
       "targetHandle": "input_value_g"
     },
     {
-      "id": "organism_e68",
-      "source": "organism_n61",
-      "target": "organism_n64",
+      "id": "organism_e69",
+      "source": "organism_n62",
+      "target": "organism_n65",
       "sourceHandle": "output_value_b",
       "targetHandle": "input_value_b"
     },
     {
-      "id": "organism_e71",
-      "source": "organism_n58",
-      "target": "organism_n70",
+      "id": "organism_e72",
+      "source": "organism_n59",
+      "target": "organism_n71",
       "sourceHandle": "output_flow_next",
       "targetHandle": "input_flow_check"
     },
     {
-      "id": "organism_e72",
-      "source": "organism_n69",
-      "target": "organism_n70",
+      "id": "organism_e73",
+      "source": "organism_n70",
+      "target": "organism_n71",
       "sourceHandle": "output_value_result",
       "targetHandle": "input_value_condition"
     },
     {
-      "id": "organism_e74",
-      "source": "organism_n70",
-      "target": "organism_n73",
+      "id": "organism_e76",
+      "source": "organism_n75",
+      "target": "organism_n74",
+      "sourceHandle": "output_value_value",
+      "targetHandle": "input_value_t"
+    },
+    {
+      "id": "organism_e78",
+      "source": "organism_n71",
+      "target": "organism_n77",
+      "sourceHandle": "output_flow_then",
+      "targetHandle": "input_flow_do"
+    },
+    {
+      "id": "organism_e79",
+      "source": "organism_n74",
+      "target": "organism_n77",
+      "sourceHandle": "output_value_r",
+      "targetHandle": "input_value_r"
+    },
+    {
+      "id": "organism_e80",
+      "source": "organism_n74",
+      "target": "organism_n77",
+      "sourceHandle": "output_value_g",
+      "targetHandle": "input_value_g"
+    },
+    {
+      "id": "organism_e81",
+      "source": "organism_n74",
+      "target": "organism_n77",
+      "sourceHandle": "output_value_b",
+      "targetHandle": "input_value_b"
+    },
+    {
+      "id": "organism_e84",
+      "source": "organism_n71",
+      "target": "organism_n83",
+      "sourceHandle": "output_flow_next",
+      "targetHandle": "input_flow_check"
+    },
+    {
+      "id": "organism_e85",
+      "source": "organism_n82",
+      "target": "organism_n83",
+      "sourceHandle": "output_value_result",
+      "targetHandle": "input_value_condition"
+    },
+    {
+      "id": "organism_e88",
+      "source": "organism_n87",
+      "target": "organism_n86",
+      "sourceHandle": "output_value_value",
+      "targetHandle": "input_value_t"
+    },
+    {
+      "id": "organism_e90",
+      "source": "organism_n83",
+      "target": "organism_n89",
+      "sourceHandle": "output_flow_then",
+      "targetHandle": "input_flow_do"
+    },
+    {
+      "id": "organism_e91",
+      "source": "organism_n86",
+      "target": "organism_n89",
+      "sourceHandle": "output_value_r",
+      "targetHandle": "input_value_r"
+    },
+    {
+      "id": "organism_e92",
+      "source": "organism_n86",
+      "target": "organism_n89",
+      "sourceHandle": "output_value_g",
+      "targetHandle": "input_value_g"
+    },
+    {
+      "id": "organism_e93",
+      "source": "organism_n86",
+      "target": "organism_n89",
+      "sourceHandle": "output_value_b",
+      "targetHandle": "input_value_b"
+    },
+    {
+      "id": "organism_e96",
+      "source": "organism_n83",
+      "target": "organism_n95",
+      "sourceHandle": "output_flow_next",
+      "targetHandle": "input_flow_check"
+    },
+    {
+      "id": "organism_e97",
+      "source": "organism_n94",
+      "target": "organism_n95",
+      "sourceHandle": "output_value_result",
+      "targetHandle": "input_value_condition"
+    },
+    {
+      "id": "organism_e99",
+      "source": "organism_n95",
+      "target": "organism_n98",
       "sourceHandle": "output_flow_then",
       "targetHandle": "input_flow_do"
     }

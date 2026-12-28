@@ -293,6 +293,15 @@ const run = (from, attributeId) => g.then(from, 'runStateMachine', { attributeId
 // Metabolism comes last: while a cell is Growing, its size there replaces the one of its Type.
 const [lastRun] = run(run(run([g.node('behaviourStep'), 'do'], LIFE), TYPE), METABOLISM);
 g.comment('Every cell runs three state machines. The rules are in their diagrams: Attributes > Life, Type, Metabolism. Dying cells have no Type and no Metabolism, so those two do nothing for them.', lastRun);
+// The charts. Not in "while here" of the states: that does not run in a generation in which the
+// cell takes an arrow, so the curves would jump whenever neurons fire.
+let counted = [lastRun, 'next'];
+for (const [indicatorId, state] of [['redCells', 'Red cell'], ['neurons', 'Neuron'], ['skinCells', 'Skin'], ['spermLine', 'Sperm line']]) {
+  const branch = g.then(counted, 'conditional', {}, { condition: g.get('isInState', 'result', { attributeId: TYPE, stateId: type.elementId(state) }) }, { into: 'check', out: 'then' });
+  const [added] = g.then(branch, 'updateIndicator', { indicatorId, operation: 'increment', _port_value: '1' });
+  if (indicatorId === 'redCells') g.comment('For the charts: every cell adds 1 to the indicator of its kind, and all four start at 0 in every generation. Linked indicators would not do, they count cells of a grid.', added);
+  counted = [branch[0], 'next'];
+}
 const [lastDivided] = run(run([g.node('divisionEvent'), 'do'], LIFE), TYPE);
 g.comment('Here the machines run their "when divided" actions, once for each daughter.', lastDivided);
 const init = g.node('agentInit');
@@ -328,7 +337,7 @@ const slider = (id, name, dataType, defaultValue, min, max, description) => ({ i
 const tag = (id, name, m, description, extra) => attributeOf(id, name, 'tag', '0', description, { tagOptions: m.tagOptions, diagram: m.diagram, ...extra });
 const view = (id, name, linkedAttributeId, description, colors) => ({ id, name, description, isAttributeToColor: true, linked: true, linkedAttributeId, linkedColors: { tag: colors.map(([r, gr, b]) => ({ r, g: gr, b })) } });
 const alive = [life.elementId('Alive')];
-const counted = (id, name, linkedAttributeId, watched) => ({ id, name, kind: 'linked', dataType: 'tag', linkedAttributeId, linkedAggregation: 'frequency', defaultValue: '0', accumulationMode: 'per-generation', watched });
+const chart = (id, name) => ({ id, name, kind: 'standalone', dataType: 'integer', defaultValue: '0', accumulationMode: 'per-generation', watched: true });
 
 const model = {
   schemaVersion: 1,
@@ -378,7 +387,7 @@ const model = {
     view('lifeView', 'Life', LIFE, 'Young, Mature, Old and Dying cells.', [[126, 226, 120], [70, 140, 210], [214, 160, 70], [90, 60, 80]]),
     view('metabolismView', 'Metabolism', METABOLISM, 'Resting, Growing and Dividing cells.', [[62, 70, 92], [250, 190, 70], [255, 90, 90]]),
   ],
-  indicators: [counted('typeCount', 'Cells by Type', TYPE, true), counted('lifeCount', 'Cells by Life', LIFE, false)],
+  indicators: [chart('redCells', 'Red Cells'), chart('neurons', 'Neurons'), chart('skinCells', 'Skin Cells'), chart('spermLine', 'Sperm Line')],
   graphNodes: [{ id: 'cells_step', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'step', config: {} } }], graphEdges: [], agentGraphNodes: g.nodes, agentGraphEdges: g.edges,
   macroDefs: [takePlace(), holdNet(), ...life.macroDefs, ...type.macroDefs, ...metabolism.macroDefs],
   overseerGraphNodes: [], overseerGraphEdges: [],

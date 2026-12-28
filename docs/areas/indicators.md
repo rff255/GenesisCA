@@ -22,7 +22,7 @@
 ## Indicators (Implemented)
 
 ### Architecture:
-- Three kinds: **Standalone** (typed scalar, graph-writable), **Linked** (auto-computed from cell attributes) and **Graph** (GRA P6 — a graph-global measurement of the bond-graph AGENT population; see "Graph Indicators" below)
+- Three kinds: **Standalone** (typed scalar, graph-writable), **Linked** (auto-computed from cell attributes; the editor offers no agent attribute, and one written into a file stays an empty chart: count agents in their rules with Update Indicator) and **Graph** (GRA P6 — a graph-global measurement of the bond-graph AGENT population; see "Graph Indicators" below)
 - Standalone indicators support all types: bool, integer, float, tag — stored as JS numbers in `_indicators` object
 - **A whole-number (integer, tag) one holds whole numbers on every engine**: what a rule stores is cut (2.7 is 2, -2.7 is -2; `fitStoredKinds`, see [`compiler-core.md`](compiler-core.md)). For Update Indicator EACH number is cut before it is added, not the sum: many cells add in no order, and only this gives one answer everywhere. To add up decimals, make the indicator Decimal.
 - Linked indicators aggregate cell attribute arrays: Frequency (count per value) or Total (sum)

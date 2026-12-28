@@ -114,6 +114,7 @@ What must stay true when it is changed:
 - **Sizes are said in "while here", in every generation, not once on entering**, and **the neurons' connections pull through the macro "Hold the Net", not through the engine's bond springs** (Bonds is on Data). Both were made so when WebGPU neither kept a target size nor had springs. It has both since dc2c1ac and 59ab195, so neither is needed any more; they are kept because the body is tuned with them.
 - **`dice < 1`, never `dice == 1`**: a random input of a formula is a decimal number.
 - **Neurons are counted as "nearby agents with Charge > -1"**: agents without the attribute are left out, so the count needs no list of the three neuron states.
+- **The charts are counted on the rules canvas, after the three machines**: Is In State → Update Indicator. A linked indicator cannot do it, it counts cells of a grid (the file had two of them, always empty). "While here" of a state cannot either: it does not run in a generation in which the cell takes an arrow, so the curves jump whenever neurons fire.
 - **The view "Cells" needs its own Agent Output Mapping root**, because a view without one is painted by the first view that has one.
 - Auto runs it on WASM: the model declares nothing, so it counts as Exact.
 
