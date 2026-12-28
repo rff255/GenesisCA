@@ -399,7 +399,7 @@ function refusals(M, check) {
   refused('Set Attribute in an Output Mapping', where, bare(), m => { m.graphNodes.push({ id: 'late', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'setAttribute', config: { attributeId: 'level', _port_value: '1' } } }); m.graphEdges.push({ id: 'late_e', source: m.graphNodes.find(n => n.data.nodeType === 'setCellLooks').id, target: 'late', sourceHandle: 'output_flow_next', targetHandle: 'input_flow_do' }); });
   refused('Set Attribute under the Behavior Step', where, bare({ cells: false, agents: true, behaviour: [set] }));
   const typed = type => m => { m.attributes.find(a => a.id === 'level').type = type; };
-  refused('a colour', /"level" is a colour, which a rule cannot set/, event([set]), typed('color'));
+  refused('a colour', /"level" is a color, which a rule cannot set/, event([set]), typed('color'));
   refused('a Lookup Table', /"level" is a Lookup Table, which a rule cannot set/, event([set]), typed('lookupTable'));
   refused('a machine of the model under the Generation Step', /season.*(Grid Periodic Event|Population Periodic Event)/, bare({ step: [{ run: 'season' }] }));
   refused('a machine of the model under the Behavior Step', /season.*(Grid Periodic Event|Population Periodic Event)/, bare({ cells: false, agents: true, behaviour: [{ run: 'season' }] }));

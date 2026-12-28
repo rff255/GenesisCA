@@ -164,8 +164,10 @@ if (process.argv[2] === '--run' || process.argv[2] === '--broken') {
     });
     await app.click('Overseer Experiments');
     await app.click('▶ Run Experiment');
-    await app.sleep(7000);
-    const seen = await app.eval(() => window.__speeds);
+    // The speed is told once a second, so a busy computer needs longer until a run begins between two of them.
+    let seen = [];
+    for (let i = 0; i < 25 && !seen.some(s => s.startsWith('-')); i++) { await app.sleep(1000); seen = await app.eval(() => window.__speeds); }
+    if (process.env.TELL) console.error(seen.join(', '));
     return seen.some(s => s.startsWith('-')) ? `it said ${seen.join(', ')}` : seen.every(s => s === '0 g/s') ? 'nothing was computed' : '';
   });
 
