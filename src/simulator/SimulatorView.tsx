@@ -5,6 +5,7 @@ import { remapTableForTagEdit } from '../model/tagOptionCascade';
 import { hexToRgba, rgbaToHex, OPAQUE } from '../model/colorHex';
 import { ColorField } from '../modeler/vpl/widgets/ColorField';
 import { compileGraph, compileAgentGraph, type CompileResult, type PeriodicEventCode } from '../modeler/vpl/compiler/compile';
+import { nothingHappens } from '../modeler/vpl/compiler/emptyStep';
 import { expandVectorAttributes, encodeAttrSets, decodeVectorFromValues } from '../modeler/vpl/compiler/vectorAttr';
 import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import { hasGlyphsInModel } from '../modeler/vpl/compiler/glyphsUsage';
@@ -26,14 +27,14 @@ import {
   setTraceTarget as storeSetTraceTarget, clearTrace as storeClearTrace, setTraceOrigin,
   pushTrace as storePushTrace, setPaused as storeSetPaused, setLost as storeSetLost,
   setTraceError as storeSetTraceError, breakpointLoweredIds, traceEveryGenWanted,
-  resetTraceSeq, subscribeTraceSession, getTraceSession, getTraceOrigin as getTraceOriginTable,
-  type TraceGraphKind,
+  resetTraceSeq, subscribeTraceSession, getTraceSession, setTraceModel, breakpointStates,
+  type TraceGraphKind, type TracePause,
 } from '../trace/traceState';
 // P7b / F11 — the Live chip's cell coordinates come from the Trace panel's own
 // formatter, so the two surfaces cannot drift apart again.
 import { formatCellCoords } from '../trace/traceValues';
-import { resolveTraceOrigin } from '../modeler/vpl/compiler/traceOrigin';
-import { getNodeDef } from '../modeler/vpl/nodes/registry';
+import { pausedText } from '../trace/traceNames';
+import { setModelValues, setStateCounts, setStateCountsAsker, wantedStateCounts, type StateCountsNow } from './stateCountsState';
 import { LiveViewportBar } from '../live/LiveViewportBar';
 import {
   setLiveLayoutLocked, getLiveFocus, getLiveGraphDragging, subscribeLiveGraphDragging,
@@ -3114,7 +3115,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const [traceAgentTarget, setTraceAgentTargetState] = useState<number | null>(null);
   /** The node label a breakpoint paused on (null = not paused) — resolved from
    *  the LOWERED id the worker reports, so the chip can name it. */
-  const [tracePausedAt, setTracePausedAt] = useState<string | null>(null);
+  const [tracePaused, setTracePaused] = useState<{ text: string; ran: boolean } | null>(null);
   /** The last `traceTargetLost` reason — a transient notice on the Live bar. */
   const [traceLost, setTraceLostNotice] = useState<string | null>(null);
   const traceLostTimerRef = useRef<number | null>(null);
@@ -3746,6 +3747,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // snapshot the live values without a stale closure.
   const runtimeModelAttrsLatest = useRef(runtimeModelAttrs);
   runtimeModelAttrsLatest.current = runtimeModelAttrs;
+  useEffect(() => { setModelValues(runtimeModelAttrs); }, [runtimeModelAttrs]);
   // The periodic events of a rule may set model attributes too, a state machine of the model
   // above all: `stepped` reports their values (`showRuleValues`). A change made HERE is
   // counted, so that values computed before the worker had it do not undo it on screen.
@@ -5146,9 +5148,11 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  error channel — alone, so a failed CSV / GeoTIFF / GeoJSON / preset import
    *  still raises the banner while the user is in Live.
    *
+   *  `hint`: the rule is valid and runs, but something is worth saying about it.
+   *
    *  ⚠ It only reports; WITHHOLDING the `recompile` post (the actual
    *  last-good-rule mechanism) is the model effect's job. */
-  const reportRuleCompile = useCallback((message: string) => {
+  const reportRuleCompile = useCallback((message: string, hint = '') => {
     if (liveRef.current) {
       setCompileError('');
       // ⚠ Never clobber a DEFERRAL with "Synced": a compile can be triggered
@@ -5159,9 +5163,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // clears the status itself the moment it commits to applying.
       setRuleState(s => (s.status === 'pending' || s.status === 'rebuild'
         ? s
-        : { status: message ? 'stale' : 'ok', message }));
+        : { status: message ? 'stale' : 'ok', message: message || hint }));
     } else {
-      setCompileError(message);
+      setCompileError(message || hint);
       setRuleState({ status: 'ok', message: '' });
     }
   }, []);
@@ -5204,12 +5208,12 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     if (m.properties.useWebGPU) {
       try {
         const wgpu = compileGraphWebGPU(m.graphNodes, m.graphEdges, m);
-        reportRuleCompile(gridOn ? (wgpu.error || result.error || '') : '');
+        reportRuleCompile(gridOn ? (wgpu.error || result.error || '') : '', nothingHappens(m));
       } catch (e) {
         reportRuleCompile(gridOn ? String((e as Error)?.message || e) : '');
       }
     } else {
-      reportRuleCompile(gridOn ? (result.error ?? '') : '');
+      reportRuleCompile(gridOn ? (result.error ?? '') : '', nothingHappens(m));
     }
     return result;
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -7897,6 +7901,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       storePushTrace(msg as TraceReplyMsg);
       return;
     }
+    if (msg.type === 'stateCounts') {
+      setStateCounts(msg as unknown as StateCountsNow);
+      return;
+    }
     if (msg.type === 'traceBreak') {
       // I4: the worker has ALREADY cut its batch and posted `stepped`. The play
       // loop treats any `stepped` as "my batch finished" and issues the next one,
@@ -7917,8 +7925,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       workerRef.current?.postMessage({ type: 'cancelStep' });
       setPlaying(false);
       const kind: TraceGraphKind = String(msg.root).startsWith('agent') ? 'agents' : 'cells';
-      storeSetPaused({ root: msg.root, gen: msg.gen, nodeId: msg.nodeId });
-      setTracePausedAt(traceNodeLabelRef.current(msg.nodeId, kind));
+      const paused = { root: msg.root, gen: msg.gen, nodeId: msg.nodeId, entered: msg.entered } as TracePause;
+      storeSetPaused(paused);
+      setTracePaused({ text: pausedText(modelForTraceRef.current, paused, kind), ran: !!paused.entered });
       return;
     }
     if (msg.type === 'traceTargetLost') {
@@ -7935,7 +7944,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       if (lostKind !== 'cell') dropTraceTargetLocalRef.current('agents');
       storeSetLost(reason);
       noteTraceLostRef.current(reason);
-      setTracePausedAt(null);
+      setTracePaused(null);
       return;
     }
     if (msg.type === 'traceCompileErrors') {
@@ -9279,6 +9288,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       resetTraceSeq();
       postSetTraceRef.current(buildTraceCodesRef.current());
     }
+    worker.postMessage({ type: 'setStateCounts', attributeId: wantedStateCounts() });
     if (import.meta.env?.DEV) (window as unknown as { __simWorker?: Worker }).__simWorker = worker;
     generationRef.current = 0;
     lastGenSetTime.current = 0;
@@ -9497,6 +9507,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           cellRes?.stopMessages.length ?? 0, { trace: true });
       } catch (e) { console.warn('[trace] the agent trace build failed:', e); }
     }
+    setTraceModel(m);
     setTraceOrigin('cells', cellRes?.trace?.origin);
     setTraceOrigin('agents', agentRes?.trace?.origin);
     const codes = traceCodesFromCompile(cellRes, agentRes);
@@ -9519,6 +9530,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // The main thread owns the origin table, so breakpoints are resolved to
       // LOWERED ids here; the worker only ever does set membership.
       breakpoints: [...breakpointLoweredIds('cells'), ...breakpointLoweredIds('agents')],
+      states: (['cells', 'agents'] as const).flatMap(kind => breakpointStates(kind).map(b => ({ ...b, agents: kind === 'agents' }))),
       everyGen: traceEveryGenWanted(),
     });
   }, []);
@@ -9553,7 +9565,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     ref.current = id;
     if (kind === 'cells') setTraceCellTargetState(id); else setTraceAgentTargetState(id);
     storeSetTraceTarget(kind, id);
-    if (id !== null) { setTracePausedAt(null); setTraceLostNotice(null); }
+    if (id !== null) { setTracePaused(null); setTraceLostNotice(null); }
     const worker = workerRef.current;
     if (!traceArmedNow()) {
       // The LAST kind was just cleared: drop the whole session (the worker frees
@@ -9561,7 +9573,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // behind a target nobody is watching.
       worker?.postMessage({ type: 'clearTrace' });
       storeClearTrace();
-      setTracePausedAt(null);
+      setTracePaused(null);
     } else {
       // ONE trace per target set (P7b / review finding F12). `setTrace`'s own
       // handler ends with `scheduleTraceOfCurrentState()` — pointing at an
@@ -9592,7 +9604,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     traceAgentTargetRef.current = null;
     setTraceCellTargetState(null);
     setTraceAgentTargetState(null);
-    setTracePausedAt(null);
+    setTracePaused(null);
     setTraceLostNotice(null);
     workerRef.current?.postMessage({ type: 'clearTrace' });
     storeClearTrace();
@@ -9602,35 +9614,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const stopTracingRef = useRef(stopTracing);
   stopTracingRef.current = stopTracing;
 
-  /** Name the node a LOWERED id stands for, for the pause chip: resolve it
-   *  through the origin table, then find that node in the graph it belongs to (a
-   *  macro-scoped origin lives in a `macroDefs` node list, which is why every
-   *  list is scanned). Falls back to the node TYPE's label and then the raw id -
-   *  the chip must always be able to say something. */
-  const traceNodeLabel = useCallback((loweredId: string, kind: TraceGraphKind): string => {
-    const o = resolveTraceOrigin(loweredId, getTraceOriginTable(kind));
-    if (o.nodeId.startsWith('linked:')) return 'a linked colour pass';
-    const lists: CAModel['graphNodes'][] = [
-      model.graphNodes || [],
-      (model.agentGraphNodes || []) as CAModel['graphNodes'],
-    ];
-    for (const def of model.macroDefs || []) lists.push((def.nodes || []) as CAModel['graphNodes']);
-    for (const nodes of lists) {
-      const n = nodes.find(nn => nn.id === o.nodeId);
-      if (!n) continue;
-      const userLabel = (n.data as { label?: string } | undefined)?.label;
-      if (userLabel) return userLabel;
-      const d = getNodeDef((n.data as { nodeType?: string } | undefined)?.nodeType ?? '');
-      // Resolved from the GRAPH the record came from, never from the editor's
-      // open sub-tab: `displayNodeLabel` reads a module global, and the chip must
-      // not re-word itself because the user switched tabs.
-      if (d) return (kind === 'agents' && d.agentLabel) ? d.agentLabel : d.label;
-      return o.nodeId;
-    }
-    return o.nodeId;
-  }, [model]);
-  const traceNodeLabelRef = useRef(traceNodeLabel);
-  traceNodeLabelRef.current = traceNodeLabel;
+  /** For the message handler of the worker, which is made once. */
+  const modelForTraceRef = useRef(model);
+  modelForTraceRef.current = model;
 
   /** Show a transient `traceTargetLost` notice on the Live bar (the chip itself
    *  is already gone by then - the target was cleared). */
@@ -9676,6 +9662,12 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     traceBreakpointsRef.current = bps;
     if (traceArmedNow()) postSetTrace();
   }), [postSetTrace, traceArmedNow]);
+
+  // The state diagram on screen asks how many are in each of its states.
+  useEffect(() => {
+    setStateCountsAsker(attributeId => workerRef.current?.postMessage({ type: 'setStateCounts', attributeId }));
+    return () => setStateCountsAsker(null);
+  }, []);
 
   // The `]` key past the END of a trace means "show me the next generation" -
   // the transport's own Step. `App` binds the key (once) and cannot reach
@@ -9735,11 +9727,12 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // Else" while the simulation ran, which is the enabled-control-that-lies
   // failure wearing a readout's clothes. `playing` going true IS the resume,
   // whichever path set it (the button, Enter, the Trace panel's transport).
-  useEffect(() => {
-    if (!playing) return;
-    setTracePausedAt(null);
+  // So do a single step and a Reset: the traced one may have left the state by then.
+  const endTracePause = useCallback(() => {
+    setTracePaused(null);
     storeSetPaused(null);
-  }, [playing]);
+  }, []);
+  useEffect(() => { if (playing) endTracePause(); }, [playing, endTracePause]);
 
   useEffect(() => () => {
     if (traceLostTimerRef.current != null) window.clearTimeout(traceLostTimerRef.current);
@@ -9960,7 +9953,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           dropTraceTargetLocalRef.current('agents');
           noteTraceLostRef.current('Tracing stopped: the agent population was re-seeded by the rebuild.');
         }
-        setTracePausedAt(null);
+        setTracePaused(null);
         storeSetPaused(null);
       }
       // The worker now HAS this model: advance the applied baseline (and clear
@@ -10018,7 +10011,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       } else {
         ruleError = gridOn ? (result.error ?? '') : '';
       }
-      reportRuleCompile(ruleError);
+      reportRuleCompile(ruleError, nothingHappens(dimsModel));
       // Surface the AGENT graph's compile error too (mirrors the init path).
       if (agentResult.error) {
         appendRuleCompile(`[agents] ${agentResult.error}`);
@@ -14140,6 +14133,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     if (overseerRunningRef.current) return;  // the experiment owns the transport
     if (playing) { setPlaying(false); return; }
     if (pendingStep.current) return;
+    endTracePause();
     pendingStep.current = true;
     workerRef.current?.postMessage({ type: 'step', count: 1, activeViewer });
   };
@@ -14167,6 +14161,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
   const handleReset = (mode: ResetMode = resetDefaultMode) => {
     if (overseerRunningRef.current) return;  // the experiment owns the transport
+    endTracePause();
     // An explicit Reset is AUTHORITATIVE: reseed from the model's Init Events. Drop
     // any deferred embedded-snapshot restore that a prior Save-with-grid armed and
     // a paused reinit left pending — otherwise the worker reseeds cleanly, then the
@@ -16894,7 +16889,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               ? 'the saved board'
               : 'a fresh seed from the Init Events'}
             traceLabel={traceChipLabel}
-            tracePausedAt={tracePausedAt}
+            tracePaused={tracePaused}
             traceLost={traceLost}
             onStopTrace={stopTracing}
           />

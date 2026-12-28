@@ -51,6 +51,7 @@ import { expandComposites } from '../expandComposites';
 import { lowerVectorAttrs } from '../vectorAttr';
 import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
+import { withStep } from '../emptyStep';
 import { cellUsesGeneration } from '../generationUse';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { computeVolatileHoist, computeVolatileValueClosure, sharedPlainInputs } from '../volatileHoist';
@@ -4140,7 +4141,7 @@ export function compileGraphWebGPU(
 
   // State machines become ordinary nodes and macros. FIRST: everything below asks
   // `model` about its graphs. See stateMachines.ts.
-  const machines = withStateMachines(graphNodes, graphEdges, model, 'cells');
+  const machines = withStateMachines(withStep(graphNodes, model, 'cells'), graphEdges, model, 'cells');
   if (machines.error) {
     return {
       shaderCode: '', entryPoints: { step: 'step', outputMappings: [] },

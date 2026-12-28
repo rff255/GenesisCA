@@ -40,6 +40,7 @@ import type { TraceOrigin } from '../modeler/vpl/compiler/traceOrigin';
 import { isLinkedOrigin } from '../modeler/vpl/compiler/traceOrigin';
 import type { OriginInScope } from './traceOrigin';
 import { originInScope } from './traceOrigin';
+import { diagramOfScope, diagramScopeId } from '../modeler/vpl/graphState';
 
 // ---------------------------------------------------------------------------
 // The minimal shapes this module needs. Structural, so React Flow's `Node` /
@@ -62,10 +63,9 @@ export interface TraceEditorEdge {
 
 export type TracePortCategory = 'value' | 'flow';
 
+export interface TracePort { nodeId: string; portId: string }
 /** The real (non-reroute) output port a wire ultimately carries. */
-export interface TraceWireOrigin {
-  nodeId: string;
-  portId: string;
+export interface TraceWireOrigin extends TracePort {
   category: TracePortCategory;
 }
 
@@ -76,8 +76,10 @@ export interface EditorTraceIndex {
   edgeOrigin: Map<string, TraceWireOrigin>;
   /** reroute node id → the REAL source port the dot relays. */
   rerouteOrigin: Map<string, TraceWireOrigin>;
-  /** edge id → the real (non-reroute) target nodes it ultimately reaches. */
-  edgeTargets: Map<string, string[]>;
+  /** edge id → the real (non-reroute) input ports it ultimately reaches. */
+  edgeTargets: Map<string, TracePort[]>;
+  /** Every wire between two real ports, reroutes resolved away. */
+  wires: Array<{ from: TraceWireOrigin; to: TracePort }>;
   /** node id → the real source nodes feeding its VALUE inputs. */
   valueSources: Map<string, string[]>;
   /** `<nodeId>:<inputPortId>` → the real source port wired into it. The hover
@@ -166,22 +168,25 @@ export function buildEditorTraceIndex(
 
   // Forward walk: the real consumers a wire ultimately reaches (a flow edge into
   // a reroute chain runs whatever the chain feeds).
-  const targetsOfReroute = new Map<string, string[]>();
-  const realTargetsFrom = (nodeId: string, seen: Set<string>): string[] => {
-    if (!reroutes.has(nodeId)) return [nodeId];
+  const targetsOfReroute = new Map<string, TracePort[]>();
+  const realTargetsOf = (edge: TraceEditorEdge, seen: Set<string>): TracePort[] => {
+    const nodeId = edge.target;
+    if (!reroutes.has(nodeId)) return [{ nodeId, portId: parseTraceHandle(edge.targetHandle)?.portId ?? '' }];
     const cached = targetsOfReroute.get(nodeId);
     if (cached) return cached;
     if (seen.has(nodeId)) return [];
     seen.add(nodeId);
-    const out: string[] = [];
-    for (const e of outboundOfReroute.get(nodeId) ?? []) {
-      for (const t of realTargetsFrom(e.target, seen)) if (!out.includes(t)) out.push(t);
-    }
+    const out = (outboundOfReroute.get(nodeId) ?? []).flatMap(e => realTargetsOf(e, seen));
     targetsOfReroute.set(nodeId, out);
     return out;
   };
-  const edgeTargets = new Map<string, string[]>();
-  for (const e of edges) edgeTargets.set(e.id, realTargetsFrom(e.target, new Set()));
+  const edgeTargets = new Map<string, TracePort[]>();
+  const wires: EditorTraceIndex['wires'] = [];
+  for (const e of edges) {
+    const to = realTargetsOf(e, new Set()), from = edgeOrigin.get(e.id);
+    edgeTargets.set(e.id, to);
+    if (from && !reroutes.has(e.target)) wires.push({ from, to: to[0]! });
+  }
 
   // VALUE feed map, reroutes resolved away. A reroute is not a consumer: every
   // real consumer downstream of it already resolves through it via its own edge.
@@ -205,7 +210,7 @@ export function buildEditorTraceIndex(
     }
   }
 
-  return { reroutes, edgeOrigin, rerouteOrigin, edgeTargets, valueSources, valueInputOrigin };
+  return { reroutes, edgeOrigin, rerouteOrigin, edgeTargets, wires, valueSources, valueInputOrigin };
 }
 
 /** Every node reachable from `seeds` by walking VALUE inputs backwards — the
@@ -248,6 +253,9 @@ export function buildMacroDefIndex(
     if (!g) continue;
     for (const n of g) {
       const d = n.data as { nodeType?: unknown; config?: Record<string, unknown> } | undefined;
+      // A record in a graph of a state diagram has the Run node in its path
+      // (compiler/machineTrace.ts): from there one enters the diagram.
+      if (d?.nodeType === 'runStateMachine') out.set(n.id, diagramScopeId(String(d.config?.attributeId ?? '')));
       if (d?.nodeType !== 'macro') continue;
       const defId = d.config?.macroDefId;
       if (typeof defId === 'string' && defId) out.set(n.id, defId);
@@ -261,47 +269,6 @@ export interface TraceMacroDef {
   id: string;
   nodes: readonly TraceEditorNode[];
   edges: readonly TraceEditorEdge[];
-}
-
-/** def id → (`<innerNodeId>:<innerPortId>` → the macro OUTPUT ports that carry it).
- *
- *  Why: at the root scope a record inside a macro rolls up to the INSTANCE node,
- *  but the wire leaving that instance is labelled with the INSTANCE's port id,
- *  which no record ever mentions. The bridge is the def's `macroOutput` boundary
- *  node: an edge `inner:port → macroOutput:<outPortId>` says "the instance's
- *  `outPortId` carries `inner:port`" — the same rule `expandMacros` uses when it
- *  re-targets the outer consumers (`macroExpand.ts`, the `tgtInner` arm).
- *
- *  ⚠ ONE LEVEL. A record two levels deep rolls up to the OUTER instance, and
- *  relating it to that instance's ports would mean chaining this map through the
- *  nested instance's own bridge. The outer instance still LIGHTS (it executed);
- *  only its outgoing wire stays unlit until the user steps into the scope. */
-export function buildMacroOutputMap(
-  defs: readonly TraceMacroDef[] | undefined,
-): Map<string, Map<string, string[]>> {
-  const out = new Map<string, Map<string, string[]>>();
-  for (const def of defs ?? []) {
-    const boundary = new Set<string>();
-    for (const n of def.nodes) {
-      const d = n.data as { nodeType?: unknown } | undefined;
-      if (d?.nodeType === 'macroOutput') boundary.add(n.id);
-    }
-    if (boundary.size === 0) continue;
-    const map = new Map<string, string[]>();
-    for (const e of def.edges) {
-      if (!boundary.has(e.target)) continue;
-      const sh = parseTraceHandle(e.sourceHandle);
-      const th = parseTraceHandle(e.targetHandle);
-      const outPort = th?.portId ?? e.targetHandle;
-      if (!sh || !outPort) continue;
-      const key = `${e.source}:${sh.portId}`;
-      const cur = map.get(key);
-      if (cur) { if (!cur.includes(outPort)) cur.push(outPort); }
-      else map.set(key, [outPort]);
-    }
-    if (map.size > 0) out.set(def.id, map);
-  }
-  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -365,6 +332,12 @@ export function traceRootNodeId(
   return hit?.id ?? null;
 }
 
+/** Where the editor's scope of a record begins. A diagram is always one step below the
+ *  rules, wherever its Run node is, so the path of the scope begins at the LAST diagram. */
+export function editorPathStart(defPath: readonly string[]): number {
+  return Math.max(0, ...defPath.map((id, i) => (diagramOfScope(id) !== undefined ? i : 0)));
+}
+
 /** Map one RESOLVED origin onto the scope the EDITOR is showing.
  *
  *  `scope` is the editor's macro-DEF path (its stack minus the `'root'`
@@ -384,12 +357,13 @@ export function originInEditorScope(
     return { visible: true, nodeId: resolved.nodeId };
   }
   const defPath = instPath.map(defOf);
-  const verdict = originInScope({ ...resolved, macroPath: defPath }, scope);
+  // In a graph of a diagram, what counts of the path begins at that diagram.
+  const start = scope.length > 0 && diagramOfScope(scope[0]) !== undefined ? defPath.indexOf(scope[0]!) : 0;
+  const verdict = start < 0 ? { visible: false, nodeId: '' } : originInScope({ ...resolved, macroPath: defPath.slice(start) }, scope);
   if (!verdict.visible) return verdict;
   // Visible — but `originInScope` answered in DEF space. Re-answer the node id
   // in INSTANCE space, which is the only space that names a node on the canvas.
-  if (instPath.length === scope.length) return { visible: true, nodeId: resolved.nodeId };
-  return { visible: true, nodeId: instPath[scope.length]! };
+  return { visible: true, nodeId: instPath[start + scope.length] ?? resolved.nodeId };
 }
 
 // ---------------------------------------------------------------------------
@@ -401,7 +375,8 @@ export function originInEditorScope(
  *  that has to be open for it to exist on the canvas at all. */
 export interface TraceFocusTarget {
   nodeId: string;
-  /** Macro DEF path, outermost first. Empty ⇒ the top-level graph. */
+  /** Macro DEF path, outermost first. Empty ⇒ the top-level graph. It may end in a
+   *  diagram: then `nodeId` is a state, a group or an arrow of it. */
   macroPath: string[];
 }
 
@@ -422,8 +397,8 @@ export function focusTargetForOrigin(
   defOf: (instanceId: string) => string,
 ): TraceFocusTarget | null {
   if (!resolved || !resolved.nodeId || isLinkedOrigin(resolved)) return null;
-  const instPath = resolved.macroPath ?? [];
-  return { nodeId: resolved.nodeId, macroPath: instPath.map(defOf) };
+  const defPath = (resolved.macroPath ?? []).map(defOf);
+  return { nodeId: resolved.nodeId, macroPath: defPath.slice(editorPathStart(defPath)) };
 }
 
 /** A node's box in FLOW coordinates (React Flow's absolute position + its

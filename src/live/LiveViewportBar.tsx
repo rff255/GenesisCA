@@ -24,14 +24,9 @@ interface Props {
    *  from an inspector, so a chip with nothing to stop would be an enabled
    *  control that does nothing (the doctrine's hide arm). */
   traceLabel?: string | null;
-  /** The node label a BREAKPOINT paused on, already resolved through the origin
-   *  table (`Set Attribute`). Non-null ⇒ paused.
-   *
-   *  ⚠ Deliberately the LABEL rather than the `boolean` + a second label prop the
-   *  plan sketched: two props for one fact can disagree, and only the simulator
-   *  can resolve a LOWERED id to a node name (it owns the origin table and the
-   *  model). One prop, one source. */
-  tracePausedAt?: string | null;
+  /** Why a breakpoint paused the run, in words, and whether the generation it is about has
+   *  run (`pausedText`). The simulator makes it: this bar does not know the model. */
+  tracePaused?: { text: string; ran: boolean } | null;
   /** The last `traceTargetLost` reason — a transient notice beside the chip.
    *  The simulator auto-clears it after a few seconds. */
   traceLost?: string | null;
@@ -118,7 +113,7 @@ const POLICY_TITLE =
  */
 export function LiveViewportBar({
   locked, ruleStatus, ruleMessage, onApply, rebuildOutcome,
-  traceLabel = null, tracePausedAt = null, traceLost = null, onStopTrace,
+  traceLabel = null, tracePaused = null, traceLost = null, onStopTrace,
 }: Props) {
   const layout = useSyncExternalStore(subscribeLiveLayout, getLiveLayout);
   // ONE popover open at a time (`layout` | `policy`), the SimulatorView
@@ -268,17 +263,17 @@ export function LiveViewportBar({
           {traceLabel && <div
             className={`${styles.chip} ${styles.chipTrace}`}
             data-live-trace-chip
-            title={tracePausedAt
-              ? `Rule Trace — paused at a breakpoint on "${tracePausedAt}". `
-                + 'The generation has NOT run: the board shows what the rule read. Press Play to run it.'
+            title={tracePaused
+              ? `Rule Trace — ${tracePaused.text}, a breakpoint. `
+                + (tracePaused.ran ? 'Press Play to go on.' : 'The generation has NOT run: the board shows what the rule read. Press Play to run it.')
               : 'Rule Trace — this element\'s rule is re-evaluated every frame and shown in the graph. '
                 + '] / [ step the cursor through it.'}
             aria-live="polite"
           >
             <span className={styles.chipDot}>◉</span>
             <span className={styles.traceText}>{traceLabel}</span>
-            {tracePausedAt && (
-              <span className={styles.tracePaused}>{'⏸'} paused at {tracePausedAt}</span>
+            {tracePaused && (
+              <span className={styles.tracePaused}>{'⏸'} {tracePaused.text}</span>
             )}
             {onStopTrace && (
               <button

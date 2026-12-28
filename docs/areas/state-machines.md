@@ -8,7 +8,7 @@
 > **Also read** — a change here usually reaches [`cell-features.md`](cell-features.md) (attributes that belong to a tag) ·
 > [`compiler-core.md`](compiler-core.md) · [`agent-compilers.md`](agent-compilers.md) (lists of agents) ·
 > [`macros.md`](macros.md) (the graphs a diagram owns are `MacroDef`s) · [`modeler-ui.md`](modeler-ui.md) (tag option edits, undo, the canvas) ·
-> [`io-and-formats.md`](io-and-formats.md) (what loading repairs) · [`testing-harnesses.md`](testing-harnesses.md).
+> [`io-and-formats.md`](io-and-formats.md) (what loading repairs) · [`rule-trace.md`](rule-trace.md) § *State machines* · [`testing-harnesses.md`](testing-harnesses.md).
 > Keep following those onward until a pass turns up nothing new; the reading is not done at the first
 > doc that answers your question. See *Read to CLOSURE, not to the first hit* in `../../CLAUDE.md`.
 >
@@ -25,6 +25,7 @@
 - Deleting
 - Copies, macro files, damaged files
 - The editor on screen
+- In Live: counts, trace, breakpoints
 - Traps
 - Tests
 - Whole-model machines
@@ -120,6 +121,16 @@ Ids of states, groups, arrows, exits and owned graphs are unique in a model. **E
 - **An owned graph** is edited on the rules canvas. Start and end nodes follow from the diagram and cannot be deleted. `whyNotHere` greys nodes that cannot work there, in every way to add one. `isThereNow` narrows attribute pickers to what the state has; "Show all" lifts it.
 - **An empty owned graph is not saved.** Opening an action makes the def, leaving it untouched drops it (`dropUntouched`), and neither is an undo step.
 
+## In Live: counts, trace, breakpoints
+
+[liveDiagram.tsx](src/modeler/stateMachine/liveDiagram.tsx) is the one place that connects a diagram to the running simulation, and only in Live. Rule Trace on a diagram: [`rule-trace.md`](rule-trace.md) § *State machines*.
+
+- **Counts** ("how many are in each state"): the open diagram asks for ONE attribute (`wantStateCounts`, [stateCountsState.ts](src/simulator/stateCountsState.ts)), the worker answers `stateCounts` with a number per option and `none`: those that do not have the tag, or hold a number that is no state. Dead agents are counted nowhere. With the box off, or another view open, nothing is counted.
+- **Cost**: at most 4 times a second, and the pause after a count is a multiple of what it took (`STATE_COUNTS_REST`). At 5000 x 5000 one count takes 65 ms on the CPU (350 ms for a tag with an owner), so at most 4 % of the run; on the graphics card, where a shader counts without reading the board back, the run was 1.7 % slower.
+- ⚠ A count is made between two batches, never inside one: half a generation is no state. A GPU-resident population is read back first, with the batch lock held.
+- **Selecting by Rule Trace is not selecting by hand**: `select(…, { shown: true })` does not open the drawer of a narrow window.
+- **A saved view** (pan and zoom per diagram) must be stored in a layout effect: when an ordinary effect cleans up, React Flow has already reset it.
+
 ## Traps
 
 - React Flow gives the node type `group` its own box: ours is `stateGroup`.
@@ -136,6 +147,8 @@ Ids of states, groups, arrows, exits and owned graphs are unique in a model. **E
 - [verify-state-machines.mjs](scripts/verify-state-machines.mjs): the generated rule against an interpreter that shares no code with it ([state-machine-interpreter.mjs](scripts/state-machine-interpreter.mjs)); section I the opened formulas, section J machines built only with the editor's edits.
 - [verify-diagram-edits.mjs](scripts/verify-diagram-edits.mjs): every edit, random edits with undo and redo to equal models, the deletion dialog, the problems, the drawn shapes.
 - [verify-machine-operations.mjs](scripts/verify-machine-operations.mjs): the machines of the first harness saved and loaded, duplicated, exported and imported, imported again onto other option orders, damaged at random: they must hold together and still do what the interpreter says.
+- Section T of [verify-state-machines.mjs](scripts/verify-state-machines.mjs): Rule Trace. The state, the arrow and the actions it shows equal the interpreter's.
+- [verify-live-diagram.mjs](scripts/verify-live-diagram.mjs): counts and state breakpoints in the real worker, the brush, an empty graph beside a full one.
 - [state-machine-gpu-page.mjs](scripts/state-machine-gpu-page.mjs): the same models on a real graphics card, inside the app.
 - [test-tag-options.mjs](scripts/test-tag-options.mjs): the diagram follows its tag's options.
 
@@ -259,6 +272,8 @@ renames it (`tagOptionCascade.ts`), and a name that is gone is refused with a me
 - On WebGPU cells, `ruleValuesFresh` must stay false when the cells are owned by the card and were skipped.
 - With skipped isolated cells, a model attribute set by a rule repaints ALL cells (`sieColorDirtyAll`):
   an isolated cell's colour can depend on it.
+
+Rule Trace shows a rule the state after the events of its generation: [`rule-trace.md`](rule-trace.md), `foretellEvents`.
 
 Harness: `scripts/verify-model-machines.mjs` (Node, all of the above, with controls),
 `scripts/model-machine-gpu-page.mjs` (the same scripts on a real card). Both drive the worker through

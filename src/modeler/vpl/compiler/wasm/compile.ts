@@ -57,6 +57,7 @@ import { expandComposites } from '../expandComposites';
 import { lowerVectorAttrs } from '../vectorAttr';
 import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
+import { withStep } from '../emptyStep';
 import { computeVolatileHoist } from '../volatileHoist';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { walksCopy } from '../flowCopies';
@@ -7501,7 +7502,7 @@ export function compileGraphWasm(
   // State machines become ordinary nodes and macros. FIRST: the pre-passes below walk
   // `model.macroDefs`, which now holds the generated ones. See stateMachines.ts.
   {
-    const machines = withStateMachines(graphNodes, graphEdges, model, 'cells');
+    const machines = withStateMachines(withStep(graphNodes, model, 'cells'), graphEdges, model, 'cells');
     if (machines.error) return { bytes: new Uint8Array(), minMemoryPages: 1, error: machines.error, viewerIds, exports: [] };
     ({ nodes: graphNodes, edges: graphEdges, model } = machines);
   }

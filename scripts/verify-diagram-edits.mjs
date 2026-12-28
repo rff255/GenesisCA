@@ -748,7 +748,7 @@ const CONTROLS = [
   breaks('the dialog forgets who names the state', 'C a state: its rules', D, 'if (then && (n !== old ||', 'if (then && ('),
   breaks('the dialog forgets Is In State', 'C an Is In State that names a group', D, "(old.data.nodeType === 'isInState' && old.data.config.stateId !== then.data.config.stateId)", 'false'),
   breaks('the dialog forgets the arrows', 'C a state: its arrows', D, 'if (!left.has(a.id)) lines.push(', 'if (false) lines.push('),
-  breaks('only the first problem is found', 'D every arrow says its own', 'src/modeler/vpl/compiler/stateMachines.ts', 'const f = this.guard(attr, a.id, () => test(a), null);', 'const f = test(a);'),
+  breaks('only the first problem is found', 'D every arrow says its own', 'src/modeler/vpl/compiler/stateMachines.ts', 'const f = this.guard(attr, a.id, () => b.as({ part: \'test\', at: a.id }, () => test(a)), null);', 'const f = test(a);'),
   breaks('a loose node counts', 'D a node that is not wired', P, 'Math.max(0, ...[...main.nodes.values()].filter(n => from.includes(n.data.nodeType))', 'Math.max(0, ...[...main.nodes.values()]'),
   breaks('two branches count as two runs', 'D run in one of two', P, "const oneOf = type === 'conditional'", "const oneOf = type === 'nothing'"),
   breaks('rules of other diagrams are not looked into', 'D run by a rule', P, 'inside.includes(tag) ? 0 : within(', 'true ? 0 : within('),

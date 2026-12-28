@@ -109,7 +109,7 @@ export function renameInput(check: Extract<ArrowCheck, { kind: 'formula' }>, ind
 /** A simple condition to start from, for the first input of an empty formula. */
 export const firstCondition = (x: DiagramInput): string =>
   (isAnswer(x) ? x.name : x.kind === 'random' ? `${x.name} < 0.1` : `${x.name} > 0`);
-const isAnswer = (x: DiagramInput): boolean => x.kind === 'state' || ((x.kind === 'attribute' || x.kind === 'modelAttribute') && !!x.test);
+export const isAnswer = (x: DiagramInput): boolean => x.kind === 'state' || ((x.kind === 'attribute' || x.kind === 'modelAttribute') && !!x.test);
 
 /** "Set Agent Radius", or "5 nodes"; undefined when the graph does nothing. `labelOf`: a node type's name. */
 export function graphText(def: MacroDef | undefined, labelOf: (nodeType: string) => string): string | undefined {

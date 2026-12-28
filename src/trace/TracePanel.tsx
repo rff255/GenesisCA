@@ -40,9 +40,10 @@ import {
 } from 'react';
 import { useModel } from '../model/ModelContext';
 import type { CAModel, Attribute, GraphNode } from '../model/types';
+import { attributeOf } from '../model/diagramEdits';
+import { originPort } from '../modeler/vpl/compiler/traceOrigin';
 import { typeDisplayName } from '../model/typeLabels';
-import { getNodeDef } from '../modeler/vpl/nodes/registry';
-import { subscribeActiveGraphKind, getActiveGraphKind } from '../modeler/vpl/graphState';
+import { diagramOfScope, subscribeActiveGraphKind, getActiveGraphKind } from '../modeler/vpl/graphState';
 import { getEffectivePorts } from '../modeler/vpl/effectivePorts';
 import { bondReqSlotsForModel } from '../modeler/vpl/compiler/bondRequestQueue';
 import { cellFieldAttrsOf, agentAttrsOf } from '../model/attributeScope';
@@ -51,17 +52,19 @@ import {
 } from '../simulator/simTransportState';
 import {
   getTraceSession, subscribeTraceSession, getTraceTimeline, subscribeTraceTimeline,
-  selectedEntry, pinSelection, unpin, setCursor, stepCursor, flowEvents,
+  selectedEntry, pinSelection, unpin, setCursor, stepCursor, flowEvents, entryRuns,
   resolveRecordOrigin, macroDefPath, setBreakpointEnabled, removeBreakpoint,
   clearBreakpoints, requestTraceFocus,
 } from './traceState';
 import type { TraceEntry, TraceGraphKind } from './traceState';
 import type { TraceValue } from '../simulator/engine/traceRunner';
 import { formatTraceValue } from './TraceTooltip';
-import type { TracePortRecord } from './TraceTooltip';
+import type { TracePortRecord } from './traceMarks';
+import { machineStepText } from './machineText';
+import { approximateNote, findNode, graphName, labelOfNode, partName, pausedText, resolveLabel } from './traceNames';
 import {
   buildTraceRows, traceChipLabel, traceRootLabel, traceTargetLabel, isResetRoot,
-  formatNumber, formatNI, approximateReason,
+  formatNumber, formatNI,
 } from './traceValues';
 import type { TraceRow, TraceRowValue, TraceAttrSpec, TraceGridDims } from './traceValues';
 import styles from './TracePanel.module.css';
@@ -97,68 +100,6 @@ function readPrefs(): PanelPrefs {
 
 function writePrefs(p: PanelPrefs): void {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(p)); } catch { /* see readPrefs */ }
-}
-
-// ---------------------------------------------------------------------------
-// Model lookups — one place that knows how to find a user node in ANY graph
-// ---------------------------------------------------------------------------
-
-/** Every node list a record can resolve into: the two top-level graphs plus
- *  every macro DEF's own subgraph (a macro-scoped origin names a node inside a
- *  def, which lives in none of the top-level lists). The P3 chip's own rule. */
-function allNodeLists(model: CAModel): GraphNode[][] {
-  const lists: GraphNode[][] = [
-    (model.graphNodes || []) as GraphNode[],
-    (model.agentGraphNodes || []) as GraphNode[],
-  ];
-  for (const def of model.macroDefs || []) lists.push((def.nodes || []) as GraphNode[]);
-  return lists;
-}
-
-function findNode(model: CAModel, id: string): GraphNode | undefined {
-  for (const nodes of allNodeLists(model)) {
-    const n = nodes.find(nn => nn.id === id);
-    if (n) return n;
-  }
-  return undefined;
-}
-
-/** A user node's display name: its own label, else the node TYPE's label (the
- *  agent spelling when the node belongs to the agent graph), else the raw id.
- *
- *  ⚠ The kind is passed IN rather than read from `getActiveGraphKind()`. The
- *  shipped `displayNodeLabel` reads that module global, and a readout must not
- *  re-word itself because the user switched sub-tabs — the P3 pause chip's own
- *  rule, applied to every label this panel prints. */
-function labelOfNode(n: GraphNode | undefined, fallbackId: string, kind: TraceGraphKind): string {
-  if (!n) return fallbackId;
-  const userLabel = (n.data as { label?: string } | undefined)?.label;
-  if (userLabel) return userLabel;
-  const def = getNodeDef((n.data as { nodeType?: string } | undefined)?.nodeType ?? '');
-  if (!def) return fallbackId;
-  return (kind === 'agents' && def.agentLabel) ? def.agentLabel : def.label;
-}
-
-function nodeLabel(model: CAModel, id: string, kind: TraceGraphKind): string {
-  return labelOfNode(findNode(model, id), id, kind);
-}
-
-/** Resolve a LOWERED id to `{ label, macroName }`. The macro name is the DEF's,
- *  because that is the name the user sees on the editor's scope breadcrumb. */
-function resolveLabel(
-  model: CAModel, loweredId: string, kind: TraceGraphKind,
-): { label: string; macroName?: string; nodeId: string; portId?: string } {
-  const o = resolveRecordOrigin(loweredId, kind);
-  if (o.nodeId.startsWith('linked:')) return { label: 'a linked colour pass', nodeId: o.nodeId };
-  const defPath = macroDefPath(o.macroPath ?? []);
-  const defId = defPath.length > 0 ? defPath[defPath.length - 1] : undefined;
-  const macroName = defId ? (model.macroDefs || []).find(d => d.id === defId)?.name : undefined;
-  return {
-    label: nodeLabel(model, o.nodeId, kind),
-    ...(macroName ? { macroName } : {}),
-    nodeId: o.nodeId,
-    ...(o.portId ? { portId: o.portId } : {}),
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -467,26 +408,12 @@ export function TracePanel() {
   const wholeDisabled = cursor === null;
 
   const pausedLabel = session.paused
-    ? resolveLabel(model, session.paused.nodeId, kind).label
+    ? pausedText(model, session.paused, kind)
     : null;
 
   if (import.meta.env.DEV) bodyMsRef.current = performance.now() - renderStart;
 
-  const approxNote = entry?.approximate
-    ? approximateReason({
-      // The worker's own term leads; everything below is the fallback for a
-      // reply that carries none (P7b / F6).
-      ...(entry.approximateReason !== undefined ? { term: entry.approximateReason } : {}),
-      asyncCells: model.properties.updateMode === 'asynchronous',
-      // `agentUpdateMode` defaults to ASYNC when unset (the engine's own
-      // default), so an absent field is the asynchronous case, not the safe one.
-      agentsAsync: model.centerBased?.agentUpdateMode !== 'sync',
-      agentsWriteField: !!model.topologyMode?.agents && (cellFieldAttrsOf(model) || []).length > 0,
-      usesRng: false,
-      webgpu: false,
-      kind,
-    })
-    : null;
+  const approxNote = entry ? approximateNote(model, entry) : undefined;
 
   return (
     <div
@@ -547,8 +474,10 @@ export function TracePanel() {
             onClick={() => setCursor(null)}
           />
           {pausedLabel && (
-            <span className={styles.paused} title="A breakpoint paused the run BEFORE this generation was applied">
-              {'⏸'} paused at {pausedLabel}
+            <span className={styles.paused} title={session.paused!.entered
+              ? 'A breakpoint paused the run in the generation in which the traced one came here'
+              : 'A breakpoint paused the run BEFORE this generation was applied'}>
+              {'⏸'} {pausedLabel}
             </span>
           )}
           <span className={styles.spacer} />
@@ -560,7 +489,7 @@ export function TracePanel() {
               className={styles.badgeWarn}
               title={'This trace is a re-evaluation, not a recording of the engine’s own run: '
                 + 'random draws come from the trace’s own stream, asynchronous updates make the '
-                + 'neighbour state order-dependent, WebGPU computes in 32-bit, and an indicator '
+                + 'neighbour state order-dependent, a periodic event may change the board first, WebGPU computes in 32-bit, and an indicator '
                 + 'accumulates across every element. '
                 + 'See Help › Trace a cell or an agent (Rule Trace).'}
             >approximate</span>
@@ -653,7 +582,7 @@ function ValuesTab({
   attrsById: Map<string, Attribute>;
   is3d: boolean;
   rootNames: Parameters<typeof traceRootLabel>[1];
-  approxNote: string | null;
+  approxNote: string | undefined;
 }) {
   if (!entry) return <div className={styles.empty}>No trace for this graph yet.</div>;
   return (<>
@@ -703,6 +632,10 @@ interface StepRow {
   label: string;
   macroName?: string;
   taken?: string;
+  /** What a state machine did: its state, or an arrow and the arrival under it. */
+  machine?: 'run' | 'step';
+  /** Of the first node of a check that is a graph: the arrow, and that it does not fire. */
+  answer?: string;
   request?: string;
   values: StepValue[];
 }
@@ -721,10 +654,12 @@ function buildSteps(entry: TraceEntry | null, model: CAModel, kind: TraceGraphKi
   const rows: StepRow[] = [];
   let pending: StepValue[] = [];
   let flowIndex = 0;
+  // A state machine is shown as what it did, never as the nodes it was made into.
+  const runs = entryRuns(entry), isStep = new Set(flowEvents(entry));
   for (let i = 0; i < entry.events.length; i++) {
     const ev = entry.events[i]!;
     if (ev[0] === 'v') {
-      pending.push({ loweredId: ev[1], portId: ev[2], value: ev[3] as TraceValue });
+      if (originPort(resolveRecordOrigin(ev[1], kind), ev[2]) !== '') pending.push({ loweredId: ev[1], portId: ev[2], value: ev[3] as TraceValue });
       continue;
     }
     if (ev[0] === 'q') {
@@ -737,7 +672,15 @@ function buildSteps(entry: TraceEntry | null, model: CAModel, kind: TraceGraphKi
       pending = [];
       continue;
     }
-    if (ev[0] !== 'f') continue;
+    if (ev[0] !== 'f' || !isStep.has(i)) continue;
+    const machine = machineStepText(model, runs, i);
+    if (machine && !machine.check) {
+      const run = runs.find(x => x.at === i);
+      const where = run && graphName(model, macroDefPath(run.path.slice(0, -1)).pop());
+      rows.push({ key: `f${i}`, flowIndex: flowIndex++, label: machine.text, machine: run ? 'run' : 'step', ...(where ? { macroName: where } : {}), values: pending });
+      pending = [];
+      continue;
+    }
     const r = resolveLabel(model, ev[1], kind);
     // The branch this node took is recorded by the SAME node, immediately after
     // its flow record and before the next one.
@@ -749,6 +692,7 @@ function buildSteps(entry: TraceEntry | null, model: CAModel, kind: TraceGraphKi
     }
     rows.push({
       key: `f${i}`, flowIndex: flowIndex++, label: r.label,
+      ...(machine ? { answer: machine.text } : {}),
       ...(r.macroName ? { macroName: r.macroName } : {}),
       ...(taken ? { taken } : {}),
       values: pending,
@@ -807,13 +751,14 @@ function StepsTab({
           // shape is a plain clickable row — and the keyboard path to the cursor
           // is the one the feature actually ships, the global `]` / `[` keys,
           // which reach the same `setCursor` without needing this row focused.
-          title={s.flowIndex !== null ? 'Put the cursor on this node and show it on the canvas (or step with ] and [)' : 'A queued request — the cursor does not stop here'}
+          title={s.flowIndex !== null ? `Put the cursor here and show it on the ${s.machine ? 'diagram' : 'canvas'} (or step with ] and [)` : 'A queued request — the cursor does not stop here'}
         >
           <span className={styles.sidx}>{s.flowIndex !== null ? s.flowIndex + 1 : ''}</span>
           {s.request
             ? <span className={styles.sreq}>{'⚑'} request: {s.request}</span>
             : <span>
-              {'▸'} {s.label}
+              {s.answer && <><span className={styles.smachine}>{s.answer}</span> </>}
+              <span className={s.machine === 'step' ? styles.smachine : undefined}>{s.machine === 'run' ? '◉' : s.machine ? '' : '▸'} {s.label}</span>
               {s.macroName && <span className={styles.smut}> (in {s.macroName})</span>}
               {s.taken && <> {'→'} <span className={styles.staken}>{s.taken}</span></>}
             </span>}
@@ -853,7 +798,7 @@ function BreakpointsTab({
   if (list.length === 0) {
     return (
       <div className={styles.empty}>
-        Right-click a node {'→'} Breakpoint to pause the trace there.
+        Right-click a node, or a state or an arrow of a state diagram, {'→'} Breakpoint to pause the trace there.
       </div>
     );
   }
@@ -867,7 +812,8 @@ function BreakpointsTab({
       const nodes: GraphNode[] = def
         ? (def.nodes as GraphNode[])
         : ((kind === 'agents' ? model.agentGraphNodes : model.graphNodes) || []) as GraphNode[];
-      const label = labelOfNode(nodes.find(nn => nn.id === bp.nodeId), bp.nodeId, kind);
+      const diagram = diagramOfScope(defId);
+      const label = diagram ? partName(model, diagram, bp.nodeId) : labelOfNode(nodes.find(nn => nn.id === bp.nodeId), bp.nodeId, kind);
       return (
         <div key={key} className={styles.brow}>
           <input
@@ -887,14 +833,14 @@ function BreakpointsTab({
           <button
             type="button"
             className={`${styles.blabel} ${bp.enabled ? '' : styles.smut}`}
-            title="Show this node on the canvas"
+            title={diagram ? 'Show it on the diagram' : 'Show this node on the canvas'}
             onMouseDown={e => e.preventDefault()}
             onClick={() => requestTraceFocus({
               graphKind: kind, nodeId: bp.nodeId, macroPath: bp.macroPath, reason: 'breakpoint',
             })}
           >{label}</button>
           <span className={styles.smut}>
-            {'·'} {kind === 'agents' ? 'agents' : 'cells'} {'·'} {def ? `in ${def.name}` : 'root scope'}
+            {'·'} {kind === 'agents' ? 'agents' : 'cells'} {'·'} {diagram ? `diagram of ${attributeOf(model, diagram)?.name ?? '(deleted)'}` : def ? `in ${graphName(model, def.id)}` : 'root scope'}
           </span>
           <span className={styles.spacer} />
           <TraceBtn glyph={'×'} title="Remove this breakpoint" onClick={() => removeBreakpoint(key)} />

@@ -123,6 +123,7 @@ import { is3dModel } from '../compile';
 import { expandMacros } from '../macroExpand';
 import { withStateMachines } from '../stateMachines';
 import { engineIndicators } from '../graphScans';
+import { withStep } from '../emptyStep';
 import { collapseReroutes } from '../rerouteCollapse';
 import { listsBehind, makeProducesArray } from '../arrayRelay';
 import { expandMultiAttrs } from '../multiAttrExpand';
@@ -5679,7 +5680,7 @@ function emitForcePass(
 function flattenAgentGraph(nodes: GraphNode[], edges: GraphEdge[], model: CAModel):
   { nodes: GraphNode[]; edges: GraphEdge[]; model: CAModel; error?: string } {
   // State machines first: `model` is then the derived one. See stateMachines.ts.
-  const machines = withStateMachines(nodes, edges, model, 'agents');
+  const machines = withStateMachines(withStep(nodes, model, 'agents'), edges, model, 'agents');
   if (machines.error) return { nodes, edges, model, error: machines.error };
   ({ nodes, edges, model } = machines);
   const expanded = expandMacros(nodes, edges, model);

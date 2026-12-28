@@ -4,7 +4,9 @@ import { addArrow, moveOutOfGroup, reorderArrow, startIn } from '../../model/dia
 import { elementName, HOOK_NAMES, newId, type HOOKS } from '../../model/stateMachine';
 import type { Point } from './arrowShapes';
 import { select } from './diagramSelection';
-import { capital, newcomers, useDiagramTools, whyNoGraph } from './diagramTools';
+import { hasBreakpoint, toggleBreakpoint } from '../../trace/traceState';
+import { diagramScopeId } from '../vpl/graphState';
+import { capital, newcomers, useDiagramLive, useDiagramTools, whyNoGraph } from './diagramTools';
 import styles from '../vpl/GraphEditor.module.css';
 
 export interface MenuPlace { x: number; y: number; at: Point; element?: string; arrow?: string }
@@ -19,7 +21,7 @@ export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, a
   editArrow: (arrow: DiagramArrow) => void;
   addExitTo: (arrow: DiagramArrow) => void;
 }) {
-  const { model, attr, d, subject, edit, open, remove, setRenaming } = useDiagramTools();
+  const { model, attr, d, subject, edit, open, remove, setRenaming } = useDiagramTools(), { breakpoints } = useDiagramLive();
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: menu.x, top: menu.y });
   // Keep it on the canvas.
@@ -32,6 +34,15 @@ export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, a
     <button key={text} role="menuitem" className={styles.contextItem} disabled={!!off} title={off} onClick={() => { close(); run(); }}
       style={off ? { opacity: 0.45, cursor: 'default' } : undefined}>{text}</button>
   );
+  /** Hidden in the Modeler, as on nodes: nothing can be traced there. */
+  const breakpoint = (id: string, when: string) => {
+    if (!breakpoints) return null;
+    const graphKind = subject === 'agent' ? 'agents' : 'cells', macroPath = [diagramScopeId(attr.id)], on = !!hasBreakpoint(graphKind, macroPath, id);
+    return (
+      <button role="menuitem" className={styles.contextItem} title={on ? 'Remove the breakpoint' : `Pause the run ${when}`}
+        onClick={() => { close(); toggleBreakpoint({ graphKind, macroPath, nodeId: id }); }}>{on ? '✓ Breakpoint' : 'Breakpoint'}</button>
+    );
+  };
   const line = <hr style={{ border: 'none', borderTop: '1px solid var(--color-border)', margin: '4px 0' }} />;
 
   const arrow = d.arrows.find(a => a.id === menu.arrow);
@@ -51,6 +62,7 @@ export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, a
         {item('Test later', () => edit(m => reorderArrow(m, attr.id, arrow.id, same[i + 2]?.id)), i === same.length - 1 ? 'It is tested last already' : undefined)}
       </>}
       {line}
+      {breakpoint(arrow.id, `just before the generation in which the traced ${subject} takes this arrow`)}
       {item('Add exit', () => addExitTo(arrow), whyNoGraph(model, attr.id, arrow))}
       {item('Delete', () => remove([arrow.id]))}
     </>;
@@ -70,6 +82,7 @@ export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, a
       {item('Add self-arrow', () => { const arrow = newId('arrow'); edit(m => addArrow(m, attr.id, id, id, arrow)); select(attr.id, [arrow]); })}
       {(state?.groupId ?? group?.parentId) && item('Move out of group', () => edit(m => moveOutOfGroup(m, attr.id, id)))}
       {line}
+      {breakpoint(id, `when the traced ${subject} has come ${group ? 'into this group' : 'into this state'}`)}
       {item('Delete', () => remove([id]))}
     </>;
   } else {

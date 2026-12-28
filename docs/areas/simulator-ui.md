@@ -574,6 +574,8 @@ driven synthetically because its capture is wrapped in `tryCapture` and its move
 
 ## LIVE mode — the edit→rule PIPELINE (Phase 3, 2026-09-07)
 
+> An EMPTY graph is not a failing edit: it is a rule that does nothing ([`compiler-core.md`](compiler-core.md) § *A graph without a step*), so the chip stays at Synced and the other tier follows its edits. The generation counter shows the last generation of a run although it is throttled while playing; Play, a single step and Reset end the "paused at …" notice of Rule Trace (`endTracePause`).
+
 Phase 2 put the graph beside the running simulation; the pipeline between them was still the Simulator
 tab's. Phase 3 makes editing while it runs safe: a graph that does not compile keeps the **last good
 rule** running, a **structural** edit asks before re-seeding the board, and the user can hold every edit

@@ -75,6 +75,7 @@ genesis-ca/
 │   │   │   ├── DiagramPanel.tsx, FormulaEditor.tsx, NameField.tsx, StateSelect.tsx, DiagramMenu.tsx
 │   │   │   ├── AttributeStates.tsx     # In the Attributes panel: Add / Open diagram, "Belongs to"
 │   │   │   ├── askedDeletions.tsx, DeletionDialog.tsx  # Every deletion that takes something along
+│   │   │   ├── liveDiagram.tsx         # In Live: counts, the traced one, breakpoints on the diagram
 │   │   │   └── diagramSelection.ts, diagramTools.ts, attributeScope.ts, openAttribute.ts
 │   │   └── vpl/                      # Visual Programming Language editor
 │   │       ├── CaNode.tsx            # Custom React Flow node component
@@ -105,10 +106,12 @@ genesis-ca/
 │   │       └── compiler/
 │   │           ├── compile.ts        # Two-pass compiler (hoisted values + flow). Also THE TRACE BUILD (`opts.trace`) — per-node value records, per-flow-node execution records, a single-element body, CSE + fusion off; absent ⇒ byte-identical to the pre-trace compiler
 │   │           ├── traceOrigin.ts    # Rule Trace: the ORIGIN table (lowered id → user node / port / composite component / macro path) folded from the ADDITIVE `origin` map each lowering pass returns (no id is ever renamed) + `resolveTraceOrigin` + THE ONE definition of the trace ROOT KEYS (re-exported by traceProtocol.ts) + `CompileOptions`
+│   │           ├── machineTrace.ts   # Rule Trace: whom each generated node of a state machine stands for (machineOrigins)
 │   │           ├── macroExpand.ts    # Shared expandMacros — flattens macro instances (all 3 targets)
 │   │           ├── danglingRefs.ts   # Pre-compile gate: a NON-EMPTY config id naming a model element the model lacks (a cross-model paste / macro import) returns a NAMED compile error instead of emitting `_undef` (cell + agent graphs)
 │   │           ├── listSlots.ts      # Which of an agent engine's few lists of agents a node writes to, shared between code blocks when a rule has more
 │   │           ├── stateMachines.ts  # Run State Machine / Is In State → ordinary nodes, before expandMacros (withStateMachines, and stateMachineView for passes that scan a graph uncompiled)
+│   │           ├── emptyStep.ts      # A graph without a step does nothing, on every engine (withStep)
 │   │           ├── machineProblems.ts # The list of problems beside a state diagram: the lowering's errors, and what is surely not meant
 │   │           ├── unshareFlow.ts    # Where flow wires meet: a copy of the nodes per path, so each path reads what it stored itself (every model, all engines)
 │   │           ├── readWhenUsed.ts   # Its second half: a value that comes from a Local Variable is computed again after the variable was set
@@ -149,6 +152,7 @@ genesis-ca/
 │   │   ├── glowTone.ts               # The ONE definition of the glow tonemap (GLOW_TONE_EXPOSURE, the CPU log-encoding scale + transfer table) imported by every glow path
 │   │   ├── simLayoutState.ts         # The `simLayoutApi` seam ({scheduleLayoutDraw, drawNow}) SimulatorView registers on mount — how the Live splitter, which lives outside its React tree, re-sizes the canvases without hitting the ResizeObserver-only path
 │   │   ├── simTransportState.ts      # The `simTransportApi` seam (stepGeneration / play / pause / stopTrace — the transport bar's OWN handlers, never copies) + the published `playing` mirror the Trace panel's one Resume/Pause button reads. Born with Rule Trace: `App` binds `]` / `[` and cannot reach a closure inside SimulatorView
+│   │   ├── stateCountsState.ts       # The question of the open diagram and the worker's answer
 │   │   ├── ExperimentsPanel.tsx      # Overseer: the "Overseer Experiments" right-panel TAB (Run/Abort, Journal, Series table, CSV/JSON export) — one of the shared right panel's tabs (Controls | Overseer Experiments)
 │   │   ├── spriteRegistry.ts         # Agent sprites: main-thread ImageDecoder→ImageBitmap[] cache (decode side)
 │   │   ├── csvImport.ts              # CSV import core (pure): RFC-4180 parser, delimiter/header detection, per-attr-type decode, agent column auto-map, grid value block
@@ -170,10 +174,15 @@ genesis-ca/
 │   │       ├── graphMetrics.ts       # GRA P6: graph-global metrics over the agent population (N/E/degree stats/histogram/components) — shared by the worker AND verify-graph-rewrite.mjs
 │   │       ├── overseerRuntime.ts    # Overseer: main-thread experiment runtime (drives the worker via reqId-correlated messages; Journal + Series stores)
 │   │       ├── sceneWireframe.ts     # The ONE 3D bounds/floor-grid/origin-axes line geometry + SCENE_MSAA_SAMPLES (the shared draw state) — used by the worker's voxel AND agent-sphere free-mode line passes and by gl3d
+│   │       ├── stateCounts.ts        # How many are in each state: on the CPU, and a shader for cells on the graphics card
 │   │       ├── traceProtocol.ts      # Rule Trace: the WORKER PROTOCOL — `TraceTarget`, `TraceCodes`, `traceCodesFromCompile` (the one index pairing of a periodic root's code to its `gridPeriodic:<id>` key), the `setTrace` / `requestTrace` / `clearTrace` messages and the `trace` / `traceBreak` / `traceTargetLost` / `traceCompileErrors` replies. DOM-free; compiler imports are `import type` only
 │   │       ├── traceRunner.ts        # Rule Trace: the write-recording SANDBOX — every argument wrapped BY KIND (typed array → shadow proxy, identity-aliased; object → shallow copy; function → recording stub; `_rngState` → a private per-(element, generation) stream), methods DENY-by-default (`TraceSandboxEscape`), the event log + the read-back `writes`. DOM-free (the worker AND scripts/test-rule-trace.mjs import it)
 │   │       └── sim.worker.ts         # Web Worker — owns grid (3D: total=W*H*D), runs steps. Also the RULE TRACE root registry, the three cadences, the breakpoint break path and `traceNbrRow`
 │   ├── trace/                        # RULE TRACE — trace one cell's / one agent's rule through the graph, live (Live mode only)
+│   │   ├── traceMachines.ts          # A trace read as state machines: state, arrows asked, the one that fired, the steps
+│   │   ├── machineText.ts, traceNames.ts  # ...in words, and the names of nodes, graphs, states
+│   │   ├── diagramTrace.ts           # What the traced one did on ONE diagram
+│   │   ├── traceMarks.ts             # Which nodes and wires of the graph on the canvas light up (pure)
 │   │   ├── traceState.ts             # The trace STORE (main thread): the timeline ring of 40 + the session snapshot, on TWO notification channels (per-trace vs per-session, so the chip never re-renders per frame) + the memoised selectors every surface derives from. Pure state — it posts no worker message and compiles nothing
 │   │   ├── traceOrigin.ts            # `originInScope` — THE ONE prefix rule mapping a resolved origin onto the editor's open macro scope (at root a record inside a macro lights the INSTANCE node; inside it, the inner node). DOM-free
 │   │   ├── traceGraphMap.ts          # The EDITOR-side graph maths, DOM-free: edge/reroute origins (a value lights every segment and every dot with no per-trace path walk), value cones, the macro DEF index, the macro output map, the root id
@@ -246,6 +255,7 @@ genesis-ca/
 │   ├── pick-gpu-models.mjs          # Of the models that harnesses wrote with --write <dir>, those a real graphics card must run: one per construct; --machines: which random machines verify-state-machines.mjs runs (state-machines-random.json)
 │   ├── verify-model-machines.mjs     # State machines of the whole model, rules that set model attributes, and the order inside a generation: the real worker through random scripts against model-machine-interpreter.mjs; --write <dir> for model-machine-gpu-page.mjs. All three drive a worker through model-machine-follow.mjs
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --full for all random machines; --write <dir> for pick-gpu-models.mjs and then state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
+│   ├── verify-live-diagram.mjs       # The real worker: counts per state, state breakpoints, brush and ownership, an empty graph; source-mutation controls
 │   ├── verify-diagram-edits.mjs      # Every edit of a state diagram, undo and redo, the deletion dialog, the problems, the drawn arrows; source-mutation controls
 │   ├── verify-machine-operations.mjs # Models with state machines saved, loaded, duplicated, exported, imported, damaged: they hold together and run as before; source-mutation controls; --write <dir> for state-machine-gpu-page.mjs
 │   ├── diagram-faults.mjs            # Shared by harnesses: does a model with state diagrams hold together?

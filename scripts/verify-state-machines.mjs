@@ -19,6 +19,10 @@
 //   I — every formula of A, and of some of B, opened as a graph: the same answers.
 //   J — the diagrams of A, and of some of B, made with the edits of the editor
 //       (diagramEdits.ts) from an empty tag, in another order: the same machines.
+//   T — Rule Trace: for single entities, what the trace says about each run of a machine
+//       (the state, the arrows asked and what their inputs gave, the exit, the rules that
+//       ran) against what the interpreter did in that turn; A and B, every combination.
+//       And that no generated node is left for a user to see.
 //   Z — NEGATIVE CONTROLS, always run: the same suite over a source mutated in memory
 //       must FAIL, in the section named.
 //
@@ -74,6 +78,10 @@ export { cellUsesGeneration, agentUsesGeneration } from './src/modeler/vpl/compi
 export { hasGlyphsInModel } from './src/modeler/vpl/compiler/glyphsUsage.ts';
 export { analyzeGeometryTaint } from './src/modeler/vpl/compiler/geometryTaint.ts';
 export { agentGraphUsesField, ruleUse } from './src/modeler/vpl/compiler/graphScans.ts';
+export { resolveTraceOrigin, originPort } from './src/modeler/vpl/compiler/traceOrigin.ts';
+export { runTrace } from './src/simulator/engine/traceRunner.ts';
+export { machineRuns, stepEvents } from './src/trace/traceMachines.ts';
+export { machineStepText } from './src/trace/machineText.ts';
 `;
 
 /** Bundle the shipped modules, optionally with in-memory source edits. */
@@ -481,6 +489,77 @@ const TYPES = { bool: Uint8Array, integer: Int32Array, tag: Int32Array, float: F
 /** Starting values: spread out, so entities do not move in step. */
 const START = (a, i) => (a.start ? a.start(i) : 0);
 
+/**
+ * Section T. Returns the `watch` of the interpreter, and what it found. `fnOf(born)`: the
+ * traced function and its parameters; `argsFor(i, daughter)`: its arguments, with the
+ * values as they are now.
+ */
+function traceWatcher(M, model, compiled, fnOf, argsFor, every) {
+  const found = { bad: '', runs: 0, fired: 0, inputs: 0, graphs: 0, stayed: 0, absent: 0 };
+  const table = compiled.trace.origin, originOf = id => M.resolveTraceOrigin(id, table);
+  const owner = id => model.macroDefs.find(d => d.id === id)?.owner;
+  const attrs = [...model.attributes, ...model.agentAttributes], diagram = id => attrs.find(a => a.id === id).diagram;
+  /** Every node the user has, by the graph it is in: '' for the rules. */
+  const drawn = new Map([['', new Set([...model.graphNodes, ...model.agentGraphNodes].map(n => n.id))], ...model.macroDefs.map(d => [d.id, new Set(d.nodes.map(n => n.id))])]);
+  const placed = new Map([...model.graphNodes, ...model.agentGraphNodes, ...model.macroDefs.flatMap(d => d.nodes)].filter(n => n.data.nodeType === 'macro').map(n => [n.id, n.data.config.macroDefId]));
+  let turn = 0;
+  const watch = (i, daughter) => {
+    if (found.bad || turn++ % every !== 0) return undefined;
+    const { fn, paramNames, idx } = fnOf(daughter);
+    const { events, error, truncated } = M.runTrace({ fn, args: argsFor(i, daughter), paramNames, ...(idx ? { elementIdx: i } : {}), generation: 1 });
+    const say = text => { found.bad ||= `entity ${i}${daughter === undefined ? '' : `, daughter ${daughter}`}: ${text}`; };
+    if (error || truncated) { say(error ?? 'too many events'); return undefined; }
+    const runs = M.machineRuns(events, originOf, owner);
+    const steps = M.stepEvents(events, originOf, runs, arrow => attrs.flatMap(a => a.diagram?.arrows ?? []).find(a => a.id === arrow).exits.map(x => x.id));
+    for (const k of steps) {
+      const o = originOf(events[k][1]), last = o.macroPath?.at(-1);
+      const graph = last === undefined ? '' : placed.get(last) ?? last;
+      // Vector and multi-attribute nodes have origins of their own; test-rule-trace.mjs looks at those.
+      if (!drawn.get(graph)?.has(o.nodeId)) say(`the step ${events[k][1]} is node ${o.nodeId} of graph "${graph}", which is not there`);
+      if (/_sm\d|\bsm_|\bk\d+$/.test([...(o.macroPath ?? []), o.nodeId].join(' '))) say(`a generated node is shown: ${JSON.stringify(o)}`);
+    }
+    // The first node somebody drew in a check stands for the answer of that check as well.
+    const inWords = new Set(steps.filter(k => M.machineStepText(model, runs, k))), shownSteps = inWords.size;
+    for (const k of steps) if (originOf(events[k][1]).machine && !inWords.has(k)) say(`the step ${events[k][1]} of a machine says nothing`);
+    return log => {
+      if (runs.length !== log.length) { say(`${runs.length} runs, want ${log.length}`); return; }
+      // The run itself, every arrow that was asked, and that the state was set.
+      const want = log.reduce((n, w) => n + 1 + w.tested.length + (w.taken ? 1 : 0), 0);
+      if (shownSteps !== want) say(`${shownSteps} steps of machines, want ${want}`);
+      runs.forEach((r, k) => {
+        const want = log[k], d = diagram(r.attributeId), at = `run ${k} of ${want.machine}: `;
+        const arrow = id => d.arrows.findIndex(a => a.id === id);
+        const place = id => { const s = id.replace(/^.*?_[sg]_/, ''); return s; };
+        const taken = r.taken && d.arrows.flatMap((a, n) => a.exits.map((x, e) => [x.id, `${n} ${e}`])).find(([id]) => id === r.taken.exitId)?.[1];
+        const tested = [...r.tested.map(t => arrow(t.arrowId)), ...(taken && d.arrows[Number(taken.split(' ')[0])].check.kind === 'always' ? [Number(taken.split(' ')[0])] : [])];
+        const rules = r.graphs.map(g => owner(g.id)).filter(o => o.role !== 'check').map(o => (o.role === 'action'
+          ? `action ${d.arrows.flatMap((a, n) => a.exits.map((x, e) => [x.id, `${n} ${e}`])).find(([id]) => id === o.elementId)[1]}` : `${o.role} ${place(o.elementId)}`));
+        const same = (what, got, expected) => { if (JSON.stringify(got) !== JSON.stringify(expected)) say(`${at}${what} ${JSON.stringify(got)}, want ${JSON.stringify(expected)}`); };
+        same('machine', r.attributeId, want.machine);
+        same('state', r.from, want.from);
+        same('arrows asked', tested, want.tested);
+        same('exit', taken, want.taken);
+        same('arrives in', r.taken?.to, want.to);
+        same('state set', r.arrived !== undefined, want.taken !== undefined);
+        same('rules', rules, want.rules);
+        for (const t of r.tested) {
+          const a = d.arrows[arrow(t.arrowId)];
+          if (a.check.kind !== 'formula') continue;
+          same(`inputs of arrow ${arrow(t.arrowId)}`, [...t.inputs.keys()].sort(), a.check.inputs.map(x => x.name).sort());
+          // The formula worked out again, from the values the trace shows.
+          const text = a.check.expression.replace(/\bAND\b/g, '&&').replace(/\bOR\b/g, '||').replace(/\bNOT\b/g, '!');
+          const answer = !!new Function(...t.inputs.keys(), `return ${text}`)(...[...t.inputs.values()].map(Number));
+          same(`formula of arrow ${arrow(t.arrowId)} with ${JSON.stringify([...t.inputs])}`, answer, r.taken !== undefined && a.exits.some(x => x.id === r.taken.exitId));
+          found.inputs += t.inputs.size;
+        }
+        found.runs++; found.graphs += r.graphs.length;
+        if (want.taken) found.fired++; else if (want.from === undefined) found.absent++; else found.stayed++;
+      });
+    };
+  };
+  return { watch, found };
+}
+
 async function runCells(M, model, spec, opts, generations) {
   const { sync } = opts;
   const { gridWidth: W, gridHeight: H, gridDepth: D } = model.properties;
@@ -496,6 +575,12 @@ async function runCells(M, model, spec, opts, generations) {
 
   const js = M.compileGraph(model.graphNodes, model.graphEdges, model);
   if (js.error) return `JS: ${js.error}`;
+  let tracer, traceBag;
+  if (opts.trace) {
+    const compiled = M.compileGraph(model.graphNodes, model.graphEdges, model, { trace: true }), traced = (0, eval)(compiled.stepCode), paramNames = compiled.trace.paramNames.step;
+    tracer = traceWatcher(M, model, compiled, () => ({ fn: traced, paramNames, idx: true }), () => paramNames.slice(0, -2).map(p => traceBag()[p]), opts.trace);
+    world.watch = tracer.watch;
+  }
   const params = /\(\s*function\s*\(([^)]*)\)/.exec(js.stepCode)[1].split(',').map(s => s.trim()).filter(Boolean);
   const fn = (0, eval)(js.stepCode);
   const layout = M.computeLayoutFromModel(model);
@@ -546,7 +631,13 @@ async function runCells(M, model, spec, opts, generations) {
     inJs = w;
     new Uint32Array(mem.buffer, layout.rngStateOffset, 1)[0] = g + 1;
     instance.exports.step(N);
+    if (tracer) {
+      const values = { ...bag };
+      for (const a of all) { values[`r_${a.id}`] = want[a.id]; values[`w_${a.id}`] = expected[a.id]; }
+      traceBag = () => values;
+    }
     interpret(spec, want, expected, N, world).visited.forEach(x => visited.add(x));
+    if (tracer?.found.bad) return `trace, generation ${g}, ${tracer.found.bad}`;
     want = expected;
     for (const a of all) {
       const inWasm = wasmWrite(a);
@@ -558,7 +649,7 @@ async function runCells(M, model, spec, opts, generations) {
     }
     if (WRITE) trail.push(all.map(a => Array.from(want[a.id])));
   }
-  return { visited, births: 0, attrs: all.map(a => [a.id, a.type]), start: all.map(a => Array.from(fresh()[a.id])), trail };
+  return { traced: tracer?.found, visited, births: 0, attrs: all.map(a => [a.id, a.type]), start: all.map(a => Array.from(fresh()[a.id])), trail };
 }
 
 async function runAgents(M, model, spec, opts, generations) {
@@ -580,6 +671,13 @@ async function runAgents(M, model, spec, opts, generations) {
   const needed = room ? 0 : gpu.listsNeeded ?? 0;
   if (!spec.cpuOnly && !room && !(spec.random && needed > 6)) return 'WebGPU: not supported';
   const jsFn = (0, eval)(code);
+  let tracer, traceArgs;
+  if (opts.trace) {
+    const compiled = M.compileAgentGraph(model.agentGraphNodes, model.agentGraphEdges, model, 0, { trace: true }), { paramNames } = compiled.trace;
+    const step = { fn: (0, eval)(compiled.behaviourCode), paramNames: paramNames.agentBehaviour, idx: true };
+    const birth = compiled.divisionCode && { fn: (0, eval)(compiled.divisionCode), paramNames: paramNames.agentDivision, idx: false };
+    tracer = traceWatcher(M, model, compiled, daughter => (daughter === undefined ? step : birth), (i, daughter) => traceArgs(i, daughter), opts.trace);
+  }
   const specs = all.map(a => ({ id: a.id, type: a.type, defaultValue: a.def ?? 0 }));
   const bornFn = spec.born && (0, eval)(jsR.divisionCode);
   if (spec.born && !jsR.divisionCode) return 'JS: no division code';
@@ -630,11 +728,17 @@ async function runAgents(M, model, spec, opts, generations) {
       near: (i, radius = RADIUS) => ids.filter(j => j !== i && Math.hypot(gap(A.x[i], A.x[j], W), gap(A.y[i], A.y[j], H), D > 1 ? gap(A.z[i], A.z[j], D) : 0) <= radius),
       bonded: i => Array.from({ length: A.bondCount[i] }, (_, k) => A.bondPartner[i * A.maxBonds + k]),
     });
-    const world = worldNow(n);
+    const world = { ...worldNow(n), watch: tracer?.watch };
     const expected = sync ? structuredClone(want) : want;
+    const rtNow = { emptyI32: new Int32Array(0), modelAttrs: { limit: 5 }, viewer: '', indicators: new Float64Array([3]), rngState: new Uint32Array([7]), stopFlag: new Uint32Array(1),
+      glyphCodes: new Uint32Array(1), glyphColors: new Uint32Array(1), lookupTables: {}, width: W, height: H, total: W * H * D, torus: true, fieldArray: () => undefined, generation: g };
+    /** The store with the interpreter's values in it. */
+    const holding = (read, write) => Object.assign(Object.create(A), { attrRead: read, attrWrite: write });
+    traceArgs = () => M.buildAgentAbiArgs('loop', shape, holding(want, expected), { ...rtNow, hash });
     const out = interpret(spec, want, expected, n, world);
     out.visited.forEach(x => visited.add(x));
     want = expected;
+    traceArgs = (idx, daughterIndex) => M.buildAgentAbiArgs('division', shape, holding(want, want), { ...rtNow, hash: null, idx, daughterIndex, axisX: 1, axisY: 0, siblingId: 0 });
     for (const [label, s] of [['JS', A], ['WASM', B]]) {
       if (sync) {
         // Copy, not swap: a WASM store's offsets are fixed.
@@ -664,14 +768,15 @@ async function runAgents(M, model, spec, opts, generations) {
       for (const a of all) want[a.id].push(want[a.id][i]); // a daughter starts as its mother
       births++;
     }
-    if (spec.born) for (const [i, daughter] of daughters) born(spec, want, i, daughter, worldNow(A.highWater));
+    if (spec.born) for (const [i, daughter] of daughters) born(spec, want, i, daughter, { ...worldNow(A.highWater), watch: tracer?.watch });
+    if (tracer?.found.bad) return `trace, generation ${g}, ${tracer.found.bad}`;
     for (const [label, s] of [['JS', A], ['WASM', B]]) for (const a of all) for (const [i, daughter] of daughters) {
       if (s.attrRead[a.id][i] !== want[a.id][i]) return `${label}, generation ${g}, daughter ${daughter} (agent ${i}), ${a.id} = ${s.attrRead[a.id][i]}, want ${want[a.id][i]}`;
     }
     if (A.highWater !== want[all[0].id].length || B.highWater !== A.highWater) return `population ${A.highWater} / ${B.highWater}, want ${want[all[0].id].length}`;
     if (WRITE) trail.push(all.map(a => want[a.id].slice()));
   }
-  return { visited, births, attrs: all.map(a => [a.id, a.type]), start: first, trail, cpuOnly: spec.cpuOnly || !room };
+  return { traced: tracer?.found, visited, births, attrs: all.map(a => [a.id, a.type]), start: first, trail, cpuOnly: spec.cpuOnly || !room };
 }
 
 // ===========================================================================
@@ -1223,6 +1328,26 @@ async function suite(M, sections, log, { combos = COMBOS, random = [0, RANDOM], 
     for (let i = random[0]; i < random[1]; i++) for (const o of combos) if (FULL || PICKED.has(`${i} | ${nameOf(o)}`)) await runOne(`B random machine ${i} | ${nameOf(o)}`, { ...randomSpec(7919 * (i + 1), o), random: true }, o, 16);
   }
 
+  if (sections.includes('T')) {
+    const seen = {};
+    const one = async (label, spec, o, generations) => {
+      if (spec.machines.length === 0) return;
+      const r = await runOne(`T ${label} | ${nameOf(o)}`, spec, { ...o, trace: 5 }, generations);
+      if (typeof r === 'string') return;
+      check(`T ${label} | ${nameOf(o)}: entities were traced`, r.traced.runs > 20, JSON.stringify(r.traced));
+      for (const [k, v] of Object.entries(r.traced)) if (typeof v === 'number') { seen[`${nameOf(o)} ${k}`] = (seen[`${nameOf(o)} ${k}`] ?? 0) + v; }
+    };
+    for (const o of combos) {
+      if (random[0] === 0) for (const [name, make] of Object.entries({ ...cases, ...(o.agents ? AGENTS_ONLY : CELLS_ONLY), ...(o.sync ? {} : ONE_BY_ONE) })) await one(name, make(o), o, 20);
+      for (let i = random[0]; i < random[1]; i++) await one(`random machine ${i}`, { ...randomSpec(7919 * (i + 1), o), random: true }, o, 8);
+    }
+    // Nothing of the kinds below may be missing: a list that is always empty compares equal.
+    if (random[1] > 0) for (const [k, v] of Object.entries(seen)) check(`T seen: ${k}`, v > 30, String(v));
+    const periodic = { agents: true, sync: false, d3: false, root: 'periodicStep' };
+    await one('under an Agent Periodic Step', cases['which arrow wins: group arrows first, then the order of the list'](periodic), periodic, 20);
+    log(`traced: ${JSON.stringify(seen)}`);
+  }
+
   for (const [section, what, change] of [['I', 'as graphs', formulasAsGraphs], ['J', 'made with edits', builtByEdits]]) {
     if (!sections.includes(section)) continue;
     for (const o of combos.filter(c => !c.d3)) {
@@ -1724,7 +1849,17 @@ const SUB = 'src/modeler/vpl/compiler/subAttribute.ts', AW = 'src/modeler/vpl/co
 const OWN = 'A attributes that belong', DIVIDED = 'A "when divided"', LISTS = 'A more lists of agents';
 const swap = (a, b) => [a + b, b + a];
 const VIEW = '  model = stateMachineView(model);\n';
+const MARK = 'src/modeler/vpl/compiler/machineTrace.ts', READ = 'src/trace/traceMachines.ts';
 const CONTROLS = [
+  breaks('Rule Trace: the state that was read is not marked', 'T', ["b.as({ part: 'from' }, () => b.store(v.from", "b.as({ part: 'other' }, () => b.store(v.from"]),
+  breaks('Rule Trace: an arrow leads to the next option', 'T', ["part: 'take', at: x.id, to }", "part: 'take', at: x.id, to: to + 1 }"]),
+  breaks('Rule Trace: the arrows that are asked are not marked', 'T', ["b.as({ part: 'test', at: a.id }", "b.as({ part: 'other', at: a.id }"]),
+  breaks('Rule Trace: any port of a list is the value of an input', 'T', ['name: x.name, out: from.port }', 'name: x.name }']),
+  breaks('Rule Trace: an owned graph goes by its place in the machine', 'T', ['return made?.graph ?? made?.node ?? id;', 'return made?.node ?? id;', MARK]),
+  breaks('Rule Trace: what stands in an owned graph keeps the path of the generated macro', 'T', ['if (!made && !machine) continue;', 'if (!made) continue;', MARK]),
+  breaks('Rule Trace: values are read when the trace is over', 'T', ['    settle();\n    path.forEach', '    path.forEach', READ]),
+  breaks('Rule Trace: every generated node is a step', 'T', ['(machine.has(i) || !originOf(e[1]).machine)', 'true', READ]),
+  breaks('Rule Trace: an arrow that said no is no step', 'T', ['if (!r.taken || !exitsOf(t.arrowId).includes(r.taken.exitId)) machine.add(t.at)', 'if (false) machine.add(t.at)', READ]),
   breaks('inner arrows are tested before group arrows', 'A',
     ['      ...groupsWithArrows.map((g, i) => b.when(isIn(g.options), arrowsFrom(g.id, i === 0))),\n', ''],
     ['arrowsFrom(s.id, groupsWithArrows.length === 0)])),\n', 'arrowsFrom(s.id, true)])),\n      ...groupsWithArrows.map(g => b.when(isIn(g.options), arrowsFrom(g.id, false))),\n']),
@@ -1862,7 +1997,7 @@ if (partArg) {
 rmSync(dir, { recursive: true, force: true });
 if (WRITE) mkdirSync(WRITE, { recursive: true });
 const slice = (kind, n, parts) => Array.from({ length: parts }, (_, i) => `${kind}:${Math.floor((i * n) / parts)}:${Math.floor(((i + 1) * n) / parts)}`);
-const parts = ['A', 'I', 'J', ...slice('B', RANDOM, 4), 'CDEF', 'G', ...(WRITE ? [] : slice('Z', CONTROLS.length, 6))];
+const parts = ['A', 'I', 'J', 'T:0:10', 'T:10:40', ...slice('B', RANDOM, 4), 'CDEF', 'G', ...(WRITE ? [] : slice('Z', CONTROLS.length, 6))];
 let failures = 0;
 const queue = [...parts];
 const lane = async () => {

@@ -11,6 +11,7 @@ import { NEEDS_THE_STEP } from './agentAbi';
 import { categoryIndicators, readCategoriesFrom } from './categorySlots';
 import { indicatorReadBlocker } from '../../../model/indicatorCategory';
 import { AGENT_SELF_ONLY_TYPES, AGENT_SELF_ONLY_WHEN_UNWIRED, CELL_SELF_ONLY_TYPES } from './needsOne';
+import type { MachineMark, MadeFor, MadeNode } from './machineTrace';
 import { buildLogicVarMap, MAX_VISIBLE, parseLogicExpression, VISIBLE_PORT_IDS } from './expression/logicParser';
 
 /**
@@ -139,6 +140,8 @@ const spelled = (type: string): string => type.replace(/([A-Z])/g, ' $1').replac
 
 const isMachineNode = (n: GraphNode): boolean => n.data?.nodeType === RUN || n.data?.nodeType === IS_IN;
 const anyMachineNode = (nodes: readonly GraphNode[] | undefined): boolean => !!nodes?.some(isMachineNode);
+/** What an event starts with stands for the event. */
+const atRoot = (node: string): MadeFor => ({ node, port: '', mark: { attributeId: '', part: 'other' } });
 const macroIdOf = (n: GraphNode): string => (n.data?.nodeType === 'macro' ? String(n.data.config?.macroDefId ?? '') : '');
 
 /** Visit `nodes` and the nodes of every macro they use, each macro once. */
@@ -162,20 +165,33 @@ interface Port { node: string; port: string }
 type Flow = Port | null;
 
 class Builder {
-  readonly nodes: GraphNode[] = [];
+  readonly nodes: MadeNode[] = [];
   readonly edges: GraphEdge[] = [];
-  constructor(private readonly prefix: string) {}
+  /** `made`: whom the nodes stand for, so Rule Trace can name it. No compiler reads it. */
+  constructor(private readonly prefix: string, private made?: MadeFor) {}
 
   node(nodeType: string, config: Config = {}, id = `${this.prefix}${this.nodes.length}`): string {
-    this.nodes.push({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } });
+    this.nodes.push({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config, ...(this.made ? { made: this.made } : {}) } });
     return id;
   }
-  private readonly made = new Map<string, string>();
+  /** What `build` makes is this part of the machine. */
+  as<T>(mark: Partial<MachineMark>, build: () => T): T {
+    const before = this.made;
+    if (before?.mark) this.made = { ...before, mark: { ...before.mark, ...mark } };
+    try { return build(); } finally { this.made = before; }
+  }
+  /** The same for a node that is there already. */
+  mark(id: string, change: MadeFor): void {
+    const { data } = this.nodes.find(n => n.id === id)!;
+    data.made = { ...data.made, ...change };
+  }
+  /** `shared` makes one node per key. */
+  private readonly known = new Map<string, string>();
   /** The same node for the same settings. Only for what cannot change during the step. */
   shared(nodeType: string, config: Config = {}): string {
     const key = JSON.stringify([nodeType, config]);
-    const id = this.made.get(key) ?? this.node(nodeType, config);
-    this.made.set(key, id);
+    const id = this.known.get(key) ?? this.node(nodeType, config);
+    this.known.set(key, id);
     return id;
   }
   private wire(cat: 'value' | 'flow', from: Port, to: Port): void {
@@ -231,7 +247,12 @@ class Builder {
     inputs.forEach((p, i) => this.value(p, node, VISIBLE_PORT_IDS[i]!));
     return { node, port: 'result' };
   }
-  macro(def: MacroDef): string { return this.node('macro', { macroDefId: def.id }); }
+  /** `graph`: the graph of the user this one is, or is a copy of. */
+  macro(def: MacroDef, graph?: string): string {
+    const id = this.node('macro', { macroDefId: def.id });
+    if (graph) this.mark(id, { graph });
+    return id;
+  }
 }
 
 const indicatorAt = (model: CAModel, id: string): number | undefined => {
@@ -458,7 +479,7 @@ class Lowering {
     let wires = edges;
     for (const n of nodes) {
       if (!isMachineNode(n)) continue;
-      const b = new Builder(`${n.id}_sm`);
+      const b = new Builder(`${n.id}_sm`, { node: n.id, port: '', mark: { attributeId: String(n.data.config?.attributeId ?? ''), part: 'other' } });
       wires = n.data.nodeType === RUN ? this.runNode(b, n, wires) : wires;
       if (n.data.nodeType === IS_IN) this.isInNode(b, n);
       kept.push(...b.nodes);
@@ -506,7 +527,7 @@ class Lowering {
   private passDaughter(graph: { nodes: GraphNode[]; edges: GraphEdge[] }): { nodes: GraphNode[]; edges: GraphEdge[] } {
     const root = graph.nodes.find(n => n.data?.nodeType === 'divisionEvent');
     if (!root || !this.variables.some(v => v.id === DAUGHTER)) return graph;
-    const b = new Builder('sm_daughter');
+    const b = new Builder('sm_daughter', atRoot(root.id));
     return this.atStart(graph, root.id, b, b.store(DAUGHTER, { node: root.id, port: 'daughterIndex' }));
   }
 
@@ -529,10 +550,10 @@ class Lowering {
     if (byOwners.size === 0 || (!root && !nodes.some(n => n.data?.nodeType === 'periodicStep'))) return graph;
     if (!root) {
       // Without one, `expandPeriodicSteps` would add it, after this.
-      root = { id: 'sm_own_step', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'behaviourStep', config: {} } };
+      root = { id: 'sm_own_step', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'behaviourStep', config: {}, made: atRoot('sm_own_step') } } as MadeNode;
       nodes = [...nodes, root];
     }
-    const b = new Builder(OWN_START);
+    const b = new Builder(OWN_START, atRoot(root.id));
     const clear = b.all([...byOwners.values()].map(list => b.when(() => {
       const has = this.presence(b, list[0]!, 0);
       return b.formula(has.text, has.inputs);
@@ -558,11 +579,13 @@ class Lowering {
     }
     const seq = b.node('sequence', { extraCount: Math.max(0, parts.length - 1) }, n.id);
     const port = (i: number): string => (i === 0 ? 'first' : i === 1 ? 'then' : `then_${i}`);
+    b.mark(seq, { port: undefined, mark: { attributeId: attr?.id ?? '', part: 'run' }, ports: { ...Object.fromEntries(parts.map((_, i) => [port(i), ''])), [port(parts.length)]: 'next' } });
     parts.forEach((p, i) => b.flow(seq, port(i), p));
     return edges.map(e => {
       if (next(e)) return { ...e, sourceHandle: `output_flow_${port(parts.length)}` };
       if (!changed(e)) return e;
       const from = attr && !divided ? b.read(changedId) : b.formula('false', []);
+      b.mark(from.node, { port: 'justChanged' });
       return { ...e, source: from.node, sourceHandle: `output_value_${from.port}` };
     });
   }
@@ -571,6 +594,7 @@ class Lowering {
   private isInNode(b: Builder, n: GraphNode): void {
     const attr = this.tagOf(n);
     this.membership(b, attr, String(n.data.config.stateId ?? ''), n.id);
+    delete b.nodes.find(x => x.id === n.id)!.data.made; // this one IS the user's node
   }
 
   private variable(id: string, dataType: 'integer' | 'bool'): void {
@@ -656,7 +680,11 @@ class Lowering {
       || (x.kind === 'state' && this.attributes.some(a => a.id === x.attributeId)))) {
       no(`it asks about one ${this.kind === 'agents' ? 'agent' : 'cell'}. This diagram runs once for the whole model, so use an indicator.`);
     }
-    inputs.forEach((x, i) => b.value(this.input(b, x, text => no(`input "${x.name}": ${text}`), readable), node, VISIBLE_PORT_IDS[i]!));
+    inputs.forEach((x, i) => {
+      const from = this.input(b, x, text => no(`input "${x.name}": ${text}`), readable);
+      if (!readable) b.mark(from.node, { mark: { attributeId: attr.id, part: 'input', at: arrow.id, name: x.name, out: from.port } });
+      b.value(from, node, VISIBLE_PORT_IDS[i]!);
+    });
     return { node, port: 'result' };
   }
 
@@ -787,12 +815,12 @@ class Lowering {
     if (role !== 'divided') {
       this.rejectNeedsOne(attr, elementId, role === 'action' || role === 'check' ? role : `"${HOOK_NAMES[role]}" action`, def);
       this.macro(def.id);
-      return { node: b.macro(def), port: 'do' };
+      return { node: b.macro(def, def.id), port: 'do' };
     }
     this.rejectWhenDivided(attr, elementId, def);
     const id = this.dividedDef(def.id);
     this.macro(id);
-    const at = b.macro(this.defs.get(id)!);
+    const at = b.macro(this.defs.get(id)!, def.id);
     if (def.exposedInputs.some(p => p.portId === 'daughterIndex')) {
       this.variable(DAUGHTER, 'integer');
       b.value(b.read(DAUGHTER), at, 'daughterIndex');
@@ -824,10 +852,10 @@ class Lowering {
   private buildDivided(attr: Attribute, id: string): { nodes: GraphNode[]; edges: GraphEdge[] } {
     const { from } = this.names(attr);
     this.variable(from, 'integer');
-    const b = new Builder('k');
+    const b = new Builder('k', { mark: { attributeId: attr.id, part: 'other' } });
     const { states, groups } = this.places(attr);
     return this.onlyWithTag(b, attr, id, null, b.all([
-      b.store(from, this.own(b, attr.id)),
+      b.as({ part: 'from' }, () => b.store(from, this.own(b, attr.id))),
       ...groups.map(g => b.when(() => b.formula(oneOf('a', g.options), [b.read(from)]), this.action(b, attr, 'divided', g.id))),
       b.pick(from, states.map(s => [s.option, this.action(b, attr, 'divided', s.id)])),
     ]));
@@ -837,7 +865,7 @@ class Lowering {
     const d = attr.diagram!;
     const v = this.names(attr);
     for (const name of [v.from, v.to, v.choice]) this.variable(name, 'integer');
-    const b = new Builder('k');
+    const b = new Builder('k', { mark: { attributeId: attr.id, part: 'other' } });
     const { states, groups } = this.places(attr);
     const undecided = (): Port => b.formula('a == 0', [b.read(v.choice)]);
     const isIn = (options: readonly number[]) => (): Port => b.formula(oneOf('a', options), [b.read(v.from)]);
@@ -853,7 +881,7 @@ class Lowering {
       }
       const known = exits.findIndex(y => y.id === x.id);
       const n = known >= 0 ? known : exits.push({ id: x.id, to }) - 1;
-      return b.all([b.store(v.choice, n + 1), b.store(v.to, to)]);
+      return b.as({ part: 'take', at: x.id, to }, () => b.all([b.store(v.choice, n + 1), b.store(v.to, to)]));
     };
     const test = (arrow: DiagramArrow): Flow => {
       if (arrow.exits.length === 0) return null;
@@ -872,7 +900,7 @@ class Lowering {
       }
       this.rejectNeedsOne(attr, arrow.id, 'check', saved);
       this.macro(saved.id);
-      const at = b.macro(this.defs.get(saved.id)!);
+      const at = b.macro(this.defs.get(saved.id)!, saved.id);
       const answers: Flow[] = [];
       arrow.exits.forEach((x, i) => {
         const port = saved.exposedOutputs.find(p => p.portId === x.id);
@@ -885,7 +913,7 @@ class Lowering {
     };
     /** The arrows out of one element. `first`: nothing was tested before them. */
     const arrowsFrom = (id: string, first: boolean): Flow => b.all(d.arrows.filter(a => a.from === id && a.exits.length > 0)
-      .map((a, i) => { const f = this.guard(attr, a.id, () => test(a), null); return first && i === 0 ? f : b.when(undecided, f); }));
+      .map((a, i) => { const f = this.guard(attr, a.id, () => b.as({ part: 'test', at: a.id }, () => test(a)), null); return first && i === 0 ? f : b.when(undecided, f); }));
     const groupsWithArrows = groups.filter(g => d.arrows.some(a => a.from === g.id));
     for (const a of d.arrows) {
       if (!states.some(s => s.id === a.from) && !groups.some(g => g.id === a.from)) {
@@ -910,7 +938,7 @@ class Lowering {
     const cleared = (outOf: string, into: string): Flow[] => owned.map(x =>
       b.when(crossing(x.options, outOf, into), b.all(x.attributes.map(a => this.toDefault(b, a)))));
     const go = (): Flow => {
-      const set = b.node('setAttribute', { attributeId: attr.id });
+      const set = b.as({ part: 'arrive' }, () => b.node('setAttribute', { attributeId: attr.id }));
       b.value(b.read(v.to), set, 'value');
       return b.all([
         ...cleared(v.to, v.from), // what only the new state has
@@ -925,7 +953,7 @@ class Lowering {
     };
 
     const turn = b.all([
-      b.store(v.from, this.own(b, attr.id)),
+      b.as({ part: 'from' }, () => b.store(v.from, this.own(b, attr.id))),
       decide,
       exits.length > 0 ? b.when(undecided, stay, go()) : stay,
     ]);

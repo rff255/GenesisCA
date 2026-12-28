@@ -25,8 +25,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CAModel, Attribute } from '../model/types';
+import { attributeOf } from '../model/diagramEdits';
 import type { PortDef } from '../modeler/vpl/types';
-import type { TraceValue } from '../simulator/engine/traceRunner';
 import { getNodeDef } from '../modeler/vpl/nodes/registry';
 import { getEffectivePorts } from '../modeler/vpl/effectivePorts';
 import { displayNodeLabel } from '../modeler/vpl/graphState';
@@ -36,27 +36,12 @@ import { displayNodeLabel } from '../modeler/vpl/graphState';
 import { formatNumber, formatNI } from './traceValues';
 import { subscribeTrace } from './traceState';
 import type { TraceWireOrigin } from './traceGraphMap';
+import type { TraceNodeView, TracePortRecord } from './traceMarks';
 import styles from './TraceTooltip.module.css';
 
 // ---------------------------------------------------------------------------
 // The view the highlighter publishes (read here, never written here)
 // ---------------------------------------------------------------------------
-
-/** One user PORT's record. A composite port (vector / colour) was lowered to
- *  one scalar node per component, so its record arrives in pieces. */
-export interface TracePortRecord {
-  value?: TraceValue;
-  components?: Record<string, TraceValue>;
-}
-
-export interface TraceNodeView {
-  /** How many times a FLOW record named this node at/under the cursor. */
-  flowCount: number;
-  /** The flow OUTPUT ports taken, in order, first occurrence only. */
-  taken: string[];
-  /** user port id → its latest record at/under the cursor. */
-  ports: Map<string, TracePortRecord>;
-}
 
 export interface TraceGraphView {
   gen: number;
@@ -102,7 +87,7 @@ const ARRAY_SHOWN = 8;
 
 function attrOf(model: CAModel, id: unknown): Attribute | undefined {
   if (typeof id !== 'string' || !id) return undefined;
-  return model.attributes.find(a => a.id === id);
+  return attributeOf(model, id);
 }
 
 /** Decode ONE recorded value for display.

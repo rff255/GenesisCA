@@ -79,7 +79,12 @@ const ENTRY = `
 export { compileGraph, compileAgentGraph, is3dModel, sparseSteppingEnabled } from '../src/modeler/vpl/compiler/compile.ts';
 export { resolveTraceOrigin } from '../src/modeler/vpl/compiler/traceOrigin.ts';
 export { originInScope } from '../src/trace/traceOrigin.ts';
-export { buildEditorTraceIndex, valueConeFrom, originInEditorScope, buildMacroDefIndex, buildMacroOutputMap, parseTraceHandle, focusTargetForOrigin, nodeFullyInView } from '../src/trace/traceGraphMap.ts';
+export { buildEditorTraceIndex, valueConeFrom, originInEditorScope, buildMacroDefIndex, parseTraceHandle, focusTargetForOrigin, nodeFullyInView } from '../src/trace/traceGraphMap.ts';
+export { traceMarks } from '../src/trace/traceMarks.ts';
+export { diagramTrace } from '../src/trace/diagramTrace.ts';
+export { machineStepText } from '../src/trace/machineText.ts';
+export { entryRuns } from '../src/trace/traceState.ts';
+export { setTraceOrigin, setTraceModel, breakpointStates, breakpointLoweredIds, toggleBreakpoint, clearBreakpoints } from '../src/trace/traceState.ts';
 export { runTrace, TraceSandboxEscape, traceRngSeed, TRACE_MAX_EVENTS } from '../src/simulator/engine/traceRunner.ts';
 export { migrateForHarness } from '../src/dev/compileHarness.ts';
 export { createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents } from '../src/simulator/engine/agentEngine.ts';
@@ -93,7 +98,7 @@ const dir = mkdtempSync(join(tmpdir(), 'gca-trace-'));
 const entryPath = join(ROOT, 'scripts', '__trace_entry.ts');
 writeFileSync(entryPath, ENTRY);
 const outPath = join(dir, 'bundle.mjs');
-await build({ entryPoints: [entryPath], bundle: true, format: 'esm', platform: 'node', outfile: outPath, logLevel: 'error', absWorkingDir: process.cwd() });
+await build({ entryPoints: [entryPath], bundle: true, format: 'esm', platform: 'node', outfile: outPath, logLevel: 'error', absWorkingDir: process.cwd(), define: { 'import.meta.env': '{}' } });
 const M = await import(pathToFileURL(outPath).href);
 
 let failures = 0;
@@ -1179,7 +1184,7 @@ section('I. THE EDITOR MAP — reroute chains, the value cone, the two id spaces
     check('flow reroute: the first segment already carries IF:then',
       ix.edgeOrigin.get('f1')?.portId === 'then' && ix.edgeOrigin.get('f1')?.category === 'flow');
     check('flow reroute: the first segment REAL target is SET (not the dot)',
-      JSON.stringify(ix.edgeTargets.get('f1')) === JSON.stringify(['SET']),
+      JSON.stringify(ix.edgeTargets.get('f1')) === JSON.stringify([{ nodeId: 'SET', portId: 'do' }]),
       JSON.stringify(ix.edgeTargets.get('f1')));
   }
 
@@ -1267,17 +1272,144 @@ section('I. THE EDITOR MAP — reroute chains, the value cone, the two id spaces
     check('the instance index maps every macro instance, at every level',
       index.get('iA') === 'D' && index.get('iN') === 'E' && !index.has('n1'),
       JSON.stringify([...index]));
+  }
 
-    const bridge = M.buildMacroOutputMap([{
-      id: 'D',
-      nodes: defNodes,
-      edges: [{ id: 'x1', source: 'inner', sourceHandle: 'output_value_result', target: 'mo', targetHandle: 'input_value_out_0' }],
-    }]);
-    check('the macroOutput bridge maps inner:port -> the INSTANCE output port',
-      JSON.stringify(bridge.get('D')?.get('inner:result')) === JSON.stringify(['out_0']),
-      JSON.stringify([...(bridge.get('D') ?? [])]));
-    check('a def with no macroOutput contributes nothing',
-      M.buildMacroOutputMap([{ id: 'Z', nodes: [], edges: [] }]).size === 0);
+  // --- WIRES THROUGH MACROS (traceMarks) -----------------------------------
+  // A macro is not in the compiled rule, so what lights on it follows from the ports
+  // inside and around it. One graph for every way a wire can go through one:
+  //   SRC -> pP (def P: only passes a value on) -> USE.x
+  //   IF.then -> pF (def F: only passes the flow on) -> USE.do -> iA, iB (def D, twice)
+  //   iA.out <- D: iN (def E: LEAF.result -> out) -> out ; D.do -> ACT
+  const macroNode = (id, def) => ({ id, data: { nodeType: 'macro', config: { macroDefId: def } } });
+  const typed = (id, nodeType) => ({ id, data: { nodeType, config: {} } });
+  const defs = [
+    { id: 'P', nodes: [typed('in', 'macroInput'), typed('out', 'macroOutput')], edges: [vEdge('p1', 'in', 'a', 'out', 'b')] },
+    { id: 'F', nodes: [typed('in', 'macroInput'), typed('out', 'macroOutput')], edges: [fEdge('f1', 'in', 'go', 'out', 'next')] },
+    { id: 'E', nodes: [vNode('LEAF'), typed('out', 'macroOutput')], edges: [vEdge('l1', 'LEAF', 'result', 'out', 'r')] },
+    { id: 'D', nodes: [typed('in', 'macroInput'), macroNode('iN', 'E'), vNode('ACT'), vNode('IDLE'), typed('out', 'macroOutput')],
+      edges: [vEdge('d1', 'iN', 'r', 'out', 'res'), fEdge('d2', 'in', 'do', 'ACT', 'do'), fEdge('d3', 'in', 'else', 'IDLE', 'do')] },
+  ];
+  const root = {
+    nodes: [vNode('SRC'), vNode('IF'), macroNode('pP', 'P'), macroNode('pF', 'F'), vNode('USE'), macroNode('iA', 'D'), macroNode('iB', 'D'), vNode('SINK')],
+    edges: [
+      vEdge('r1', 'SRC', 'result', 'pP', 'a'), vEdge('r2', 'pP', 'b', 'USE', 'x'),
+      fEdge('r3', 'IF', 'then', 'pF', 'go'), fEdge('r4', 'pF', 'next', 'USE', 'do'), fEdge('r5', 'IF', 'else', 'SINK', 'do'),
+      vEdge('r6', 'iA', 'res', 'SINK', 'a'), vEdge('r7', 'iB', 'res', 'SINK', 'b'), fEdge('r8', 'USE', 'done', 'iA', 'do'),
+    ],
+  };
+  const ORIGINS = {
+    leafA: { nodeId: 'LEAF', macroPath: ['iA', 'iN'] }, actA: { nodeId: 'ACT', macroPath: ['iA'] },
+  };
+  const LOG = [
+    ['v', 'SRC', 'result', 7], ['v', 'leafA', 'result', 3], ['f', 'IF'], ['o', 'IF', 'then'],
+    ['f', 'USE'], ['o', 'USE', 'done'], ['f', 'actA'],
+  ];
+  const marksOf = ({ events = LOG, scope = [], cursor = null, defOf } = {}) => M.traceMarks({
+    entry: { events, root: 'step' }, cursor, scope, open: scope.length ? defs.find(d => d.id === scope[scope.length - 1]) : root, root, defs,
+    defOf: defOf ?? (id => ({ pP: 'P', pF: 'F', iN: 'E', iA: 'D', iB: 'D' }[id] ?? id)),
+    originOf: id => ORIGINS[id] ?? { nodeId: id }, isRule: () => true,
+  });
+  const lit = (map) => [...map].filter(([, v]) => v !== 'dark').map(([k]) => k).sort().join(' ');
+  const passed = () => {
+    const m = marksOf();
+    check('a macro that only passes a value on is lit, and both its wires', m.nodes.get('pP') === 'hit' && m.edges.get('r1') === 'value' && m.edges.get('r2') === 'value', `${lit(m.nodes)} | ${lit(m.edges)}`);
+    check('...and its output says the value that came in', m.view.get('pP')?.ports.get('b')?.value === 7);
+    check('a macro that only passes the flow on is lit, and both its wires', m.nodes.get('pF') === 'hit' && m.edges.get('r3') === 'flow' && m.edges.get('r4') === 'flow');
+    check('the wire out of a macro whose value comes from a macro inside it is lit', m.edges.get('r6') === 'value' && m.view.get('iA')?.ports.get('res')?.value === 3);
+    check('of two instances only the one that ran is lit', m.nodes.get('iA') === 'hit' && m.nodes.get('iB') !== 'hit' && !m.edges.has('r7'), lit(m.nodes));
+    check('the branch that was not taken stays dark', !m.edges.has('r5') && m.nodes.get('SINK') !== 'hit');
+    check('nothing else is lit', lit(m.nodes) === 'IF SRC USE iA pF pP' && lit(m.edges) === 'r1 r2 r3 r4 r6 r8', `${lit(m.nodes)} | ${lit(m.edges)}`);
+  };
+  passed();
+  {
+    const inP = marksOf({ scope: ['P'] }), inD = marksOf({ scope: ['D'] });
+    check('inside the macro that passes the value on, its wire is lit too', inP.edges.get('p1') === 'value', lit(inP.edges));
+    check('inside a macro: what ran, and the start wire that led there, not the other one', lit(inD.nodes) === 'ACT iN in out' && lit(inD.edges) === 'd1 d2', `${lit(inD.nodes)} | ${lit(inD.edges)}`);
+    const early = marksOf({ cursor: 2 });
+    check('with the cursor on IF, nothing after it is lit yet', early.nodes.get('IF') === 'hit current' && !early.edges.has('r3') && early.nodes.get('USE') !== 'hit' && early.nodes.get('pP') !== 'hit', `${lit(early.nodes)} | ${lit(early.edges)}`);
+  }
+  // NEGATIVE CONTROLS: a value nobody recorded; instances not translated to their macro.
+  expectFail('a macro lit though what feeds it has no record', () => {
+    const m = marksOf({ events: LOG.slice(1) });
+    check('a macro that only passes a value on is lit, and both its wires', m.nodes.get('pP') === 'hit');
+  });
+  expectFail('macros that are not opened to see what feeds their ports', () => {
+    const m = marksOf({ defOf: id => id });
+    check('the wire out of a macro whose value comes from a macro inside it is lit', m.edges.get('r6') === 'value');
+  });
+
+  // --- WHAT A STATE DIAGRAM SHOWS (diagramTrace) ---------------------------
+  // The runs themselves are proved against an interpreter (verify-state-machines.mjs,
+  // section T). Here: what follows from the cursor, a second run in one generation, an
+  // entity without the tag, and the breakpoints of the diagram.
+  {
+    const states = ['a', 'b', 'c'].map(id => ({ id, x: 0, y: 0 }));
+    const always = (id, from, to) => ({ id, from, check: { kind: 'always' }, exits: [{ id: `x_${id}`, to }] });
+    const tag = {
+      id: 'T', name: 'Tag', type: 'tag', tagOptions: ['A', 'B', 'C'], defaultValue: '0',
+      diagram: { states, groups: [{ id: 'g', name: 'G', x: 0, y: 0, w: 1, h: 1 }], arrows: [
+        { id: 'no', from: 'a', check: { kind: 'formula', expression: 'n > 5', inputs: [{ name: 'n', kind: 'attribute', attributeId: 'N' }] }, exits: [{ id: 'x_no', to: 'c' }] },
+        always('ab', 'a', 'b'), always('bc', 'b', 'c')] },
+    };
+    tag.diagram.states[1].groupId = 'g'; tag.diagram.states[2].groupId = 'g';
+    const model = { attributes: [tag, { id: 'N', name: 'N', type: 'integer' }], agentAttributes: [], macroDefs: [] };
+    const table = {}, events = [];
+    const rec = (run, name, mark, ev) => {
+      const id = `${run}_${name}`;
+      table[id] = { nodeId: run, portId: '', machine: { attributeId: 'T', ...mark } };
+      events.push(ev === undefined ? ['f', id] : ['v', id, 'value', ev]);
+      return events.length - 1;
+    };
+    rec('r1', 'run', { part: 'run' });
+    rec('r1', 'fromV', { part: 'from' }, 0); rec('r1', 'from', { part: 'from' });
+    rec('r1', 'n', { part: 'input', at: 'no', name: 'n' }, 4); const asked = rec('r1', 't', { part: 'test', at: 'no' });
+    const took = rec('r1', 'take', { part: 'take', at: 'x_ab', to: 1 }), arrived = rec('r1', 'arrive', { part: 'arrive' });
+    rec('r2', 'run', { part: 'run' });
+    rec('r2', 'fromV', { part: 'from' }, 1); rec('r2', 'from', { part: 'from' });
+    const again = rec('r2', 'take', { part: 'take', at: 'x_bc', to: 2 }); rec('r2', 'arrive', { part: 'arrive' });
+    M.setTraceModel(model); M.setTraceOrigin('cells', table);
+    const entry = (n, snapshot = { T: 0 }) => ({ graphKind: 'cells', gen: 9, root: 'step', events: events.slice(0, n), snapshot });
+    const show = (d) => `${d.at ?? '-'} ${d.to ?? '-'} [${[...d.exits]}] ${[...d.arrows].map(([k, v]) => `${k}:${v.fired}:${v.why}`).join(' ')}`;
+    const once = entry(arrived + 1), twice = entry(events.length);
+    const see = (e, c) => show(M.diagramTrace(model, tag, e, c));
+    const shows = (name, got, want) => check(name, got === want, `${got}, not ${want}`);
+    shows('the whole generation: where it is, the arrow it takes, where it comes to, what the other arrow said', see(once, null), 'a b [x_ab] no:false:n = 4 ab:true:');
+    shows('the cursor on the check: no arrow is taken yet', see(once, asked), 'a - [] no:false:n = 4');
+    shows('the cursor on the arrow', see(once, took), 'a b [x_ab] no:false:n = 4 ab:true:');
+    shows('the cursor on the arrival: it is there', see(once, arrived), 'b - [x_ab] no:false:n = 4 ab:true:');
+    shows('run twice: from where the first run led to, both arrows', see(twice, null), 'b c [x_ab,x_bc] no:false:n = 4 ab:true: bc:true:');
+    shows('no machine ran: where the board says', see(entry(0, { T: 2 }), null), 'c - [] ');
+    const whole = see(once, null), came = (nodeId, gen = 9) => { const d = M.diagramTrace(model, tag, once, null, { root: 'step', gen, nodeId, entered: 'T' }); return `${show(d)}|${d.instead ?? ''}`; };
+    shows('paused on the state the trace leads to', came('b'), `${whole}|`);
+    shows('paused on its group', came('g'), `${whole}|`);
+    shows('paused on ANOTHER state than an approximate trace leads to: there it is, and no arrow is claimed', came('c'), 'c - [] |c');
+    shows('...in another generation than the one shown', came('c', 8), `${whole}|`);
+    const owned = { ...tag, parentAttributeId: 'Q', parentValues: ['1'] };
+    const none = show(M.diagramTrace({ ...model, attributes: [owned, { id: 'Q', name: 'Q', type: 'bool' }] }, owned, entry(0, { T: 2, Q: 0 }), null));
+    shows('without the tag: in no state, whatever the board holds', none, '- - [] ');
+
+    const says = (e, m = model) => { const runs = M.entryRuns(e); return e.events.map((_, i) => M.machineStepText(m, runs, i)).filter(Boolean).map(x => `${x.text}${x.check ? ' +node' : ''}`).join(' | '); };
+    shows('the steps in words', says(once), 'Tag: in A | 1 → C: no (n = 4) | 2 → B: fires (always) | Tag is B now');
+    {
+      // A check that is a graph: its first flow node is one the user drew. The arrow above it says no, or fires.
+      const graph = { ...tag, diagram: { ...tag.diagram, arrows: [{ id: 'q', from: 'a', check: { kind: 'graph' }, exits: [{ id: 'x_q', to: 'b' }] }] } };
+      const m = { ...model, attributes: [graph], macroDefs: [{ id: 'chk', name: '', owner: { attributeId: 'T', elementId: 'q', role: 'check' }, nodes: [], edges: [] }] };
+      const mark = (part, more) => ({ nodeId: 'r', portId: '', machine: { attributeId: 'T', part, ...more } });
+      M.setTraceModel(m);
+      M.setTraceOrigin('cells', { run: mark('run'), from: mark('from'), 'if': { nodeId: 'if', portId: '', macroPath: ['r', 'chk'] }, take: mark('take', { at: 'x_q', to: 1 }) });
+      const ran = (...ids) => ({ graphKind: 'cells', gen: 9, root: 'step', snapshot: { T: 0 }, events: [['f', 'run'], ['v', 'from', 'value', 0], ['f', 'from'], ...ids.map(id => ['f', id])] });
+      shows('a graph that says no is told at its first node', says(ran('if'), m), 'Tag: in A | → B: no +node');
+      shows('a graph that fires never says no', says(ran('if', 'take'), m), 'Tag: in A | → B: fires');
+      M.setTraceModel(model); M.setTraceOrigin('cells', table);
+    }
+
+    const at = (nodeId) => M.toggleBreakpoint({ graphKind: 'cells', macroPath: ['diagram:T'], nodeId });
+    at('b'); at('g'); at('ab');
+    check('breakpoints on a state and a group are the values of their tag', JSON.stringify(M.breakpointStates('cells').map(b => [b.elementId, b.options])) === '[["b",[1]],["g",[1,2]]]', JSON.stringify(M.breakpointStates('cells')));
+    check('a breakpoint on an arrow is where it is taken, and nowhere else', JSON.stringify(M.breakpointLoweredIds('cells')) === '["r1_take"]', JSON.stringify(M.breakpointLoweredIds('cells')));
+    check('...and none of this is for the other graph', M.breakpointStates('agents').length + M.breakpointLoweredIds('agents').length === 0);
+    M.clearBreakpoints();
+    void again;
   }
 
   // NEGATIVE CONTROL: an index that stops at the IMMEDIATE source — the naive
@@ -1428,10 +1560,10 @@ section('J. VALUES (P5) — raw writes back into the sentences the panel shows')
   // --- agents ---------------------------------------------------------------
   {
     const id = 7;
-    const agentAttrs = [{ id: 'energy', name: 'energy', type: 'float' }];
+    const agentAttrs = [{ id: 'energy', name: 'energy', type: 'float' }, { id: 'age', name: 'My Age', type: 'integer' }];
     const agentRows = (writes, events = []) => M.buildTraceRows({
       target: { kind: 'agent', id }, writes, events, attrs: agentAttrs, dims: dims2d,
-      snapshot: { energy: 4.2, x: 184.2, y: 96.7, vx: 0.81, vy: -0.34, radius: 1.8, age: 5 },
+      snapshot: { energy: 4.2, age: 66, '#x': 184.2, '#y': 96.7, '#vx': 0.81, '#vy': -0.34, '#radius': 1.8, '#age': 5 },
       bondReqSlots: 2,
     });
     const res = agentRows([
@@ -1445,6 +1577,8 @@ section('J. VALUES (P5) — raw writes back into the sentences the panel shows')
     check('velocity reads from the ABI\'s UPPER-case axis params (_agentVX)',
       rowK('velocity')?.next?.v[0] === 0.79 && rowK('velocity').changed === true,
       JSON.stringify(rowK('velocity')));
+    check('an attribute with the id `age` has its own value, not the age of the agent',
+      res.rows.some(x => x.name === 'My Age' && x.current?.v === 66) && res.rows.some(x => x.name === 'Age' && x.current?.v === 5), JSON.stringify(res.rows.filter(x => /age/i.test(x.name))));
     // The accumulator is shared with the engine's own force pass, so the rule's
     // contribution is value − prev, not the absolute cell.
     const f = rowK('force');

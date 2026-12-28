@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type { Attribute, CAModel, DiagramArrow, MacroOwner, StateDiagram } from '../../model/types';
 import { formulaAsGraph, type MachineProblem } from '../vpl/compiler/stateMachines';
 import type { Subject } from '../../model/diagramEdits';
+import type { DiagramTrace } from '../../trace/diagramTrace';
 import { getNodeDef } from '../vpl/nodes/registry';
 import { displayNodeLabel } from '../vpl/graphState';
 
@@ -23,6 +24,18 @@ export interface DiagramTools {
   /** Delete, after asking when something else goes with it. */
   remove: (ids: readonly string[]) => void;
 }
+
+/** What the simulation says about the diagram, in Live only. */
+export interface DiagramLive {
+  /** A breakpoint can be set on it. */
+  breakpoints: boolean;
+  /** How many are in each state, by state id; absent while they are not counted. */
+  counts?: ReadonlyMap<string, number>;
+  /** What the traced cell or agent does. */
+  trace?: DiagramTrace;
+}
+export const DiagramLiveContext = createContext<DiagramLive>({ breakpoints: false });
+export const useDiagramLive = (): DiagramLive => useContext(DiagramLiveContext);
 
 export const DiagramToolsContext = createContext<DiagramTools | null>(null);
 export function useDiagramTools(): DiagramTools {

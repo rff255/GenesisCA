@@ -381,6 +381,94 @@ input.fieldWrong {
   stroke-dasharray: 6 4;
 }
 
+/* ----- The running simulation (Live) ----- */
+
+.liveBar {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  white-space: nowrap;
+}
+
+.liveBar label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.approximate {
+  color: var(--color-trace);
+  cursor: help;
+}
+
+.liveNotes {
+  flex: 0 0 auto;
+  padding: var(--space-2) 26px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg-panel);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-2xs);
+  line-height: 1.5;
+}
+
+.nameAndCount {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.25;
+}
+
+.nameAndCount .boxName {
+  max-width: 100%;
+}
+
+.count {
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.groupBar .count {
+  margin-left: auto;
+}
+
+/* Where the traced one is, and where it comes to. */
+.state[data-trace='at'] {
+  background: var(--color-trace-soft);
+  border-color: var(--color-trace);
+  box-shadow: 0 0 0 1px var(--color-trace), 0 0 12px var(--color-trace-soft);
+}
+
+.state[data-trace='at'] .count {
+  color: var(--color-text-primary);
+}
+
+.state[data-trace='to'] {
+  border: 2px dashed var(--color-trace);
+}
+
+/* The arrow it takes, also when it is selected: its ends show that. */
+.arrow :is(.arrowLine, .arrowHead)[data-trace='taken'],
+.arrow[data-trace='taken'] .diamond {
+  color: var(--color-trace);
+}
+
+.arrow .arrowLine[data-trace='taken'] {
+  stroke-width: 3;
+}
+
+.arrowBreakpoint {
+  position: absolute;
+  z-index: 101;
+  line-height: 10px;
+}
+
 /* ----- Side panel ----- */
 
 .panel {

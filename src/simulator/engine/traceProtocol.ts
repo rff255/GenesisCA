@@ -190,10 +190,19 @@ export interface SetTraceMsg {
   target: TraceTarget | TraceTarget[] | null;
   codes?: TraceCodes;
   breakpoints?: string[];
+  /** Breakpoints on states and groups of state diagrams: stop after the generation in which
+   *  the traced element comes to hold one of `options`. Read from the element itself, not
+   *  from the trace, so they are exact on every engine and see every way into a state. */
+  states?: TraceStateBreak[];
   /** Trace BEFORE every generation (and honour breakpoints). Default false =
    *  the SAMPLED cadence: one trace per batch, at the batch end. */
   everyGen?: boolean;
 }
+
+export interface TraceStateBreak { agents: boolean; attributeId: string; elementId: string; options: number[] }
+
+/** Count how many are in each state of this tag, for the diagram on screen; null: stop. */
+export interface SetStateCountsMsg { type: 'setStateCounts'; attributeId: string | null }
 
 /** Trace the current state NOW (the simulation is paused, or the user asked).
  *
@@ -223,13 +232,15 @@ export interface ClearTraceMsg { type: 'clearTrace' }
  *  - `indicators`     the rule accumulates into an indicator every OTHER element
  *                     also writes this generation
  *  - `agentField`     the agents deposit into a cell field AFTER the trace point
+ *  - `periodicEvents` an event of this generation changes the board after the trace
+ *                     point, or by chance (model attributes alone are foretold)
  *  - `staleAgentHash` a spatial-hash query against a hash built for an earlier
  *                     generation (the agents have moved since it was binned)
  *  - `rng`            the sandbox draws from its own per-(element, generation)
  *                     stream, so the draws differ from the real run's (D1)
  */
 export type TraceApproximateTerm =
-  | 'asyncCells' | 'asyncAgents' | 'indicators' | 'agentField' | 'staleAgentHash' | 'rng';
+  | 'asyncCells' | 'asyncAgents' | 'indicators' | 'agentField' | 'periodicEvents' | 'staleAgentHash' | 'rng';
 
 /** One traced root. `events` / `writes` are `traceRunner.ts`'s own types — the
  *  reply is a plain structured-clonable object (no typed arrays, no transfers:
@@ -293,10 +304,12 @@ export interface TraceReplyMsg {
 export interface TraceBreakMsg {
   type: 'traceBreak';
   root: TraceRootKey;
-  /** The generation that was NOT run. */
+  /** The generation that was NOT run; with `entered`, the last one that was. */
   gen: number;
-  /** The LOWERED id that matched — the main thread resolves it for display. */
+  /** The LOWERED id that matched — the main thread resolves it for display. With
+   *  `entered`: the state or group of that tag that the traced element came into. */
   nodeId: string;
+  entered?: string;
 }
 
 /** The traced element no longer exists (the agent died, the grid shrank). The

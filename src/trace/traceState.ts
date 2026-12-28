@@ -50,8 +50,14 @@
 import type { TraceOrigin, TraceOriginTable } from '../modeler/vpl/compiler/traceOrigin';
 import { resolveTraceOrigin } from '../modeler/vpl/compiler/traceOrigin';
 import type { TraceEvent, TraceValue, TraceWrite } from '../simulator/engine/traceRunner';
-import { focusTargetForOrigin } from './traceGraphMap';
+import { editorPathStart, focusTargetForOrigin } from './traceGraphMap';
 import type { TraceFocusTarget } from './traceGraphMap';
+import { machineRuns, stepEvents } from './traceMachines';
+import type { MachineRun } from './traceMachines';
+import type { CAModel, MacroOwner } from '../model/types';
+import { arrowOf, attributeOf } from '../model/diagramEdits';
+import { optionsIn } from '../model/stateMachine';
+import { diagramOfScope, diagramScopeId } from '../modeler/vpl/graphState';
 import type { TraceReplyMsg, TraceRootKey, TraceTarget, TraceApproximateTerm } from '../simulator/engine/traceProtocol';
 import {
   TRACE_ROOT_AGENT_BEHAVIOUR, TRACE_ROOT_STEP,
@@ -105,8 +111,10 @@ export interface BreakpointDef {
 export interface TracePause {
   root: TraceRootKey;
   gen: number;
-  /** The LOWERED id the worker matched — resolve it through the origin table. */
+  /** The LOWERED id the worker matched — resolve it through the origin table.
+   *  With `entered`: the state or group of that tag that the traced one came into. */
   nodeId: string;
+  entered?: string;
 }
 
 /** The SESSION snapshot — everything that is not per-trace. A stable object
@@ -243,6 +251,13 @@ export function macroDefPath(instancePath: readonly string[]): string[] {
  *  `focusTargetForOrigin` / `originInEditorScope` take). */
 const defOf = (instanceId: string): string => macroDefOfInstance.get(instanceId) ?? instanceId;
 
+/** The model the editor shows: what a record says about a state machine is read with its
+ *  diagram and with the owners of its graphs. */
+let traceModel: Pick<CAModel, 'attributes' | 'agentAttributes' | 'macroDefs'> = { attributes: [], agentAttributes: [], macroDefs: [] };
+export function setTraceModel(model: typeof traceModel): void { traceModel = model; }
+const ownerOf = (graphId: string): MacroOwner | undefined => traceModel.macroDefs?.find(d => d.id === graphId)?.owner;
+const diagramOf = (attributeId: string) => attributeOf(traceModel as CAModel, attributeId)?.diagram;
+
 // ---------------------------------------------------------------------------
 // CANVAS FOCUS (P8) — the THIRD channel
 // ---------------------------------------------------------------------------
@@ -302,7 +317,19 @@ export function takeTraceFocus(): TraceFocusRequest | null {
 export function focusTargetForLoweredId(
   loweredId: string, kind: TraceGraphKind,
 ): TraceFocusTarget | null {
-  return focusTargetForOrigin(resolveRecordOrigin(loweredId, kind), defOf);
+  const o = resolveRecordOrigin(loweredId, kind), mark = o.machine;
+  const d = mark && (mark.part === 'test' || mark.part === 'take') ? diagramOf(mark.attributeId) : undefined;
+  const arrow = d && arrowOf(d, mark!.at!);
+  return arrow ? { nodeId: arrow.id, macroPath: [diagramScopeId(mark!.attributeId)] } : focusTargetForOrigin(o, defOf);
+}
+
+/** The same for one event of a trace, which knows more: the Run node is shown as the state
+ *  the machine was in, as one steps INTO a macro, and an arrival as the state it leads to. */
+function focusTargetForEvent(entry: TraceEntry, eventIdx: number): TraceFocusTarget | null {
+  const run = entryRuns(entry).find(r => r.at === eventIdx || r.arrived === eventIdx);
+  const state = run && diagramOf(run.attributeId)?.states[(run.at === eventIdx ? run.from : run.taken?.to) ?? -1];
+  if (state) return { nodeId: state.id, macroPath: [diagramScopeId(run.attributeId)] };
+  return focusTargetForLoweredId(entry.events[eventIdx]![1] as string, entry.graphKind);
 }
 
 /** THE ONE PLACE a cursor move asks for focus. Every caller of `setCursor` /
@@ -316,9 +343,7 @@ function requestFocusForCursor(
   if (!entry || cursor === null) return;
   const idx = cursorEventIndex(entry, cursor);
   if (idx === null) return;
-  const ev = entry.events[idx];
-  if (!ev) return;
-  const target = focusTargetForLoweredId(ev[1], entry.graphKind);
+  const target = focusTargetForEvent(entry, idx);
   if (target) requestTraceFocus({ graphKind: entry.graphKind, ...target, reason });
 }
 
@@ -540,7 +565,11 @@ export function hasBreakpoint(kind: TraceGraphKind, macroPath: readonly string[]
  *  breakpoint's `(nodeId, macroPath)` is included. A top-level user node that
  *  was never lowered records under its OWN id and has no table entry at all, so
  *  that id is included too — but only for a root-scope breakpoint, where the id
- *  really is the emitted one. */
+ *  really is the emitted one.
+ *
+ *  On an ARROW: the nodes that choose one of its exits. (On a state or a group: none, see
+ *  `breakpointStates`.) A generated node of a machine belongs to its Run node, but only the
+ *  one that stands in its place says that it ran: values are computed ahead. */
 export function breakpointLoweredIds(kind: TraceGraphKind): string[] {
   const out = new Set<string>();
   const table = getTraceOrigin(kind);
@@ -549,12 +578,19 @@ export function breakpointLoweredIds(kind: TraceGraphKind): string[] {
     if (bp.graphKind === kind && bp.enabled) wanted.push(bp);
   }
   if (wanted.length === 0) return [];
+  const exits = new Set<string>();
+  for (const bp of wanted) {
+    const attrId = diagramOfScope(bp.macroPath[bp.macroPath.length - 1]);
+    for (const x of diagramOf(attrId ?? '')?.arrows.find(a => a.id === bp.nodeId)?.exits ?? []) exits.add(`${attrId}|${x.id}`);
+  }
   for (const bp of wanted) if (bp.macroPath.length === 0) out.add(bp.nodeId);
   for (const loweredId of Object.keys(table)) {
     const o = resolveTraceOrigin(loweredId, table);
+    if (o.machine?.part === 'take' && exits.has(`${o.machine.attributeId}|${o.machine.at}`)) out.add(loweredId);
+    if (o.machine && o.machine.part !== 'run') continue;
     // The record's path names macro INSTANCES; a breakpoint's names macro DEFS
     // (the editor's scope stack). Compare in DEF space — see the header.
-    const path = macroDefPath(o.macroPath ?? []);
+    const full = macroDefPath(o.macroPath ?? []), path = full.slice(editorPathStart(full));
     for (const bp of wanted) {
       if (o.nodeId !== bp.nodeId) continue;
       if (path.length !== bp.macroPath.length) continue;
@@ -564,6 +600,18 @@ export function breakpointLoweredIds(kind: TraceGraphKind): string[] {
     }
   }
   return [...out];
+}
+
+/** The states and groups with an enabled breakpoint, as the values of their tag: the engine
+ *  stops when the traced one has such a value and did not have one a generation ago. */
+export function breakpointStates(kind: TraceGraphKind): Array<{ attributeId: string; elementId: string; options: number[] }> {
+  const out: ReturnType<typeof breakpointStates> = [];
+  for (const bp of session.breakpoints.values()) {
+    const attributeId = diagramOfScope(bp.macroPath[bp.macroPath.length - 1]), d = attributeId && diagramOf(attributeId);
+    const options = d && bp.graphKind === kind && bp.enabled ? optionsIn(d, bp.nodeId) : undefined;
+    if (options && attributeId) out.push({ attributeId, elementId: bp.nodeId, options });
+  }
+  return out;
 }
 
 /** Is any ENABLED breakpoint armed for a graph whose target is set? That is
@@ -595,14 +643,17 @@ export function setPaused(p: TracePause | null): void {
   // events are a different run and whose indices mean nothing here.
   const kind = graphKindOfRoot(p.root);
   const entry = selectedEntry(kind);
+  const options = p.entered && diagramOf(p.entered) ? optionsIn(diagramOf(p.entered)!, p.nodeId) : undefined;
   if (entry && entry.gen === p.gen) {
-    const flowIdx = flowIndexOfLoweredId(entry, p.nodeId);
+    const arrival = options && entryRuns(entry).find(r => r.attributeId === p.entered && r.taken && options.includes(r.taken.to))?.arrived;
+    const flowIdx = !p.entered ? flowIndexOfLoweredId(entry, p.nodeId) : arrival === undefined ? null : flowEvents(entry).indexOf(arrival);
     // The cursor trigger issues the focus request — ONE request, not two.
     if (flowIdx !== null) { setCursor(flowIdx, entry); return; }
   }
   // No flow record for it: a breakpoint on a pure VALUE node (matched on its
   // `v` record), or a pinned / missing entry. Focus it directly.
-  const target = focusTargetForLoweredId(p.nodeId, kind);
+  // Or a state that was not entered by an arrow of the machine.
+  const target = p.entered ? { nodeId: p.nodeId, macroPath: [diagramScopeId(p.entered)] } : focusTargetForLoweredId(p.nodeId, kind);
   if (target) requestTraceFocus({ graphKind: kind, ...target, reason: 'break' });
 }
 
@@ -621,7 +672,8 @@ export function setTraceError(message: string | null): void {
 // ---------------------------------------------------------------------------
 
 interface EntryCache {
-  flow?: number[];
+  /** What follows from the origin table and the model as well, so it is made again when they change. */
+  read?: { origin: TraceOriginTable; model: typeof traceModel; runs: MachineRun[]; flow: number[] };
   records: Map<number, Map<string, Map<string, TraceValue>>>;
   executed: Map<number, Set<string>>;
   taken: Map<number, Set<string>>;
@@ -639,16 +691,26 @@ const keyOf = (eventIdx: number | null): number => (eventIdx === null ? WHOLE : 
 const limitOf = (entry: TraceEntry, eventIdx: number | null): number =>
   (eventIdx === null ? entry.events.length - 1 : Math.min(eventIdx, entry.events.length - 1));
 
-/** The event-log indices of this entry's FLOW (`f`) records, in order. The
- *  cursor indexes THIS array — "step node" walks the executed flow nodes. */
-export function flowEvents(entry: TraceEntry): number[] {
-  const c = cacheOf(entry);
-  if (c.flow) return c.flow;
-  const out: number[] = [];
-  for (let i = 0; i < entry.events.length; i++) if (entry.events[i]![0] === 'f') out.push(i);
-  c.flow = out;
-  return out;
+function readEntry(entry: TraceEntry): { runs: MachineRun[]; flow: number[] } {
+  const c = cacheOf(entry), origin = getTraceOrigin(entry.graphKind);
+  if (c.read?.origin !== origin || c.read.model !== traceModel) {
+    const originOf = (id: string): TraceOrigin => resolveRecordOrigin(id, entry.graphKind);
+    const runs = machineRuns(entry.events, originOf, ownerOf);
+    const exits = new Map<string, string[]>();
+    for (const attributeId of new Set(runs.map(r => r.attributeId))) {
+      for (const a of diagramOf(attributeId)?.arrows ?? []) exits.set(a.id, a.exits.map(x => x.id));
+    }
+    c.read = { origin, model: traceModel, runs, flow: stepEvents(entry.events, originOf, runs, id => exits.get(id) ?? []) };
+  }
+  return c.read;
 }
+/** What the state machines of this entry did. */
+export const entryRuns = (entry: TraceEntry): MachineRun[] => readEntry(entry).runs;
+
+/** The event-log indices of this entry's FLOW (`f`) records, in order, of a state machine
+ *  only its steps (traceMachines.ts). The cursor indexes THIS array: "step node" walks the
+ *  executed flow nodes. */
+export const flowEvents = (entry: TraceEntry): number[] => readEntry(entry).flow;
 
 /** The event index the cursor points at (null ⇒ the whole trace). */
 export function cursorEventIndex(entry: TraceEntry, cursor: number | null): number | null {
@@ -724,8 +786,15 @@ export function takenFlowPorts(entry: TraceEntry, eventIdx: number | null): Set<
 /** Resolve one recorded id to its user node (a thin re-export so P4/P5 import
  *  the resolver from the store they already import). */
 export function resolveRecordOrigin(loweredId: string, kind: TraceGraphKind): TraceOrigin {
-  return resolveTraceOrigin(loweredId, getTraceOrigin(kind));
+  const table = getTraceOrigin(kind);
+  let known = resolved.get(table);
+  if (!known) resolved.set(table, known = new Map());
+  let o = known.get(loweredId);
+  if (!o) known.set(loweredId, o = resolveTraceOrigin(loweredId, table));
+  return o;
 }
+/** A trace has thousands of records of a few hundred nodes, and is read again per frame. */
+const resolved = new WeakMap<TraceOriginTable, Map<string, TraceOrigin>>();
 
 // ---------------------------------------------------------------------------
 // DEV hook (the project's `window.__*` convention) — the trace is otherwise

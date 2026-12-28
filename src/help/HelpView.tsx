@@ -1804,6 +1804,17 @@ export function HelpView() {
             a cell or agent whose stored state no longer exists does nothing in this diagram.
           </p>
 
+          <h3 className={styles.h3}>Watching it run</h3>
+          <p className={styles.p}>
+            In <strong>Live</strong> the diagram shows how many cells or agents are in each state
+            while the simulation plays (the <strong>Counts</strong> box at the top right). With one
+            cell or agent traced (<strong>Rule Trace</strong>), its state is filled, the arrow it
+            takes in this generation is lit, and the dashed state is where it comes to. Hover an
+            arrow to read why it did not fire. Right-click &rarr; <strong>Breakpoint</strong> on an
+            arrow pauses before the generation in which the traced one takes it; on a state or a
+            group, right after the generation in which it comes to it.
+          </p>
+
           <h3 className={styles.h3}>One state for the whole model</h3>
           <p className={styles.p}>
             A Tag among the <strong>Model Attributes</strong> can have a diagram too. Then the model
@@ -1814,6 +1825,7 @@ export function HelpView() {
             <li>Its formulas can ask for model attributes, an indicator (also how many cells or agents have one value, such as the number of cells that are Fire) and the <strong>generation</strong>. Neighbours and attributes of one cell or agent are not offered, as there is no current one.</li>
             <li>Its rules can set <strong>model attributes</strong>, and a <strong>Stop Event</strong> can end the run. The mark &#9673; in the simulator&apos;s Settings shows which values the rules change; you can still change them by hand, and Reset goes back to your value.</li>
             <li>The rules of the cells and agents ask <strong>Is In State</strong> to behave differently in each phase.</li>
+            <li>In <strong>Live</strong>, the state the model is in now is filled in its diagram.</li>
           </ul>
 
           <h3 className={styles.h3}>Models to learn from</h3>
@@ -5394,6 +5406,11 @@ export function HelpView() {
               <strong>Breakpoints</strong> lists your marks, to disable, remove or clear &mdash;
               click a breakpoint&rsquo;s name to jump the canvas to it.</li>
           </ul>
+          <p className={styles.p}>
+            A <strong>state machine</strong> appears in Steps as what it does: the state it was in,
+            each arrow it asked and the answer, the one that fired, then leave, action and enter.
+            Click a step to open the diagram at that arrow or state.
+          </p>
 
           <h3 className={styles.h3}>Breakpoints</h3>
           <p className={styles.p}>

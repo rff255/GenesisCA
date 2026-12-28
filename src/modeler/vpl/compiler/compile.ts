@@ -38,11 +38,13 @@ import { unshareFlow } from './unshareFlow';
 import { sparseSteppingEnabled } from './sparseStepping';
 import { expandMacros } from './macroExpand';
 import { withStateMachines } from './stateMachines';
+import { withStep } from './emptyStep';
 import { detectDanglingRefs } from './danglingRefs';
 import { detectCompositeShapeMismatch } from './compositeRelay';
 import { inputBrushKindForNode, inputParamsForNode, spawnerBrushPorts, buildInputParamPorts, isInputMappingRoot } from '../../../model/inputMappingParams';
+import { machineOrigins } from './machineTrace';
 import {
-  foldOriginMap,
+  foldOriginMap, setOrigins,
   // P7b / F9 — the root keys the trace build writes into `traceParamNames` come
   // from the ONE definition (`traceOrigin.ts`), which `traceProtocol.ts`
   // re-exports to the engine side. They used to be spelled by hand here and
@@ -1928,7 +1930,7 @@ export function compileGraph(
   // State machines become ordinary nodes and macros. FIRST: from here on `model` is
   // the derived one, which holds their macros and variables. See stateMachines.ts.
   {
-    const machines = withStateMachines(graphNodes, graphEdges, model, 'cells');
+    const machines = withStateMachines(withStep(graphNodes, model, 'cells'), graphEdges, model, 'cells');
     if (machines.error) {
       return { stepCode: '', initCode: '', gridInitCode: '', gridPeriodicCodes: [], inputColorCodes: [], outputMappingCodes: [], stopMessages: [], error: machines.error };
     }
@@ -1941,6 +1943,7 @@ export function compileGraph(
   // volatile hoisting all apply uniformly to former macro internals (closing
   // the in-macro divergence those analyses previously couldn't see).
   {
+    const placed = graphNodes;
     const expanded = expandMacros(graphNodes, graphEdges, model);
     if (expanded.error) {
       return { stepCode: '', initCode: '', gridInitCode: '', gridPeriodicCodes: [], inputColorCodes: [], outputMappingCodes: [], stopMessages: [], error: expanded.error };
@@ -1948,6 +1951,7 @@ export function compileGraph(
     graphNodes = expanded.nodes;
     graphEdges = expanded.edges;
     fold(expanded.origin);
+    if (trace) setOrigins(traceOrigin, machineOrigins(placed, model, graphNodes, expanded.origin));
   }
 
   // Dangling model references (a cross-model paste / macro import) — report by
@@ -3121,17 +3125,19 @@ export function compileAgentGraph(
 
   // State machines first — see the cell compiler.
   {
-    const machines = withStateMachines(agentNodes, agentEdges, model, 'agents');
+    const machines = withStateMachines(withStep(agentNodes, model, 'agents'), agentEdges, model, 'agents');
     if (machines.error) return { behaviourCode: '', initCode: '', periodicCodes: [], divisionCode: '', stopMessages: [], outputMappingCodes: [], inputMappingCodes: [], dividePartitions: [], error: machines.error };
     ({ nodes: agentNodes, edges: agentEdges, model } = machines);
   }
   // Flatten macros, strip reroutes — same front-end pipeline the cell compiler runs.
   {
+    const placed = agentNodes;
     const expanded = expandMacros(agentNodes, agentEdges, model);
     if (expanded.error) return { behaviourCode: '', initCode: '', periodicCodes: [], divisionCode: '', stopMessages: [], outputMappingCodes: [], inputMappingCodes: [], dividePartitions: [], error: expanded.error };
     agentNodes = expanded.nodes;
     agentEdges = expanded.edges;
     fold(expanded.origin);
+    if (trace) setOrigins(traceOrigin, machineOrigins(placed, model, agentNodes, expanded.origin));
   }
   // Same dangling-reference gate as the cell compiler — an agent graph pasted
   // from a model with different agent attributes / views must name what is

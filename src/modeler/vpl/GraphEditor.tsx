@@ -31,7 +31,7 @@ import { applyImportPlan, planImport, planNeedsDialog } from '../../model/macroI
 import type { ImportPlan, ImportRow } from '../../model/macroImportPlan';
 import { MacroExportDialog } from '../../components/MacroExportDialog';
 import { MacroImportDialog } from '../../components/MacroImportDialog';
-import { getLiveShown, getLiveFocus, setLiveGraphDragging, dispatchCanvasFullscreen } from '../../live/liveState';
+import { getLiveShown, getLiveFocus, getLiveGraphDragging, setLiveGraphDragging, dispatchCanvasFullscreen } from '../../live/liveState';
 import { isTypingTarget, overlayOwnsKeyboard } from '../../live/liveKeyboard';
 import { getNodeDef, getAllNodeDefs } from './nodes/registry';
 import {
@@ -105,14 +105,10 @@ import {
   subscribeTraceFocus, takeTraceFocus,
 } from '../../trace/traceState';
 import type { TraceGraphKind, TraceFocusRequest } from '../../trace/traceState';
-import {
-  buildEditorTraceIndex, buildMacroDefIndex, buildMacroOutputMap,
-  originInEditorScope, valueConeFrom, traceRootNodeId, nodeFullyInView,
-} from '../../trace/traceGraphMap';
-import type { EditorTraceIndex } from '../../trace/traceGraphMap';
-import { isLinkedOrigin } from './compiler/traceOrigin';
+import { buildMacroDefIndex, nodeFullyInView } from '../../trace/traceGraphMap';
+import { traceMarks } from '../../trace/traceMarks';
 import { TraceTooltip } from '../../trace/TraceTooltip';
-import type { TraceGraphView, TraceHoverTarget, TraceHoverNode, TraceNodeView } from '../../trace/TraceTooltip';
+import type { TraceGraphView, TraceHoverTarget, TraceHoverNode } from '../../trace/TraceTooltip';
 import styles from './GraphEditor.module.css';
 
 /** Canvas colors that React-Flow takes as JS props (Background grid, MiniMap)
@@ -231,6 +227,7 @@ function graphKindLabel(kind: ActiveGraphKind): string {
 }
 
 import { hoveredPort, subscribeHoveredPort, setHoveredPort } from './graphState';
+import { select } from '../stateMachine/diagramSelection';
 import { setIsConnecting, setConnectingFrom, isConnectingGlobal, setShowPortLabels, showPortLabelsGlobal, showGridGlobal, setShowGrid as setShowGridGlobal, snapEnabledGlobal, setSnapEnabled as setSnapEnabledGlobal, setConnectedHandlesFromEdges, setConnectionHazards, getSavedGraphViewport, setSavedGraphViewport, savedCurrentScope, setSavedCurrentScope, subscribeCurrentModelElementDrag, setCompatibleHandlesForDrag, clearCompatibleHandlesForDrag, setCurrentModelElementDrag, compatibleHandlesForDrag, currentModelElementDrag, setQuickAddApi, setActiveGraphKind, hasPendingMacroImport, takePendingMacroImport, displayNodeLabel, displayNodeDescription, setControlPick, getControlPick, setOpenMacroScope, getOpenMacroScope, setScopeMoveApi, setScopeDrag, getScopeDrag, organizeStyleGlobal, setOrganizeStyle, diagramOfScope, diagramScopeId, setOpenScope, setTakeSnapshot, type OrganizeStyle, type ScopeDragPointer, type ActiveGraphKind } from './graphState';
 import { modelerUiState } from '../modelerUiState';
 import type { QuickAddPayload } from './graphState';
@@ -876,26 +873,6 @@ function AlignmentGuidesOverlay({ guides }: { guides: AlignGuides | null }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// RULE TRACE (P4) — one recorded (LOWERED) id, resolved onto the open scope.
-// ---------------------------------------------------------------------------
-
-interface ResolvedTraceRecord {
-  /** The node of the OPEN SCOPE this record lights (the record's own node, or
-   *  the macro-instance node that contains it). */
-  nodeId: string;
-  /** The USER port the record stands for, when the lowering knows it. */
-  portId?: string;
-  /** Which component of a composite port, for a vector / colour lowering. */
-  component?: string;
-  /** How deep the record's own node lives, in macro INSTANCES. Equal to the
-   *  scope depth ⇒ the record IS this node's; deeper ⇒ it rolled up. */
-  depth: number;
-  /** The record's own node id (inside the macro def when `depth` is deeper) —
-   *  the key into the def's `macroOutput` bridge. */
-  innerNodeId: string;
-}
-
 /** May this node type carry a breakpoint? Excluded: the editor-only relays and
  *  annotations (no `NodeTypeDef` at all — comments, groups, reroutes) and the
  *  macro INTERFACE boundary nodes, which emit no code to stop at. */
@@ -1281,13 +1258,6 @@ export function GraphEditorInner() {
   const markElsRef = useRef(new Map<string, HTMLElement>());
   /** What currently carries a `data-trace`, so it can be cleared. */
   const traceMarkedRef = useRef<{ nodes: Set<string>; edges: Set<string> }>({ nodes: new Set(), edges: new Set() });
-  /** The wire index, rebuilt only when the GRAPH changes (never per trace).
-   *  Keyed on the edge array identity + the node COUNT: a node drag replaces the
-   *  node array 60×/s but changes neither wiring nor which nodes are reroutes. */
-  const traceIndexRef = useRef<{ edges: unknown; nodeCount: number; index: EditorTraceIndex } | null>(null);
-  /** loweredId → the node of the OPEN SCOPE it lights (null = not visible here),
-   *  keyed by everything that can invalidate it. */
-  const traceResolveRef = useRef<{ key: string; map: Map<string, ResolvedTraceRecord | null> }>({ key: '', map: new Map() });
   /** DEV measurement for the perf gate (see `window.__tracePerf`). */
   const tracePerfRef = useRef({ n: 0, total: 0, max: 0 });
   /** A pending re-apply and how many are left. See the MOUNT RACE note in
@@ -1340,8 +1310,6 @@ export function GraphEditorInner() {
     ...(model.macroDefs ?? []).map(d => d.nodes),
   ]), [model]);
   useEffect(() => { setMacroDefIndex(macroDefIndex); }, [macroDefIndex]);
-  /** def id → which of the instance's OUTPUT ports carries which inner port. */
-  const macroOutputMap = useMemo(() => buildMacroOutputMap(model.macroDefs), [model.macroDefs]);
 
   const markElFor = useCallback((id: string, kind: 'node' | 'edge'): HTMLElement | null => {
     const key = `${kind}:${id}`;
@@ -1371,186 +1339,32 @@ export function GraphEditorInner() {
     const entry = kind ? selectedEntry(kind) : null;
 
     /** node id → the `data-trace` token string it should carry. */
-    const nextNodes = new Map<string, string>();
-    const nextEdges = new Map<string, string>();
+    let nextNodes = new Map<string, string>();
+    let nextEdges = new Map<string, string>();
     let view: TraceGraphView | null = null;
 
     if (entry && kind) {
-      const session = getTraceSession();
-      // The editor's stack carries a leading 'root' sentinel that names no def.
-      const scope = currentScopeRef.current.filter(s => s && s !== 'root');
-      const nodesNow = nodesRef.current;
-      const edgesNow = edgesRef.current;
-
-      let ix = traceIndexRef.current;
-      if (!ix || ix.edges !== edgesNow || ix.nodeCount !== nodesNow.length) {
-        ix = { edges: edgesNow, nodeCount: nodesNow.length, index: buildEditorTraceIndex(nodesNow, edgesNow) };
-        traceIndexRef.current = ix;
-      }
-      const index = ix.index;
-
-      const rkey = `${session.originVersion}|${kind}|${scope.join('/')}`;
-      if (traceResolveRef.current.key !== rkey) traceResolveRef.current = { key: rkey, map: new Map() };
-      const rcache = traceResolveRef.current.map;
-      const defOf = (instanceId: string) => macroDefIndex.get(instanceId) ?? instanceId;
-      const resolve = (loweredId: string): ResolvedTraceRecord | null => {
-        const cached = rcache.get(loweredId);
-        if (cached !== undefined) return cached;
-        const origin = resolveRecordOrigin(loweredId, kind);
-        let out: ResolvedTraceRecord | null = null;
-        // A synthesized linked-colour pass has no user node to light at all.
-        if (!isLinkedOrigin(origin)) {
-          const here = originInEditorScope(origin, scope, defOf);
-          if (here.visible) {
-            out = {
-              nodeId: here.nodeId,
-              portId: origin.portId,
-              component: origin.component,
-              depth: (origin.macroPath ?? []).length,
-              innerNodeId: origin.nodeId,
-            };
-          }
-        }
-        rcache.set(loweredId, out);
-        return out;
-      };
-
-      const cursorIdx = cursorEventIndex(entry, session.cursor);
-      const end = cursorIdx === null
-        ? entry.events.length - 1
-        : Math.min(cursorIdx, entry.events.length - 1);
-
-      const viewNodes = new Map<string, TraceNodeView>();
-      const flowHit = new Set<string>();
-      // THE ROOT NODE ITSELF — now a FALLBACK. Since P7b the trace build emits a
-      // real `_tr.f(<rootId>)` (+ its taken DO port) at the head of every root
-      // wrapper, so the root is normally flow event 0 like any other node and is
-      // lit by the loop above. This is kept for the cases the record cannot
-      // cover: a root whose id does not resolve through the origin table (a
-      // synthesized linked-mapping colour pass), and any trace produced before
-      // the emit landed. It is IDEMPOTENT — `flowCount` is only forced to 1 when
-      // no record set it, so the root never double-counts.
-      // Only at the top scope: a root cannot live inside a macro.
-      const rootNodeId = scope.length === 0 ? traceRootNodeId(entry.root, nodesNow) : null;
-      const valueHit = new Set<string>();
-      /** `<editorNodeId>:<portId>` — flow ports taken, value ports recorded. */
-      const takenPorts = new Set<string>();
-      const recordedPorts = new Set<string>();
-      const nodeView = (id: string): TraceNodeView => {
-        let v = viewNodes.get(id);
-        if (!v) { v = { flowCount: 0, taken: [], ports: new Map() }; viewNodes.set(id, v); }
-        return v;
-      };
-
-      for (let i = 0; i <= end; i++) {
-        const ev = entry.events[i]!;
-        if (ev[0] === 'q') continue;              // a stubbed host call, not a node
-        const r = resolve(ev[1]);
-        if (!r) continue;
-        const nv = nodeView(r.nodeId);
-        if (ev[0] === 'f') { flowHit.add(r.nodeId); nv.flowCount++; continue; }
-        if (ev[0] === 'o') {
-          // A branch port only means something on the node that OWNS it: a
-          // record rolled up to a macro instance names an INNER port.
-          if (r.depth === scope.length) {
-            if (!nv.taken.includes(ev[2])) nv.taken.push(ev[2]);
-            takenPorts.add(`${r.nodeId}:${ev[2]}`);
-          }
-          continue;
-        }
-        valueHit.add(r.nodeId);
-        const userPort = r.portId ?? ev[2];
-        // Which port(s) of the node IN THIS SCOPE does this record name? Its own
-        // when the record lives here; one level up, the macro instance's output
-        // ports that the def's `macroOutput` bridge maps this inner port onto.
-        let keys: readonly string[];
-        if (r.depth === scope.length) keys = [userPort];
-        else if (r.depth === scope.length + 1) {
-          const defId = macroDefIndex.get(r.nodeId);
-          keys = (defId ? macroOutputMap.get(defId)?.get(`${r.innerNodeId}:${userPort}`) : undefined) ?? [];
-        } else keys = [];
-        for (const k of keys) {
-          let rec = nv.ports.get(k);
-          if (!rec) { rec = {}; nv.ports.set(k, rec); }
-          if (r.component) {
-            if (!rec.components) rec.components = {};
-            rec.components[r.component] = ev[3];
-          } else {
-            rec.value = ev[3];
-          }
-          recordedPorts.add(`${r.nodeId}:${k}`);
-        }
-      }
-
-      if (rootNodeId) {
-        flowHit.add(rootNodeId);
-        const rv = nodeView(rootNodeId);
-        if (rv.flowCount === 0) rv.flowCount = 1;
-      }
-
-      // WHAT IS LIT (decision D3). With no cursor: everything with a record —
-      // the whole trace. With a cursor at flow event k: every flow node that ran
-      // up to k, plus the VALUE CONE of those nodes (a value with a record that
-      // nothing executed has consumed yet stays dark — and it matters, because
-      // the JS compiler hoists values ABOVE the flow, so nearly every value
-      // record precedes the first flow record in the log).
-      let litNodes: Set<string>;
-      if (cursorIdx === null) {
-        litNodes = new Set(viewNodes.keys());
-      } else {
-        litNodes = new Set(flowHit);
-        const cone = valueConeFrom(flowHit, index);
-        for (const id of valueHit) if (cone.has(id)) litNodes.add(id);
-      }
-
-      let currentId: string | null = null;
-      if (cursorIdx !== null) {
-        const ev = entry.events[cursorIdx];
-        if (ev && ev[0] === 'f') currentId = resolve(ev[1])?.nodeId ?? null;
-      }
-
-      for (const id of litNodes) nextNodes.set(id, id === currentId ? 'hit current' : 'hit');
-
-      const valueWireLit = (nodeId: string, portId: string): boolean =>
-        litNodes.has(nodeId) && recordedPorts.has(`${nodeId}:${portId}`);
-
-      // REROUTES are editor-only relays with no record of their own: a dot lights
-      // when the value (or the flow port) it RELAYS did.
-      for (const [rid, o] of index.rerouteOrigin) {
-        const lit = o.category === 'value'
-          ? valueWireLit(o.nodeId, o.portId)
-          : takenPorts.has(`${o.nodeId}:${o.portId}`);
-        if (lit && !nextNodes.has(rid)) nextNodes.set(rid, 'hit');
-      }
-
-      for (const e of edgesNow) {
-        const o = index.edgeOrigin.get(e.id);
-        if (!o) continue;
-        if (o.category === 'value') {
-          if (valueWireLit(o.nodeId, o.portId)) nextEdges.set(e.id, 'value');
-        } else if (takenPorts.has(`${o.nodeId}:${o.portId}`) || o.nodeId === rootNodeId) {
-          // A taken branch whose body has not been reached yet stays dark — that
-          // is what makes `]` walk the chain one wire at a time.
-          const targets = index.edgeTargets.get(e.id) ?? [];
-          if (targets.some(t => flowHit.has(t))) nextEdges.set(e.id, 'flow');
-        }
-      }
-
-      // `dark` = in this graph, no record in THIS trace. Written for the DOM
-      // signal only; the plan is explicit that the trace ADDS light and never
-      // greys the rest, so the token carries no visual style.
-      for (const n of nodesNow) {
-        if (nextNodes.has(n.id) || index.reroutes.has(n.id)) continue;
-        const t = (n.data as { nodeType?: string } | undefined)?.nodeType;
-        // Comments / groups have no def; the macro INTERFACE nodes emit no code.
-        if (!t || t === 'macroInput' || t === 'macroOutput' || !getNodeDef(t)) continue;
-        nextNodes.set(n.id, 'dark');
-      }
-
+      const session = getTraceSession(), m = modelRef.current;
+      const agents = kind === 'agents';
+      const open = { nodes: nodesRef.current, edges: edgesRef.current };
+      const { index, ...marks } = traceMarks({
+        entry,
+        cursor: cursorEventIndex(entry, session.cursor),
+        // The editor's stack carries a leading 'root' sentinel that names no def.
+        scope: currentScopeRef.current.filter(s => s && s !== 'root'),
+        open,
+        root: { nodes: (agents ? m.agentGraphNodes : m.graphNodes) ?? [], edges: (agents ? m.agentGraphEdges : m.graphEdges) ?? [] },
+        defs: m.macroDefs ?? [],
+        defOf: id => macroDefIndex.get(id) ?? id,
+        originOf: id => resolveRecordOrigin(id, kind),
+        isRule: type => !!getNodeDef(type),
+      });
+      nextNodes = marks.nodes;
+      nextEdges = marks.edges;
       view = {
         gen: entry.gen,
         approximate: entry.approximate,
-        nodes: viewNodes,
+        nodes: marks.view,
         edgeOrigin: index.edgeOrigin,
         valueInputOrigin: index.valueInputOrigin,
       };
@@ -1602,7 +1416,7 @@ export function GraphEditorInner() {
       const p = tracePerfRef.current;
       p.n++; p.total += dt; if (dt > p.max) p.max = dt;
     }
-  }, [activeGraph, macroDefIndex, macroOutputMap, markElFor]);
+  }, [activeGraph, macroDefIndex, markElFor]);
 
   const applyTraceMarksRef = useRef(applyTraceMarks);
   applyTraceMarksRef.current = applyTraceMarks;
@@ -1725,8 +1539,8 @@ export function GraphEditorInner() {
   // on the edge `<g>`, so a custom property set imperatively survives every
   // re-render (verified live — plan §2.10).
 
-  /** Adjacency, rebuilt only when the GRAPH changes. Keyed exactly like
-   *  `traceIndexRef` (edge array identity + node COUNT) — a node drag replaces
+  /** Adjacency, rebuilt only when the GRAPH changes. Keyed on the edge array
+   *  identity + the node COUNT — a node drag replaces
    *  the node array 60×/s while changing neither the wiring nor the reroutes. */
   const hoverIndexRef = useRef<{ edges: unknown; nodeCount: number; index: HoverIndex } | null>(null);
   /** DEV measurement of the DOM writer (see `window.__hoverPerf`). */
@@ -2326,7 +2140,7 @@ export function GraphEditorInner() {
       // Mid-gesture the canvas belongs to the user: a pan under a node being
       // dragged or a wire being pulled would drop it. DROP the request (the
       // cursor still moved; the next step will pan).
-      if (nodeDragActiveRef.current || isConnectingGlobal) return;
+      if (nodeDragActiveRef.current || isConnectingGlobal || getLiveGraphDragging()) return;
       let settle = 0;
       if (req.graphKind !== activeGraphRef.current) {
         // The agent graph's node ids never appear in the cells graph, so a
@@ -2345,6 +2159,13 @@ export function GraphEditorInner() {
         // the node set and fire a viewport restore for a scope nobody sees.
         changeScope(() => ['root', ...want]);
         settle = TRACE_FOCUS_SETTLE_MS;
+      }
+      // A state or an arrow: the diagram brings it into view itself.
+      const diagram = diagramOfScope(want[want.length - 1]);
+      if (diagram) {
+        traceFocusPendingRef.current = null;
+        select(diagram, [req.nodeId], { reveal: true, shown: true });
+        return;
       }
       traceFocusPendingRef.current = {
         req, frames: TRACE_FOCUS_MAX_FRAMES, notBefore: performance.now() + settle,

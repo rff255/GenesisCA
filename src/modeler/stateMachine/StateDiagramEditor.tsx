@@ -13,7 +13,8 @@ import { useAskedDeletions } from './askedDeletions';
 import { DiagramPanel } from './DiagramPanel';
 import { StateDiagramCanvas } from './StateDiagramCanvas';
 import { select, useDiagramSelection } from './diagramSelection';
-import { DiagramToolsContext, type DiagramTools } from './diagramTools';
+import { DiagramLiveContext, DiagramToolsContext, type DiagramTools } from './diagramTools';
+import { LiveBar, useLiveDiagram } from './liveDiagram';
 import styles from './StateDiagram.module.css';
 
 /** Below this the panel lies over the diagram, which keeps at least 360 px. */
@@ -36,7 +37,8 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
   /** The arrow that needs a graph before it can have another exit. */
   const [forExit, setForExit] = useState<DiagramArrow | null>(null);
   const { deleteFrom, dropDiagram, dialog } = useAskedDeletions();
-  const { ids } = useDiagramSelection(attrId, d);
+  const { ids, shown } = useDiagramSelection(attrId, d);
+  const { live, notes, ...bar } = useLiveDiagram(model, attr);
 
   // --- room ---
   const root = useRef<HTMLDivElement>(null);
@@ -50,7 +52,8 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
     return () => seen.disconnect();
   }, []);
   // In a narrow window a selection opens the panel, and letting go of it closes it.
-  useEffect(() => { setDrawer(ids.length > 0); }, [ids]);
+  // What Rule Trace shows, step after step, would lie under it.
+  useEffect(() => { setDrawer(ids.length > 0 && !shown); }, [ids, shown]);
 
   // --- what is worth telling; it need not keep up with every keystroke ---
   const settled = useDeferredValue(model);
@@ -106,13 +109,16 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
     <DiagramToolsContext.Provider value={tools}>
       <div ref={root} className={styles.editor}>
         <div className={styles.main}>
-          <div className={styles.bar}>{path}</div>
+          <div className={styles.bar}>{path}<LiveBar {...bar} /></div>
           <Banner attrId={attrId} onShowNode={onShowNode} />
           {narrow !== undefined && (
             <ReactFlowProvider key={attrId}>
-              <StateDiagramCanvas onUp={onUp} onEditArrow={editArrow} onAddExit={addExitTo} />
+              <DiagramLiveContext.Provider value={live}>
+                <StateDiagramCanvas onUp={onUp} onEditArrow={editArrow} onAddExit={addExitTo} />
+              </DiagramLiveContext.Provider>
             </ReactFlowProvider>
           )}
+          {notes.length > 0 && <div className={styles.liveNotes}>{notes.map(text => <div key={text}>{text}</div>)}</div>}
         </div>
         {(!narrow || drawer) && (
           <DiagramPanel drawer={!!narrow} onClose={() => setDrawer(false)} openCheck={openCheck} addExitTo={addExitTo}

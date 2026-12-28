@@ -39,7 +39,9 @@ const allowed = (spec, [parent, list], v) => {
 /** One generation. `read` holds the values rules see, `write` those they change (the same
  *  object when updates are asynchronous). `world.nbr/near/bonded(i)` list the others; `world.others`,
  *  if given, holds the values a rule sees of THEM. `world.together`: what an entity does not
- *  have is cleared for all of them before the first one runs, not at the start of its own turn. */
+ *  have is cleared for all of them before the first one runs, not at the start of its own turn.
+ *  `world.watch(i)`, if given, is called before the turn of an entity; what it returns gets
+ *  the list of machine runs of that turn. */
 export function interpret(spec, read, write, count, world) {
   const divided = [];
   const visited = new Set();
@@ -48,15 +50,19 @@ export function interpret(spec, read, write, count, world) {
   const clear = i => { for (const a of absent(i)) write[a.id][i] = a.def ?? 0; };
   if (world.together) for (let i = 0; i < count; i++) clear(i);
   for (let i = 0; i < count; i++) {
+    const saw = world.watch?.(i), log = [];
     if (!world.together) clear(i);
-    entity(spec, stored, read, write, i, world, { divided, visited }).act(spec.rule);
+    entity(spec, stored, read, write, i, world, { divided, visited, log }).act(spec.rule);
+    saw?.(log);
   }
   return { divided, visited };
 }
 
 /** The Division Event of one daughter: `values` is read and written. */
 export function born(spec, values, i, daughter, world) {
-  entity(spec, new Map(storedOf(spec).map(a => [a.id, a])), values, values, i, world, { divided: [], visited: new Set(), daughter }).act(spec.born);
+  const saw = world.watch?.(i, daughter), log = [];
+  entity(spec, new Map(storedOf(spec).map(a => [a.id, a])), values, values, i, world, { divided: [], visited: new Set(), daughter, log }).act(spec.born);
+  saw?.(log);
 }
 
 function entity(spec, stored, read, write, i, world, out) {
@@ -112,14 +118,23 @@ function entity(spec, stored, read, write, i, world, out) {
   /** The current state with the groups around it, outermost first; null when the machine
    *  does not run: the entity does not have the tag, or its number is no state (an old board). */
   const placesOf = m => { const now = hasTag(m) && m.states[read[m.id][i]]; return now ? [...groupsAround(m, now), now] : null; };
-  const runDivided = m => { for (const place of placesOf(m) ?? []) act(place.divided); return false; };
+  /** One run of a machine: the state (none: it does not have the tag), the arrows that were
+   *  asked, the exit that was taken, the rules that ran. */
+  const logRun = m => {
+    const entry = { machine: m.id, from: hasTag(m) ? read[m.id][i] : undefined, tested: [], rules: [] };
+    out.log.push(entry);
+    return entry;
+  };
+  const ruleOf = (entry, role, place, list) => { if (list?.length) entry.rules.push(`${role} ${place}`); act(list); };
+  const runDivided = m => { const entry = logRun(m); for (const place of placesOf(m) ?? []) ruleOf(entry, 'divided', place.name, place.divided); return false; };
   const run = m => {
-    const places = placesOf(m);
+    const entry = logRun(m), places = placesOf(m);
     if (!places) return false;
     const now = places.at(-1), around = places.slice(0, -1);
     out.visited.add(`${m.id}.${now.name}`);
     for (const place of places) {
       for (const a of m.arrows.filter(x => x.from === place.name)) {
+        entry.tested.push(m.arrows.indexOf(a));
         const chosen = a.always ? 0 : a.if ? (holds(a.if) ? 0 : -1) : a.graph ? exitOf(a.graph) : a.answers.findIndex(holds);
         if (chosen < 0) continue;
         const exit = a.exits ? a.exits[chosen] : a;
@@ -133,17 +148,18 @@ function entity(spec, stored, read, write, i, world, out) {
         const link = a => { for (let x = a; x?.of; x = stored.get(x.of[0])) if (x.of[0] === m.id) return x.of; return null; };
         const reset = (yes, no) => { for (const a of stored.values()) { const l = link(a); if (l && allowed(spec, l, yes) && !allowed(spec, l, no)) write[a.id][i] = a.def ?? 0; } };
         reset(to, from);
-        act(now.leave);
-        for (const g of [...around].reverse()) if (!target.includes(g)) act(g.leave);
-        act(exit.do);
+        Object.assign(entry, { taken: `${m.arrows.indexOf(a)} ${chosen}`, to });
+        ruleOf(entry, 'leave', now.name, now.leave);
+        for (const g of [...around].reverse()) if (!target.includes(g)) ruleOf(entry, 'leave', g.name, g.leave);
+        ruleOf(entry, 'action', entry.taken, exit.do);
         reset(from, to);
         write[m.id][i] = to;
-        for (const g of target) if (!around.includes(g)) act(g.enter);
-        act(next.enter);
+        for (const g of target) if (!around.includes(g)) ruleOf(entry, 'enter', g.name, g.enter);
+        ruleOf(entry, 'enter', next.name, next.enter);
         return true;
       }
     }
-    for (const place of places) act(place.while);
+    for (const place of places) ruleOf(entry, 'while', place.name, place.while);
     return false;
   };
   return { act };

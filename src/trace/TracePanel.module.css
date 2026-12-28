@@ -288,6 +288,8 @@
 .smut { color: var(--color-text-muted); }
 .staken { color: var(--color-trace); }
 .sreq { color: var(--color-text-primary); }
+/* A step of a state machine, among the steps of nodes. */
+.smachine { color: var(--color-text-primary); }
 
 .expander {
   margin-left: auto;

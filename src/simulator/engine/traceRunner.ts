@@ -89,6 +89,10 @@ export interface TraceResult {
   writes: TraceWrite[];
   /** The event cap was hit; `events` is a PREFIX of what the element did. */
   truncated: boolean;
+  /** The model attributes as the function left them, where it has them. */
+  modelAttrs?: Record<string, unknown>;
+  /** It called one of the engine's functions, such as Create Agent. */
+  asks: boolean;
   /** The traced function threw. The sandbox never rethrows into the caller
    *  (except `TraceSandboxEscape`, which is a programming error). */
   error?: string;
@@ -271,7 +275,7 @@ export function traceRngSeed(elementIdx: number, generation: number): number {
 export function runTrace(o: RunTraceOptions): TraceResult {
   const maxEvents = o.maxEvents ?? TRACE_MAX_EVENTS;
   const events: TraceEvent[] = [];
-  let truncated = false;
+  let truncated = false, asks = false;
 
   const push = (e: TraceEvent): void => {
     if (events.length >= maxEvents) { truncated = true; return; }
@@ -306,6 +310,7 @@ export function runTrace(o: RunTraceOptions): TraceResult {
       // a traced spawn configures nothing and nothing downstream misreads it.
       const isCreate = name === '_agentCreate';
       return (...a: unknown[]) => {
+        asks = true;
         push(['q', name, a.map(encodeTraceValue)]);
         return isCreate ? -1 : undefined;
       };
@@ -370,5 +375,6 @@ export function runTrace(o: RunTraceOptions): TraceResult {
     }
   }
 
-  return { events, writes, truncated, ...(error !== undefined ? { error } : {}) };
+  const modelAttrs = wrapped[o.paramNames.indexOf('modelAttrs')] as Record<string, unknown> | undefined;
+  return { events, writes, truncated, asks, ...(modelAttrs ? { modelAttrs } : {}), ...(error !== undefined ? { error } : {}) };
 }

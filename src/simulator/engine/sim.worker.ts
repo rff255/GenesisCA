@@ -78,13 +78,14 @@ import { sharedGpuRefCount, sharedGpuAdapterRequestCount, setSharedGpuEventSink 
 // RULE TRACE (P2) — the write-recording sandbox + the wire protocol. Both are
 // DOM-free; `traceProtocol` carries no runtime import of the compiler (type-only),
 // so the worker bundle is unchanged in weight for a non-tracing session.
+import { countStates, countStatesOnGpu, type StateCounts } from './stateCounts';
 import { runTrace, TraceSandboxEscape, TRACE_MAX_EVENTS, type TraceEvent, type TraceWrite } from './traceRunner';
 import {
   TRACE_ROOT_STEP, TRACE_ROOT_INIT, TRACE_ROOT_GRID_INIT,
   TRACE_ROOT_AGENT_BEHAVIOUR, TRACE_ROOT_AGENT_INIT, TRACE_ROOT_AGENT_DIVISION,
   traceInputColorKey, traceOutputMappingKey, traceAgentOutputMappingKey, traceAgentInputMappingKey,
   type TraceCodes, type TraceRootKey, type TraceTarget, type TraceApproximateTerm,
-  type SetTraceMsg, type RequestTraceMsg, type ClearTraceMsg,
+  type SetTraceMsg, type SetStateCountsMsg, type TraceStateBreak, type RequestTraceMsg, type ClearTraceMsg,
 } from './traceProtocol';
 
 /** A camera/graphics view is either the 2D disc view or the Phase C 3D sphere view
@@ -853,7 +854,7 @@ interface SetAgentSpriteAtlasMsg { type: 'setAgentSpriteAtlas'; atlas: AgentSpri
  *  refreshDisplay). */
 interface RefreshAgentDisplayMsg { type: 'refreshAgentDisplay' }
 
-type WorkerMsg = SetTraceMsg | RequestTraceMsg | ClearTraceMsg | InitMsg | StepMsg | CancelStepMsg | PaintMsg | PaintManualMsg | ResetMsg | RecompileMsg | UpdateModelAttrsMsg | UpdateLookupTableMsg | ImportImageMsg | ImportGridValuesMsg | UpdateIndicatorsMsg | GetStateMsg | LoadStateMsg | ReadRegionMsg | WriteRegionMsg | ClearRegionMsg | SetUseWasmMsg | SetUseWebGPUMsg | ReadbackWebGPUMsg | ColorPassMsg | SetRecordingMsg | AttachCanvasMsg | RequestColorsSnapshotMsg | SetInspectCellsMsg | RefreshDisplayMsg | SeedAgentsMsg | CreateAgentMsg | KillAgentsMsg | PaintAgentsMsg | PaintAgentsColorMsg | SpawnAgentsBrushMsg | ClearAgentsMsg | ReadAgentsMsg | PasteAgentsMsg | FormBondMsg | BreakBondMsg | GetBondStateMsg | SetBondStateMsg | GetAgentStateMsg | MoveAgentsMsg | NudgeAgentsMsg | SetAgentWasmBackedMsg | SetRngSeedMsg | SetSimLayersMsg | SetAgentSnapshotVelocityMsg | AttachAgentCanvasMsg | SetAgentCameraMsg | SetAgentUiSyncMsg | SetAgentVizMsg | SetAgentSpriteAtlasMsg | RefreshAgentDisplayMsg | GetDiagnosticsMsg | E1bCountersMsg | AgentPixelsMsg | GraphIndicatorStatsMsg | CompositeReadbackMsg | AttachVoxelCanvasMsg | SetGridCameraMsg | SetGridUiSyncMsg | SetGridVizMsg | RefreshGridDisplayMsg | VoxelReadbackMsg;
+type WorkerMsg = SetTraceMsg | SetStateCountsMsg | RequestTraceMsg | ClearTraceMsg | InitMsg | StepMsg | CancelStepMsg | PaintMsg | PaintManualMsg | ResetMsg | RecompileMsg | UpdateModelAttrsMsg | UpdateLookupTableMsg | ImportImageMsg | ImportGridValuesMsg | UpdateIndicatorsMsg | GetStateMsg | LoadStateMsg | ReadRegionMsg | WriteRegionMsg | ClearRegionMsg | SetUseWasmMsg | SetUseWebGPUMsg | ReadbackWebGPUMsg | ColorPassMsg | SetRecordingMsg | AttachCanvasMsg | RequestColorsSnapshotMsg | SetInspectCellsMsg | RefreshDisplayMsg | SeedAgentsMsg | CreateAgentMsg | KillAgentsMsg | PaintAgentsMsg | PaintAgentsColorMsg | SpawnAgentsBrushMsg | ClearAgentsMsg | ReadAgentsMsg | PasteAgentsMsg | FormBondMsg | BreakBondMsg | GetBondStateMsg | SetBondStateMsg | GetAgentStateMsg | MoveAgentsMsg | NudgeAgentsMsg | SetAgentWasmBackedMsg | SetRngSeedMsg | SetSimLayersMsg | SetAgentSnapshotVelocityMsg | AttachAgentCanvasMsg | SetAgentCameraMsg | SetAgentUiSyncMsg | SetAgentVizMsg | SetAgentSpriteAtlasMsg | RefreshAgentDisplayMsg | GetDiagnosticsMsg | E1bCountersMsg | AgentPixelsMsg | GraphIndicatorStatsMsg | CompositeReadbackMsg | AttachVoxelCanvasMsg | SetGridCameraMsg | SetGridUiSyncMsg | SetGridVizMsg | RefreshGridDisplayMsg | VoxelReadbackMsg;
 
 // ---------------------------------------------------------------------------
 // C3 (P4) — RUNTIME FALLBACK LOG
@@ -1851,15 +1852,23 @@ function runAgentColorPass(): void {
   }
 }
 
-/** Write per-attribute values onto one agent (read + write buffers). Shared by
+/** Write per-attribute values onto agents (read + write buffers). Shared by
  *  the paintAgents handler and the seedAgents `sets` post-init loop. Values are
  *  pre-encoded numerics (encodeAttrValue UI-side, like paintManual). */
-function applyAgentSets(store: AgentStore, id: number, sets: Array<{ attrId: string; value: number }>): void {
-  if (id < 0 || id >= store.highWater || !store.alive[id]) return;
-  for (const s of sets) {
-    const r = store.attrRead[s.attrId]; const w = store.attrWrite[s.attrId];
-    if (r) r[id] = s.value;
-    if (w) w[id] = s.value;
+function applyAgentSets(store: AgentStore, ids: readonly number[], sets: Array<{ attrId: string; value: number }>): void {
+  // As the manual brush does for cells: an attribute goes only to agents that have it, and
+  // a parent that is set together with it counts with its new value.
+  const painted = new Map(sets.map(s => [s.attrId, s.value]));
+  const list = agentAttrs as unknown as Attribute[];
+  const entries = sets.map(s => ({ s, owners: subAttrInfo(list.find(a => a.id === s.attrId), { attributes: list })?.owners ?? [] }));
+  for (const id of ids) {
+    if (id < 0 || id >= store.highWater || !store.alive[id]) continue;
+    const has = entries.filter(e => ownersMatch(e.owners, p => painted.get(p) ?? store.attrRead[p]?.[id]));
+    for (const { s } of has) {
+      const r = store.attrRead[s.attrId]; const w = store.attrWrite[s.attrId];
+      if (r) r[id] = s.value;
+      if (w) w[id] = s.value;
+    }
   }
 }
 
@@ -3228,6 +3237,7 @@ let deferredDuringAsyncBatch: WorkerMsg[] = [];
 
 function endAsyncStepBatch(): void {
   asyncStepBatchInFlight = false;
+  if (stateCountsWaiting) { stateCountsWaiting = false; void postStateCounts(); }
   if (deferredDuringAsyncBatch.length === 0) return;
   const q = deferredDuringAsyncBatch;
   deferredDuringAsyncBatch = [];
@@ -7412,6 +7422,7 @@ function sendColors(): void {
       self.postMessage({ type: 'stepped', ...steppedExtras(), generation, indicators, sieActive, reqId: ackId, agents: agentsPayload, agentLiveCount }, { transfer: agentTransfers });
     }
     postInspectCellsData();
+    scheduleStateCounts();
     return;
   }
   // Agents-only (CA Grid off): the colours buffer is STATIC after init ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â no cell
@@ -7422,6 +7433,7 @@ function sendColors(): void {
   if (!gridCellsEnabled && (!colorsDirty || colors.length === 0)) {
     self.postMessage({ type: 'stepped', ...steppedExtras(), generation, indicators, sieActive, reqId: ackId, agents: agentsPayload, agentLiveCount }, { transfer: agentTransfers });
     postInspectCellsData();
+    scheduleStateCounts();
     return;
   }
   const copy = new Uint8ClampedArray(colors);
@@ -7438,6 +7450,69 @@ function sendColors(): void {
     );
   }
   postInspectCellsData();
+  scheduleStateCounts();
+}
+
+// ---------------------------------------------------------------------------
+// STATE COUNTS — how many are in each state of the diagram on screen
+//
+// Asked for by the diagram editor (`setStateCounts`) while its Counts box is ticked, and
+// answered with the picture: whatever posts a `stepped` schedules one, a few times a second
+// at most. The last picture before a pause is always counted, because the timer is only
+// ever late, never dropped.
+// ---------------------------------------------------------------------------
+let stateCountsOf: string | null = null;
+let stateCountsTimer: ReturnType<typeof setTimeout> | null = null;
+/** Not before this time. The pause after a count is a multiple of what it took, so that a
+ *  board of 25 million cells is slowed by a few percent too, and no more. */
+let stateCountsFrom = 0;
+/** One is due as soon as the batch that is running ends: half a generation is no state. */
+let stateCountsWaiting = false;
+/** While one is made: null none, true when another picture came meanwhile. */
+let stateCountsAgain: boolean | null = null;
+/** On the graphics card most of the time is waiting for its turn, not counting. */
+const STATE_COUNTS_MIN_MS = 250, STATE_COUNTS_REST = { cpu: 25, gpu: 5 };
+
+function scheduleStateCounts(): void {
+  if (stateCountsAgain !== null) stateCountsAgain = true;
+  if (stateCountsOf === null || stateCountsTimer !== null || stateCountsAgain) return;
+  stateCountsTimer = setTimeout(() => {
+    stateCountsTimer = null;
+    if (asyncStepBatchInFlight) stateCountsWaiting = true;
+    else void postStateCounts();
+  }, Math.max(0, stateCountsFrom - performance.now()));
+}
+
+async function postStateCounts(): Promise<void> {
+  const attributeId = stateCountsOf, at = generation, from = performance.now();
+  if (attributeId === null) return;
+  const agents = agentAttrs.some(a => a.id === attributeId), list = agents ? agentAttrs : cellAttrs;
+  const attr = list.find(a => a.id === attributeId), options = attr?.tagOptions?.length ?? 0, s = agentStore;
+  const owners = subAttrInfo(attr as unknown as Attribute | undefined, { attributes: list as unknown as Attribute[] })?.owners ?? [];
+  const onCpu = (values: Record<string, ArrayLike<number>>, n: number, alive?: ArrayLike<number>): StateCounts | null =>
+    (values[attributeId] ? countStates(values[attributeId], options, owners.map(o => ({ values: values[o.parent.id]!, allowed: o.values })), n, alive) : null);
+  const onGpu = !agents && useWebGPU && !!webgpuRuntime?.stepReady && gpuOwnsAttrs;
+  let found: StateCounts | null = null;
+  stateCountsAgain = false;
+  try {
+    if (agents && s) {
+      if (agentStoreStale) {
+        // Nothing may step the agents while they are read back.
+        asyncStepBatchInFlight = true;
+        try { await ensureAgentStoreFresh(); } finally { endAsyncStepBatch(); }
+      }
+      if (s === agentStore) found = onCpu(s.attrRead, s.highWater, s.alive);
+    } else if (attr && gridCellsEnabled) {
+      // The values may be on the graphics card only: 100 MB on the largest boards.
+      found = onGpu ? await countStatesOnGpu(webgpuRuntime!, attributeId, options, owners) : onCpu(readAttrs, total);
+    }
+  } catch { /* the graphics card runtime was replaced meanwhile: the next picture counts again */ }
+  const now = performance.now();
+  stateCountsFrom = now + Math.max(STATE_COUNTS_MIN_MS, (now - from) * (onGpu ? STATE_COUNTS_REST.gpu : STATE_COUNTS_REST.cpu));
+  const again = stateCountsAgain;
+  stateCountsAgain = null;
+  if (again) scheduleStateCounts();
+  if (found && stateCountsOf === attributeId) self.postMessage({ type: 'stateCounts', attributeId, generation: at, ...found });
 }
 
 // ---------------------------------------------------------------------------
@@ -7528,6 +7603,10 @@ const traceFns = new Map<TraceRootKey, TraceFnEntry>();
  *  before sending, so the worker only ever does set membership. */
 let traceBreakIds = new Set<string>();
 let traceEveryGen = false;
+/** Breakpoints on states, and whether the traced element was in each of them before the
+ *  generation that is running; null outside one. */
+let traceBreakStates: TraceStateBreak[] = [];
+let traceStatesBefore: boolean[] | null = null;
 /** The generation a breakpoint already fired on — a breakpoint fires ONCE per
  *  generation, so the `step` that resumes runs that generation through. */
 let traceBreakGen = -1;
@@ -7535,7 +7614,7 @@ let traceBreakGen = -1;
 let traceSeq = 0;
 /** A break that has fired and is waiting for its batch to post `stepped` first
  *  (invariant I4's ordering). */
-let tracePendingBreak: { root: TraceRootKey; gen: number; nodeId: string } | null = null;
+let tracePendingBreak: { root: TraceRootKey; gen: number; nodeId: string; entered?: string } | null = null;
 /** Which RULE root the last breakpoint hit came from — set beside the hit so the
  *  break message names the root without threading it back through two returns. */
 let traceLastHitRoot: TraceRootKey = TRACE_ROOT_STEP;
@@ -7701,6 +7780,8 @@ function traceAgentId(): number | null {
  *     step runs BEFORE the cell step, so this generation's deposit is not in the
  *     numbers the trace read (the trace is taken before the generation, which is
  *     what a breakpoint means).
+ *   - A PERIODIC EVENT of this generation changes more than model attributes, and it
+ *     too runs after the trace was taken (`foretellEvents`).
  *
  *  RETURNS THE TERM, not a boolean (P7b / review finding F6). The main thread can
  *  see the MODEL but not the emitted text nor the run's hash age, so a panel
@@ -7713,15 +7794,20 @@ function traceAgentId(): number | null {
  *  out-of-order turn beats a shared accumulator beats a deposit that has not
  *  landed yet beats a stale bin beats a different random draw.
  */
-function traceApproximateTerm(entry: TraceFnEntry): TraceApproximateTerm | null {
+function traceApproximateTerm(entry: TraceFnEntry, isRule: boolean): TraceApproximateTerm | null {
+  // An event is traced just before it runs, and nobody else has a turn meanwhile.
+  if (entry.kind === 'global') return entry.usesRng ? 'rng' : null;
+  const eventsAhead = isRule && traceAhead === 'unknown';
   if (entry.side === 'cell') {
     if (updateMode === 'asynchronous') return 'asyncCells';
+    if (eventsAhead) return 'periodicEvents';
     if (entry.usesIndicatorWrite) return 'indicators';
     if (agentStore && simulateAgents && agentUsesField) return 'agentField';
     if (entry.usesRng) return 'rng';
     return null;
   }
   if (agentStore && !agentStore.syncAttrs) return 'asyncAgents';
+  if (eventsAhead) return 'periodicEvents';
   if (entry.usesIndicatorWrite) return 'indicators';
   if (entry.usesAgentHash && currentAgentHashGen !== generation) return 'staleAgentHash';
   if (entry.usesRng) return 'rng';
@@ -7760,7 +7846,10 @@ function traceFirstBreak(events: TraceEvent[]): string | null {
  *  cost for a presentation field.
  *
  *  A GLOBAL root (grid init, a periodic event) has no element: it returns
- *  undefined and the reply simply carries no snapshot. */
+ *  undefined and the reply simply carries no snapshot.
+ *
+ *  Attributes by id. What is not an attribute has a `#`: an attribute may well have the id
+ *  `age` or `x`, and would show the other value. */
 function traceSnapshot(target: TraceTarget): Record<string, number> | undefined {
   if (target.kind === 'cell') {
     const idx = target.idx;
@@ -7770,7 +7859,7 @@ function traceSnapshot(target: TraceTarget): Record<string, number> | undefined 
       const arr = readAttrs[attr.id];
       if (arr) out[attr.id] = arr[idx]!;
     }
-    if (orientationReadView) out.orientation = orientationReadView[idx]!;
+    if (orientationReadView) out['#orientation'] = orientationReadView[idx]!;
     return out;
   }
   const s = agentStore;
@@ -7778,17 +7867,17 @@ function traceSnapshot(target: TraceTarget): Record<string, number> | undefined 
   if (!s || id < 0 || id >= s.highWater || !s.alive[id]) return undefined;
   const out: Record<string, number> = {};
   for (const spec of s.attrSpecs) { const a = s.attrRead[spec.id]; if (a) out[spec.id] = a[id]!; }
-  out.x = s.x[id]!; out.y = s.y[id]!;
-  out.vx = s.vx[id]!; out.vy = s.vy[id]!;
-  if (s.worldDepth > 1) { out.z = s.z[id]!; out.vz = s.vz[id]!; }
-  out.radius = s.radius[id]!;
+  out['#x'] = s.x[id]!; out['#y'] = s.y[id]!;
+  out['#vx'] = s.vx[id]!; out['#vy'] = s.vy[id]!;
+  if (s.worldDepth > 1) { out['#z'] = s.z[id]!; out['#vz'] = s.vz[id]!; }
+  out['#radius'] = s.radius[id]!;
   // A gated-OFF field is a zero-length array, so the read is `undefined` —
   // report the typed default rather than shipping a NaN (the `getAgentState`
   // safety catch, same reasoning).
-  if (s.targetRadius.length > 0) out.targetRadius = s.targetRadius[id] ?? 0;
-  out.age = s.age[id] ?? 0;
-  out.bondDegree = s.bondCount[id] ?? 0;
-  out.density = s.density[id] ?? 0;
+  if (s.targetRadius.length > 0) out['#targetRadius'] = s.targetRadius[id] ?? 0;
+  out['#age'] = s.age[id] ?? 0;
+  out['#bondDegree'] = s.bondCount[id] ?? 0;
+  out['#density'] = s.density[id] ?? 0;
   return out;
 }
 
@@ -7804,10 +7893,13 @@ function traceRootSync(
   if (traceCodesStale) return null;
   const entry = traceFns.get(rootKey);
   if (!entry) return null;
+  // The colours are those of the board now; the rules run after the events.
+  const isRule = rootKey === TRACE_ROOT_STEP || rootKey === TRACE_ROOT_AGENT_BEHAVIOUR;
+  const ahead = isRule && traceAhead !== 'unknown' ? traceAhead : null;
   let result;
   try {
     result = runTrace({
-      fn: entry.fn, args, paramNames: entry.paramNames,
+      fn: entry.fn, args: ahead ? args.map(a => (a === cachedModelAttrs ? ahead : a)) : args, paramNames: entry.paramNames,
       ...(elementIdx !== undefined ? { elementIdx } : {}),
       generation, maxEvents: TRACE_MAX_EVENTS,
       // An aliased buffer (async `r === w`) gets ONE shadow so a self-read after
@@ -7837,7 +7929,7 @@ function traceRootSync(
   // buffers (I2), so the two orders agree — and reading here keeps the snapshot
   // out of the path of a root that bails early.
   const snapshot = traceSnapshot(target);
-  const approxTerm = traceApproximateTerm(entry);
+  const approxTerm = traceApproximateTerm(entry, isRule);
   self.postMessage({
     type: 'trace', seq: ++traceSeq, root: rootKey, gen: generation, target,
     events, writes, truncated: result.truncated, approximate: approxTerm !== null,
@@ -7906,6 +7998,33 @@ function traceAwaitFreshness(): Promise<void> | null {
   })();
 }
 
+/** What the periodic events of the coming generation do to the model attributes, for the
+ *  rules that run after them: a state machine of the whole model may change its state just
+ *  now. Null: nothing. 'unknown': they change something else too, or by chance. */
+let traceAhead: Record<string, unknown> | 'unknown' | null = null;
+
+/** Run the due events in the sandbox, in their order (`runPeriodicEvents`), each with the
+ *  model attributes the ones before it left. An event that works on cells is not run: that
+ *  may be the whole grid. */
+function foretellEvents(): Record<string, unknown> | 'unknown' | null {
+  if (!generationCanAdvance() || !periodicEventsDue()) return null;
+  const isDue = (p: { period?: number; phase?: number }): boolean => p.period !== undefined && generation % p.period === p.phase;
+  const s = simulateAgents ? agentStore : null;
+  const due = [...(gridCellsEnabled ? gridPeriodicFns.filter(isDue) : []), ...(s ? agentPeriodicFns.filter(isDue) : [])];
+  const traced = (['cell', 'agent'] as const).flatMap(side => (side === 'cell' ? gridCellsEnabled : !!s)
+    ? [...traceFns.values()].filter(e => e.side === side && e.kind === 'global' && isDue(e)) : []);
+  if (traced.length !== due.length || gridPeriodicDue(true) || traced.some(e => e.usesRng)) return 'unknown';
+  if (useWebGPU && ruleUse.eventIndicators.length > 0 && !eventIndicatorsPulled) return 'unknown';   // the card has them
+  let attrs: Record<string, unknown> = cachedModelAttrs;
+  for (const e of traced) {
+    const args = e.side === 'cell' ? buildLoopArgs(true, undefined, false) : buildAgentInitArgs(s!, agentBehaviourCreate, agentBehaviourAddToWorld, s!.highWater);
+    const r = runTrace({ fn: e.fn, args: args.map(a => (a === cachedModelAttrs ? attrs : a)), paramNames: e.paramNames, generation, maxEvents: TRACE_MAX_EVENTS });
+    if (r.error !== undefined || r.asks || r.writes.some(w => w.param !== '_stopFlag')) return 'unknown';
+    attrs = r.modelAttrs ?? attrs;
+  }
+  return attrs;
+}
+
 /** The CELL step trace + the ACTIVE viewer's output mapping (the two roots the
  *  Trace panel shows for a cell). Assumes freshness has been dealt with.
  *
@@ -7948,6 +8067,7 @@ function traceAgentRoots(id: number): string | null {
  *  breakpoint id hit (cell roots first, then agent). */
 function traceCurrentStateSync(): string | null {
   if (!traceArmed() || traceFns.size === 0 || traceCodesStale) return null;
+  traceAhead = foretellEvents();
   let hit: string | null = null;
   const cellIdx = traceCellIdx();
   if (cellIdx !== null) hit = traceCellRoots(cellIdx);
@@ -7956,6 +8076,7 @@ function traceCurrentStateSync(): string | null {
     const agentHit = traceAgentRoots(agentId);
     if (hit === null) hit = agentHit;
   }
+  traceAhead = null;
   return hit;
 }
 
@@ -7995,11 +8116,40 @@ function traceBeforeGenerationSync(traceable: boolean): boolean {
   // the `step` the user sends to resume runs it through.
   const suppressBreak = generation === traceBreakGen;
   beginGeneration();   // the trace reads what the rule is about to read
+  traceStatesBefore = traceBreakStates.length > 0 ? traceBreakStates.map(tracedIsIn) : null;
   const hit = traceCurrentStateSync();
   if (hit === null || suppressBreak) return false;
   traceBreakGen = generation;
   tracePendingBreak = { root: traceLastHitRoot, gen: generation, nodeId: hit };
   return true;
+}
+
+/** Does the traced element have the tag, and one of these values in it? */
+function tracedIsIn({ agents, attributeId, options }: TraceStateBreak): boolean {
+  const i = agents ? traceAgentTarget : traceCellTarget, s = agentStore;
+  if (i === null || (agents && !s?.alive[i])) return false;
+  const list = agents ? agentAttrs : cellAttrs, values = agents ? s!.attrRead : readAttrs;
+  const owners = subAttrInfo(list.find(a => a.id === attributeId) as unknown as Attribute | undefined, { attributes: list as unknown as Attribute[] })?.owners ?? [];
+  const value = values[attributeId]?.[i];
+  return value !== undefined && options.includes(value) && ownersMatch(owners, id => values[id]?.[i]);
+}
+
+/** Right after a generation: did the traced element come into a state with a breakpoint?
+ *  The state is exact, on every engine; a trace before the generation could only foretell
+ *  it. `true`: the batch ends here, and `traceBreak` follows its `stepped`. */
+function traceEnteredSync(): boolean {
+  const before = traceStatesBefore;
+  traceStatesBefore = null;
+  const hit = before && traceBreakStates.find((b, k) => !before[k] && tracedIsIn(b));
+  if (!hit) return false;
+  tracePendingBreak = { root: hit.agents ? TRACE_ROOT_AGENT_BEHAVIOUR : TRACE_ROOT_STEP, gen: generation - 1, nodeId: hit.elementId, entered: hit.attributeId };
+  return true;
+}
+async function traceEntered(): Promise<boolean> {
+  if (traceStatesBefore === null) return false;
+  const fresh = traceAwaitFreshness();
+  if (fresh) await fresh;
+  return traceEnteredSync();
 }
 
 async function traceBeforeGeneration(traceable: boolean): Promise<boolean> {
@@ -8025,7 +8175,7 @@ function flushTraceBreak(): void {
   if (deferredDuringAsyncBatch.length > 0) {
     deferredDuringAsyncBatch = deferredDuringAsyncBatch.filter(m => m.type !== 'step' || m.reqId !== undefined);
   }
-  self.postMessage({ type: 'traceBreak', root: b.root, gen: b.gen, nodeId: b.nodeId });
+  self.postMessage({ type: 'traceBreak', ...b });
 }
 
 /** The SAMPLED hook every batch tail calls. Separate from `traceCurrentState`
@@ -8210,6 +8360,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       traceAgentTarget = agent ? (agent as { id: number }).id : null;
       if (msg.codes) installTraceCodes(msg.codes);
       if (msg.breakpoints) traceBreakIds = new Set(msg.breakpoints);
+      if (msg.states) traceBreakStates = msg.states;
       if (msg.everyGen !== undefined) traceEveryGen = !!msg.everyGen;
       // A fresh session must not inherit the previous one's "already broke here",
       // nor its sampled-cadence floor (the user just pointed at a new element).
@@ -8220,6 +8371,12 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       scheduleTraceOfCurrentState();
       break;
     }
+    case 'setStateCounts': {
+      stateCountsOf = msg.attributeId;
+      stateCountsFrom = 0;
+      scheduleStateCounts();
+      break;
+    }
     case 'requestTrace': {
       void traceCurrentState();
       break;
@@ -8228,6 +8385,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       traceCellTarget = null; traceAgentTarget = null;
       traceFns.clear();
       traceBreakIds = new Set();
+      traceBreakStates = [];
       traceEveryGen = false;
       traceBreakGen = -1;
       tracePendingBreak = null;
@@ -8659,6 +8817,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
               }
             }
             lastFinalize = Promise.resolve();
+            if (await traceEntered()) break;
           }
           await lastFinalize;
           // After all steps, dispatch the active viewer's outputMapping if its
@@ -8824,6 +8983,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
               stopFlag[0] = 0;
               break;
             }
+            if (await traceEntered()) break;
           }
           // Deferred indicator scan (see runStep's deferIndicatorScan): one O(total)
           // scan at the batch tail instead of per generation — runs on the FINAL
@@ -8936,7 +9096,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
             // async form is used anyway because the loop is already async.
             if (await traceBeforeGeneration(traceable)) break;
             stoppedByEvent = runOneGeneration();
-            if (stoppedByEvent !== null) break;
+            if (stoppedByEvent !== null || await traceEntered()) break;
           }
           finishBatch(stoppedByEvent);
           await traceAfterBatch(traceable);
@@ -8961,8 +9121,10 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         flushTraceBreak();
         break;
       }
-      finishBatch(runOneGeneration());
-      if (traceable && traceArmed() && traceFns.size > 0 && !(traceEveryGen && generation === traceBreakGen)) {
+      const stopped = runOneGeneration(), entered = traceEnteredSync();
+      finishBatch(stopped);
+      if (entered) flushTraceBreak();
+      else if (traceable && traceArmed() && traceFns.size > 0 && !(traceEveryGen && generation === traceBreakGen)) {
         traceCurrentStateSync();
       }
       break;
@@ -10240,7 +10402,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         // agent (read + write buffers ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â single-buffer, so they alias, but mirror
         // the paintAgents shape for clarity / future double-buffering).
         if (msg.sets && msg.sets.length > 0) {
-          for (const id of ids) applyAgentSets(agentStore, id, msg.sets);
+          applyAgentSets(agentStore, ids, msg.sets);
         }
         runAgentColorPass();
       }
@@ -10275,9 +10437,9 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       if (agentStore) {
         const s = agentStore, W = s.worldWidth, H = s.worldHeight, D = s.worldDepth, torus = !!msg.torus;
         const g = msg.geom;
+        if (msg.sets && msg.sets.length > 0) applyAgentSets(s, msg.ids, msg.sets);
         for (const id of msg.ids) {
           if (id < 0 || id >= s.highWater || !s.alive[id]) continue;
-          if (msg.sets && msg.sets.length > 0) applyAgentSets(s, id, msg.sets);
           if (g) {
             if (g.radius !== undefined) { s.radius[id] = g.radius; s.targetRadius[id] = g.radius; }
             if (g.vx !== undefined) s.vx[id] = g.vx;
@@ -10367,7 +10529,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           if (a.vx !== undefined) s.vx[id] = a.vx;
           if (a.vy !== undefined) s.vy[id] = a.vy;
           if (a.vz !== undefined && D > 1) s.vz[id] = a.vz;
-          if (a.sets && a.sets.length > 0) applyAgentSets(s, id, a.sets);
+          if (a.sets && a.sets.length > 0) applyAgentSets(s, [id], a.sets);
         }
         if (dropped > 0) {
           self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached (maxAgents=${s.maxAgents}). ${dropped} agent(s) not pasted.` });

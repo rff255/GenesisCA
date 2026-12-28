@@ -18,6 +18,8 @@
  * HARNESS FAILURE (`scripts/test-rule-trace.mjs`), never a silently dark node.
  */
 
+import type { MachineMark } from './machineTrace';
+
 /** Which component of a composite (vector / colour) port a lowered scalar node
  *  stands for. The UI reassembles `(x, y, z)` / `(r, g, b, a)` for the user's
  *  port from the per-component records. */
@@ -35,7 +37,15 @@ export interface TraceOrigin {
   /** Macro instance ids from the outermost inwards. Empty / absent ⇒ `nodeId`
    *  lives in the top-level graph. */
   macroPath?: string[];
+  /** Output ports of the lowered node that the user's node calls differently (Run State
+   *  Machine becomes a Sequence); `''`: it has no such port. */
+  ports?: Record<string, string>;
+  /** The part of a state machine a generated node is (machineTrace.ts). */
+  machine?: MachineMark;
 }
+
+/** The user's port that output `portId` of a lowered node with this origin is. */
+export const originPort = (o: TraceOrigin, portId: string): string => o.portId ?? o.ports?.[portId] ?? portId;
 
 /** The folded table handed to the worker + the UI (a plain object so it survives
  *  `postMessage` structured clone unchanged). */
@@ -61,11 +71,14 @@ export function isLinkedOrigin(o: TraceOrigin | undefined): boolean {
 function mergeOrigin(inner: TraceOrigin, outer: TraceOrigin): TraceOrigin {
   const macroPath = [...(outer.macroPath ?? []), ...(inner.macroPath ?? [])];
   const out: TraceOrigin = { nodeId: outer.nodeId };
-  const portId = inner.portId ?? outer.portId;
+  const portId = outer.portId === '' ? '' : inner.portId ?? outer.portId;
   const component = inner.component ?? outer.component;
   if (portId !== undefined) out.portId = portId;
   if (component !== undefined) out.component = component;
   if (macroPath.length > 0) out.macroPath = macroPath;
+  const ports = inner.ports ?? outer.ports, machine = inner.machine ?? outer.machine;
+  if (ports) out.ports = ports;
+  if (machine) out.machine = machine;
   return out;
 }
 
@@ -79,11 +92,17 @@ export function resolveTraceOrigin(loweredId: string, table: TraceOriginTable): 
   for (let hops = 0; hops < 64; hops++) {
     const next = table[cur.nodeId];
     if (!next) return cur;
+    if (next.nodeId === cur.nodeId) return mergeOrigin(cur, next); // it only says more about itself
     if (seen.has(next.nodeId)) return cur;   // cycle — stop where we are
     seen.add(next.nodeId);
     cur = mergeOrigin(cur, next);
   }
   return cur;
+}
+
+/** Entries that are complete already. */
+export function setOrigins(table: TraceOriginTable, map: TraceOriginMap): void {
+  for (const [id, origin] of map) table[id] = origin;
 }
 
 /** Fold one pass's map into the accumulating table, translating each entry's

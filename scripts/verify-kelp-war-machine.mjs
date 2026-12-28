@@ -251,7 +251,7 @@ const CONTROLS = {
 };
 const ENGINE = {
   'an arrow does not set the state': ["b.value(b.read(v.to), set, 'value');", ''],
-  'no arrow is ever taken': ['return b.all([b.store(v.choice, n + 1), b.store(v.to, to)]);', 'return b.store(v.to, to);'],
+  'no arrow is ever taken': ['() => b.all([b.store(v.choice, n + 1), b.store(v.to, to)])', '() => b.store(v.to, to)'],
   'every exit leads where the first one does': ['const to = arrivalOption(d, x.to);', 'const to = arrivalOption(d, arrow.exits[0]!.to);'],
 };
 // Every arrow is busy on these two within a few generations; the shipped factors would hide the test for blue > 0.

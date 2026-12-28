@@ -414,6 +414,8 @@ this file's hottest loops**, and every one of them is a place a step-loop change
 | **The latch** | `setGeneration` | ⚠ `traceBreakGen` is cleared **at that one seam**, on any non-monotonic move (`v <= generation`), so no handler — Reset, `loadState`, an Overseer preset load — can forget and swallow the first legitimate break at the new counter |
 | **Freshness + neighbours** | `traceAwaitFreshness()`, `computeCellNeighbours` / `traceNbrRow` | every trace under GPU ownership goes through the existing `ensureCpuAttrsFresh` / `ensureAgentStoreFresh` one-shots and ⚠ **never clears those flags itself** — the trace is a reader. The WebGPU grid target's dropped neighbour table is stood in for by `traceNbrRow`, built from `computeCellNeighbours` — the ONE definition of the torus / sentinel / 3D-layer maths, extracted from `buildNeighborIndices` so the full table and the single row can never disagree |
 
+**After every generation** each batch loop also calls `traceEntered()` (`traceEnteredSync()` where nothing can be on the graphics card), for breakpoints on states: true ends the batch, the generation WAS run. A new loop needs it too. **At the end of a batch and after every other change of the board** `scheduleStateCounts()` runs, for the counts on a state diagram ([`state-machines.md`](state-machines.md) § *In Live*); it never counts while a batch is in flight.
+
 ⚠ **`traceBreakPending` rides the EARLIER message deliberately.** The play loop arms its next batch from a
 `requestAnimationFrame` inside the `stepped` handler; a vsync boundary between the `stepped` and
 `traceBreak` message tasks let that rAF fire while `playingRef` was still true, and Resume advanced

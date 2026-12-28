@@ -10,7 +10,7 @@
 > **Also read** — a change here usually reaches [`simulator-ui.md`](simulator-ui.md) ·
 > [`modeler-ui.md`](modeler-ui.md) · [`simulation-engine.md`](simulation-engine.md) ·
 > [`compiler-core.md`](compiler-core.md) · [`agent-render.md`](agent-render.md) ·
-> [`macros.md`](macros.md) · [`testing-harnesses.md`](testing-harnesses.md).
+> [`macros.md`](macros.md) · [`state-machines.md`](state-machines.md) · [`testing-harnesses.md`](testing-harnesses.md).
 > Keep following those onward until a pass turns up nothing new; the reading is not done at the first
 > doc that answers your question. See *Read to CLOSURE, not to the first hit* in `../../CLAUDE.md`.
 >
@@ -35,6 +35,7 @@
 - [The main thread](#the-main-thread)
 - [The graph editor](#the-graph-editor)
 - [The Trace panel](#the-trace-panel)
+- [State machines](#state-machines)
 - [UI doctrine — every control](#ui-doctrine--every-control)
 - [What the trace cannot promise](#what-the-trace-cannot-promise)
 - [Verification recipe](#verification-recipe)
@@ -305,7 +306,7 @@ Main thread → worker:
 
 | Message | Notes |
 |---|---|
-| `setTrace { target, codes?, breakpoints?, everyGen? }` | ⚠ `target` is the **COMPLETE INTENT, never a delta**: one target sets that kind and clears the other, an array sets both, `null` clears both. Clearing KEEPS the compiled fns, so resuming costs no re-eval. `codes` absent ⇒ keep the fns (a breakpoint / cadence change costs nothing); present ⇒ re-eval every root, per-root failures come back as `traceCompileErrors`. `breakpoints` are **already-lowered** ids — the main thread owns the origin table, the worker only does set membership. |
+| `setTrace { target, codes?, breakpoints?, states?, everyGen? }` | ⚠ `target` is the **COMPLETE INTENT, never a delta**: one target sets that kind and clears the other, an array sets both, `null` clears both. Clearing KEEPS the compiled fns, so resuming costs no re-eval. `codes` absent ⇒ keep the fns (a breakpoint / cadence change costs nothing); present ⇒ re-eval every root, per-root failures come back as `traceCompileErrors`. `breakpoints` are **already-lowered** ids — the main thread owns the origin table, the worker only does set membership. `states` are the breakpoints on states and groups, as values of their tag (§ *State machines*). |
 | `requestTrace` | ⚠ **No sender at present.** Setting a target used to post it right after `setTrace`, whose handler already ends in `scheduleTraceOfCurrentState()` — two identical traces of every root, two entries in the ring. Kept as the seam a "re-trace now" gesture needs; **a future sender must check whether the state-changing message it follows already schedules a trace.** |
 | `clearTrace` | Drop the target, the fns, the breakpoints — the whole session. |
 
@@ -314,7 +315,7 @@ Worker → main thread:
 | Reply | Payload worth knowing |
 |---|---|
 | `trace` | `seq` (monotonic; the UI drops an out-of-order arrival), `root`, `gen`, `target`, `events`, `writes`, `truncated`, `snapshot?`, `approximate`, `approximateReason?`, `error?` |
-| `traceBreak` | `root`, `gen` (**the generation that was NOT run**), `nodeId` (the LOWERED id that matched) |
+| `traceBreak` | `root`, `gen` (**the generation that was NOT run**), `nodeId` (the LOWERED id that matched). ⚠ With `entered` (an attribute id) it is a state breakpoint: `nodeId` is the state or group, and generation `gen` WAS run |
 | `traceTargetLost` | ⚠ `kind: 'cell' \| 'agent' \| 'both'` **on the protocol** — `'both'` only for a sandbox breach, which ends the session. Explicit so the main thread never infers the kind from the prose `reason`. |
 | `traceCompileErrors` | Per-root eval failures. A trace build that fails to eval is a **compiler bug**, so it is surfaced rather than swallowed. |
 
@@ -324,8 +325,8 @@ and the Values tab's whole shape is `current → next`. It is read **at the trac
 writes: a later main-thread `getState` answers at some other time, and a trace taken before generation N
 must be paired with the state of generation N — the state the rule actually read. Keyed by attribute id
 for a cell (plus `orientation` when variegated); for an agent, by attribute id plus the engine field
-names the agent inspector uses (`x`, `y`, `z`, `vx`, `vy`, `vz`, `radius`, `targetRadius`, `age`,
-`bondDegree`, `density`). Absent for a global root, which has no element.
+names the agent inspector uses, with a `#` before them (`#x`, `#radius`, `#age`, …). ⚠ The `#` is needed:
+an attribute may have the id `age`, and one overwrote the other. Absent for a global root, which has no element.
 
 ### The three cadences
 
@@ -455,6 +456,7 @@ recognise degrades to the generic fallback rather than putting worker prose on s
 | `asyncAgents` | agent attributes are single-buffered (the engine default) |
 | `indicators` | the rule accumulates into an indicator every OTHER element also writes this generation |
 | `agentField` | the agents deposit into a cell field AFTER the trace point |
+| `periodicEvents` | a periodic event of this generation, which also runs AFTER the trace point, changes more than model attributes, or by chance |
 | `staleAgentHash` | a spatial-hash query against a hash built for an earlier generation |
 | `rng` | the sandbox draws from its own per-(element, generation) stream, so the draws differ from the real run's |
 
@@ -464,14 +466,23 @@ inlined PCG step, `usesIndicatorWrite` for an `_indicators[…] =` / `+=` / `-=`
 side, and it is *how much this moves the answer*:
 
 ```
-cell:   asyncCells → indicators → agentField → rng
-agent:  asyncAgents → indicators → staleAgentHash → rng
+cell:   asyncCells → periodicEvents → indicators → agentField → rng
+agent:  asyncAgents → periodicEvents → indicators → staleAgentHash → rng
 ```
 
 *An out-of-order turn beats a shared accumulator beats a deposit that has not landed yet beats a stale
 bin beats a different random draw.* `staleAgentHash` additionally requires `currentAgentHashGen !==
 generation`; `agentField` requires the model's agents to actually deposit into a field, because the agent
 step runs **before** the cell step.
+
+A root that runs once (an event, an init) is only ever `rng` or exact: it is traced just before it runs.
+
+**Periodic events are foretold where that is possible** (`foretellEvents`). They run after the trace point
+and before the rule, and a state machine of the whole model may change its state in just this generation. So
+the due events run in the sandbox first, in the engine's order, and the rule is traced with the model
+attributes they leave. An event that changes anything else (cells, agents, indicators), or draws a random
+number, gives the term `periodicEvents` instead. `verify-model-machines.mjs` section F compares every trace
+that calls itself exact with what the cell or agent really becomes.
 
 ## The main thread
 
@@ -673,10 +684,10 @@ nodes emit no code.
   origin has a record" then lights the whole chain, dots included, **with no path walking per trace**.
 - **Macro scopes** go through the two id spaces above: `buildMacroDefIndex` maps every macro INSTANCE to
   the DEF it instantiates (and is published to the store so `breakpointLoweredIds` resolves a def-scoped
-  mark the same way), and `buildMacroOutputMap` maps a def id to which of the instance's OUTPUT ports
-  carries which inner port. A macro instance's output wire therefore carries the inner `macroOutput`
-  bridge source's record — ⚠ **one level deep** (`depth === scope.length + 1`); deeper resolves to no
-  port key at all. ⚠ The editor's scope stack carries a leading `'root'` sentinel that names no def and
+  mark the same way). **A macro is not in the compiled rule**, `expandMacros` joins its wires, so
+  [traceMarks.ts](src/trace/traceMarks.ts) asks for the real port behind a wire: into a macro at any depth,
+  and THROUGH one that only passes the wire on, which has no record of its own and is lit when what it
+  joins ran. ⚠ The editor's scope stack carries a leading `'root'` sentinel that names no def and
   is filtered out before any of this.
 - ⚠ **The mount race.** Entering a macro is TWO passive effects in one flush: the highlighter (declared
   earlier, so it runs FIRST and already sees the new `currentScope`) and the scope effect that actually
@@ -845,6 +856,18 @@ The numbers-to-sentences logic lives in the DOM-free `traceValues.ts`, driven by
 panel renders what it returns and decides nothing about what a write MEANS. `formatNumber` / `formatNI`
 are shared with the tooltip so the two surfaces cannot print a value differently.
 
+## State machines
+
+`stateMachines.ts` turns a machine into nodes that nobody drew ([`state-machines.md`](state-machines.md)), and those are what a trace records. **No generated node may ever be shown**: every one resolves to an arrow, a state, a group, the Run node, or a node of an owned graph.
+
+- **The origin.** Each generated node carries `data.made` (whom it stands for), written where it is made. `machineOrigins` ([machineTrace.ts](src/modeler/vpl/compiler/machineTrace.ts)) turns that into entries of the origin table. The path of a record goes through the Run node **as if it were a macro**: `[…, <Run node>, <owned graph id>, …]`; in the editor's scope the Run node is the diagram. ⚠ A new kind of generated node needs its mark. Section T of `verify-state-machines.mjs` fails without one.
+- **What proves that something ran** is its `f` record, never a `v` record: the inputs of an arrow are often computed although it is never asked.
+- **Reading** ([traceMachines.ts](src/trace/traceMachines.ts)): `machineRuns` gives the state it was in, the arrows asked with their answers, the one that fired, the graphs that ran. `stepEvents` reduces the events to what a user calls a step; the cursor counts THESE, so `]` walks over a machine in readable steps. [machineText.ts](src/trace/machineText.ts) puts them into words.
+- **On the diagram** ([diagramTrace.ts](src/trace/diagramTrace.ts), shown by [liveDiagram.tsx](src/modeler/stateMachine/liveDiagram.tsx)): the filled state is the one **on the board**, also when no machine ran. A dashed outline is where the generation leads to. With a cursor past the arrival the filling moves there.
+- **Breakpoints on arrows** are breakpoints on the generated nodes that choose one of its exits, and pause BEFORE the generation, as on a node.
+- **Breakpoints on states and groups** pause right AFTER the generation in which the traced one came to it. ⚠ They are read from the attribute itself, not from the trace: a trace is a forecast that can be wrong (random numbers, order of agents), and a state can also change by Set Attribute, another agent or an owner that changed. Every batch loop calls `traceEntered()` right after a generation; a new loop must do so too. After such a pause the trace may have gone another way: then no arrow is claimed (`instead`), and a line under the diagram says so.
+- **A machine of the whole model** has no single cell or agent, so its diagram shows no trace, no counts and no breakpoints, and while something is traced a line says why. In Live it marks the state the model is in now (`useModelValue`, from the values the simulator's Settings show, so at 10 Hz).
+
 ## UI doctrine — every control
 
 Per `CLAUDE.md`'s *an enabled control must do something*: structurally impossible ⇒ **hide**; temporarily
@@ -856,6 +879,7 @@ unavailable ⇒ **grey with the reason**.
 | The **Trace panel** | **HIDE** outside Live and with no target | an empty drawer would steal height from the graph |
 | The node context menu's **Breakpoint** item | **HIDE** outside Live; excluded on comments / groups / reroutes / macro boundary nodes | the trace cannot run there, and those nodes emit nothing |
 | **Resume / Pause**, **Step generation**, **✕** | **ENABLED** always | the transport's own handlers; ✕ must work even while the lost notice is up |
+| **Breakpoint** in the menu of a state, group or arrow | **HIDE** outside Live and on a diagram of the whole model | there is no traced element that could reach it |
 | **Back one node** / **Step node** | **GREY with the reason** at the ends of the trace | one press away from being available again |
 | **Whole trace** | **GREY with the reason** when the cursor is already `null` | same |
 | The Live-bar **chip** | shown only while a target exists — but the **lost notice renders outside that condition** | the target is gone precisely when the reason matters |
@@ -880,6 +904,8 @@ Stated up front in the UI (the `approximate` badge), in Help, and here.
 ```bash
 node scripts/test-rule-trace.mjs                            # the feature harness, § A–K
 node scripts/check-compile-identity.mjs --compare <base>    # I1 + the six trace surfaces
+node scripts/verify-state-machines.mjs --part=T:0:10        # the traced state, arrow and actions == the interpreter's
+node scripts/verify-live-diagram.mjs                        # state breakpoints and counts in the real worker
 node scripts/parity-agent-wasm.mjs
 node scripts/verify-agent-render.mjs
 node scripts/verify-sparse-stepping.mjs
@@ -902,6 +928,7 @@ exists in that shape for exactly this reason) and every claim is negative-contro
 | I | **The editor graph maths** — edge / reroute origins, value cones, `originInEditorScope` |
 | J | **Values (P5)** — raw writes back into the sentences the panel shows, and nothing left unclaimed |
 | K | **The P7b findings** — the write-side name, the root record, the sandbox method policy |
+| (in I, L) | **State machines** in words and on the diagram, and macros that only pass a wire on |
 | L | **Canvas focus (P8)** — where to go (`focusTargetForOrigin`, in DEF space, inner node not instance) and whether to move at all (`nodeFullyInView`) |
 
 ⚠ **A new emitted surface MUST be added to `check-compile-identity.mjs`** — the six trace surfaces are on
@@ -933,8 +960,6 @@ None of these is a defect; each is a deliberate boundary. The register with its 
 - ⚠ **A breakpoint set inside a macro arms in EVERY instance of that def.** The editor's scope stack
   names defs, not instances, so a def-scoped mark is the only thing it can express. The honest reading of
   a def-scoped editor — but it surprises anyone who set the mark while looking at one instance.
-- **Macro output bridging is one level deep**: a macro instance's output wire carries the inner
-  `macroOutput` bridge source's record; a chain of bridges deeper than one is not walked.
 - **The agent hash used by a trace is the previous generation's** at the trace point — surfaced as
   `approximateReason: 'staleAgentHash'` rather than papered over with a rebuild the trace would pay for.
 - **Out of scope** (brainstorm § 5): conditional breakpoints, breakpoints on value nodes, data

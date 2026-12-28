@@ -461,7 +461,7 @@ function buildCellExtraRows(input: TraceRowsInput, ctx: RowCtx): void {
 
   // Orientation (variegated models only — the snapshot carries it only then).
   const ow = take('w_orientation', idx);
-  const oCur = ctx.snap?.orientation;
+  const oCur = ctx.snap?.['#orientation'];
   if (ow || oCur !== undefined) {
     const base = oCur !== undefined ? oCur : ow!.prev;
     const next = ow ? ow.value : base;
@@ -561,7 +561,7 @@ function buildCellExtraRows(input: TraceRowsInput, ctx: RowCtx): void {
  *  structural requests, field deposits and the sprite. */
 function buildAgentExtraRows(input: TraceRowsInput, ctx: RowCtx): void {
   const { rows, take, elementIdx: id, snap } = ctx;
-  const is3dAgents = snap?.z !== undefined;
+  const is3dAgents = snap?.['#z'] !== undefined;
 
   const axes = is3dAgents ? ['X', 'Y', 'Z'] : ['X', 'Y'];
   const lower = is3dAgents ? ['x', 'y', 'z'] : ['x', 'y'];
@@ -569,7 +569,7 @@ function buildAgentExtraRows(input: TraceRowsInput, ctx: RowCtx): void {
   // POSITION — normally NOT written by a rule (the integrator moves the agent),
   // so the row shows the current position and says so only when something wrote.
   const posW = axes.map(a => take(`_agent${a}`, id));
-  const posCur = lower.map(k => snap?.[k] ?? 0);
+  const posCur = lower.map(k => snap?.[`#${k}`] ?? 0);
   if (snap || posW.some(Boolean)) {
     const next = posW.map((w, i) => (w ? w.value : posCur[i]!));
     const changed = posW.some((w, i) => w !== undefined && w.value !== posCur[i]);
@@ -583,7 +583,7 @@ function buildAgentExtraRows(input: TraceRowsInput, ctx: RowCtx): void {
   // VELOCITY — `_agentVX` / `_agentVY` / `_agentVZ` (the ABI spells the axis in
   // upper case; getting that wrong is a silently empty row, not an error).
   const velW = axes.map(a => take(`_agentV${a}`, id));
-  const velCur = lower.map(k => snap?.['v' + k] ?? 0);
+  const velCur = lower.map(k => snap?.[`#v${k}`] ?? 0);
   if (snap || velW.some(Boolean)) {
     const next = velW.map((w, i) => (w ? w.value : velCur[i]!));
     const changed = velW.some((w, i) => w !== undefined && w.value !== velCur[i]);
@@ -612,7 +612,7 @@ function buildAgentExtraRows(input: TraceRowsInput, ctx: RowCtx): void {
     ['_agentAge', 'age', 'Age'],
   ] as const) {
     const w = take(param, id);
-    const cur = snap?.[key];
+    const cur = snap?.[`#${key}`];
     if (!w && cur === undefined) continue;
     const base = cur !== undefined ? cur : w!.prev;
     const next = w ? w.value : base;
@@ -808,6 +808,7 @@ export function approximateReason(opts: {
     case 'indicators':
       return 'approximate — the rule accumulates an indicator other cells also write this generation';
     case 'agentField': return 'approximate — agents deposit into the field after this trace';
+    case 'periodicEvents': return 'approximate — a periodic event of this generation changes something after this trace';
     case 'staleAgentHash': return 'approximate — the neighbour hash was built a generation ago';
     case 'rng': return 'approximate — the rule draws random numbers';
     default: break;

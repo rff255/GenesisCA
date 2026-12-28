@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Background, BackgroundVariant, Controls, ReactFlow, useReactFlow, ViewportPortal,
   type Node, type NodeChange, type NodeProps, type SelectionMode,
@@ -18,8 +18,9 @@ import { useThemeTokens } from '../../styles/useThemeTokens';
 import { diagramScopeId, getSavedGraphViewport, setSavedGraphViewport, showGridGlobal, snapEnabledGlobal } from '../vpl/graphState';
 import { arrowShapes, type ArrowShape, type Point } from './arrowShapes';
 import { select, useDiagramSelection } from './diagramSelection';
-import { capital, newcomers, useDiagramTools } from './diagramTools';
+import { capital, newcomers, useDiagramLive, useDiagramTools } from './diagramTools';
 import { DiagramMenu, type MenuPlace } from './DiagramMenu';
+import { BreakpointDot, Count } from './liveDiagram';
 import { NameField } from './NameField';
 import styles from './StateDiagram.module.css';
 
@@ -102,13 +103,17 @@ function BoxName({ id }: { id: string }) {
 }
 
 function StateBox({ id, data }: NodeProps<Node<BoxData>>) {
-  const { attr, d, subject } = useDiagramTools();
+  const { attr, d, subject } = useDiagramTools(), { counts, trace } = useDiagramLive();
   const start = d.states[Number(attr.defaultValue) || 0]?.id === id;
   const of = d.groups.filter(g => g.initialStateId === id).map(g => g.name);
   return (
-    <div className={`${styles.state} ${data.hot ? styles.hot : ''}`}>
+    <div
+      className={`${styles.state} ${data.hot ? styles.hot : ''}`} data-trace={trace?.at === id ? 'at' : trace?.to === id ? 'to' : undefined}
+      title={trace?.at === id ? (subject === 'model' ? 'The model is in this state now' : `The traced ${subject} is here`) : trace?.to === id ? `The traced ${subject} comes here in generation ${trace.gen}` : undefined}
+    >
+      <BreakpointDot id={id} />
       {start && <span className={styles.startDot} title={`${capital(newcomers(subject))} ${subject === 'model' ? 'starts' : 'start'} here`} />}
-      <BoxName id={id} />
+      {counts ? <span className={styles.nameAndCount}><BoxName id={id} /><Count id={id} /></span> : <BoxName id={id} />}
       {of.length > 0 && <span className={styles.groupStart} title={`An arrow to ${of.join(' or ')} arrives here`}>▸</span>}
       <Badge id={id} />
       <Edges id={id} pull={data.pull} />
@@ -119,7 +124,7 @@ function StateBox({ id, data }: NodeProps<Node<BoxData>>) {
 function GroupBox({ id, data }: NodeProps<Node<BoxData>>) {
   return (
     <div className={`${styles.group} ${data.hot ? styles.hot : ''}`}>
-      <div className={styles.groupBar} style={{ height: GROUP_BAR }}><BoxName id={id} /><Badge id={id} /></div>
+      <div className={styles.groupBar} style={{ height: GROUP_BAR }}><BreakpointDot id={id} /><BoxName id={id} /><Count id={id} /><Badge id={id} /></div>
       <Edges id={id} pull={data.pull} />
       <span className={`nodrag ${styles.corner}`} onPointerDown={e => { if (e.button === 0) data.resize!(e, id); }} title="Drag to resize" />
     </div>
@@ -136,23 +141,27 @@ function Arrow({ shape, label, order, selected, bad, onSelect, onMenu, onEdit }:
   onMenu: (e: React.MouseEvent, id: string) => void;
   onEdit: (arrow: DiagramArrow) => void;
 }) {
-  const { attr } = useDiagramTools();
+  const { attr } = useDiagramTools(), { trace } = useDiagramLive();
   const { arrow, trunk, diamond, ways, label: at } = shape;
   const text = checkText(arrow.check), w = 6.4 * label.length + 12;
   const unfinished = arrow.check.kind === 'formula' && !arrow.check.expression.trim();
   const paths = [...(trunk ? [trunk] : []), ...ways.map(x => x.path)];
   const name = `${elementName(attr, arrow.from)} → ${arrow.exits.map(x => elementName(attr, x.to)).join(' / ')}`;
+  const asked = trace?.arrows.get(arrow.id), lit = (exitId: string): 'taken' | undefined => (trace?.exits.has(exitId) ? 'taken' : undefined);
+  const answer = asked ? `\nGeneration ${trace!.gen}: ${asked.fired ? 'fires' : 'no'}${asked.why && ` (${asked.why})`}` : '';
   return (
     <g
+      data-trace={asked?.fired ? 'taken' : undefined}
       className={`${styles.arrow} ${selected ? styles.arrowSelected : ''} ${unfinished ? styles.arrowUnfinished : ''} ${bad ? styles.arrowBad : ''}`}
       onClick={e => onSelect(e, arrow.id)}
       onDoubleClick={() => onEdit(arrow)}
       onContextMenu={e => onMenu(e, arrow.id)}
     >
-      <title>{`${name}\n${text}`}</title>
+      <title>{`${name}\n${text}${answer}`}</title>
       {paths.map((p, i) => <path key={`hit${i}`} d={p} className={styles.arrowHit} />)}
-      {paths.map((p, i) => <path key={i} d={p} className={styles.arrowLine} />)}
-      {ways.map(x => <polygon key={x.exitId} points={x.head} className={styles.arrowHead} />)}
+      {trunk && <path d={trunk} className={styles.arrowLine} data-trace={asked?.fired ? 'taken' : undefined} />}
+      {ways.map(x => <path key={`line${x.exitId}`} d={x.path} className={styles.arrowLine} data-trace={lit(x.exitId)} />)}
+      {ways.map(x => <polygon key={x.exitId} points={x.head} className={styles.arrowHead} data-trace={lit(x.exitId)} />)}
       {diamond && <rect x={diamond.x - 6.5} y={diamond.y - 6.5} width={13} height={13} transform={`rotate(45 ${diamond.x} ${diamond.y})`} className={styles.diamond} />}
       <rect x={at.x - w / 2} y={at.y - 9} width={w} height={18} rx={3} className={styles.labelBox} />
       <text x={at.x} y={at.y + 4} className={styles.label}>{label}</text>
@@ -381,18 +390,18 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
     return () => document.removeEventListener('keydown', onKey);
   }, [onUp, pick, remove]);
 
-  // Bring what is new, or was selected elsewhere, into view.
-  const seen = useRef(reveal);
+  // Bring what is new, or was selected elsewhere, into view; also when the diagram was opened for it.
+  const [ready, setReady] = useState(false);
   useEffect(() => {
-    if (seen.current === reveal) return;
-    seen.current = reveal;
+    if (!ready || revealed === reveal) return;
     const id = now.current.chosen[0], box = id && rectOf(now.current.d, id);
     const at = box ? centerOf(box) : shapes.find(s => s.arrow.id === id)?.label;
-    if (!at) return;
+    if (!at) return; // it may be on another diagram, which is just being opened
+    revealed = reveal;
     const view = root.current!.getBoundingClientRect(), p = rf.flowToScreenPosition(at);
     const seenNow = p.x > view.left + 100 && p.x < view.right - 100 && p.y > view.top + 60 && p.y < view.bottom - 60;
     if (!seenNow) void rf.setCenter(at.x, at.y, { zoom: rf.getZoom(), duration: 200 });
-  }, [reveal, rf, shapes]);
+  }, [ready, reveal, rf, shapes]);
 
   /** The view it opens with. Decided once: React Flow would fit again when `fitView` turns
    *  true, and the first state would jump away from where it was put. */
@@ -401,7 +410,8 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
     return saved ? { defaultViewport: saved } : { fitView: d.states.length > 0, fitViewOptions: { padding: 0.15, maxZoom: 1 } };
   });
   // Also when it was never moved: a new fit after a visit to a rule would shift everything.
-  useEffect(() => () => setSavedGraphViewport(diagramScopeId(attr.id), rf.getViewport()), [attr.id, rf]);
+  // A LAYOUT effect: when the others are cleaned up, React Flow has already gone back to its start.
+  useLayoutEffect(() => () => setSavedGraphViewport(diagramScopeId(attr.id), rf.getViewport()), [attr.id, rf]);
 
   const rank = (a: DiagramArrow): number | undefined => {
     const same = d.arrows.filter(x => x.from === a.from);
@@ -416,10 +426,10 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
         adding.current = e.ctrlKey || e.metaKey;
         setMenu(m => (m && !(e.target as Element).closest('[role="menu"]') ? null : m));
         const inside = groupAt(now.current.d, flowAt(e));
-        boxFrom.current = new Set((e.target as Element).classList.contains('react-flow__pane') ? groupPath(now.current.d, inside).map(g => g.id) : []);
+        boxFrom.current = new Set(onPane(e) ? groupPath(now.current.d, inside).map(g => g.id) : []);
       }}
       onDoubleClick={e => {
-        if (!(e.target as Element).classList.contains('react-flow__pane')) return;
+        if (!onPane(e)) return;
         const p = flowAt(e);
         newState({ x: p.x - STATE_W / 2, y: p.y - STATE_H / 2 }, groupAt(d, p));
       }}
@@ -432,10 +442,16 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
         onNodeDragStart={() => { setMenu(null); setLiveGraphDragging(true); }}
         onNodeDragStop={onDragStop}
         onNodeContextMenu={(e, n) => { e.preventDefault(); menuAt(e, { element: n.id }); }}
-        onPaneContextMenu={e => { e.preventDefault(); menuAt(e, { element: groupAt(d, flowAt(e)) }); }}
+        onPaneContextMenu={e => {
+          e.preventDefault();
+          // React Flow also calls this for what lies on the pane, before that gets its own
+          // event, which would then go to the menu that has just opened under the pointer.
+          if (onPane(e)) menuAt(e, { element: groupAt(d, flowAt(e)) });
+        }}
         onPaneClick={e => { const g = groupAt(d, flowAt(e)); pick(g ? [g] : []); }}
         onMove={(_e, v) => setSavedGraphViewport(diagramScopeId(attr.id), v)}
         {...opening}
+        onInit={() => setReady(true)}
         snapToGrid={snapEnabledGlobal}
         snapGrid={SNAP}
         nodesConnectable={false}
@@ -467,6 +483,9 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
           {shapes.map(s => (
             <span key={s.arrow.id} className={styles.arrowBadge} style={{ left: s.label.x + 3.2 * labels.get(s.arrow.id)!.length + 6, top: s.label.y - 15 }}><Badge id={s.arrow.id} /></span>
           ))}
+          {shapes.map(s => (
+            <span key={s.arrow.id} className={styles.arrowBreakpoint} style={{ left: s.label.x - 3.2 * labels.get(s.arrow.id)!.length - 20, top: s.label.y - 5 }}><BreakpointDot id={s.arrow.id} /></span>
+          ))}
         </ViewportPortal>
       </ReactFlow>
       <div className={styles.toolbar}>
@@ -481,6 +500,9 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
 }
 
 const NO_EDGES: never[] = [];
+const onPane = (e: { target: EventTarget | null }): boolean => (e.target as Element).classList.contains('react-flow__pane');
+/** The last request to bring something into view that was done. */
+let revealed = 0;
 
 /** All that lies inside something that is dragged: it comes along. */
 function insideOfAll(d: StateDiagram, at: Readonly<Record<string, Point>>): Set<string> {

@@ -1,6 +1,6 @@
 # Verification harnesses (`scripts/*.mjs`)
 
-> Area doc for **GenesisCA**. The project's regression net: 83 Node harnesses that run the SHIPPED
+> Area doc for **GenesisCA**. The project's regression net: 84 Node harnesses that run the SHIPPED
 > modules (esbuild-bundled where needed) rather than re-implementations. Generated from the script
 > headers on 2026-09-06 — regenerate rather than hand-editing when scripts are added.
 >
@@ -46,6 +46,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 
 | script | what it holds |
 |---|---|
+| `verify-live-diagram.mjs` | LIVE AND STATE DIAGRAMS — the real worker in Node, JS and WASM: counts per state against a recount of the saved board (dead agents, owned tags, 2D, 3D); state breakpoints against the run without them; the agent brush writes only what an agent has; an empty graph beside a full one. 9 source-mutation controls. ~2 min |
 | `verify-state-machines.mjs` | STATE MACHINES — the generated rule against an interpreter that shares no code with it: hand-written and random machines, cells and agents, JS and WASM, sync and async, 2D and 3D, the worker, what is refused, opened formulas, machines built with the editor's edits. Source-mutation controls always run; `--write <dir>` for `state-machine-gpu-page.mjs`. See [`state-machines.md`](state-machines.md). |
 | `verify-diagram-edits.mjs` | STATE DIAGRAM EDITS — every edit through the real reducer and undo history, random edits undone and redone to equal models, the deletion dialog against what is really deleted, the list of problems, the drawn arrows. Source-mutation controls always run. |
 | `verify-machine-operations.mjs` | STATE MACHINES CARRIED ABOUT — hand-written and random machines saved and loaded, duplicated with the copy in the original's place, exported and imported into an empty model and onto reversed options: each must hold together and do what the interpreter says, JS and WASM. Layers and dimension switched, 1500 randomly damaged files. Source-mutation controls run unless `--write` or `--sections` is given; `--models=<dir>` takes the models of a `verify-state-machines.mjs --write` run instead of making them. |
@@ -126,7 +127,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `test-positional-collision.mjs` | Behaviour test for the HARD positional collision (resolvePositionalCollisions): |
 | `test-rgba-colors.mjs` | RGBA colours — the regression standard for alpha through the colour-producer chain. |
 | `test-rule-cadence.mjs` | L2 — RULE CADENCE: `Get Generation` (universal) + `Periodic Step` (agents). |
-| `test-rule-trace.mjs` | RULE TRACE (§ A–K) — the trace build, the origin table, the sandbox, the editor maths and the Values rows, every claim negative-controlled. See [`rule-trace.md`](rule-trace.md). |
+| `test-rule-trace.mjs` | RULE TRACE (§ A–L) — the trace build, the origin table, the sandbox, the editor maths and the Values rows, every claim negative-controlled. See [`rule-trace.md`](rule-trace.md). |
 | `test-sprite-crop.mjs` | Sprite CROP + COLORIZE verification — the pure rules the decoder, the dialog and |
 | `test-sprite-sheet.mjs` | Sprite-sheet GRIDDING verification — the pure geometry + frame-selection rules |
 | `test-torus-neighbours.mjs` | TORUS SEAM regression test for the agent NEIGHBOUR QUERY (Get Nearby Agents / |

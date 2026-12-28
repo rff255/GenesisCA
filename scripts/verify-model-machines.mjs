@@ -46,6 +46,9 @@ export { isNodeAvailable } from './src/modeler/vpl/nodes/nodeValidation.ts';
 export { setActiveGraphKind } from './src/modeler/vpl/graphState.ts';
 export { describeGenerationPipeline } from './src/model/generationPipeline.ts';
 export { diagnoseTargets } from './src/model/targetDiagnosis.ts';
+export { traceCodesFromCompile } from './src/simulator/engine/traceProtocol.ts';
+export { resolveTraceOrigin } from './src/modeler/vpl/compiler/traceOrigin.ts';
+export { machineRuns } from './src/trace/traceMachines.ts';
 `;
 /** The worker expects to be alone in its thread. */
 const BANNER = { js: `
@@ -368,6 +371,7 @@ async function suite(M, sections, log, { random = [0, RANDOM], untilOne = false 
   if (sections.includes('C')) refusals(M, check);
   if (sections.includes('D')) needsOne(M, check);
   if (sections.includes('E')) await reports(M, check);
+  if (sections.includes('F')) await foretold(M, check, log);
   return { passed, failed };
 }
 
@@ -506,12 +510,98 @@ async function reports(M, check) {
   check('E a model without such rules reports nothing', 'modelAttrs' in step() ? 'it does' : '');
 }
 
+/** Section F: Rule Trace runs before a generation. The events of that generation may give
+ *  the model attributes, and so a machine of the model, other values before the rule reads
+ *  them. A trace that calls itself exact must say what the cell or agent really becomes. */
+async function foretold(M, check, log) {
+  const seen = { exact: 0, moved: 0, unsure: 0 };
+  const watch = async (label, model, how, spec, generations, look = () => '') => {
+    const its = structuredClone(model), { gridCells: cells, agents } = its.topologyMode;
+    await start(M, its, how);
+    globalThis.tellWorker({ type: 'updateModelAttrs', attrs: spec.start });
+    say({ type: 'reset', activeViewer: 'look', reqId: ++req }, 'stepped');
+    const c = cells ? M.compileGraph(its.graphNodes, its.graphEdges, its, { trace: true }) : null, a = agents ? M.compileAgentGraph(its.agentGraphNodes, its.agentGraphEdges, its, 0, { trace: true }) : null;
+    const codes = M.traceCodesFromCompile(c, a), arrays = { integer: Int32Array, tag: Int32Array, float: Float64Array, bool: Uint8Array }, typeOf = id => [...its.attributes, ...its.agentAttributes].find(x => x.id === id).type;
+    for (const kind of [cells && 'cell', agents && 'agent'].filter(Boolean)) {
+      const at = kind === 'cell' ? 7 : 2;
+      globalThis.tellWorker({ type: 'setTrace', target: kind === 'cell' ? { kind, idx: at } : { kind, id: at }, codes, breakpoints: [], states: [], everyGen: true });
+      for (let g = 0; g < generations; g++) {
+        const before = say({ type: 'getState' }, 'state').modelAttrs;
+        globalThis.workerSays.length = 0;
+        globalThis.tellWorker({ type: 'step', count: 1, activeViewer: 'look' });
+        const t = globalThis.workerSays.find(m => m.type === 'trace' && m.root === (kind === 'cell' ? 'step' : 'agentBehaviour'));
+        const s = say({ type: 'getState' }, 'state'), now = kind === 'cell' ? s.attributes : s.agents.attrs, moved = JSON.stringify(before) !== JSON.stringify(s.modelAttrs);
+        if (!t) { check(`F ${label}, ${kind}`, `no trace: ${JSON.stringify(globalThis.workerSays.map(m => m.message ?? m.type))}`); return; }
+        const event = globalThis.workerSays.find(m => m.type === 'trace' && /eriodic/.test(m.root));
+        if (event?.approximate && event.approximateReason !== 'rng') { check(`F ${label}, ${kind}`, `an event is called approximate: ${event.approximateReason}`); return; }
+        const wrong = look(t, before, s, c);
+        if (wrong) { check(`F ${label}, ${kind}`, `generation ${t.gen}: ${wrong}`); return; }
+        if (t.approximate) { seen.unsure++; continue; }
+        seen.exact++;
+        if (moved) seen.moved++;
+        for (const [id, x] of Object.entries(now)) {
+          const real = new arrays[typeOf(id)](x.buffer)[at], said = t.writes.find(w => w.index === at && w.param === `w_${id}`)?.value ?? t.snapshot[id];
+          if (Number(said) !== real) { check(`F ${label}, ${kind}`, `generation ${t.gen}: ${id} becomes ${real}, the trace says ${said}`); return; }
+        }
+      }
+      check(`F ${label}, ${kind}`, '');
+    }
+  };
+  for (let seed = 0; seed < SHAPES.length; seed++) {
+    const shape = SHAPES[seed], spec = randomSpec(seed, shape);
+    await watch(nameOf(shape), modelOf(spec), { cellsWasm: shape.cells && seed % 2 === 1, agentsWasm: seed % 2 === 1 }, spec, 12);
+  }
+  // A machine of the cells that asks for the generation, for how many cells have a value, and
+  // for the state of the machine of the model, which changes in this very generation.
+  const spec = bare({ events: [{ on: 'cells', period: 1, phase: 0, do: [{ run: 'season' }] }], step: [{ run: 'season' }] });
+  spec.machines[0].arrows = [{ from: 'A0', to: 'A1' }, { from: 'A1', to: 'A0' }];
+  const model = modelOf(spec), kind = model.attributes.find(a => a.id === 'kind');
+  const ask = [{ name: 'g', kind: 'generation' }, { name: 'n', kind: 'indicator', indicatorId: 'byKind', category: KINDS[0] }, { name: 's', kind: 'state', attributeId: 'season', stateId: model.attributes.find(a => a.id === 'season').diagram.states[1].id }];
+  const arrow = (from, to, expression) => ({ id: `k${from}`, from: KINDS[from], check: { kind: 'formula', expression, inputs: ask }, exits: [{ id: `x${from}`, to: KINDS[to] }] });
+  kind.diagram = { states: KINDS.map((id, i) => ({ id, x: i, y: 0 })), groups: [], arrows: [arrow(0, 1, 'g > 1 AND n > 0 AND s'), arrow(1, 2, 'g > 1 AND n = 0 AND s'), arrow(2, 0, 'g > 1 AND n = 0 AND NOT s')] };
+  model.graphNodes.filter(n => n.data.nodeType === 'runStateMachine').at(-1).data.config.attributeId = 'season';
+  const runs = model.graphNodes.filter(n => n.data.nodeType === 'runStateMachine'), under = n => { const e = model.graphEdges.find(x => x.target === n.id && x.targetHandle.includes('flow')); return model.graphNodes.find(x => x.id === e.source).data.nodeType; };
+  runs.find(n => under(n) === 'step').data.config.attributeId = 'kind';
+  let asked = 0, start0 = null;
+  for (const cellsWasm of [false, true]) {
+    await watch(`what a formula was asked with, ${cellsWasm ? 'WASM' : 'JS'}`, model, { cellsWasm }, spec, 14, (t, before, after, compiled) => {
+      const table = compiled.trace.origin, run = M.machineRuns(t.events, id => M.resolveTraceOrigin(id, table), id => model.macroDefs.find(d => d.id === id)?.owner)[0];
+      const holds = start0; // the board before this generation
+      start0 = Array.from(new Int32Array(after.attributes.kind.buffer));
+      if (!run || run.tested.length !== 1) return `${run?.tested.length ?? 'no'} arrows asked, want 1`;
+      const got = Object.fromEntries([...run.tested[0].inputs].map(([k, v]) => [k, Number(v)]));
+      const want = { g: t.gen, n: holds && t.gen > 0 ? holds.filter(k => k === 0).length : start0.filter(k => k === 0).length, s: after.modelAttrs.season };
+      asked++;
+      return JSON.stringify(Object.entries(got).sort()) === JSON.stringify(Object.entries(want).sort()) ? '' : `asked with ${JSON.stringify(got)}, want ${JSON.stringify(want)}`;
+    });
+  }
+  // While it plays, the trace after a step is of the generation that comes next.
+  await start(M, structuredClone(model), { cellsWasm: true });
+  const c = M.compileGraph(model.graphNodes, model.graphEdges, model, { trace: true });
+  globalThis.tellWorker({ type: 'setTrace', target: { kind: 'cell', idx: 7 }, codes: M.traceCodesFromCompile(c, null), breakpoints: [], states: [], everyGen: false });
+  await pause(5);
+  const wrong = [];
+  for (let g = 1; g < 10; g++) {
+    globalThis.workerSays.length = 0;
+    globalThis.tellWorker({ type: 'step', count: 1, activeViewer: 'look' });
+    const t = globalThis.workerSays.findLast(m => m.type === 'trace' && m.root === 'step'), s = say({ type: 'getState' }, 'state');
+    const run = t && M.machineRuns(t.events, id => M.resolveTraceOrigin(id, c.trace.origin), id => model.macroDefs.find(d => d.id === id)?.owner)[0];
+    const got = run && ['g', 'n', 's'].map(k => Number(run.tested[0]?.inputs.get(k))), want = [g, new Int32Array(s.attributes.kind.buffer).filter(k => k === 0).length, 1 - s.modelAttrs.season];
+    if (String(got) !== String(want)) wrong.push(`${got}, want ${want}`);
+  }
+  check('F a trace after a step is of the next generation', wrong.join('; '));
+  check('F enough was foretold', seen.moved > 30 && seen.unsure > 10 && asked === 28 ? '' : JSON.stringify({ ...seen, asked }));
+  log(`      ${JSON.stringify(seen)}, ${asked} formulas`);
+}
+
 // ===========================================================================
 // Negative controls
 // ===========================================================================
 const WORKER = 'src/simulator/engine/sim.worker.ts', VALUES = 'src/simulator/engine/ruleValues.ts', SCANS = 'src/modeler/vpl/compiler/graphScans.ts', MACHINES = 'src/modeler/vpl/compiler/stateMachines.ts';
 const breaks = (what, hits, from, to, file = WORKER) => ({ what, hits, edits: [{ file, from, to }] });
 const CONTROLS = [
+  breaks('a trace reads the model attributes of before the events', 'F', 'attrs = r.modelAttrs ?? attrs;', ''),
+  breaks('a trace calls itself exact although an event changes more', 'F', "return 'unknown';\n    attrs", 'continue;\n    attrs'),
   breaks('indicators are measured once per frame', 'A', 'function advanceGeneration(by = 1): void { setGeneration(generation + by); boardChanged(); }', 'function advanceGeneration(by = 1): void { setGeneration(generation + by); generationBegun = false; }'),
   breaks('an edit does not measure again', 'A', "if (msg.type !== 'step') boardChanged();", ''),
   breaks('WASM does not get the new value', 'A', 'function shareModelAttrs(): void {\n  syncModelAttrsToMemory();', 'function shareModelAttrs(): void {'),
@@ -570,7 +660,7 @@ if (partArg) {
 rmSync(dir, { recursive: true, force: true });
 if (WRITE) mkdirSync(WRITE, { recursive: true });
 const slice = (kind, n, parts) => Array.from({ length: parts }, (_, i) => `${kind}:${Math.floor((i * n) / parts)}:${Math.floor(((i + 1) * n) / parts)}`);
-const queue = [...slice('A', RANDOM, 3), 'BCDE', ...(WRITE ? [] : slice('Z', CONTROLS.length, 4))];
+const queue = [...slice('A', RANDOM, 3), 'BCDEF', ...(WRITE ? [] : slice('Z', CONTROLS.length, 4))];
 let failures = 0;
 const lane = async () => {
   for (let part = queue.shift(); part; part = queue.shift()) {
