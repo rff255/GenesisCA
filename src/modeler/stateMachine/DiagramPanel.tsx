@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import type { DiagramArrow } from '../../model/types';
 import {
   addOwnedAttribute, moveArrowEnd, optionsWith, renameElement, reorderArrow, setCheck, siblingsOf, startIn, startOfGroup,
@@ -10,6 +10,7 @@ import { formulaProblem, type MachineProblem } from '../vpl/compiler/stateMachin
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useListReorder } from '../panels/useListReorder';
 import { useOpenAttribute } from './openAttribute';
+import { setDock } from './diagramDock';
 import { select, useDiagramSelection } from './diagramSelection';
 import { capital, newcomers, nodeLabel, useDiagramTools, whyNoGraph } from './diagramTools';
 import { FormulaEditor } from './FormulaEditor';
@@ -18,10 +19,7 @@ import { StateSelect } from './StateSelect';
 import styles from './StateDiagram.module.css';
 
 /** What is selected on the diagram, or the diagram itself. */
-export function DiagramPanel({ drawer, onClose, onRemoveDiagram, openCheck, addExitTo }: {
-  /** Over the diagram, in a narrow window: it can be closed. */
-  drawer: boolean;
-  onClose: () => void;
+export function DiagramPanel({ onRemoveDiagram, openCheck, addExitTo }: {
   onRemoveDiagram: () => void;
   openCheck: (arrow: DiagramArrow) => void;
   addExitTo: (arrow: DiagramArrow) => void;
@@ -32,18 +30,13 @@ export function DiagramPanel({ drawer, onClose, onRemoveDiagram, openCheck, addE
   const title = ids.length > 1 ? `${ids.length} selected`
     : arrow ? `Arrow: ${elementName(attr, arrow.from)} → ${arrow.exits.map(x => elementName(attr, x.to)).join(' / ')}`
       : id ? `${d.groups.some(g => g.id === id) ? 'Group' : 'State'}: ${elementName(attr, id)}` : `Diagram: ${attr.name}`;
+  useLayoutEffect(() => { setDock({ title }); }, [title]);
   return (
-    <aside className={`${styles.panel} ${drawer ? styles.drawer : ''}`} aria-label={title}>
-      <div className={styles.panelTitle}>
-        <span>{title}</span>
-        {drawer && <button className={styles.button} onClick={onClose} title="Close this panel">✕</button>}
-      </div>
-      <div className={styles.panelBody} key={id ?? ids.length}>
-        {ids.length > 1 ? <SeveralPanel ids={ids} />
-          : arrow ? <ArrowPanel arrow={arrow} openCheck={openCheck} addExitTo={addExitTo} />
-            : id ? <ElementPanel id={id} /> : <WholePanel onRemoveDiagram={onRemoveDiagram} />}
-      </div>
-    </aside>
+    <div className={styles.panelBody} key={id ?? ids.length}>
+      {ids.length > 1 ? <SeveralPanel ids={ids} />
+        : arrow ? <ArrowPanel arrow={arrow} openCheck={openCheck} addExitTo={addExitTo} />
+          : id ? <ElementPanel id={id} /> : <WholePanel onRemoveDiagram={onRemoveDiagram} />}
+    </div>
   );
 }
 

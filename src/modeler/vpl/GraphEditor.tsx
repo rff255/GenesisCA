@@ -2167,7 +2167,7 @@ export function GraphEditorInner() {
       const diagram = diagramOfScope(want[want.length - 1]);
       if (diagram) {
         traceFocusPendingRef.current = null;
-        select(diagram, [req.nodeId], { reveal: true, shown: true });
+        select(diagram, [req.nodeId], { reveal: true });
         return;
       }
       traceFocusPendingRef.current = {

@@ -1,5 +1,5 @@
 import type { PanelId } from './ActivityBar';
-import type { RightPanelId } from './RightActivityBar';
+import type { RightTabs } from './RightActivityBar';
 import type { PropertiesTab } from './panels/propertiesWidgets';
 
 // Module-level snapshot of the ModelerView's panel/selection UI state. ModelerView
@@ -13,9 +13,10 @@ import type { PropertiesTab } from './panels/propertiesWidgets';
 // modeler session state.
 export const modelerUiState: {
   activePanel: PanelId | null;
-  activeRightPanel: RightPanelId | null;
+  rightTabs: RightTabs;
   lastLeftPanel: PanelId;
-  lastRightPanel: RightPanelId;
+  /** The right tab used last: Explorer, or the one beside it. */
+  lastRightIsExplorer: boolean;
   selectedByPanel: Partial<Record<PanelId, string | null>>;
   /** Which rule graph the editor is showing (Cells / Agents / Overseer).
    *  Persists across a Modeler↔Simulator round-trip (GraphEditor unmounts and
@@ -27,9 +28,10 @@ export const modelerUiState: {
   propertiesTab: PropertiesTab;
 } = {
   activePanel: 'properties',
-  activeRightPanel: null,
+  // What is selected on a state diagram is edited in its panel, so that one starts open.
+  rightTabs: { explorer: false, palette: false, diagram: true },
   lastLeftPanel: 'properties',
-  lastRightPanel: 'palette',
+  lastRightIsExplorer: false,
   selectedByPanel: {},
   activeGraph: 'cells',
   propertiesTab: 'setup',

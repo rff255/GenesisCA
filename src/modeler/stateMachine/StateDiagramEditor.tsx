@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ReactFlowProvider } from '@xyflow/react';
 import type { CAModel, DiagramArrow } from '../../model/types';
 import { useModel } from '../../model/ModelContext';
@@ -12,15 +13,14 @@ import { hasWhenDivided, machineProblems, runsOf } from '../vpl/compiler/machine
 import { useAskedDeletions } from './askedDeletions';
 import { DiagramPanel } from './DiagramPanel';
 import { StateDiagramCanvas } from './StateDiagramCanvas';
-import { select, useDiagramSelection } from './diagramSelection';
+import { dockBody, setDock, showDiagramPanel, useDock } from './diagramDock';
+import { revealSelected, select } from './diagramSelection';
 import { DiagramLiveContext, DiagramToolsContext, type DiagramTools } from './diagramTools';
 import { LiveBar, useLiveDiagram } from './liveDiagram';
 import styles from './StateDiagram.module.css';
 
-/** Below this the panel lies over the diagram, which keeps at least 360 px. */
-const ROOM_FOR_BOTH = 660;
-
-/** The state diagram of a tag attribute, in the place of the rules canvas. */
+/** The state diagram of a tag attribute, in the place of the rules canvas, and what is in
+ *  the Diagram tab of the right side panel. */
 export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
   attrId: string;
   /** The breadcrumb. */
@@ -37,23 +37,28 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
   /** The arrow that needs a graph before it can have another exit. */
   const [forExit, setForExit] = useState<DiagramArrow | null>(null);
   const { deleteFrom, dropDiagram, dialog } = useAskedDeletions();
-  const { ids, shown } = useDiagramSelection(attrId, d);
   const { live, notes, ...bar } = useLiveDiagram(model, attr);
 
-  // --- room ---
-  const root = useRef<HTMLDivElement>(null);
-  /** Unknown until it is measured. The canvas waits for it: it is fitted once, to the room it has then. */
-  const [narrow, setNarrow] = useState<boolean>();
-  const [drawer, setDrawer] = useState(false);
+  // --- the side panel ---
+  /** The canvas waits for the panel to take its place: it is fitted once, to the room it has then. */
+  const [placed, setPlaced] = useState(false);
   useLayoutEffect(() => {
-    setNarrow(root.current!.clientWidth < ROOM_FOR_BOTH);
-    const seen = new ResizeObserver(([e]) => setNarrow(e!.contentRect.width < ROOM_FOR_BOTH));
-    seen.observe(root.current!);
-    return () => seen.disconnect();
+    setDock({ open: true });
+    setPlaced(true);
+    return () => setDock({ open: false });
   }, []);
-  // In a narrow window a selection opens the panel, and letting go of it closes it.
-  // What Rule Trace shows, step after step, would lie under it.
-  useEffect(() => { setDrawer(ids.length > 0 && !shown); }, [ids, shown]);
+  const { body } = useDock();
+  // When the panel opens later, it takes room from the canvas, and what is selected may have
+  // been there. Not when both open together: then the diagram comes back as it was left.
+  const wasClosed = useRef(false);
+  useEffect(() => {
+    if (body && !wasClosed.current) return;
+    const t = setTimeout(() => {
+      wasClosed.current = !body;
+      if (body) revealSelected(attrId);
+    }, 100); // the canvas knows its new size by then
+    return () => clearTimeout(t);
+  }, [attrId, body]);
 
   // --- what is worth telling; it need not keep up with every keystroke ---
   const settled = useDeferredValue(model);
@@ -88,6 +93,7 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
   }, [attrId]);
   const addExitTo = useCallback((arrow: DiagramArrow) => {
     select(attrId, [arrow.id]);
+    showDiagramPanel(); // where the exit goes is said there
     if (arrow.check.kind === 'graph') edit(withExit(arrow));
     else setForExit(arrow);
   }, [attrId, edit, withExit]);
@@ -96,8 +102,8 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
   const editArrow = useCallback((arrow: DiagramArrow) => {
     if (arrow.check.kind === 'graph') { open('check', arrow.id); return; }
     select(attrId, [arrow.id]);
-    setDrawer(true);
-    setTimeout(() => root.current?.querySelector<HTMLTextAreaElement>(`[data-formula="${arrow.id}"]`)?.focus(), 50);
+    showDiagramPanel();
+    setTimeout(() => dockBody()?.querySelector<HTMLTextAreaElement>(`[data-formula="${arrow.id}"]`)?.focus(), 50);
   }, [attrId, open]);
 
   const tools = useMemo((): DiagramTools | null => (attr && d ? {
@@ -107,25 +113,20 @@ export function StateDiagramEditor({ attrId, path, onOpen, onUp, onShowNode }: {
 
   return (
     <DiagramToolsContext.Provider value={tools}>
-      <div ref={root} className={styles.editor}>
-        <div className={styles.main}>
-          <div className={styles.bar}>{path}<LiveBar {...bar} /></div>
-          <Banner attrId={attrId} onShowNode={onShowNode} />
-          {narrow !== undefined && (
-            <ReactFlowProvider key={attrId}>
-              <DiagramLiveContext.Provider value={live}>
-                <StateDiagramCanvas onUp={onUp} onEditArrow={editArrow} onAddExit={addExitTo} />
-              </DiagramLiveContext.Provider>
-            </ReactFlowProvider>
-          )}
-          {notes.length > 0 && <div className={styles.liveNotes}>{notes.map(text => <div key={text}>{text}</div>)}</div>}
-        </div>
-        {(!narrow || drawer) && (
-          <DiagramPanel drawer={!!narrow} onClose={() => setDrawer(false)} openCheck={openCheck} addExitTo={addExitTo}
-            onRemoveDiagram={() => dropDiagram(attr)} />
+      <div className={styles.editor}>
+        <div className={styles.bar}>{path}<LiveBar {...bar} /></div>
+        <Banner attrId={attrId} onShowNode={onShowNode} />
+        {placed && (
+          <ReactFlowProvider key={attrId}>
+            <DiagramLiveContext.Provider value={live}>
+              <StateDiagramCanvas onUp={onUp} onEditArrow={editArrow} onAddExit={addExitTo} />
+            </DiagramLiveContext.Provider>
+          </ReactFlowProvider>
         )}
-        {narrow && !drawer && <button className={`${styles.button} ${styles.opener}`} onClick={() => setDrawer(true)} title="Show the panel">‹</button>}
+        {notes.length > 0 && <div className={styles.liveNotes}>{notes.map(text => <div key={text}>{text}</div>)}</div>}
       </div>
+      {body && createPortal(
+        <DiagramPanel openCheck={openCheck} addExitTo={addExitTo} onRemoveDiagram={() => dropDiagram(attr)} />, body)}
       {dialog}
       {forExit && (
         <ConfirmDialog

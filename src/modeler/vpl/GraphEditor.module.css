@@ -162,12 +162,12 @@
 }
 
 .breadcrumbFloating {
-  left: var(--space-4);
+  left: 26px; /* clear of the tab that folds the side panel; the same on the right */
 }
 
 /* Which attributes the nodes list, inside a check or an action. */
 .attributeScope {
-  right: var(--space-4);
+  right: 26px;
   color: var(--color-text-muted);
 }
 

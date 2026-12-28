@@ -43,7 +43,7 @@ genesis-ca/
 │   │   └── navStyles.ts              # Shared navbar icon-button style (shortcuts, Install)
 │   ├── modeler/
 │   │   ├── ActivityBar.tsx           # Left panel-switch tabs — floating "ear-tab" icon pills (SVG icons)
-│   │   ├── RightActivityBar.tsx     # Right ear-tab pills (Explorer + Palette)
+│   │   ├── RightActivityBar.tsx     # Right ear-tab pills (Explorer + Palette, or Diagram)
 │   │   ├── PanelShell.tsx            # Panel wrapper (header + scrollable body)
 │   │   ├── ModelerView.tsx
 │   │   ├── ModelerDetailContext.tsx  # Per-panel detail selection (master-detail 2nd panel)
@@ -76,7 +76,7 @@ genesis-ca/
 │   │   │   ├── AttributeStates.tsx     # In the Attributes panel: Add / Open diagram, "Belongs to"
 │   │   │   ├── askedDeletions.tsx, DeletionDialog.tsx  # Every deletion that takes something along
 │   │   │   ├── liveDiagram.tsx         # In Live: counts, the traced one, breakpoints on the diagram
-│   │   │   └── diagramSelection.ts, diagramTools.ts, attributeScope.ts, openAttribute.ts
+│   │   │   └── diagramSelection.ts, diagramDock.ts, diagramTools.ts, attributeScope.ts, openAttribute.ts
 │   │   └── vpl/                      # Visual Programming Language editor
 │   │       ├── CaNode.tsx            # Custom React Flow node component
 │   │       ├── RerouteNodeComponent.tsx # Tiny pass-through reroute dot (editor-only; collapsed at compile time)

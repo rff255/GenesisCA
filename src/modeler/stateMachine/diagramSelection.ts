@@ -13,28 +13,31 @@ interface Selection {
   ids: readonly string[];
   /** Goes up when the selected element should also be brought into view. */
   reveal: number;
-  /** Shown by Rule Trace, not picked by the user: the panel of a narrow window stays closed. */
-  shown?: boolean;
 }
 
 let current: Selection = { attrId: '', ids: [], reveal: 0 };
 const listeners = new Set<() => void>();
 
-export function select(attrId: string, ids: readonly string[], opts: { reveal?: boolean; shown?: boolean } = {}): void {
+export function select(attrId: string, ids: readonly string[], opts: { reveal?: boolean } = {}): void {
   if (!opts.reveal && current.attrId === attrId && ids.length === current.ids.length && ids.every((x, i) => x === current.ids[i])) return;
-  current = { attrId, ids, reveal: current.reveal + (opts.reveal ? 1 : 0), shown: opts.shown };
+  current = { attrId, ids, reveal: current.reveal + (opts.reveal ? 1 : 0) };
   listeners.forEach(fn => fn());
+}
+
+/** Bring what is selected into view again. */
+export function revealSelected(attrId: string): void {
+  if (current.attrId === attrId && current.ids.length > 0) select(attrId, current.ids, { reveal: true });
 }
 
 const subscribe = (fn: () => void): (() => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 const get = (): Selection => current;
-export function useDiagramSelection(attrId: string, d: StateDiagram | undefined): Pick<Selection, 'ids' | 'reveal' | 'shown'> {
+export function useDiagramSelection(attrId: string, d: StateDiagram | undefined): Pick<Selection, 'ids' | 'reveal'> {
   const s = useSyncExternalStore(subscribe, get);
   return useMemo(() => {
     const there = new Set(idsOf(d));
     // The same array while nothing is missing: effects depend on it.
     const ids = s.attrId !== attrId ? NONE : s.ids.every(x => there.has(x)) ? s.ids : s.ids.filter(x => there.has(x));
-    return { ids, reveal: s.reveal, shown: s.shown };
+    return { ids, reveal: s.reveal };
   }, [s, attrId, d]);
 }
 const NONE: readonly string[] = [];

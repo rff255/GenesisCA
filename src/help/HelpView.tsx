@@ -1766,7 +1766,7 @@ export function HelpView() {
           <p className={styles.p}>
             Right-click anything for its menu, <strong>Delete</strong> removes what is selected, and
             Escape or the path at the top leads back to the rules. What is selected is described in
-            the panel on the right, where problems are listed too: click one to go to its place.
+            the <strong>Diagram</strong> tab on the right, where problems are listed too: click one to go to its place.
           </p>
 
           <h3 className={styles.h3}>When an arrow fires</h3>

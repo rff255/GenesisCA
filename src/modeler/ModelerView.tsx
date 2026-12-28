@@ -4,7 +4,8 @@ import { useModel } from '../model/ModelContext';
 import type { CAModel } from '../model/types';
 import { ActivityBar, type PanelId } from './ActivityBar';
 import { ModelerDetailContext, type ModelerDetailValue, type PanelContentProps } from './ModelerDetailContext';
-import { RightActivityBar, type RightPanelId } from './RightActivityBar';
+import { NO_RIGHT_TABS, RightActivityBar, secondTab, shownTab, type RightPanelId, type RightTabs } from './RightActivityBar';
+import { SHOW_DIAGRAM_PANEL_EVENT, setDockBody, useDock } from './stateMachine/diagramDock';
 import { PanelShell } from './PanelShell';
 import { InfoPanelContent } from './panels/InfoPanelContent';
 import { PropertiesPanelContent } from './panels/PropertiesPanelContent';
@@ -114,9 +115,12 @@ function selectedItemName(model: CAModel, panel: PanelId, id: string | null, age
   return null;
 }
 
+const NO_PALETTE = (tabs: RightTabs): RightTabs => ({ ...tabs, explorer: false, palette: false });
+
 const rightPanelTitles: Record<RightPanelId, string> = {
   explorer: 'Node Explorer',
   palette: 'Palette',
+  diagram: 'Diagram',
 };
 
 /** `live` — the Modeler is sharing the workspace with the running simulation
@@ -146,14 +150,17 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
     if (!variegatedEnabled && activePanel === 'variegated') setActivePanel('properties');
     if (!gridCellsOn && activePanel === 'neighborhoods') setActivePanel('properties');
   }, [variegatedEnabled, gridCellsOn, activePanel]);
-  const [activeRightPanel, setActiveRightPanel] = useState<RightPanelId | null>(modelerUiState.activeRightPanel);
+  const dock = useDock(), inDiagram = dock.open;
+  const [rightTabs, setRightTabs] = useState<RightTabs>(modelerUiState.rightTabs);
+  const activeRightPanel = shownTab(rightTabs, inDiagram);
   // Remembered last-opened panels — used by the floating graph-area expand-ears
   // to reopen whatever the user had open before closing it.
   const [lastLeftPanel, setLastLeftPanel] = useState<PanelId>(modelerUiState.lastLeftPanel);
-  const [lastRightPanel, setLastRightPanel] = useState<RightPanelId>(modelerUiState.lastRightPanel);
+  const [lastRightIsExplorer, setLastRightIsExplorer] = useState(modelerUiState.lastRightIsExplorer);
+  const lastRightPanel: RightPanelId = lastRightIsExplorer ? 'explorer' : secondTab(inDiagram);
   // Snapshot of panel state when entering F-fullscreen so the toggle restores
   // exactly what was open before (null entries are preserved as null).
-  const prePanelStateRef = useRef<{ left: PanelId | null; right: RightPanelId | null } | null>(null);
+  const prePanelStateRef = useRef<{ left: PanelId | null; right: RightTabs } | null>(null);
   const explorerRef = useRef<NodeExplorerHandle>(null);
 
   // The Palette panel keeps its own keyboard quick-add (Enter in its search)
@@ -165,7 +172,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
   const handlePaletteQuickAdd = useCallback((payload: QuickAddPayload) => {
     const pos = quickAddApi?.getCursorFlowPos() ?? null;
     if (pos) quickAddApi?.addFromPalette(payload, pos);
-    setActiveRightPanel(null);
+    setRightTabs(NO_PALETTE);
   }, []);
 
   // Per-panel detail selection, shared with the master-detail panels via context.
@@ -196,38 +203,38 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
   // effect below persists the COLLAPSED state to `modelerUiState`, an unmount
   // that happens while still in Live (Live → Library) has to put the snapshot
   // back there itself, or the panels stay shut for good.
-  const preLivePanelRef = useRef<{ left: PanelId | null; right: RightPanelId | null } | null>(null);
-  const panelStateRef = useRef<{ left: PanelId | null; right: RightPanelId | null }>({ left: null, right: null });
-  panelStateRef.current = { left: activePanel, right: activeRightPanel };
+  const preLivePanelRef = useRef<{ left: PanelId | null; right: RightTabs } | null>(null);
+  const panelStateRef = useRef<{ left: PanelId | null; right: RightTabs }>({ left: null, right: NO_RIGHT_TABS });
+  panelStateRef.current = { left: activePanel, right: rightTabs };
   useEffect(() => {
     if (live) {
       if (preLivePanelRef.current) return;     // already inside Live
       preLivePanelRef.current = { ...panelStateRef.current };
       setActivePanel(null);
-      setActiveRightPanel(null);
+      setRightTabs(NO_RIGHT_TABS);
     } else if (preLivePanelRef.current) {
       const p = preLivePanelRef.current;
       preLivePanelRef.current = null;
       setActivePanel(p.left);
-      setActiveRightPanel(p.right);
+      setRightTabs(p.right);
     }
   }, [live]);
   useEffect(() => () => {
     const p = preLivePanelRef.current;
     if (!p) return;
     modelerUiState.activePanel = p.left;
-    modelerUiState.activeRightPanel = p.right;
+    modelerUiState.rightTabs = p.right;
   }, []);
 
   // Write the layout state through to the module-level snapshot on every change
   // so the next ModelerView mount (after a tab round-trip) restores it.
   useEffect(() => {
     modelerUiState.activePanel = activePanel;
-    modelerUiState.activeRightPanel = activeRightPanel;
+    modelerUiState.rightTabs = rightTabs;
     modelerUiState.lastLeftPanel = lastLeftPanel;
-    modelerUiState.lastRightPanel = lastRightPanel;
+    modelerUiState.lastRightIsExplorer = lastRightIsExplorer;
     modelerUiState.selectedByPanel = selectedByPanel;
-  }, [activePanel, activeRightPanel, lastLeftPanel, lastRightPanel, selectedByPanel]);
+  }, [activePanel, rightTabs, lastLeftPanel, lastRightIsExplorer, selectedByPanel]);
   const detailContextValue = useMemo<ModelerDetailValue>(
     () => ({ selectedByPanel, setSelected, clearAllSelections }),
     [selectedByPanel, setSelected, clearAllSelections],
@@ -246,18 +253,31 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
     setActivePanel(lastLeftPanel);
   }, [lastLeftPanel]);
 
-  const handleToggleRightPanel = useCallback((panel: RightPanelId) => {
-    setActiveRightPanel(prev => (prev === panel ? null : panel));
-    setLastRightPanel(panel);
+  const openRightPanel = useCallback((panel: RightPanelId) => {
+    setRightTabs(tabs => (panel === 'explorer' ? { ...tabs, explorer: true } : { ...tabs, explorer: false, [panel]: true }));
+    setLastRightIsExplorer(panel === 'explorer');
   }, []);
 
+  /** Closes what is shown, and what would show from under it. */
   const handleCloseRightPanel = useCallback(() => {
-    setActiveRightPanel(null);
-  }, []);
+    setRightTabs(tabs => ({ ...tabs, explorer: false, [secondTab(inDiagram)]: false }));
+  }, [inDiagram]);
+
+  const handleToggleRightPanel = useCallback((panel: RightPanelId) => {
+    if (activeRightPanel === panel) handleCloseRightPanel();
+    else openRightPanel(panel);
+  }, [activeRightPanel, handleCloseRightPanel, openRightPanel]);
 
   const handleOpenLastRightPanel = useCallback(() => {
-    setActiveRightPanel(lastRightPanel);
-  }, [lastRightPanel]);
+    openRightPanel(lastRightPanel);
+  }, [lastRightPanel, openRightPanel]);
+
+  // Something on the diagram that can only be edited in its panel.
+  useEffect(() => {
+    const show = (): void => openRightPanel('diagram');
+    window.addEventListener(SHOW_DIAGRAM_PANEL_EVENT, show);
+    return () => window.removeEventListener(SHOW_DIAGRAM_PANEL_EVENT, show);
+  }, [openRightPanel]);
 
   // Canvas fullscreen = toggle both side panels. Shared by the F key and the
   // navbar fullscreen button (via the `genesis-toggle-canvas-fullscreen` event)
@@ -279,16 +299,16 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
       // falling back to `lastLeftPanel`. ⚠ Never overwrite an existing snapshot
       // with an all-closed one, or the restore becomes a permanent no-op.
       if (anyOpen || !prePanelStateRef.current) {
-        prePanelStateRef.current = { left: activePanel, right: activeRightPanel };
+        prePanelStateRef.current = { left: activePanel, right: rightTabs };
       }
       setActivePanel(null);
-      setActiveRightPanel(null);
+      setRightTabs(NO_RIGHT_TABS);
     } else {
       const prev = prePanelStateRef.current;
       setActivePanel(prev ? prev.left : lastLeftPanel);
-      setActiveRightPanel(prev ? prev.right : null);
+      if (prev) setRightTabs(prev.right);
     }
-  }, [activePanel, activeRightPanel, lastLeftPanel]);
+  }, [activePanel, activeRightPanel, rightTabs, lastLeftPanel]);
   const toggleCanvasFullscreen = useCallback(() => applyCanvasFullscreen(), [applyCanvasFullscreen]);
 
   useEffect(() => {
@@ -307,7 +327,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
     const onOpen = (e: Event) => {
       const d = (e as CustomEvent<OpenModelerPanelDetail>).detail;
       if (!d) return;
-      if (d.panel === null) { setActivePanel(null); setActiveRightPanel(null); return; }
+      if (d.panel === null) { setActivePanel(null); setRightTabs(NO_RIGHT_TABS); return; }
       if (d.propertiesTab) modelerUiState.propertiesTab = d.propertiesTab;
       setActivePanel(d.panel);
       setLastLeftPanel(d.panel);
@@ -341,8 +361,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
       if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
         if (isField) return;
         e.preventDefault();
-        setActiveRightPanel('explorer');
-        setLastRightPanel('explorer');
+        openRightPanel('explorer');
         setTimeout(() => explorerRef.current?.focusSearch(), 50);
       } else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         // F = toggle both side panels (canvas fullscreen).
@@ -373,17 +392,18 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
         // right-click. GraphEditor focuses the search and freezes the drop
         // position from the cursor's last canvas location. Esc closes it.
         quickAddApi?.openQuickAddMenu();
-      } else if (e.key === 'Escape' && activeRightPanel) {
+      } else if (e.key === 'Escape' && activeRightPanel && activeRightPanel !== 'diagram') {
+        // (The Diagram tab stays: there Escape lets go of the selection, then leaves.)
         // Don't steal Esc from fields (e.g. clearing the search input first)
         if (isField) return;
         // One Escape does one thing: the state diagram, which hears it next, stands down.
         e.preventDefault();
-        setActiveRightPanel(null);
+        handleCloseRightPanel();
       }
     };
     document.addEventListener('keydown', handler, true);
     return () => document.removeEventListener('keydown', handler, true);
-  }, [activeRightPanel, toggleCanvasFullscreen, live]);
+  }, [activeRightPanel, handleCloseRightPanel, openRightPanel, toggleCanvasFullscreen, live]);
 
   const PanelContent = activePanel ? panelComponents[activePanel] : null;
 
@@ -443,12 +463,15 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
         </div>
         {activeRightPanel && (
           <PanelShell
-            title={rightPanelTitles[activeRightPanel]}
+            title={activeRightPanel === 'diagram' ? dock.title : rightPanelTitles[activeRightPanel]}
             onClose={handleCloseRightPanel}
             side="right"
           >
             {activeRightPanel === 'explorer' ? (
               <NodeExplorer ref={explorerRef} />
+            ) : activeRightPanel === 'diagram' ? (
+              // Filled by the open diagram (StateDiagramEditor).
+              <div ref={setDockBody} />
             ) : (
               <PalettePanelContent
                 ref={paletteRef}
@@ -458,7 +481,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
             )}
           </PanelShell>
         )}
-        <RightActivityBar activePanel={activeRightPanel} onTogglePanel={handleToggleRightPanel} />
+        <RightActivityBar activePanel={activeRightPanel} onTogglePanel={handleToggleRightPanel} inDiagram={inDiagram} />
       </div>
       </ModelerDetailContext.Provider>
     </ReactFlowProvider>

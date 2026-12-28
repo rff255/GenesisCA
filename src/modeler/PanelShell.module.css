@@ -95,7 +95,8 @@
 .earTab {
   position: absolute;
   top: var(--space-4);
-  z-index: 6;
+  /* Above a state diagram, which lies over the rules canvas (z-index 9). */
+  z-index: 10;
   background: var(--color-bg-elevated);
   border: 1px solid var(--color-border);
   color: var(--color-text-muted);

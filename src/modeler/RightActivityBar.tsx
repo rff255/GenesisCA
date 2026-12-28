@@ -1,14 +1,32 @@
 import type { ReactElement } from 'react';
 import styles from './ActivityBar.module.css';
 
-export type RightPanelId = 'explorer' | 'palette';
+export type RightPanelId = 'explorer' | 'palette' | 'diagram';
+
+/** Which of the right tabs the user has open. Palette and Diagram share one place: a state
+ *  diagram takes no nodes, so its own tab stands there while it is on the canvas. Each keeps
+ *  its own yes or no, so leaving the diagram brings back what was open before. */
+export interface RightTabs {
+  explorer: boolean;
+  palette: boolean;
+  diagram: boolean;
+}
+export const NO_RIGHT_TABS: RightTabs = { explorer: false, palette: false, diagram: false };
+/** The tab beside Explorer. */
+export const secondTab = (inDiagram: boolean): 'palette' | 'diagram' => (inDiagram ? 'diagram' : 'palette');
+export const shownTab = (tabs: RightTabs, inDiagram: boolean): RightPanelId | null => {
+  const second = secondTab(inDiagram);
+  return tabs.explorer ? 'explorer' : tabs[second] ? second : null;
+};
 
 interface RightActivityBarProps {
   activePanel: RightPanelId | null;
   onTogglePanel: (panel: RightPanelId) => void;
+  /** A state diagram is on the canvas. */
+  inDiagram: boolean;
 }
 
-const panels: Array<{ id: RightPanelId; label: string; icon: ReactElement }> = [
+const allPanels: Array<{ id: RightPanelId; label: string; icon: ReactElement }> = [
   {
     id: 'explorer',
     label: 'Node Explorer',
@@ -32,9 +50,22 @@ const panels: Array<{ id: RightPanelId; label: string; icon: ReactElement }> = [
       </svg>
     ),
   },
+  {
+    id: 'diagram',
+    label: 'Diagram',
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="3" width="10" height="7" rx="2.5" />
+        <rect x="12" y="14" width="10" height="7" rx="2.5" />
+        <path d="M7 10v7.5h4.5" />
+        <path d="M9 15l2.5 2.5L9 20" />
+      </svg>
+    ),
+  },
 ];
 
-export function RightActivityBar({ activePanel, onTogglePanel }: RightActivityBarProps) {
+export function RightActivityBar({ activePanel, onTogglePanel, inDiagram }: RightActivityBarProps) {
+  const panels = allPanels.filter(p => p.id === 'explorer' || p.id === secondTab(inDiagram));
   return (
     <div className={styles.activityBar}>
       {panels.map(({ id, label, icon }) => (
