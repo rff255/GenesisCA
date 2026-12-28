@@ -135,49 +135,153 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(308px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(308px, 100%), 1fr));
   gap: var(--space-8);
   margin-bottom: var(--space-8);
 }
 
-/* Uniform cards: every card is the SAME fixed height (flex column — the
- * description absorbs whatever space the name/author lines leave), so rows
- * read as a tidy grid regardless of content length. Long descriptions are
- * clipped and auto-scroll on hover (see .cardDescInner / ScrollingDesc).
- * Tight internal padding/margins — the space goes to content, not chrome. */
+/* Uniform cards: every card is the SAME fixed height, with a picture (or, without
+ * one, the description) of the SAME height on top and the words below it on the
+ * plain card — so titles line up across a row, and no text ever lies on a
+ * picture. Long descriptions are clipped and auto-scroll on hover (see
+ * .cardDescInner / ScrollingDesc). */
 .card {
   background: var(--color-bg-panel);
   border: 1px solid var(--color-widget-border);
   border-radius: var(--radius-xl);
-  padding: var(--space-5) var(--space-6);
   cursor: pointer;
   transition: border-color var(--duration-base), transform var(--duration-base);
-  height: 224px;
+  height: 300px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-.card:hover {
+.card:hover,
+.card:has(.cardName:focus-visible) {
   border-color: var(--color-accent);
   transform: translateY(-2px);
 }
 
+.card:has(.cardName:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* The upper part. It may SHRINK (never the words below): a model with more tag
+ * rows than usual takes the height from here, and every tag stays visible. */
+.cardTop {
+  position: relative;
+  flex: 0 1 152px;
+  min-height: 48px;
+  display: flex;
+  overflow: hidden;
+  background: var(--color-bg-canvas);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.cardPic {
+  position: absolute;
+  inset: 0;
+}
+
+/* No `image-rendering: pixelated`: the stills are made larger than the card, and
+ * scaling DOWN smoothly is what keeps their cells even (see vite.config.ts). */
+.cardPicMedia {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cardPicWhole {
+  object-fit: contain;
+}
+
+/* The text around a search match that is only in the description. */
+.searchHit {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--space-2) var(--space-6);
+  font-size: var(--font-2xs);
+  line-height: 1.4;
+  color: var(--color-text-primary);
+  background: var(--color-bg-elevated);
+  border-top: 1px solid var(--color-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.searchHit mark {
+  background: var(--color-accent-strong);
+  color: inherit;
+  border-radius: var(--radius-sm);
+}
+
+/* Opens the preview where hover cannot. Hidden for a mouse, where it would only
+ * repeat what resting on the card does. */
+.infoBtn {
+  display: none;
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  font-size: var(--font-base);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* `hover: none` asks about the MAIN pointer. Not `any-pointer: coarse`: that also
+ * matches a computer with a mouse and some touch device, where the button would
+ * sit on every card for nothing. */
+@media (hover: none) {
+  .infoBtn {
+    display: block;
+  }
+
+  /* A description must not run under the button. */
+  .cardTop .cardDesc {
+    margin-right: 46px;
+  }
+}
+
+/* A <button> (the card's keyboard target) that reads as the card's title. The
+ * focus ring is drawn on the whole card. */
 .cardName {
+  background: none;
+  border: none;
+  padding: var(--space-4) var(--space-6) 0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  line-height: 1.4;
   font-size: var(--font-lg);
   font-weight: 600;
   color: var(--color-accent);
-  margin: 0 0 var(--space-1);
+  margin: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   flex: 0 0 auto;
 }
 
+.cardName:focus-visible {
+  outline: none;
+}
+
 .cardAuthor {
   font-size: var(--font-sm);
-  color: var(--color-text-muted);
+  color: var(--color-text-subtle);
   margin: 0;
+  padding: 0 var(--space-6);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -191,7 +295,7 @@
   font-size: var(--font-md);
   color: var(--color-text-secondary);
   line-height: 1.5;
-  margin: var(--space-2) 0 var(--space-3);
+  margin: var(--space-4) var(--space-6) var(--space-2);
   overflow: hidden;
   position: relative;
   flex: 1 1 auto;
@@ -209,7 +313,7 @@
   right: 0;
   bottom: 0;
   height: 16px;
-  background: linear-gradient(transparent, var(--color-bg-panel));
+  background: linear-gradient(transparent, var(--color-bg-canvas));
   pointer-events: none;
   transition: opacity var(--duration-base);
 }
@@ -219,15 +323,16 @@
 }
 
 /* Bottom meta block: the 3D badge + EVERY tag + the grid size/date, WRAPPING
- * across as many rows as the tags need — tags take layout priority over the
- * description above (which shrinks; the hover preview shows it in full). The
- * grid size's auto left margin right-aligns it on the last row. */
+ * across as many rows as the tags need. The grid size's auto left margin
+ * right-aligns it on the last row. */
 .cardMeta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  align-content: flex-start;
   gap: var(--space-2) var(--space-3);
-  flex: 0 0 auto;
+  padding: var(--space-3) var(--space-6) var(--space-5);
+  flex: 1 0 auto;
 }
 
 .tag {
@@ -296,7 +401,7 @@
 
 .gridSize {
   font-size: 0.68rem;
-  color: var(--color-text-muted);
+  color: var(--color-text-subtle);
   flex: 0 0 auto;
   margin-left: auto;
   white-space: nowrap;
@@ -314,7 +419,14 @@
   padding: var(--space-16) 0;
 }
 
-/* Hover preview: TWO same-size panes side by side — [title + description]
+/* Under a preview that a tap opened: takes the tap that closes it. */
+.previewCatcher {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+}
+
+/* Preview: TWO same-size panes side by side — [title + description]
  * on the left (auto-scrolls when too long for the pane) and the thumbnail on
  * the right — centered ON the card, with a full-width TAGS footer under them.
  * Models without a thumbnail show the description pane alone.
@@ -326,6 +438,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  width: max-content;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
   background: var(--color-bg-canvas);
@@ -337,10 +450,12 @@
   overflow: hidden;
 }
 
-/* The two panes, side by side (the popover itself is now a column so the tags
- * footer can span both). */
+/* The two panes, side by side (the popover itself is a column so the tags
+ * footer can span both); one above the other in a window too narrow for that. */
 .previewPanes {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: stretch;
 }
 
@@ -368,6 +483,7 @@
  * image loads — for the measure-then-position layout effect). */
 .previewDescPane {
   width: 320px;
+  max-width: 100%;
   height: 240px;
   box-sizing: border-box;
   padding: var(--space-6) var(--space-8);
@@ -380,7 +496,16 @@
   font-size: var(--font-lg);
   font-weight: 600;
   color: var(--color-accent);
-  margin: 0 0 var(--space-3);
+  margin: 0 0 var(--space-1);
+  flex: 0 0 auto;
+}
+
+.previewAuthor {
+  font-size: var(--font-sm);
+  color: var(--color-text-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex: 0 0 auto;
 }
 
@@ -390,6 +515,7 @@
   font-size: var(--font-sm);
   color: var(--color-text-secondary);
   line-height: 1.5;
+  margin-top: var(--space-2);
   overflow: hidden;
   position: relative;
   flex: 1 1 auto;
@@ -409,10 +535,11 @@
 .previewThumb {
   display: block;
   width: 320px;
+  max-width: 100%;
   height: 240px;
   flex: 0 0 auto;
   object-fit: contain;
   image-rendering: pixelated;
-  background: var(--color-bg-canvas);
+  background: var(--color-bg-canvas) center / contain no-repeat;
   border-left: 1px solid var(--color-border);
 }

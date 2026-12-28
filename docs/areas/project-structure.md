@@ -36,7 +36,7 @@ genesis-ca/
 │   │   ├── FileMenu.tsx              # New/Save/Load buttons
 │   │   ├── NewModelDialog.tsx        # C7 (P6): the File→New archetype chooser (cards → one seeded NEW_MODEL)
 │   │   ├── InstallButton.tsx         # Navbar PWA install affordance (beforeinstallprompt/appinstalled)
-│   │   ├── ThumbMedia.tsx            # The ONE model-thumbnail renderer — <video> for a WebM clip, <img> otherwise
+│   │   ├── ThumbMedia.tsx            # The ONE renderer of a thumbnail FILE — <video> for a WebM clip, <img> otherwise (a Library card's still is a plain <img>)
 │   │   ├── MacroExportDialog.tsx     # Export Macro… — the per-element opt-out over the collected references (embed by default)
 │   │   ├── SpriteSheetDialog.tsx     # Sprite-sheet gridding: the first-cell GIZMO + grid params + WHICH cells, in WHICH order, are the animation
 │   │   ├── SpriteCropDialog.tsx      # Sprite CROP for NON-sheet assets (image / GIF / frame sequence): the pan-zoom viewport + crop-box gizmo + numeric rect

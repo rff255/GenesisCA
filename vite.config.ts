@@ -53,14 +53,84 @@ function modelsLibraryPlugin(): Plugin {
     }
   }
 
-  function generateIndex(outDir: string): void {
+  /**
+   * The picture a library CARD shows: one small still per model, so that opening
+   * the Library loads ~280 KB and not the ~19 MB of animated thumbnails (those
+   * load one by one, when a preview opens).
+   *
+   *  - The LAST frame: a run usually starts from an empty or random board.
+   *  - Small boards are enlarged by a WHOLE factor with nearest-neighbour. The
+   *    browser then only ever scales DOWN, which keeps cells even and sharp.
+   *  - Lossless or quality 82, whichever is smaller (flat cells compress better
+   *    lossless, maps and shaded 3D pictures do not).
+   *
+   * The name ends in `.thumb.webp` on purpose: the clean-up above, .gitignore and
+   * both PWA rules already match it. A WebM clip gives no still (sharp reads no
+   * video): the card then shows the clip's first frame.
+   */
+  const STILL_EDGE = 600;
+  async function makeStill(file: string, thumbnail: string, outDir: string): Promise<Record<string, unknown>> {
+    if (thumbnail.endsWith('.webm')) return {};
+    try {
+      // Imported here: the viewer build shares this config and needs no sharp.
+      const { default: sharp } = await import('sharp');
+      const src = join(outDir, thumbnail);
+      const pages = (await sharp(src).metadata()).pages ?? 1;
+      const { data, info } = await sharp(src, { page: pages - 1 })
+        .flatten({ background: '#000' }).raw().toBuffer({ resolveWithObject: true });
+      const { width: w, height: h, channels } = info;
+
+      // How much of the edge has ONE colour (5 bits per channel)? A picture on a
+      // flat ground is shown whole on that colour; one that fills its edges is cropped.
+      const seen = new Map<number, { n: number; hex: string }>();
+      let total = 0;
+      const look = (x: number, y: number) => {
+        const o = (y * w + x) * channels;
+        const [cr, cg, cb] = [data[o] ?? 0, data[o + 1] ?? 0, data[o + 2] ?? 0];
+        const key = ((cr >> 3) << 10) | ((cg >> 3) << 5) | (cb >> 3);
+        const e = seen.get(key) ?? { n: 0, hex: `#${[cr, cg, cb].map(v => v.toString(16).padStart(2, '0')).join('')}` };
+        e.n++; total++;
+        seen.set(key, e);
+      };
+      for (let x = 0; x < w; x++) { look(x, 0); look(x, h - 1); }
+      for (let y = 0; y < h; y++) { look(0, y); look(w - 1, y); }
+      const ground = [...seen.values()].sort((a, b) => b.n - a.n)[0];
+      const flat = !!ground && ground.n / total >= 0.97;
+      // Cropping a very tall or very wide board would hide nearly all of it.
+      const extreme = w / h < 0.6 || w / h > 2.8;
+
+      const factor = Math.max(1, Math.round(STILL_EDGE / Math.max(w, h)));
+      const sized = () => {
+        const img = sharp(data, { raw: { width: w, height: h, channels } });
+        return Math.max(w, h) > STILL_EDGE
+          ? img.resize(STILL_EDGE, STILL_EDGE, { fit: 'inside' })
+          : img.resize(w * factor, h * factor, { kernel: 'nearest' });
+      };
+      const [lossless, lossy] = await Promise.all([
+        sized().webp({ lossless: true, effort: 6 }).toBuffer(),
+        sized().webp({ quality: 82, effort: 6 }).toBuffer(),
+      ]);
+      const still = `${file}.still.thumb.webp`;
+      writeFileSync(join(outDir, still), lossless.length <= lossy.length * 1.3 ? lossless : lossy);
+      return {
+        still,
+        ...(flat || extreme ? { stillWhole: true } : {}),
+        ...(flat ? { stillFill: ground.hex } : {}),
+      };
+    } catch (err) {
+      console.warn(`[models-library-index] no card picture for ${file}:`, err);
+      return {};
+    }
+  }
+
+  async function generateIndex(outDir: string): Promise<void> {
     if (!existsSync(modelsDir)) return;
     const outModelsDir = join(outDir, 'models');
     if (!existsSync(outModelsDir)) mkdirSync(outModelsDir, { recursive: true });
     cleanThumbnails(outModelsDir);
 
     const files = readdirSync(modelsDir).filter((f: string) => f.endsWith('.gcaproj'));
-    const entries = files.map((file: string) => {
+    const entries = (await Promise.all(files.map(async (file: string) => {
       try {
         const raw = readFileSync(join(modelsDir, file), 'utf-8');
         const model = JSON.parse(raw);
@@ -92,18 +162,18 @@ function modelsLibraryPlugin(): Plugin {
           // copy was written", never "when the model was made". Absent → the
           // key is omitted and the card shows no date at all.
           ...(/^\d{4}-\d{2}-\d{2}$/.test(props.createdDate) ? { createdDate: props.createdDate } : {}),
-          ...(thumbnail ? { thumbnail } : {}),
+          ...(thumbnail ? { thumbnail, ...(await makeStill(file, thumbnail, outModelsDir)) } : {}),
         };
       } catch {
         return null;
       }
-    }).filter(Boolean);
+    }))).filter(e => e !== null);
 
     // Alphabetical by display name (case-insensitive) so the library card order
     // stays stable across recompiles + model edits, instead of tracking the
     // filesystem's arbitrary readdir order.
-    entries.sort((a: { name: string } | null, b: { name: string } | null) =>
-      (a?.name || '').localeCompare(b?.name || '', undefined, { sensitivity: 'base' })
+    entries.sort((a, b) =>
+      String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base' })
     );
 
     writeFileSync(join(outModelsDir, 'index.json'), JSON.stringify(entries, null, 2));
@@ -113,13 +183,13 @@ function modelsLibraryPlugin(): Plugin {
     name: 'models-library-index',
 
     // Dev server: generate into public/ so Vite serves it
-    configureServer() {
-      generateIndex(resolve(__dirname, 'public'));
+    async configureServer() {
+      await generateIndex(resolve(__dirname, 'public'));
     },
 
     // Production build: generate into dist/ after files are copied
-    closeBundle() {
-      generateIndex(resolve(__dirname, 'dist'));
+    async closeBundle() {
+      await generateIndex(resolve(__dirname, 'dist'));
     },
   };
 }

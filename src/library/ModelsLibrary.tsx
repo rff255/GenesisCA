@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CAModel } from '../model/types';
 import { createdDateTimestamp, formatCreatedDate } from '../model/createdDate';
+import { isVideoThumbnail } from '../model/thumbnail';
 import { ThumbMedia } from '../components/ThumbMedia';
 import { beginBusy } from '../components/busyState';
 import styles from './ModelsLibrary.module.css';
@@ -31,6 +32,15 @@ interface LibraryEntry {
    *  for a video thumbnail) emitted by the Vite plugin. Absent when the source
    *  .gcaproj has no embedded thumbnail. */
   thumbnail?: string;
+  /** The small still picture the CARD shows (`"<file>.still.thumb.webp"`), made
+   *  from the thumbnail by the Vite plugin. The cards never load `thumbnail`
+   *  itself: those are ~19 MB of animations. */
+  still?: string;
+  /** Show the still whole; absent ⇒ crop it to fill the card's picture area. */
+  stillWhole?: boolean;
+  /** The one colour around the still's edge (`#rrggbb`), when it has one: the
+   *  ground behind a whole picture, so that no frame shows. */
+  stillFill?: string;
 }
 
 interface Props {
@@ -166,13 +176,21 @@ function tagChipClass(kind: TagKind, active: boolean, extra = ''): string {
 }
 
 // ---------------------------------------------------------------------------
-// Hover preview popover: a two-pane panel — [title + description | thumbnail]
-// side by side, SAME size — centered horizontally on the card and placed just
-// ABOVE it (flips below when there's no room). Models without a thumbnail get
+// Preview popover: a two-pane panel — [title + authors + description | thumbnail]
+// side by side, SAME size, centered on the card. Models without a thumbnail get
 // the description pane alone. A full-width TAGS footer runs under both panes
 // (see the popover render for why it has to exist).
+//
+// The card shows a picture, so this panel is where the description is READ. It
+// therefore opens in three ways: the mouse resting on a card, keyboard focus on
+// a card's title, and the "i" button on touch screens (`PreviewSource`).
 // ---------------------------------------------------------------------------
 const POPOVER_GAP = 8;
+/** The mouse must REST on a card this long: the panel is larger than a card, so
+ *  opening it at once would hide the pictures from someone just moving across. */
+const HOVER_DELAY_MS = 330;
+
+type PreviewSource = 'mouse' | 'focus' | 'tap';
 
 interface CardRect {
   top: number;
@@ -182,9 +200,14 @@ interface CardRect {
 }
 
 interface HoverState {
+  source: PreviewSource;
   name: string;
+  author: string;
+  modelAuthor?: string;
   description: string;
   thumbnail?: string;
+  /** Shown behind the thumbnail while its animation loads. */
+  still?: string;
   /** The SAME effective tags the card renders (`effTagsById`), so the popover's
    *  chips and the card's chips can never disagree. */
   tags: EffTag[];
@@ -193,6 +216,11 @@ interface HoverState {
 
 /** Viewport-coordinate hit test — the geometric half of the popover keep-alive
  *  rule (see `handleCardLeave`). A null rect never contains anything. */
+function toCardRect(el: HTMLElement): CardRect {
+  const r = el.getBoundingClientRect();
+  return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+}
+
 function pointInRect(rect: DOMRect | CardRect | null, x: number, y: number): boolean {
   if (!rect) return false;
   return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
@@ -203,8 +231,10 @@ function computePopoverPosition(
   popoverWidth: number,
   popoverHeight: number,
 ): { top: number; left: number } {
-  const viewportW = window.innerWidth;
-  const viewportH = window.innerHeight;
+  // Not window.innerWidth: on a phone it grows with anything that overflows the
+  // page (the navbar does), and the panel would land outside the screen.
+  const viewportW = document.documentElement.clientWidth;
+  const viewportH = document.documentElement.clientHeight;
   // Centered ON the hovered card — both axes — so the panel literally sits on
   // top of it (`pointer-events: none` lets hover + clicks pass through to the
   // card beneath). Clamped to the viewport for cards near an edge, so the
@@ -278,17 +308,44 @@ function ScrollingDesc({ text, hovered }: { text: string; hovered: boolean }) {
 /** The popover's left pane: title + full description, auto-scrolling (always
  *  "hovered" — the popover only exists while the card is) when too long for
  *  the pane. */
-function PopoverDescPane({ title, text }: { title: string; text: string }) {
+function PopoverDescPane({ title, author, modelAuthor, text }: {
+  title: string; author: string; modelAuthor?: string; text: string;
+}) {
   const outerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   useAutoScrollOverflow(outerRef, innerRef, true, text);
   return (
     <div className={styles.previewDescPane}>
       <div className={styles.previewTitle}>{title}</div>
+      {author && <div className={styles.previewAuthor} title={`Rule by: ${author}`}>Rule by: {author}</div>}
+      {modelAuthor && <div className={styles.previewAuthor} title={`Project by: ${modelAuthor}`}>Project by: {modelAuthor}</div>}
       <div ref={outerRef} className={styles.previewDescScroll}>
         <div ref={innerRef} className={styles.cardDescInner}>{text}</div>
         <div className={styles.previewDescFade} />
       </div>
+    </div>
+  );
+}
+
+/** Everything the search looks in besides the description. */
+function searchText(e: LibraryEntry, eff: EffTag[]): string {
+  return `${e.name} ${e.author} ${e.modelAuthor ?? ''} ${eff.map(t => t.label).join(' ')}`.toLowerCase();
+}
+
+/**
+ * The text around a search match that is ONLY in the description. A card with a
+ * picture does not show its description, so without this line nothing on the
+ * card would say why it was found.
+ */
+function SearchHit({ text, q }: { text: string; q: string }) {
+  const at = text.toLowerCase().indexOf(q);
+  if (at < 0) return null;
+  const from = Math.max(0, at - 14);
+  return (
+    <div className={styles.searchHit}>
+      {from > 0 && '…'}{text.slice(from, at)}
+      <mark>{text.slice(at, at + q.length)}</mark>
+      {text.slice(at + q.length, at + q.length + 80)}
     </div>
   );
 }
@@ -306,6 +363,13 @@ export function ModelsLibrary({ onLoadModel }: Props) {
    *  to tell "the pointer moved between the card and its popover" (keep the
    *  preview) from "the pointer left both" (drop it). */
   const hoverCardElRef = useRef<HTMLElement | null>(null);
+  const openTimerRef = useRef<number | undefined>(undefined);
+  /** Where the mouse last was, and where it was when keyboard focus opened the
+   *  preview (null = not seen yet). See `pointerDecides`. */
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const focusPointerRef = useRef<{ x: number; y: number } | null>(null);
+  /** Models whose card picture did not load: they show their description. */
+  const [failedPics, setFailedPics] = useState<ReadonlySet<string>>(new Set());
 
   // The popover is rendered first (invisible), measured, then positioned — the
   // only way to place a content-sized box exactly without guessing its size
@@ -381,8 +445,7 @@ export function ModelsLibrary({ onLoadModel }: Props) {
       // (badge or dropdown) filters like any authored tag.
       if (prefs.tag && !eff.some(t => t.key === prefs.tag)) return false;
       if (q) {
-        const hay = `${e.name} ${e.description} ${e.author} ${e.modelAuthor ?? ''} ${eff.map(t => t.label).join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!searchText(e, eff).includes(q) && !e.description.toLowerCase().includes(q)) return false;
       }
       return true;
     });
@@ -413,6 +476,7 @@ export function ModelsLibrary({ onLoadModel }: Props) {
   }, [visible, prefs.group, effTagsById]);
 
   const handleClick = async (entry: LibraryEntry) => {
+    clearPreview();
     // A library .gcaproj can be megabytes (an embedded board + thumbnail) and on
     // a cold cache it comes off the network; the worker reinit that follows the
     // load announces itself separately from SimulatorView.
@@ -441,33 +505,75 @@ export function ModelsLibrary({ onLoadModel }: Props) {
     return el.getBoundingClientRect();
   }, []);
 
-  const openPreview = useCallback((entry: LibraryEntry, el: HTMLElement) => {
+  const openPreview = useCallback((entry: LibraryEntry, el: HTMLElement, source: PreviewSource) => {
+    window.clearTimeout(openTimerRef.current);
     setHoveredId(entry.id);
     hoverCardElRef.current = el;
+    if (source === 'focus') focusPointerRef.current = lastPointerRef.current;
     // NOTE the show-condition deliberately does NOT include tags: the popover's
     // tags row exists because the popover COVERS the card's own chips, so a
-    // model with tags but neither description nor thumbnail gets no popover —
-    // and its card chips stay clickable exactly as before.
-    if (!entry.thumbnail && !entry.description.trim()) { setHover(null); return; }
+    // model with tags and nothing else to show gets no popover — and its card
+    // chips stay clickable exactly as before.
+    if (!entry.thumbnail && !entry.description.trim() && !entry.modelAuthor) { setHover(null); return; }
     const base = import.meta.env.BASE_URL ?? '/';
-    const r = el.getBoundingClientRect();
     setPopoverPos(null); // hidden until useLayoutEffect measures + positions it
     setHover({
+      source,
       name: entry.name,
+      author: entry.author,
+      modelAuthor: entry.modelAuthor,
       description: entry.description,
       thumbnail: entry.thumbnail ? `${base}models/${entry.thumbnail}` : undefined,
+      still: entry.still ? `${base}models/${entry.still}` : undefined,
       tags: effTagsById.get(entry.id) ?? [],
-      cardRect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+      cardRect: toCardRect(el),
     });
   }, [effTagsById]);
 
+  /** The mouse came onto a card: open its preview once it has rested there. */
+  const schedulePreview = useCallback((entry: LibraryEntry, el: HTMLElement) => {
+    window.clearTimeout(openTimerRef.current);
+    setHoveredId(entry.id);
+    hoverCardElRef.current = el;
+    setHover(null);
+    openTimerRef.current = window.setTimeout(() => {
+      if (el.isConnected) openPreview(entry, el, 'mouse');
+    }, HOVER_DELAY_MS);
+  }, [openPreview]);
+
+  useEffect(() => {
+    const track = (ev: MouseEvent) => { lastPointerRef.current = { x: ev.clientX, y: ev.clientY }; };
+    document.addEventListener('mousemove', track);
+    return () => {
+      document.removeEventListener('mousemove', track);
+      window.clearTimeout(openTimerRef.current);
+    };
+  }, []);
+
+  const hoverSource = hover?.source;
+  /**
+   * May this mouse event change the open preview?
+   *  - `tap`: no. It closes with a tap outside it, or Escape.
+   *  - `focus`: only once the mouse has really MOVED. Tabbing scrolls the cards
+   *    under a resting mouse, and the browser then reports enter / leave / move
+   *    at the unchanged spot — which would take the preview from the focused card.
+   */
+  const pointerDecides = useCallback((x: number, y: number): boolean => {
+    if (hoverSource === 'tap') return false;
+    if (hoverSource !== 'focus') return true;
+    if (!focusPointerRef.current) { focusPointerRef.current = { x, y }; return false; }
+    return focusPointerRef.current.x !== x || focusPointerRef.current.y !== y;
+  }, [hoverSource]);
+
   const clearPreview = useCallback(() => {
+    window.clearTimeout(openTimerRef.current);
     setHoveredId(null);
     setHover(null);
     hoverCardElRef.current = null;
   }, []);
 
   const handleCardEnter = (entry: LibraryEntry, el: HTMLElement, x: number, y: number) => {
+    if (!pointerDecides(x, y)) return;
     // Already showing for this card — the pointer just came back from the
     // popover (its tag chips take pointer events, so leaving one re-enters the
     // card). Re-building the hover state here would needlessly re-measure.
@@ -480,7 +586,7 @@ export function ModelsLibrary({ onLoadModel }: Props) {
     // card the pointer keeps walking into past the popover's edge is picked up
     // by the document-level move handler below.)
     if (pointInRect(popoverRect(), x, y)) return;
-    openPreview(entry, el);
+    schedulePreview(entry, el);
   };
 
   /**
@@ -506,6 +612,7 @@ export function ModelsLibrary({ onLoadModel }: Props) {
    * mouseout's relatedTarget is always an Element or null.
    */
   const handleCardLeave = (e: React.MouseEvent) => {
+    if (!pointerDecides(e.clientX, e.clientY)) return;
     const related = e.nativeEvent.relatedTarget;
     const node = related instanceof globalThis.Node ? related : null;
     if (node && (popoverRef.current?.contains(node) || hoverCardElRef.current?.contains(node))) return;
@@ -522,6 +629,7 @@ export function ModelsLibrary({ onLoadModel }: Props) {
    */
   const handleGlobalMove = useCallback((ev: MouseEvent) => {
     const { clientX: x, clientY: y } = ev;
+    if (!pointerDecides(x, y)) return;
     if (pointInRect(popoverRect(), x, y)) return;             // still over the popover
     const card = hoverCardElRef.current;
     if (card && pointInRect(card.getBoundingClientRect(), x, y)) return;  // still on its card
@@ -533,22 +641,36 @@ export function ModelsLibrary({ onLoadModel }: Props) {
     if (next) {
       if (next === card) return;
       const entry = next.dataset.libraryCard ? entryById.get(next.dataset.libraryCard) : undefined;
-      if (entry) { openPreview(entry, next); return; }
+      if (entry) { schedulePreview(entry, next); return; }
     }
     clearPreview();
-  }, [popoverRect, entryById, openPreview, clearPreview]);
+  }, [popoverRect, entryById, schedulePreview, clearPreview, pointerDecides]);
 
   const previewOpen = hover !== null;
   useEffect(() => {
     if (!previewOpen) return;
-    const onDocLeave = () => clearPreview();
+    const onDocLeave = () => { if (hoverSource === 'mouse') clearPreview(); };
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') clearPreview(); };
+    document.addEventListener('keydown', onKey);
     document.addEventListener('mousemove', handleGlobalMove);
     document.documentElement.addEventListener('mouseleave', onDocLeave);
     return () => {
+      document.removeEventListener('keydown', onKey);
       document.removeEventListener('mousemove', handleGlobalMove);
       document.documentElement.removeEventListener('mouseleave', onDocLeave);
     };
-  }, [previewOpen, handleGlobalMove, clearPreview]);
+  }, [previewOpen, hoverSource, handleGlobalMove, clearPreview]);
+
+  /** Keep the open preview on its card while the page scrolls (tabbing to a card
+   *  further down scrolls AFTER the focus event); drop it once the card is gone. */
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const card = hoverCardElRef.current, pop = popoverRef.current;
+    if (!hover || !card || !pop || e.target !== e.currentTarget) return;
+    const view = e.currentTarget.getBoundingClientRect();
+    const r = toCardRect(card);
+    if (!card.isConnected || r.bottom < view.top || r.top > view.bottom) { clearPreview(); return; }
+    setPopoverPos(computePopoverPosition(r, pop.offsetWidth, pop.offsetHeight));
+  };
 
   /** Toggle the category filter from a card's tag chip. */
   const toggleTagFilter = (tag: string) => {
@@ -556,56 +678,110 @@ export function ModelsLibrary({ onLoadModel }: Props) {
     setPrefs(p => ({ ...p, tag: p.tag === key ? '' : key }));
   };
 
-  const renderCard = (entry: LibraryEntry) => (
-    <div
-      key={entry.id}
-      className={styles.card}
-      // Read back by the document move handler's hit test (it finds a card
-      // element and needs its entry).
-      data-library-card={entry.id}
-      onClick={() => handleClick(entry)}
-      onMouseEnter={e => handleCardEnter(entry, e.currentTarget, e.clientX, e.clientY)}
-      onMouseLeave={handleCardLeave}
-    >
-      <div className={styles.cardName} title={entry.name}>{entry.name}</div>
-      {entry.author && (
-        <div className={styles.cardAuthor} title={`Rule by: ${entry.author}`}>Rule by: {entry.author}</div>
-      )}
-      {entry.modelAuthor && (
-        <div className={styles.cardAuthor} title={`Project by: ${entry.modelAuthor}`}>Project by: {entry.modelAuthor}</div>
-      )}
-      <ScrollingDesc text={entry.description} hovered={hoveredId === entry.id} />
-      {/* The meta block WRAPS so every tag stays visible — tags take layout
-          priority over the description (which is clipped anyway and shown in
-          full by the hover preview); the description viewport above absorbs
-          whatever height the wrapped tag rows leave. The synthetic 3D / Agents
-          mode tags render as coloured BADGES; authored tags as grey chips. All
-          are clickable and toggle the SAME category filter, and highlight when
-          they're the active one — so a badge behaves exactly like a tag. */}
-      <div className={styles.cardMeta}>
-        {(effTagsById.get(entry.id) ?? []).map(t => (
-          <span
-            key={t.key}
-            className={tagChipClass(t.kind, prefs.tag === t.key)}
-            title={`Filter by "${t.label}"`}
-            onClick={e => { e.stopPropagation(); toggleTagFilter(t.key); }}
-          >{t.label}</span>
-        ))}
-        <span
-          className={styles.gridSize}
-          title={entry.createdDate ? `Created ${formatCreatedDate(entry.createdDate, true)}` : undefined}
-        >
-          {entry.gridSize.replace(/x/g, '×')}
-          {entry.createdDate ? ` · ${formatCreatedDate(entry.createdDate, false)}` : ''}
-        </span>
+  /** The card's upper part: its picture, or its description when it has none. */
+  const renderCardTop = (entry: LibraryEntry) => {
+    const base = import.meta.env.BASE_URL ?? '/';
+    // A WebM thumbnail has no still: the clip itself, on its first frame.
+    const clip = !entry.still && isVideoThumbnail(entry.thumbnail);
+    const src = failedPics.has(entry.id) ? undefined : entry.still ?? (clip ? entry.thumbnail : undefined);
+    if (!src) return <ScrollingDesc text={entry.description} hovered={hoveredId === entry.id} />;
+    const cls = `${styles.cardPicMedia} ${entry.stillWhole || clip ? styles.cardPicWhole : ''}`;
+    return (
+      <div className={styles.cardPic} style={entry.stillFill ? { background: entry.stillFill } : undefined}>
+        {clip
+          ? <ThumbMedia src={`${base}models/${src}`} className={cls} playing={false} />
+          : (
+            <img
+              src={`${base}models/${src}`}
+              alt=""
+              className={cls}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              onError={() => setFailedPics(s => new Set(s).add(entry.id))}
+            />
+          )}
       </div>
-    </div>
-  );
+    );
+  };
+
+  const query = prefs.q.trim().toLowerCase();
+
+  // The title is the card's real BUTTON (keyboard focus, Enter / Space); its
+  // click bubbles to the card, whose whole surface loads the model by mouse.
+  const renderCard = (entry: LibraryEntry) => {
+    const eff = effTagsById.get(entry.id) ?? [];
+    return (
+      <div
+        key={entry.id}
+        className={styles.card}
+        // Read back by the document move handler's hit test (it finds a card
+        // element and needs its entry).
+        data-library-card={entry.id}
+        onClick={() => handleClick(entry)}
+        onMouseEnter={e => handleCardEnter(entry, e.currentTarget, e.clientX, e.clientY)}
+        onMouseLeave={handleCardLeave}
+      >
+        <div className={styles.cardTop}>
+          {renderCardTop(entry)}
+          {query && !searchText(entry, eff).includes(query) && <SearchHit text={entry.description} q={query} />}
+          {/* Touch screens only (CSS): there is no hover to open the preview. */}
+          <button
+            type="button"
+            className={styles.infoBtn}
+            aria-label={`About ${entry.name}`}
+            onClick={e => {
+              e.stopPropagation();
+              const card = e.currentTarget.closest<HTMLElement>('[data-library-card]');
+              if (card) openPreview(entry, card, 'tap');
+            }}
+          >i</button>
+        </div>
+        <button
+          type="button"
+          className={styles.cardName}
+          title={entry.name}
+          aria-description={entry.description || undefined}
+          onFocus={e => {
+            if (!e.currentTarget.matches(':focus-visible')) return;  // a mouse click
+            const card = e.currentTarget.closest<HTMLElement>('[data-library-card]');
+            if (card) openPreview(entry, card, 'focus');
+          }}
+          onBlur={() => { if (hoverSource === 'focus') clearPreview(); }}
+        >{entry.name}</button>
+        {entry.author && (
+          <div className={styles.cardAuthor} title={`Rule by: ${entry.author}`}>Rule by: {entry.author}</div>
+        )}
+        {/* The meta block WRAPS so every tag stays visible — the picture above
+            gives up height if the rows need it. The synthetic 3D / Agents mode
+            tags render as coloured BADGES; authored tags as grey chips. All are
+            clickable and toggle the SAME category filter, and highlight when
+            they're the active one — so a badge behaves exactly like a tag. */}
+        <div className={styles.cardMeta}>
+          {eff.map(t => (
+            <span
+              key={t.key}
+              className={tagChipClass(t.kind, prefs.tag === t.key)}
+              title={`Filter by "${t.label}"`}
+              onClick={e => { e.stopPropagation(); toggleTagFilter(t.key); }}
+            >{t.label}</span>
+          ))}
+          <span
+            className={styles.gridSize}
+            title={entry.createdDate ? `Created ${formatCreatedDate(entry.createdDate, true)}` : undefined}
+          >
+            {entry.gridSize.replace(/x/g, '×')}
+            {entry.createdDate ? ` · ${formatCreatedDate(entry.createdDate, false)}` : ''}
+          </span>
+        </div>
+      </div>
+    );
+  };
 
   const filtersActive = !!(prefs.q.trim() || prefs.tag || prefs.dim !== 'all' || prefs.grid || prefs.agents);
 
   return (
-    <div className={styles.layout}>
+    <div className={styles.layout} onScroll={handleScroll}>
       <h1 className={styles.title}>Models Library</h1>
       <p className={styles.subtitle}>
         Explore pre-made cellular automata models. Click one to load it in the Modeler.
@@ -707,6 +883,9 @@ export function ModelsLibrary({ onLoadModel }: Props) {
         <div className={styles.grid}>{visible.map(renderCard)}</div>
       )}
 
+      {/* A preview opened by a tap has no hover to end it: a tap outside does. */}
+      {hoverSource === 'tap' && <div className={styles.previewCatcher} onClick={clearPreview} />}
+
       {hover && (
         <div
           ref={popoverRef}
@@ -719,9 +898,19 @@ export function ModelsLibrary({ onLoadModel }: Props) {
           onMouseLeave={handleCardLeave}
         >
           <div className={styles.previewPanes}>
-            <PopoverDescPane title={hover.name} text={hover.description} />
+            <PopoverDescPane
+              title={hover.name}
+              author={hover.author}
+              modelAuthor={hover.modelAuthor}
+              text={hover.description}
+            />
             {hover.thumbnail && (
-              <ThumbMedia src={hover.thumbnail} className={styles.previewThumb} />
+              <ThumbMedia
+                src={hover.thumbnail}
+                className={styles.previewThumb}
+                // The still is there at once, while a 1-2 MB animation loads.
+                style={hover.still ? { backgroundImage: `url("${encodeURI(hover.still)}")` } : undefined}
+              />
             )}
           </div>
           {/* Tags footer. The popover sits ON the card, so it COVERS the card's
