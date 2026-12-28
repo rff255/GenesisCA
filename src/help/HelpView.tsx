@@ -5618,7 +5618,8 @@ export function HelpView() {
             <strong> Group by category</strong> view
             that sections the cards by each model's primary tag. Your choices persist across
             sessions. Each card shows a <strong>picture</strong> of the model, or its description
-            when it has none, and below it the title, the rule&apos;s author, <strong>all of the
+            when it has none (an animated one plays while the card is in view, unless your system is
+            set to reduce motion), and below it the title, the rule&apos;s author, <strong>all of the
             model&apos;s tags</strong>, the grid size and the date. When the search finds a word
             only in a description, the card shows the text around it. To read the whole description,
             open the <strong>preview panel</strong>: rest the mouse on a card, move to it with the

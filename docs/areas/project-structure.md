@@ -36,7 +36,7 @@ genesis-ca/
 │   │   ├── FileMenu.tsx              # New/Save/Load buttons
 │   │   ├── NewModelDialog.tsx        # C7 (P6): the File→New archetype chooser (cards → one seeded NEW_MODEL)
 │   │   ├── InstallButton.tsx         # Navbar PWA install affordance (beforeinstallprompt/appinstalled)
-│   │   ├── ThumbMedia.tsx            # The ONE renderer of a thumbnail FILE — <video> for a WebM clip, <img> otherwise (a Library card's still is a plain <img>)
+│   │   ├── ThumbMedia.tsx            # The ONE renderer of a thumbnail FILE — <video> for a WebM clip, <img> otherwise (a Library card's picture is CardPicture.tsx)
 │   │   ├── MacroExportDialog.tsx     # Export Macro… — the per-element opt-out over the collected references (embed by default)
 │   │   ├── SpriteSheetDialog.tsx     # Sprite-sheet gridding: the first-cell GIZMO + grid params + WHICH cells, in WHICH order, are the animation
 │   │   ├── SpriteCropDialog.tsx      # Sprite CROP for NON-sheet assets (image / GIF / frame sequence): the pan-zoom viewport + crop-box gizmo + numeric rect
@@ -198,7 +198,8 @@ genesis-ca/
 │   ├── help/
 │   │   └── HelpView.tsx              # In-app comprehensive Help tab
 │   ├── library/
-│   │   └── ModelsLibrary.tsx         # Models Library tab (fetches from public/models/)
+│   │   ├── ModelsLibrary.tsx         # Models Library tab (fetches from public/models/)
+│   │   └── CardPicture.tsx           # The picture of a card: a still, and its animation while in view
 │   ├── model/
 │   │   ├── ModelContext.tsx           # React Context + useReducer
 │   │   ├── typeLabels.ts             # typeDisplayName(): 'bool'→Binary, 'float'→Decimal (UI-only names)

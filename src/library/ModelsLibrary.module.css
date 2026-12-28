@@ -198,6 +198,21 @@
   object-fit: contain;
 }
 
+/* The animation, over the still. */
+.cardPicLoop {
+  position: absolute;
+  inset: 0;
+}
+
+.cardPicHidden {
+  visibility: hidden;
+}
+
+/* A small board, enlarged. */
+.cardPicCells {
+  image-rendering: pixelated;
+}
+
 /* The text around a search match that is only in the description. */
 .searchHit {
   position: absolute;

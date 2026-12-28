@@ -4,6 +4,7 @@ import { createdDateTimestamp, formatCreatedDate } from '../model/createdDate';
 import { isVideoThumbnail } from '../model/thumbnail';
 import { ThumbMedia } from '../components/ThumbMedia';
 import { beginBusy } from '../components/busyState';
+import { CardPicture } from './CardPicture';
 import styles from './ModelsLibrary.module.css';
 
 interface LibraryEntry {
@@ -33,8 +34,8 @@ interface LibraryEntry {
    *  .gcaproj has no embedded thumbnail. */
   thumbnail?: string;
   /** The small still picture the CARD shows (`"<file>.still.thumb.webp"`), made
-   *  from the thumbnail by the Vite plugin. The cards never load `thumbnail`
-   *  itself: those are ~19 MB of animations. */
+   *  from the thumbnail by the Vite plugin. The animation itself plays only while
+   *  the card is in view (CardPicture): all of them are ~19 MB. */
   still?: string;
   /** Show the still whole; absent ⇒ crop it to fill the card's picture area. */
   stillWhole?: boolean;
@@ -683,25 +684,17 @@ export function ModelsLibrary({ onLoadModel }: Props) {
     const base = import.meta.env.BASE_URL ?? '/';
     // A WebM thumbnail has no still: the clip itself, on its first frame.
     const clip = !entry.still && isVideoThumbnail(entry.thumbnail);
-    const src = failedPics.has(entry.id) ? undefined : entry.still ?? (clip ? entry.thumbnail : undefined);
-    if (!src) return <ScrollingDesc text={entry.description} hovered={hoveredId === entry.id} />;
-    const cls = `${styles.cardPicMedia} ${entry.stillWhole || clip ? styles.cardPicWhole : ''}`;
+    if (failedPics.has(entry.id) || !entry.thumbnail || !(entry.still || clip)) {
+      return <ScrollingDesc text={entry.description} hovered={hoveredId === entry.id} />;
+    }
     return (
-      <div className={styles.cardPic} style={entry.stillFill ? { background: entry.stillFill } : undefined}>
-        {clip
-          ? <ThumbMedia src={`${base}models/${src}`} className={cls} playing={false} />
-          : (
-            <img
-              src={`${base}models/${src}`}
-              alt=""
-              className={cls}
-              loading="lazy"
-              decoding="async"
-              draggable={false}
-              onError={() => setFailedPics(s => new Set(s).add(entry.id))}
-            />
-          )}
-      </div>
+      <CardPicture
+        still={entry.still && `${base}models/${entry.still}`}
+        thumbnail={`${base}models/${entry.thumbnail}`}
+        whole={entry.stillWhole || clip}
+        fill={entry.stillFill}
+        onFail={() => setFailedPics(s => new Set(s).add(entry.id))}
+      />
     );
   };
 

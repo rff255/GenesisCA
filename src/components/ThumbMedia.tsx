@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { isVideoThumbnail } from '../model/thumbnail';
 
 interface ThumbMediaProps {
@@ -8,7 +8,7 @@ interface ThumbMediaProps {
   className?: string;
   style?: CSSProperties;
   /** `false` ⇒ a clip loads its first frame only and does not play (a Library
-   *  card: dozens are on screen at once). Has no effect on an image. */
+   *  card out of view). It may change at any time. Has no effect on an image. */
   playing?: boolean;
 }
 
@@ -25,9 +25,18 @@ interface ThumbMediaProps {
  * thumbnail is decoration, not a player.
  */
 export function ThumbMedia({ src, alt = '', className, style, playing = true }: ThumbMediaProps) {
+  const video = useRef<HTMLVideoElement>(null);
+  // `autoPlay` counts only when the clip is loaded, so a later change is made here.
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    if (playing) v.play().catch(() => { /* interrupted, or not allowed: it stays still */ });
+    else v.pause();
+  }, [playing, src]);
   if (isVideoThumbnail(src)) {
     return (
       <video
+        ref={video}
         src={src}
         className={className}
         style={style}
