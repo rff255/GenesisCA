@@ -925,6 +925,9 @@ function shownGraphOf(model: CAModel, scopeId: string, graph: ActiveGraphKind): 
   return { nodes: model.graphNodes, edges: model.graphEdges };
 }
 
+/** The rules of the cells, of the agents and of the Overseer each keep a view of their own. */
+const viewKey = (scopeId: string, graph: ActiveGraphKind): string => (scopeId === 'root' ? `root of ${graph}` : scopeId);
+
 export function GraphEditorInner() {
   const { model, modelVersion, setGraph, setAgentGraph, setOverseerGraph, addMacro, importMacro, importMacroBundle, updateMacro, removeMacro, pruneMacroInstanceEdges, getModel, editModel, restoreModel } = useModel();
   // Bond-Graph Agents: which rule graph is shown (Cells vs Agents). Seeded from
@@ -2609,7 +2612,7 @@ export function GraphEditorInner() {
    *  and shows that node alone. The effect below fits when every node is measured, and places
    *  the scopes opened later. */
   const [openingView] = useState(() => {
-    const saved = getSavedGraphViewport(currentScope[currentScope.length - 1] ?? 'root');
+    const saved = getSavedGraphViewport(viewKey(currentScope[currentScope.length - 1] ?? 'root', activeGraph));
     return saved ? { defaultViewport: saved } : {};
   });
 
@@ -2662,14 +2665,14 @@ export function GraphEditorInner() {
     // Not over a state diagram: a fit of the empty canvas would wait for the first node of
     // the next graph, and show that one alone.
     if (key === before.key || diagramOfScope(scopeId)) return;
-    const saved = getSavedGraphViewport(scopeId);
+    const view = viewKey(scopeId, activeGraph), saved = getSavedGraphViewport(view);
     const empty = !shownGraphOf(model, scopeId, activeGraph)?.nodes.length;
     const place = (tries: number): void => {
       const rf = rfInstance.current;
       if (shownRef.current.key !== key) return;
       if (rf && saved) { rf.setViewport(saved); return; }
       // Nothing to fit, or moved while it waited, by the user or by a jump to a node.
-      if (!saved && (empty || getSavedGraphViewport(scopeId))) return;
+      if (!saved && (empty || getSavedGraphViewport(view))) return;
       // The canvas may not have started, and a fit asked for too early shows only the
       // first node that is measured.
       const ready = rf && rf.getNodes().length > 0 && rf.getNodes().every(n => n.hidden || n.measured?.width);
@@ -2742,15 +2745,14 @@ export function GraphEditorInner() {
   // is turned off (agents-only) while on the Cells tab → to Agents. The hidden pill
   // would otherwise strand the user on an empty/irrelevant graph. Mirrors the
   // variegated V-tab auto-switch.
+  // A diagram or macro that was open there is left too: the path would name the wrong rules.
   useEffect(() => {
-    if (activeGraph === 'agents' && !model.topologyMode?.agents) setActiveGraph('cells');
-    else if (activeGraph === 'overseer' && !model.overseerConfig?.enabled) {
-      // Overseer turned off while its tab was active → fall back to a graph
-      // that exists (Cells, or Agents for an agents-only model).
-      setActiveGraph(model.topologyMode?.gridCells === false && model.topologyMode?.agents ? 'agents' : 'cells');
-    }
-    else if (activeGraph === 'cells' && model.topologyMode?.gridCells === false && model.topologyMode?.agents) setActiveGraph('agents');
-  }, [activeGraph, model.topologyMode?.agents, model.topologyMode?.gridCells, model.overseerConfig?.enabled, setActiveGraph]);
+    const cells = model.topologyMode?.gridCells !== false, agents = !!model.topologyMode?.agents;
+    const there = activeGraph === 'agents' ? agents : activeGraph === 'overseer' ? !!model.overseerConfig?.enabled : cells || !agents;
+    if (there) return;
+    changeScope(scope => (scope.length > 1 ? ['root'] : scope));
+    setActiveGraph(cells || !agents ? 'cells' : 'agents');
+  }, [activeGraph, model.topologyMode?.agents, model.topologyMode?.gridCells, model.overseerConfig?.enabled, setActiveGraph, changeScope]);
 
   // Capture-phase mousedown on the viewport: snapshot the current multi-node
   // selection BEFORE React Flow's internal handlers run, so onNodeContextMenu
@@ -6238,7 +6240,7 @@ export function GraphEditorInner() {
     // Key the saved viewport by the scope the user is CURRENTLY in,
     // so root vs each macro keep independent pan/zoom.
     const scopeId = currentScope[currentScope.length - 1] ?? 'root';
-    setSavedGraphViewport(scopeId, viewport);
+    setSavedGraphViewport(viewKey(scopeId, activeGraphRef.current), viewport);
   }, [currentScope]);
   const onEdgeDoubleClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
     setEdges(eds => eds.filter(e => e.id !== edge.id));
