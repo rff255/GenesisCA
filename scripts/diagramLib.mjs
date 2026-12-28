@@ -31,7 +31,7 @@ export function graph(prefix) {
     /** A comment to the right of a node, once `tidy` has placed that node. */
     comment(text, besideNode) {
       const width = 300, height = 24 + 19 * Math.ceil(text.length / 40);
-      nodes.push({ id: `${prefix}_c${count++}`, type: 'commentNode', position: besideNode, width, height, style: { width, height }, data: { text, width, height } });
+      nodes.push({ id: `${prefix}_c${count++}`, type: 'commentNode', position: besideNode, data: { text, width, height } });
     },
     value: (from, node, port) => wire('value', from, [node, port]),
     flow: (from, node, port) => wire('flow', from, [node, port]),

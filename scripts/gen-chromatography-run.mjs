@@ -132,7 +132,7 @@ store.position.x = 2330;
 const every = add('run_every', 'gridPeriodic', { period: 1, phase: 0 }, -380, -860);
 const run = add('run_phase', 'runStateMachine', { attributeId: 'phase' }, -60, -860);
 wire('flow', every, 'do', run, 'do');
-nodes.push({ id: 'run_note', type: 'commentNode', position: { x: 320, y: -860 }, width: 420, height: 130, style: { width: 420, height: 130 }, data: { width: 420, height: 130, text: 'THE EXPERIMENT. Runs once per generation, before the cells. The mark ◉ on Run State Machine opens the diagram: Settling, Separating, Washing, Finished.' } });
+nodes.push({ id: 'run_note', type: 'commentNode', position: { x: 320, y: -860 }, data: { width: 420, height: 130, text: 'THE EXPERIMENT. Runs once per generation, before the cells. The mark ◉ on Run State Machine opens the diagram: Settling, Separating, Washing, Finished.' } });
 groupOf('Per-direction body').data.height += 130;
 groupOf('Per-direction body').data.width += 280;
 groupOf('Per-direction body').position.y -= 130;

@@ -1061,12 +1061,6 @@
         "x": 1100,
         "y": 60
       },
-      "width": 300,
-      "height": 119,
-      "style": {
-        "width": 300,
-        "height": 119
-      },
       "data": {
         "text": "Every cell runs three state machines. The rules are in their diagrams: Attributes > Life, Type, Metabolism. Dying cells have no Type and no Metabolism, so those two do nothing for them.",
         "width": 300,
@@ -1122,12 +1116,6 @@
       "position": {
         "x": 1640,
         "y": 0
-      },
-      "width": 300,
-      "height": 119,
-      "style": {
-        "width": 300,
-        "height": 119
       },
       "data": {
         "text": "For the charts: every cell adds 1 to the indicator of its kind, and all four start at 0 in every generation. Linked indicators would not do, they count cells of a grid.",
@@ -1311,12 +1299,6 @@
         "x": 820,
         "y": 520
       },
-      "width": 300,
-      "height": 62,
-      "style": {
-        "width": 300,
-        "height": 62
-      },
       "data": {
         "text": "Here the machines run their \"when divided\" actions, once for each daughter.",
         "width": 300,
@@ -1447,12 +1429,6 @@
       "position": {
         "x": 1360,
         "y": 800
-      },
-      "width": 300,
-      "height": 62,
-      "style": {
-        "width": 300,
-        "height": 62
       },
       "data": {
         "text": "The body begins with these stem cells. Their number never changes.",
@@ -1774,12 +1750,6 @@
       "position": {
         "x": 1640,
         "y": 1500
-      },
-      "width": 300,
-      "height": 100,
-      "style": {
-        "width": 300,
-        "height": 100
       },
       "data": {
         "text": "The view \"Cells\" gives every Type its colour. These four go over it: blood by Oxygen, skin by Keratin, neurons by Charge, and the dying, which have no Type.",
@@ -3842,12 +3812,6 @@
             "x": 820,
             "y": 0
           },
-          "width": 300,
-          "height": 81,
-          "style": {
-            "width": 300,
-            "height": 81
-          },
           "data": {
             "text": "One daughter stays a stem cell. The other is committed: next generation it leaves by one of the arrows.",
             "width": 300,
@@ -4117,12 +4081,6 @@
           "position": {
             "x": 1100,
             "y": 0
-          },
-          "width": 300,
-          "height": 100,
-          "style": {
-            "width": 300,
-            "height": 100
           },
           "data": {
             "text": "The upper part of the body is the lung: there the cell fills up with oxygen. On the way through the lower part it loses it.",
@@ -4821,12 +4779,6 @@
             "x": 1100,
             "y": 20
           },
-          "width": 300,
-          "height": 81,
-          "style": {
-            "width": 300,
-            "height": 81
-          },
           "data": {
             "text": "A neuron with fewer than three connections grows one to another quiet neuron near it.",
             "width": 300,
@@ -5060,12 +5012,6 @@
           "position": {
             "x": 820,
             "y": 20
-          },
-          "width": 300,
-          "height": 81,
-          "style": {
-            "width": 300,
-            "height": 81
           },
           "data": {
             "text": "The arrows to Neuron and Red cell are tested first. Whoever comes this far finds enough of both.",
