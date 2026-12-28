@@ -110,6 +110,11 @@ function parseWriterOffsets(src, fnName) {
   for (const d of body.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*new\s+(Float32Array|Uint32Array|Int32Array|Float64Array)\s*\(/g)) {
     views.set(d[1], d[2] === 'Float64Array' ? 8 : 4);
   }
+  // `const f = SCRATCH;`, one array of the module that every call fills again.
+  for (const d of body.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Z][A-Z0-9_]*)\s*;/g)) {
+    const made = new RegExp(`^const\\s+${d[2]}\\s*=\\s*new\\s+(Float32Array|Uint32Array|Int32Array|Float64Array)\\s*\\(`, 'm').exec(src);
+    if (made) views.set(d[1], made[1] === 'Float64Array' ? 8 : 4);
+  }
   if (views.size === 0) throw new Error(`${fnName}: found no TypedArray view bindings`);
 
   const bytes = new Set();

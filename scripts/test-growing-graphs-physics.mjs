@@ -25,7 +25,7 @@
 // a re-implementation of it).
 //
 // Every parameter is READ FROM THE SHIPPED `.gcaproj`, so the harness cannot drift
-// from the model it certifies.
+// from the model it certifies; only the solvers (B) are compared at the iterations of the reference.
 //
 // Run from the repo root:   node scripts/test-growing-graphs-physics.mjs
 //   --rule <n>     rule integer (default 2182 'quadratic')
@@ -50,6 +50,8 @@ const REF_JACOBI = argv.includes('--ref-jacobi');
 const THETA_OVERRIDE = argOf('--theta', 0);
 const STIFF_OVERRIDE = argOf('--stiff', 0);
 const ITERS_OVERRIDE = argOf('--iters', 0);
+/** The iterations per frame of the reference. */
+const REF_ITERS = 2;
 
 const ENTRY = `
 export { createAgentStore, computeAgentMaxHashBins, seedAgents, formBond, buildAgentOctree, agentOctreeNodeReserve } from '../src/simulator/engine/agentEngine.ts';
@@ -267,7 +269,7 @@ function copyTreeIntoMemory(s, tree) {
   return nN;
 }
 
-async function ourRelax(px0, py0, frames) {
+async function ourRelax(px0, py0, frames, iterations = ITERS) {
   const { s, fp } = await buildOurEngine(Math.max(64, N + 8));
   // Seed at the SAME initial positions, centred in the world (ours is bounded).
   const cx = W / 2, cy = H / 2;
@@ -278,7 +280,7 @@ async function ourRelax(px0, py0, frames) {
   for (let f = 0; f < frames; f++) {
     const tree = buildAgentOctree(s, false, s.layout.chargeTreeNodes);
     const nN = copyTreeIntoMemory(s, tree);
-    for (let it = 0; it < ITERS; it++) {
+    for (let it = 0; it < iterations; it++) {
       fp(
         s.highWater, 0, 0, 0, 0, 1, 1, 1,
         DT_OVER_ETA, cb.repulsionStiffness, cb.adhesionStiffness, cb.interactionRange,
@@ -416,11 +418,11 @@ for (const rule of RULES) {
   N = g.nodes.length; LINK_N = g.links.length / 2;
   sd = 1234567;
   const init = initialPositions();
-  const refPos = referenceRelax(Float64Array.from(init.px), Float64Array.from(init.py), RELAX, 2, false);
+  const refPos = referenceRelax(Float64Array.from(init.px), Float64Array.from(init.py), RELAX, REF_ITERS, false);
   // THE CONTROL. The same reference code with its link solve reduced to the SINGLE
   // JACOBI accumulation our force pass performs. If our numbers land on THIS run, the
   // force LAW is identical and everything left is the solver.
-  const jacPos = referenceRelax(Float64Array.from(init.px), Float64Array.from(init.py), RELAX, 2, true);
+  const jacPos = referenceRelax(Float64Array.from(init.px), Float64Array.from(init.py), RELAX, REF_ITERS, true);
   const ourPos = await ourRelax(init.px, init.py, RELAX);
 
   const rB = stats(bondLengths(refPos.px, refPos.py)), oB = stats(bondLengths(ourPos.px, ourPos.py)), jB = stats(bondLengths(jacPos.px, jacPos.py));
@@ -460,10 +462,15 @@ for (const rule of RULES) {
   // cannot be expressed by the per-agent parallel force pass the three targets share.
   // So it is BOUNDED and reported — and since a uniform scale is invisible once the
   // view fits, the SCALE-FREE ratios are what a viewer can actually see.
-  const rNNb = rNN.med / rB.mean, oNNb = oNN.med / oB.mean;
-  const rRb = rRing.mean / rB.mean, oRb = oRing.mean / oB.mean;
+  //
+  // The solvers are compared at the reference's own number of layout iterations. The model
+  // may ship another (it ships 1, for speed): that is a choice of its author, not the engine's.
+  const same = ITERS_OVERRIDE || ITERS === REF_ITERS ? ourPos : await ourRelax(init.px, init.py, RELAX, REF_ITERS);
+  const sB = stats(bondLengths(same.px, same.py)), sNN = stats(nearestNonBonded(same.px, same.py)), sRing = stats(ringSpacing(same.px, same.py));
+  const rNNb = rNN.med / rB.mean, oNNb = sNN.med / sB.mean;
+  const rRb = rRing.mean / rB.mean, oRb = sRing.mean / sB.mean;
   console.log(`  (B) SOLVER RESIDUAL vs the reference's own Gauss-Seidel solve:`);
-  ok(pct(oB.mean, rB.mean) < 30, `    raw bond length (a pure scale factor) ${pct(oB.mean, rB.mean).toFixed(1)}%`);
+  ok(pct(sB.mean, rB.mean) < 30, `    raw bond length (a pure scale factor) ${pct(sB.mean, rB.mean).toFixed(1)}%`);
   ok(pct(oNNb, rNNb) < 15, `    SCALE-FREE packing (nn/bond) ${f(oNNb)} vs ${f(rNNb)} — ${pct(oNNb, rNNb).toFixed(1)}%`);
   ok(pct(oRb, rRb) < 15, `    SCALE-FREE ring spacing (ring/bond) ${f(oRb)} vs ${f(rRb)} — ${pct(oRb, rRb).toFixed(1)}%`);
   ok(ourPos.clamped === 0, `    no agent clamped against the world boundary (${ourPos.clamped})`);

@@ -123,7 +123,9 @@ ok('x/y/z are re-read at the top of every iteration (swapPositions swaps the ref
 ok('the growth ramp is scaled by 1/iterations, not applied in full each time',
   insideLoop.includes('const growthIter = growthRate / layoutIters;'));
 ok('the drain lives only in the structural phase',
-  (worker.match(/drainAgentBondRequests\(/g) || []).length === 1);
+  // Twice there: after the step, and for what the Division Events asked for.
+  (worker.match(/drainAgentBondRequests\(/g) || []).length === 2
+  && (fnBody(worker, 'function runAgentStructuralPhase(): void').match(/drainAgentBondRequests\(/g) || []).length === 2);
 
 const gpu = readFileSync(join(ROOT, 'src/simulator/engine/agentWebgpuRuntime.ts'), 'latin1');
 const relaxWgsl = fnBody(gpu, 'function emitRelaxCommitWGSL(layout: AgentWebGPULayout): string');

@@ -3442,7 +3442,7 @@ function tierI() {
  *  the comparison above has teeth. */
 async function tierIMutants() {
   section('TIER I — SOURCE-mutation negative controls on graphMetrics.ts');
-  const src = readFileSync(join(ROOT, 'src/simulator/engine/graphMetrics.ts'), 'utf8');
+  const src = readFileSync(join(ROOT, 'src/simulator/engine/graphMetrics.ts'), 'utf8').replace(/\r\n/g, '\n'); // the anchors span lines
 
   // FIXTURE 0 — a HEALTHY graph with holes and two components. The chord sits on
   // agents 2/4, NOT on agent 0, so the first live agent's degree is deliberately

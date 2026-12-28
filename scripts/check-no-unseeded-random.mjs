@@ -31,7 +31,6 @@ const ALLOWED_FILES = [
   // --- identity, not simulation -------------------------------------------
   ['src/model/ModelContext.tsx', 'id generation (genId) — identity, never read by the engine'],
   ['src/model/macroImport.ts', 'id regeneration for macro imports'],
-  ['src/model/macroImportPlan.ts', 'id generation for imported macro elements (the M2 apply mints fresh ids)'],
   ['src/modeler/vpl/macroMoveScope.ts', 'node-id regeneration on a cross-scope move collision'],
   ['src/model/fileOperations.ts', 'preset id generation'],
   ['src/model/stateMachine.ts', 'id of a state added by an edit of the tag options — identity, never read by the engine'],
@@ -40,7 +39,7 @@ const ALLOWED_FILES = [
   ['src/modeler/vpl/GraphEditor.tsx', 'node/edge id generation'],
   ['src/modeler/vpl/CaNode.tsx', 'node-config uid generation'],
   ['src/modeler/panels/MappingsPanelContent.tsx', 'sprite id generation'],
-  ['src/modeler/panels/PropertiesPanelContent.tsx', 'end-condition id generation'],
+  ['src/modeler/panels/EndConditionsSection.tsx', 'end-condition id generation'],
   ['src/modeler/panels/VariegatedCellsPanelContent.tsx', 'face-pattern id generation'],
 
   // --- UI-only draws -------------------------------------------------------
