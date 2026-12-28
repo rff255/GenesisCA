@@ -17,7 +17,7 @@ import {
   type LinkedDef, type ReductionPlan,
   buildReductionPlan, emitReductionShader,
 } from './webgpuReduce';
-import { acquireSharedGpuDevice, releaseSharedGpuDevice } from './sharedGpuDevice';
+import { acquireSharedGpuDevice, NoGpuDevice, releaseSharedGpuDevice } from './sharedGpuDevice';
 import { buildSceneWireframeVerts, buildBrushPlaneVerts, SCENE_MSAA_SAMPLES, type BrushPlaneSpec } from './sceneWireframe';
 
 export interface WebGPURuntimeInit {
@@ -225,14 +225,14 @@ export function shaderHashOf(s: string): string {
 
 export async function createWebGPURuntime(init: WebGPURuntimeInit): Promise<WebGPURuntime> {
   if (!isWebGPUAvailable()) {
-    throw new Error('navigator.gpu is unavailable in this context');
+    throw new NoGpuDevice('navigator.gpu is unavailable in this context');
   }
   // E1: take the worker's shared device (union limits requested once at the
   // singleton). Every runtime shares ONE device so a field-coupled model can
   // bind buffers across the grid + agent runtimes and rebuilds don't re-request
   // the adapter. destroyWebGPURuntime releases this reference.
   const sd = await acquireSharedGpuDevice();
-  if (!sd) throw new Error('WebGPU shared device unavailable');
+  if (!sd) throw new NoGpuDevice('WebGPU shared device unavailable');
   const { device, adapter } = sd;
 
   // Everything past the acquire must release the device on failure (the caller's

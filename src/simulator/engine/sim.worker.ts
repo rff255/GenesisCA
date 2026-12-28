@@ -76,7 +76,7 @@ import {
 // E1 device-leak metric (DEV/verification only — surfaced through the __e1bCounters
 // probe so the "one adapter, balanced refcount" claim is reproducible from the
 // committed tree; a page-side import() would get a DIFFERENT module instance).
-import { sharedGpuRefCount, sharedGpuAdapterRequestCount, setSharedGpuEventSink } from './sharedGpuDevice';
+import { sharedGpuRefCount, sharedGpuAdapterRequestCount, setSharedGpuEventSink, setSharedGpuLostHandler, NoGpuDevice } from './sharedGpuDevice';
 // RULE TRACE (P2) — the write-recording sandbox + the wire protocol. Both are
 // DOM-free; `traceProtocol` carries no runtime import of the compiler (type-only),
 // so the worker bundle is unchanged in weight for a non-tracing session.
@@ -907,6 +907,21 @@ function postFallback(message: string): void {
 // sink is `postFallback`, not the bare logger — a lost GPU device is the loudest
 // fallback there is and used to reach only the console + the (pull-only) log.
 setSharedGpuEventSink(postFallback);
+
+/** There is no graphics card for this worker, or it is gone. Not a fallback: what the CPU
+ *  engines need was not built (`nbrTableDropped`, `attrWriteAliased`), or the board was in the
+ *  card's memory. The page takes note and starts the model anew (`gpuGone` in SimulatorView). */
+function postGpuGone(lost: boolean, why = ''): void {
+  self.postMessage({ type: 'gpuGone', lost, why });
+}
+setSharedGpuLostHandler(why => {
+  if ((useWebGPU && gridCellsEnabled) || (agentsEnabled && agentTarget === 'webgpu')) return postGpuGone(true, why);
+  // The card only drew the agents: the run goes on, and the page draws them.
+  if (agentRenderRuntime) destroyAgentRenderSurface(agentRenderRuntime);
+  agentRenderRuntime = null;
+  agentRenderActive = false; agentCompositeActive = false; agentSurfaceDrops++;
+  self.postMessage({ type: 'agentRenderStatus', active: false });
+});
 
 /** C6 (P5) — announce ONCE per worker that this model reached the engine without
  *  an Agent Capability Profile, so the legacy `customForcesOnly` /
@@ -1826,7 +1841,8 @@ function buildAgentWebGPUIfNeeded(): void {
       }
     } catch (e) {
       agentWebgpuRuntime = null;
-      postFallback('[agents] WebGPU runtime build failed, falling back to JS: ' + ((e as Error)?.message || e));
+      if (e instanceof NoGpuDevice) postGpuGone(false);
+      else postFallback('[agents] WebGPU runtime build failed, falling back to JS: ' + ((e as Error)?.message || e));
     }
   })();
 }
@@ -4458,7 +4474,7 @@ function startWebGPUInit(
   webgpuRuntime = null;
   if (!isWebGPUAvailable()) {
     webgpuGridFailed = true;
-    postFallback('[webgpu] navigator.gpu unavailable in this worker context');
+    postGpuGone(false);
     return;
   }
   // The promise is intentionally not awaited here ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â init runs in the background
@@ -4539,7 +4555,8 @@ function startWebGPUInit(
       webgpuRuntime = null;
       webgpuGridFailed = true;
       const msg = (e instanceof Error) ? e.message : String(e);
-      postFallback('[webgpu] init failed: ' + msg);
+      if (e instanceof NoGpuDevice) postGpuGone(false);
+      else postFallback('[webgpu] init failed: ' + msg);
       self.postMessage({ type: 'useWebGPUStatus', enabled: useWebGPU, ready: false, directRender: false });
     })
     // Closes the rebuild window on EVERY exit — the two seq-mismatch bails and
@@ -5373,7 +5390,7 @@ function reportCellsNeedCard(): void {
     nbrTableDroppedErrorPosted = true;
     self.postMessage({
       type: 'error',
-      message: 'This model runs on WebGPU only: a CPU-side buffer was dropped as a memory optimization for large 3D grids (its per-cell neighbour table and/or its sync attribute write buffer) and the WebGPU runtime failed to start. It cannot fall back to the JS/WASM step. Use a WebGPU-capable browser, or reduce the grid size and switch the compile target to WebAssembly.',
+      message: 'The cells stand still: they are set up to run on WebGPU, and it did not start. Press Recompile to try again, or choose WebAssembly as the Engine (Properties › Execution). A smaller grid may also help.',
     });
   }
 }
@@ -8413,6 +8430,8 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       // layout is baked here, before the async runtime is known to succeed) +
       // whether any of init / gridInit / OM / inputColor indexes `nIdx_` (the
       // STEP is deliberately EXCLUDED: its JS/WASM fallback is what we drop).
+      // Not without a shader: a rule that WebGPU cannot run is computed by JS, which
+      // needs both the table and a write buffer of its own.
       // Only when the FULL table would be reserved (grid on + SIE off): with SIE
       // on the table is already the tiny compact form — nothing to save.
       // nbrTableDroppedErrorPosted resets per init (fresh worker state).
@@ -8424,7 +8443,8 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           || codeIndexesNeighbourTable(msg.gridInitCode)
           || (msg.outputMappingCodes ?? []).some(o => codeIndexesNeighbourTable(o.code))
           || (msg.inputColorCodes ?? []).some(ic => codeIndexesNeighbourTable(ic.code));
-        nbrTableDropped = !!msg.useWebGPU && gridCellsEnabled && !sieOnInit && !cpuIndexesNbrInit;
+        const cellsOnCard = !!msg.useWebGPU && gridCellsEnabled && !!msg.webgpuShaderCode && !msg.webgpuShaderError;
+        nbrTableDropped = cellsOnCard && !sieOnInit && !cpuIndexesNbrInit;
         nbrTableDroppedErrorPosted = false;
         // WebGPU grid target (sync): the STEP runs on the GPU, so drop the CPU
         // sync attr WRITE double-buffer too (attrWriteAliased). Unlike the
@@ -8433,7 +8453,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         // never runs on WebGPU (runStepWebGPU returns first; the runStep guard
         // enforces it). init / gridInit / paint write final values, correct with
         // write===read. Async already aliases (single buffer), so gate on !async.
-        attrWriteAliased = !!msg.useWebGPU && gridCellsEnabled && !isAsyncInit;
+        attrWriteAliased = cellsOnCard && !isAsyncInit;
       }
       try {
         wasmMinPages = msg.wasmMinPages ?? 1;
@@ -10865,7 +10885,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         engine: {
           // The worker's RESOLVED view, including its own safety-net demotions —
           // deliberately not the model's request.
-          grid: gridCellsEnabled ? (useWebGPU ? (webgpuRuntime?.stepReady ? 'webgpu' : 'webgpu-failed') : useWasm ? 'wasm' : 'js') : null,
+          grid: gridCellsEnabled ? (useWebGPU ? (webgpuRuntime?.stepReady ? 'webgpu' : nbrTableDropped || attrWriteAliased ? 'webgpu-failed' : 'js') : useWasm ? 'wasm' : 'js') : null,
           agents: agentsEnabled ? agentTarget : null,
           agentEngineActive: agentsEnabled
             ? (agentTarget === 'webgpu' ? (rt?.ready ? 'webgpu' : 'js') : agentTarget === 'wasm' ? (agentBehaviourWasmFn ? 'wasm' : 'js') : 'js')

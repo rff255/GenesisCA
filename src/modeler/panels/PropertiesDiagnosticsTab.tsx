@@ -6,6 +6,7 @@ import {
   diagnoseTargets, ENGINE_LABEL, REASON_CLASS_TAG, REASON_CLASS_TITLE,
   type Reason, type ReasonClass,
 } from '../../model/targetDiagnosis';
+import { useGpuAvailable } from '../../model/useGpuAvailable';
 import {
   describeGenerationPipeline, describePipelineGroups, TEMPO_LABEL, TEMPO_TITLE,
   type PipelinePhase, type PhaseTempo,
@@ -95,7 +96,8 @@ function compatibilityToText(model: CAModel): string {
 
 function CompatibilityBlock({ model }: { model: CAModel }) {
   // The agent gates flatten the agent graph, so memoise on the model.
-  const diagnosis = useMemo(() => diagnoseTargets(model), [model]);
+  const gpu = useGpuAvailable();
+  const diagnosis = useMemo(() => { void gpu; return diagnoseTargets(model); }, [model, gpu]);
   if (diagnosis.layers.length === 0) return null;
   return (
     <div className={`${styles.fieldGroup} ${styles.selectableText}`}>

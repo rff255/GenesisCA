@@ -229,8 +229,6 @@ export async function startApp(url) {
 
     // --- pictures ---
     async shot(area) {
-      // A machine without a graphics card says so; the reader's has one, or says it itself.
-      await app.eval(() => { for (const e of document.querySelectorAll('div,span')) if (/^\W*\[webgpu\] init failed/.test(e.textContent) && e.textContent.length < 90) e.style.display = 'none'; });
       const out = {};
       for (const theme of THEMES) {
         await app.eval(async t => {

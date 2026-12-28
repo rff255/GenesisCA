@@ -10,6 +10,7 @@ import { modelAttrWriteIssues } from './nodes/modelAttrWriteIssues';
 import { categoryChoice } from '../../model/indicatorCategory';
 import { linkedAttributeOf } from '../../model/indicatorSource';
 import { resolveEngines } from '../../model/engineResolution';
+import { useGpuAvailable } from '../../model/useGpuAvailable';
 import { INTERPOLATION_METHODS, INTERPOLATION_SHORT_LABELS, DEFAULT_INTERPOLATION_METHOD } from './nodes/interpolationMethods';
 import type { InterpolationMethod } from './nodes/interpolationMethods';
 import { buildVarMap, parseExpression, clampVisibleCount, VISIBLE_PORT_IDS, MAX_VISIBLE, FORMULA_NODE_TYPES } from './compiler/expression/parser';
@@ -1323,12 +1324,13 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
   // When the model targets WebGPU, also surface target-specific rejections
   // (async-only nodes, non-parallel-safe Update Indicator ops) so the user
   // sees them in the modeler before hitting the runtime compile error.
+  const gpu = useGpuAvailable();
   const configIssues = useMemo(
     () => {
       // C4 - badge for the engine that will actually RUN. Under `engine: 'auto'`
       // the legacy mirror flags can lag a graph edit, so read the resolution
       // (memoised per model object, so this stays O(1) per node).
-      const resolvedGrid = resolveEngines(model).grid.resolved;
+      const resolvedGrid = resolveEngines(model, gpu).grid.resolved;
       const useWebGPU = resolvedGrid === 'webgpu';
       const useWasm = resolvedGrid === 'wasm';
       const base = detectMissingConfig(nodeData.nodeType, nodeData.config, model, connectedInputHandles);
@@ -1379,6 +1381,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       return own;
     },
     [
+      gpu,
       nodeData.nodeType,
       nodeData.config,
       model.attributes,

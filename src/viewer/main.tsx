@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ModelProvider } from '../model/ModelContext';
 import { parseModelJSON, EMBEDDED_MODEL_PLACEHOLDER } from '../model/fileOperations';
+import { probeGpu } from '../model/gpuAvailability';
 import type { CAModel } from '../model/types';
 import { ViewerApp } from './ViewerApp';
 import '../index.css';
@@ -26,6 +27,8 @@ function readEmbeddedModel(): { model: CAModel | null; error: string | null } {
 }
 
 const { model, error } = readEmbeddedModel();
+
+void probeGpu();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

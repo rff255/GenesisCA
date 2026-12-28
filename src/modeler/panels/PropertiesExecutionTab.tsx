@@ -5,6 +5,7 @@ import type {
 } from '../../model/types';
 import { REPRODUCIBILITY_LABEL, REPRODUCIBILITY_SUMMARY, REPRODUCIBILITY_GUARDRAIL } from '../../model/reproducibility';
 import { resolveEngines, engineFlags, type LayerResolution } from '../../model/engineResolution';
+import { useGpuAvailable } from '../../model/useGpuAvailable';
 import { isAgentGraphWasmSupported } from '../vpl/compiler/agentWasm/compile';
 import { isAgentGraphWebGPUSupported } from '../vpl/compiler/agentWebgpu/compile';
 import { NumberField } from '../vpl/widgets/InlineWidgets';
@@ -84,8 +85,11 @@ export function PropertiesExecutionTab() {
   // C4 (P1) — the resolved engine per layer, from the ONE resolver. Everything
   // that used to key off the raw `useWebGPU` / `useWasm` mirror flags reads this
   // instead, so `engine: 'auto'` lights up the same UI an explicit pick does.
-  const engines = useMemo(() => resolveEngines(model), [model]);
+  const gpu = useGpuAvailable();
+  const engines = useMemo(() => resolveEngines(model, gpu), [model, gpu]);
   const gridIsWebgpu = engines.grid.resolved === 'webgpu';
+  // Also where this computer has no WebGPU: the model still asks for it.
+  const parallelOnly = gridIsWebgpu || (!gpu && engines.grid.selected === 'webgpu' && engines.grid.compiled === 'wasm');
   const contract = engines.contract;
   const violation = engines.agents?.contractViolation ?? engines.grid.contractViolation ?? null;
   const isAsync = properties.updateMode === 'asynchronous';
@@ -169,8 +173,8 @@ export function PropertiesExecutionTab() {
                   { value: 'synchronous', label: 'Synchronous', title: 'Parallel — all cells read the previous generation and write the next at once. Runs on every engine.' },
                   {
                     value: 'asynchronous', label: 'Asynchronous', title: 'Sequential — one shared buffer, cells update in turn and see earlier writes this generation. CPU engines only.',
-                    disabled: gridIsWebgpu,
-                    disabledReason: 'This model runs on WebGPU, where cells update in parallel — asynchronous mode is a CPU-engine rule. Pick WASM or Auto below to use it.',
+                    disabled: parallelOnly,
+                    disabledReason: 'This model is set to run on WebGPU, where cells update in parallel — asynchronous mode is a CPU-engine rule. Pick WASM or Auto below to use it.',
                   },
                 ]}
               />
@@ -202,7 +206,7 @@ export function PropertiesExecutionTab() {
               res={engines.grid}
               onSelect={choice => {
                 const flags = engineFlags(
-                  choice === 'auto' ? resolveEngines({ ...model, properties: { ...properties, engine: 'auto' } }).grid.requested : choice,
+                  choice === 'auto' ? resolveEngines({ ...model, properties: { ...properties, engine: 'auto' } }, true).grid.requested : choice,
                 );
                 updateProperties(choice === 'webgpu'
                   ? { engine: choice, ...flags, updateMode: 'synchronous' }

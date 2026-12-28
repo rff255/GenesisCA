@@ -24,7 +24,9 @@ export { migrateForHarness } from '../src/dev/compileHarness.ts';
 export { migrateEngineField, engineFromLegacyFlags } from '../src/model/engineFieldMigration.ts';
 export { migrateReproducibilityField } from '../src/model/reproducibilityMigration.ts';
 export { reproducibilityOf, inferContract, engineHonoursContract, contractViolationFor, describeSweepMethodology } from '../src/model/reproducibility.ts';
-export { resolveEngines, withResolvedEngine, engineFlags, selectedGridEngine, selectedAgentEngine, gridWebgpuOk } from '../src/model/engineResolution.ts';
+export { resolveEngines, withResolvedEngine, engineFlags, selectedGridEngine, selectedAgentEngine, gridWebgpuOk, enginesKey } from '../src/model/engineResolution.ts';
+export { setGpuAvailable } from '../src/model/gpuAvailability.ts';
+export { diagnoseTargets } from '../src/model/targetDiagnosis.ts';
 export { agentTargetOf } from '../src/model/centerBased.ts';
 export { defaultCenterBasedConfig } from '../src/model/centerBased.ts';
 export { EMPTY_MODEL } from '../src/model/defaultModel.ts';
@@ -45,6 +47,7 @@ const {
   migrateReproducibilityField, reproducibilityOf, inferContract, engineHonoursContract,
   contractViolationFor, describeSweepMethodology,
   resolveEngines, withResolvedEngine, engineFlags, selectedGridEngine, selectedAgentEngine, gridWebgpuOk,
+  enginesKey, setGpuAvailable, diagnoseTargets,
   agentTargetOf, defaultCenterBasedConfig, EMPTY_MODEL, serializeModel,
   isAgentGraphWasmSupported, isAgentGraphWebGPUSupported,
 } = M;
@@ -367,6 +370,62 @@ for (const f of ['Game Of Life.gcaproj', 'Amphiphile.gcaproj', 'Boids - Flocking
   m.centerBased.agentTarget = 'auto';
   const saved = JSON.parse(serializeModel(m));
   eq(saved.centerBased.agentTarget, 'webgpu', 'auto agents: the saved target is concrete');
+}
+
+// ---------------------------------------------------------------------------
+// 3a — a computer without WebGPU (`gpuAvailability.ts`)
+// ---------------------------------------------------------------------------
+console.log('\n=== 3a. No graphics card ===');
+{
+  const boids = migrateForHarness(load('Boids - Flocking.gcaproj'));
+  /** Boids with cells too, so that both layers are asked. `asks`: cells, agents. */
+  const both = (engine, agentTarget, more = {}) => ({
+    ...boids, topologyMode: { gridCells: true, agents: true },
+    properties: { ...boids.properties, updateMode: 'synchronous', ...engineFlags('js'), engine, reproducibility: 'statistical', ...more },
+    centerBased: { ...boids.centerBased, agentTarget },
+  });
+  // [what the model asks for, runs on: cells, agents, compiled for: cells, agents]
+  const MATRIX = [
+    ['Auto', both('auto', 'auto'), 'wasm', 'wasm', 'wasm', 'wasm'],
+    ['WebGPU by hand', both('webgpu', 'webgpu'), 'wasm', 'wasm', 'wasm', 'wasm'],
+    ['WebAssembly', both('wasm', 'wasm'), 'wasm', 'wasm', 'wasm', 'wasm'],
+    ['JavaScript', both('js', 'js'), 'js', 'js', 'js', 'js'],
+    // The rule is what WebGPU cannot do: said as ever, so it is compiled for WebGPU.
+    ['WebGPU, asynchronous cells', both('webgpu', 'webgpu', { updateMode: 'asynchronous' }), 'js', 'wasm', 'webgpu', 'wasm'],
+  ];
+  const noCard = (label) => {
+    for (const [name, m, cells, agents, cCells, cAgents] of MATRIX) {
+      const r = resolveEngines(m);
+      eq(r.grid.resolved, cells, `${label} ${name}: cells`);
+      eq(r.agents.resolved, agents, `${label} ${name}: agents`);
+      eq(r.grid.compiled, cCells, `${label} ${name}: cells are compiled for`);
+      eq(r.agents.compiled, cAgents, `${label} ${name}: agents are compiled for`);
+      const baked = withResolvedEngine(m);
+      eq(!!baked.properties.useWebGPU, cCells === 'webgpu', `${label} ${name}: the worker is told so (cells)`);
+      eq(baked.centerBased.agentTarget, cAgents, `${label} ${name}: the worker is told so (agents)`);
+      for (const layer of diagnoseTargets(m).layers) {
+        const on = layer.verdicts.find(v => v.engine === 'webgpu');
+        ok(!on.ok && on.blockers.length > 0, `${label} ${name}: Diagnostics says why not WebGPU (${layer.layer})`);
+        eq(!!layer.demotionReason, layer.requested !== layer.resolved, `${label} ${name}: another engine than asked for has its reason (${layer.layer})`);
+      }
+      eq(serializeModel(m), saved.get(m), `${label} ${name}: the file does not depend on the computer`);
+    }
+  };
+  const saved = new Map(MATRIX.map(([, m]) => [m, serializeModel(m)]));
+  const [, auto] = MATRIX[0], withCard = enginesKey(auto);
+  setGpuAvailable(false);
+  noCard('without a card,');
+  ok(enginesKey(auto) !== withCard, 'the worker has to start anew when the card goes');
+  ok(/WebGPU is not available/.test(resolveEngines(auto).grid.reason), 'Auto says why it did not take WebGPU');
+  setGpuAvailable(true);
+  eq(resolveEngines(auto).grid.resolved, 'webgpu', 'the card is back: WebGPU again, for the same model object');
+  eq(enginesKey(auto), withCard, 'and the same engines as before');
+  // CONTROL: with a card the same questions must not pass.
+  sink = [];
+  noCard('');
+  const found = sink.length;
+  sink = failures;
+  ok(found >= 10, `CONTROL: with a card ${found} of these fail, expected 10 or more`);
 }
 
 // ---------------------------------------------------------------------------

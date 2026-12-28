@@ -52,7 +52,9 @@ import type { SpriteAtlasInput, Light3D, Metaballs3D, AutoZoom3D } from './rende
 import type { VoxelRenderView } from './engine/webgpuRuntime';
 import { LightBallWidget } from './LightBallWidget';
 import { agentTargetOf, resolveMaxBonds, usesEngineSprings } from '../model/centerBased';
-import { resolveEngines, withResolvedEngine, ENGINE_CHOICE_LABEL } from '../model/engineResolution';
+import { enginesKey, resolveEngines, withResolvedEngine, ENGINE_CHOICE_LABEL } from '../model/engineResolution';
+import { probeGpu, setGpuAvailable } from '../model/gpuAvailability';
+import { useGpuAvailable } from '../model/useGpuAvailable';
 import { describeSweepMethodology } from '../model/reproducibility';
 // C1 (P2/P4) — the compile-target chip's amber state + its reason come from the
 // same gate-backed diagnosis the Properties Compatibility block renders.
@@ -2252,7 +2254,7 @@ const HoverCoordsChip = memo(function HoverCoordsChip() {
 
 const ENGINE_SHORT: Record<string, string> = {
   js: 'Debug / Reference (JS)', wasm: 'WebAssembly', webgpu: 'WebGPU',
-  'webgpu-failed': 'WebGPU (failed — running on the CPU)',
+  'webgpu-failed': 'WebGPU (did not start)',
 };
 
 /** One fast-path row: engaged (green) or off + the reason (grey). A path that
@@ -2671,6 +2673,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // too costly to re-run on every stepped re-render. The WebGPU grid target is
   // additionally tracked live via useWebGPUStatus (ready:false ⇒ the worker
   // fell back / errored) so the chip stays honest about silent demotions.
+  const gpu = useGpuAvailable();
   const compileTargetInfo = useMemo(() => {
     const gridCellsOn = model.topologyMode?.gridCells !== false;
     // C4 — the RESOLVED engine per layer, from the single resolver (`resolveEngines`),
@@ -2692,8 +2695,14 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     const contractIssues = diagnosis.layers
       .filter(l => l.contractViolation)
       .map(l => `${l.label}: ${l.contractViolation!.text}`);
-    return { gridCellsOn, grid, agents, demotions, contractIssues, contract: diagnosis.contract };
-  }, [model]);
+    // WebGPU was chosen by hand and this computer does not have it.
+    const noGpu = gpu ? '' : [gridCellsOn && res.grid, res.agents]
+      .filter(l => l && l.selected === 'webgpu' && l.compiled !== 'webgpu').map(l => (l as { reason: string }).reason).join(' ');
+    return { gridCellsOn, grid, agents, demotions, contractIssues, contract: diagnosis.contract, noGpu };
+  }, [model, gpu]);
+  /** What the worker was started with, and when. */
+  const workerEngines = useRef('');
+  const workerStartedAt = useRef(0);
   // 'pending' until the worker acks; 'failed' when useWebGPUStatus reports
   // ready:false while WebGPU is the selected grid target (device/init failure —
   // the worker falls back to JS where it can, or surfaces an error).
@@ -2783,11 +2792,15 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // the per-session toast de-dupe: one toast per distinct message, however many
   // times the worker re-reports it.
   const [runtimeFallbackCount, setRuntimeFallbackCount] = useState(0);
+  const showAgentNoticeRef = useRef<(message: string, severity?: NoticeSeverity) => void>(() => {});
   const runtimeFallbackSeen = useRef<Set<string>>(new Set());
   useEffect(() => {
     setRuntimeFallbackCount(0);
     runtimeFallbackSeen.current = new Set();
   }, [modelVersion]);
+  // Once per model. Auto says nothing: it promised the fastest engine there is, and keeps it.
+  const { noGpu } = compileTargetInfo;
+  useEffect(() => { if (noGpu) showAgentNoticeRef.current(noGpu); }, [noGpu, modelVersion]);
   useEffect(() => {
     if (overlayPopup !== 'diagnostics') return;
     const ask = () => workerRef.current?.postMessage({ type: 'getDiagnostics' });
@@ -7813,8 +7826,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const showAgentNotice = useCallback((message: string, severity: NoticeSeverity = 'warning') => {
     setAgentNotice({ message, severity });
     if (agentNoticeTimer.current) clearTimeout(agentNoticeTimer.current);
-    agentNoticeTimer.current = setTimeout(() => setAgentNotice(null), 3500);
+    agentNoticeTimer.current = setTimeout(() => setAgentNotice(null), Math.max(3500, message.length * 60));
   }, []);
+  showAgentNoticeRef.current = showAgentNotice;
   const evalEndConditions = useCallback((gen: number, indicatorValues: Record<string, number | Record<string, number> | Record<string, number[]>>): string | null => {
     const ec = endConditionsRef.current;
     if (!ec || !ec.enabled) return null;
@@ -8416,6 +8430,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         setCompileError(msg.message as string);
       }
       pendingStep.current = false;
+    } else if (msg.type === 'gpuGone') {
+      void onGpuGone(!!msg.lost);
     } else if (msg.type === 'ready') {
       pendingStep.current = false;
     } else if (msg.type === 'state') {
@@ -8752,6 +8768,19 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     }
   };
 
+  /** The worker has no graphics card, or lost it. Its cells and agents cannot go on (they were
+   *  in the card's memory), so a new worker starts: on the card if it is back, as after a reset
+   *  of the driver, otherwise on another engine, through the effect that applies the model. */
+  const onGpuGone = async (lost: boolean) => {
+    if (lost) { abortExperiment('the graphics card stopped'); setPlaying(false); }
+    const from = workerRef.current;
+    // Gone again right after the start: this model is what stops it.
+    const again = lost && performance.now() - workerStartedAt.current > 20_000 && await probeGpu();
+    if (workerRef.current !== from) return;   // another model was opened meanwhile
+    if (again) handleRecompile(); else setGpuAvailable(false);
+    if (lost) showAgentNotice(`The graphics card stopped working for this page. The simulation was started again${again ? '' : ' without it'}, from generation 0.`);
+  };
+
   // Reusable worker initializer (used by structural effect and dimension/image apply)
   const initWorkerWithDimensions = useCallback((w: number, h: number, dOverride?: number, busyLabel?: string) => {
     // Announce the reinit. The heavy work (grid allocation, neighbour tables,
@@ -8870,7 +8899,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     }
 
     const worker = createSimWorker();
-    worker.onmessage = (e) => onWorkerMessageRef.current(e);
+    workerEngines.current = enginesKey(model);
+    workerStartedAt.current = performance.now();
+    worker.onmessage = (e) => {
+      // Of a worker that was just replaced: the new one is asked by itself.
+      if (e.data?.type === 'gpuGone' && workerRef.current !== worker) return;
+      onWorkerMessageRef.current(e);
+    };
     // Resize / image-import override grid dimensions WITHOUT updating the
     // model state, so we have to feed the compilers a model with the new
     // dimensions baked in. WASM happens to be tolerant (it takes `total` as
@@ -9768,11 +9803,18 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  NEW_MODEL must never be held behind a prompt or a policy — it is a whole
    *  new model, and a stale deferral would otherwise fire a rebuild against a
    *  model the user has since replaced. */
+  const appliedGpuRef = useRef(gpu);
   const appliedModelVersionRef = useRef(modelVersion);
   useEffect(() => {
     const prev = prevModelRef.current;
     prevModelRef.current = model;
     const applied = appliedModelRef.current;
+
+    // Only the answer about the graphics card changed. If that changes an engine, the worker
+    // cannot go on, so it is not a question for Live either; if not, there is nothing to do.
+    const gpuFlipped = appliedGpuRef.current !== gpu;
+    appliedGpuRef.current = gpu;
+    if (gpuFlipped && prev === model && workerRef.current && workerEngines.current === enginesKey(model)) return;
 
     // Overseer: any model change while an experiment runs invalidates the
     // program (the driver was compiled from the old model; a reinit/recompile
@@ -9783,7 +9825,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // Live exit, applies unconditionally.
     const versionChanged = appliedModelVersionRef.current !== modelVersion;
     appliedModelVersionRef.current = modelVersion;
-    const forceApply = liveApplyForceRef.current || versionChanged;
+    const forceApply = liveApplyForceRef.current || versionChanged || gpuFlipped;
     liveApplyForceRef.current = false;
 
     const needsFullInit = !applied || !workerRef.current
@@ -9797,12 +9839,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       || applied.properties.boundaryTreatment !== model.properties.boundaryTreatment
       || applied.properties.updateMode !== model.properties.updateMode
       || applied.properties.asyncScheme !== model.properties.asyncScheme
-      // C4 — compare the RESOLVED grid engine, not the raw mirror flags: under
-      // `engine: 'auto'` a graph edit can change which engine runs without
-      // touching a flag, and that MUST reinitialise (a soft recompile would keep
-      // the worker on the previous engine's buffers). For an explicit engine
-      // this is exactly the old flag comparison.
-      || resolveEngines(applied).grid.requested !== resolveEngines(model).grid.requested
+      // C4 — compare the RESOLVED engines (cells and agents), not the raw mirror
+      // flags: under `engine: 'auto'` a graph edit can change which engine runs
+      // without touching a flag, and that MUST reinitialise (a soft recompile would
+      // keep the worker on the previous engine's buffers). Against what the worker
+      // was STARTED with, not against `applied`: without the graphics card the same
+      // model resolves to other engines than a moment ago.
+      || workerEngines.current !== enginesKey(model)
       || !attrsStructurallyEqual(applied.attributes, model.attributes)
       || variegatedLayoutKey(applied) !== variegatedLayoutKey(model)
       || applied.neighborhoods !== model.neighborhoods
@@ -9843,13 +9886,6 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // recompile (which would leave the store allocated against the old stride).
       // `bondReqSlotsForModel` subsumes both (it is the one number every side bakes).
       || bondReqSlotsForModel(applied) !== bondReqSlotsForModel(model)
-      // PR5: the Agent Compile Target is independent of the grid target. Changing
-      // it switches the agent driver's memory residency (Phase F: JS↔WASM↔WebGPU),
-      // so it needs a full reinit, not a soft recompile (mirrors useWasm/useWebGPU).
-      // C4 — compare the RESOLVED target for the same reason as the grid above:
-      // `agentTarget: 'auto'` re-picks as the agent graph is edited. Identical to
-      // the old comparison for an explicit target.
-      || (resolveEngines(applied).agents?.requested ?? 'js') !== (resolveEngines(model).agents?.requested ?? 'js')
       // The Agent Update Mode (sync/async — independent of the grid's updateMode)
       // changes the attribute-buffer allocation (double- vs single-buffered) in
       // createAgentStore, so it needs a full reinit too.
@@ -10235,7 +10271,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // and because the baseline is `appliedModelRef`, the deferred structural
     // comparison is still there to be found.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, compileModel, applyNonce]);
+  }, [model, compileModel, applyNonce, gpu]);
 
   /** Apply everything Live is holding back (the on-demand queue and/or the
    *  deferred structural rebuild). One nonce bump = ONE apply, so N deferred
@@ -16977,10 +17013,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               parts.push(`agents ${label(wAgents ?? compileTargetInfo.agents)}`);
             }
             const title = (failed
-              ? 'The selected WebGPU grid target failed to initialise on this device — the simulation falls back to JavaScript where possible (see the error notice). Change the Compile Target in Properties → Execution.'
+              ? 'WebGPU did not start for this model, so its cells stand still (see the message). Choose another Engine in Properties → Execution, or a smaller grid.'
               : demoted
                 ? `${compileTargetInfo.demotions.join('\n\n')}\n\nFull readout: Properties → Compatibility.`
-                : 'Compile target(s) in use — selected in Properties → Execution. The Compatibility block in Properties lists what each engine can run and why.')
+                : 'The engine in use, chosen in Properties → Execution. The Compatibility block in Properties lists what each engine can run and why.')
               + (contractIssues.length > 0
                 ? `\n\n⚠ Reproducibility contract (${compileTargetInfo.contract}):\n${contractIssues.join('\n\n')}`
                 : '')

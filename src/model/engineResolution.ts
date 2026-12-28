@@ -35,6 +35,12 @@
 // was standing in for, and the grid Overseer sample ships on WebGPU precisely
 // because a grid sweep does reproduce there.
 //
+// THE COMPUTER COUNTS TOO (`gpuAvailable`). A rule that could run on WebGPU still needs a
+// browser and a card that offer it. Without one, Auto takes the next engine, and a WebGPU
+// chosen by hand runs on that same engine and says so. What is written into a FILE must not
+// depend on the computer that writes it: `serializeModel` and the reproducibility migration
+// ask with `gpu = true`.
+//
 // `resolveEngines` is MEMOISED on the model object (WeakMap). The reducer creates
 // a new model object per edit, so this evaluates once per model version and is
 // shared by every caller — including the per-node CaNode badge, which would
@@ -44,6 +50,7 @@
 import type { CAModel, CenterBasedConfig, EngineChoice, EngineId, GraphNode, ReproducibilityContract } from './types';
 import type { NodeConfig } from '../modeler/vpl/types';
 import { agentTargetOf } from './centerBased';
+import { gpuAvailable } from './gpuAvailability';
 import { engineFromLegacyFlags } from './engineFieldMigration';
 import { contractViolationFor, reproducibilityOf } from './reproducibility';
 import {
@@ -66,6 +73,10 @@ export interface LayerResolution {
    *  For `'auto'` this always equals `requested` (Auto never picks a failing
    *  engine — that is the point of Auto). */
   resolved: EngineId;
+  /** What the compilers and the worker are given. `requested`, so that an explicit choice
+   *  that a gate rejects is compiled and says why; only a WebGPU that this computer does not
+   *  have is never tried, and this is the engine that runs instead. */
+  compiled: EngineId;
   /** A sentence for the UI. Always set under `'auto'` (why THIS engine); set on
    *  an explicit choice only when the gates demote it. */
   reason: string;
@@ -187,21 +198,25 @@ const AUTO_AGENTS_EXACT_JS = 'This model declares Exact, so Auto keeps agents of
 const AUTO_AGENTS_WASM = 'The GPU cannot run this agent graph, so Auto picks WebAssembly — exact, seedable and bit-identical to the JS reference.';
 const AUTO_AGENTS_JS = 'Neither compiled agent engine can run this graph, so Auto falls back to the JS reference engine.';
 
-function resolveGridLayer(model: CAModel): LayerResolution {
+/** Why a rule that could run on WebGPU does not. Also read by `diagnoseTargets`. */
+export const NO_GPU = 'WebGPU is not available in this browser or on this computer';
+
+function resolveGridLayer(model: CAModel, gpu: boolean): LayerResolution {
   const selected = selectedGridEngine(model);
 
   if (selected === 'auto') {
     // The GRID policy is contract-INDEPENDENT (see the module header): the GPU
     // grid honours Exact. The contract only changes what the reason SAYS.
-    if (gridWebgpuOk(model)) {
+    const ok = gridWebgpuOk(model);
+    if (ok && gpu) {
       const sparse = model.properties.skipIsolatedEmpty?.enabled ? AUTO_GRID_SPARSE : '';
       const contract = reproducibilityOf(model) === 'exact' ? AUTO_GRID_GPU_EXACT : '';
-      return { selected, requested: 'webgpu', resolved: 'webgpu', reason: AUTO_GRID_GPU + contract + sparse, auto: true };
+      return { selected, requested: 'webgpu', resolved: 'webgpu', compiled: 'webgpu', reason: AUTO_GRID_GPU + contract + sparse, auto: true };
     }
     const b = gridWebgpuBlockers(model);
-    const why = b.modelIssue ?? b.nodeIssues[0] ?? 'a WebGPU gate rejects this model';
+    const why = ok ? `${NO_GPU}.` : b.modelIssue ?? b.nodeIssues[0] ?? 'a WebGPU gate rejects this model';
     return {
-      selected, requested: 'wasm', resolved: 'wasm', auto: true,
+      selected, requested: 'wasm', resolved: 'wasm', compiled: 'wasm', auto: true,
       reason: `Auto picked WebAssembly — ${why}`,
     };
   }
@@ -213,14 +228,17 @@ function resolveGridLayer(model: CAModel): LayerResolution {
   if (requested === 'webgpu' && !gridWebgpuOk(model)) {
     const b = gridWebgpuBlockers(model);
     return {
-      selected, requested, resolved: 'js', auto: false,
+      selected, requested, resolved: 'js', compiled: requested, auto: false,
       reason: b.modelIssue ?? b.nodeIssues[0] ?? 'a WebGPU gate rejects this model',
     };
   }
-  return { selected, requested, resolved: requested, reason: '', auto: false };
+  if (requested === 'webgpu' && !gpu) {
+    return { selected, requested, resolved: 'wasm', compiled: 'wasm', auto: false, reason: `${NO_GPU}, so the grid runs on WebAssembly instead.` };
+  }
+  return { selected, requested, resolved: requested, compiled: requested, reason: '', auto: false };
 }
 
-function resolveAgentLayer(model: CAModel): LayerResolution {
+function resolveAgentLayer(model: CAModel, gpu: boolean): LayerResolution {
   const cfg = model.centerBased;
   const selected = selectedAgentEngine(cfg);
   const wasmOk = isAgentGraphWasmSupported(model);
@@ -236,17 +254,24 @@ function resolveAgentLayer(model: CAModel): LayerResolution {
     if (exact) {
       pick = wasmOk ? 'wasm' : 'js';
       reason = wasmOk ? AUTO_AGENTS_EXACT : AUTO_AGENTS_EXACT_JS;
-    } else if (webgpuOk) {
+    } else if (webgpuOk && gpu) {
       pick = 'webgpu'; reason = AUTO_AGENTS_GPU;
     } else if (wasmOk) {
-      pick = 'wasm'; reason = AUTO_AGENTS_WASM;
+      pick = 'wasm'; reason = webgpuOk ? `${NO_GPU}, so Auto picks WebAssembly.` : AUTO_AGENTS_WASM;
     } else {
-      pick = 'js'; reason = AUTO_AGENTS_JS;
+      pick = 'js'; reason = webgpuOk ? `${NO_GPU}, and the WebAssembly agent engine cannot run this graph, so Auto falls back to the JS reference engine.` : AUTO_AGENTS_JS;
     }
-    return { selected, requested: pick, resolved: pick, reason, auto: true };
+    return { selected, requested: pick, resolved: pick, compiled: pick, reason, auto: true };
   }
 
   const requested = selected;
+  if (requested === 'webgpu' && webgpuOk && !gpu) {
+    const instead: EngineId = wasmOk ? 'wasm' : 'js';
+    return {
+      selected, requested, resolved: instead, compiled: instead, auto: false,
+      reason: `${NO_GPU}, so the agents run on ${ENGINE_CHOICE_LABEL[instead]} instead.`,
+    };
+  }
   // The REAL clamp, from the engine's own safety net — asked with the model's
   // own config, whose `agentTarget` IS `selected` here (that is where `selected`
   // came from), so this is the same answer the compile path gets.
@@ -254,18 +279,21 @@ function resolveAgentLayer(model: CAModel): LayerResolution {
   const reason = resolved === requested ? '' : (requested === 'webgpu'
     ? 'This agent graph uses a node or op the WebGPU agent shader cannot express, so the engine falls back to JS.'
     : 'This agent graph exceeds a WASM agent capacity budget, so the engine falls back to JS.');
-  return { selected, requested, resolved, reason, auto: false };
+  return { selected, requested, resolved, compiled: requested, reason, auto: false };
 }
 
-const cache = new WeakMap<CAModel, EngineResolution>();
+const caches = { yes: new WeakMap<CAModel, EngineResolution>(), no: new WeakMap<CAModel, EngineResolution>() };
 
-/** Which engine each layer will run. Pure + memoised on the model object. */
-export function resolveEngines(model: CAModel): EngineResolution {
+/** Which engine each layer will run, on this computer. Memoised on the model object. A React
+ *  component that keeps the answer has to depend on `useGpuAvailable()` as well as on the
+ *  model. `gpu = true`: whatever this computer has, for what goes into a file. */
+export function resolveEngines(model: CAModel, gpu = gpuAvailable()): EngineResolution {
+  const cache = gpu ? caches.yes : caches.no;
   const hit = cache.get(model);
   if (hit) return hit;
   const contract = reproducibilityOf(model);
-  const out: EngineResolution = { grid: resolveGridLayer(model), contract };
-  if (model.topologyMode?.agents) out.agents = resolveAgentLayer(model);
+  const out: EngineResolution = { grid: resolveGridLayer(model, gpu), contract };
+  if (model.topologyMode?.agents) out.agents = resolveAgentLayer(model, gpu);
   // C5 — flag a RESOLVED engine that cannot honour the declared contract. The
   // predicate is told what resolved rather than resolving anything itself, so
   // there is exactly one resolution in the system. Auto consults the contract,
@@ -279,33 +307,38 @@ export function resolveEngines(model: CAModel): EngineResolution {
   return out;
 }
 
+/** Another one of these and the worker has to start anew: its buffers fit one engine. */
+export function enginesKey(model: CAModel): string {
+  const r = resolveEngines(model);
+  return `${r.grid.compiled} ${r.agents?.compiled ?? 'js'}`;
+}
+
 /** Bake the resolution into the LEGACY MIRROR (`useWasm` / `useWebGPU`) and into
  *  a concrete `centerBased.agentTarget`, so every downstream consumer — the
  *  compilers, the worker init message, the layout builders — keeps reading the
  *  representation it always read.
  *
- *  It bakes the **requested** engine, not the resolved one: for an EXPLICIT
- *  choice the requested target must still be COMPILED, because that compile's
- *  error is what produces the user-visible message and C3's fallback event. Auto
- *  never picks a failing engine, so for `'auto'` requested ≡ resolved.
+ *  It bakes the **compiled** engine, not the resolved one: for an EXPLICIT
+ *  choice that a gate rejects the requested target must still be COMPILED, because
+ *  that compile's error is what produces the user-visible message and C3's fallback
+ *  event. Auto never picks a failing engine, so for `'auto'` they are the same.
  *
  *  Returns the SAME object reference when nothing changes, so memoisation and
  *  effect dependency arrays are untouched for every existing model. */
-export function withResolvedEngine(model: CAModel): CAModel {
-  const r = resolveEngines(model);
-  const flags = engineFlags(r.grid.requested);
+export function withResolvedEngine(model: CAModel, gpu = gpuAvailable()): CAModel {
+  const r = resolveEngines(model, gpu);
+  const flags = engineFlags(r.grid.compiled);
   const gridStale = !!model.properties.useWasm !== flags.useWasm
     || !!model.properties.useWebGPU !== flags.useWebGPU;
-  // ONLY an 'auto' selection needs baking on the agent side: an explicit choice
-  // IS `centerBased.agentTarget` already, and an ABSENT one already means 'js'
-  // (writing 'js' back would add a field to every legacy file for no reason).
-  const agentStale = !!r.agents && r.agents.auto && !!model.centerBased
-    && model.centerBased.agentTarget !== r.agents.requested;
+  // On the agent side only 'auto' and a WebGPU that is not there need baking: any other
+  // explicit choice IS `centerBased.agentTarget` already, and an ABSENT one already means
+  // 'js' (writing 'js' back would add a field to every legacy file for no reason).
+  const agentStale = !!r.agents && r.agents.selected !== r.agents.compiled && !!model.centerBased;
   if (!gridStale && !agentStale) return model;
   const out: CAModel = { ...model };
   if (gridStale) out.properties = { ...model.properties, ...flags };
   if (agentStale && model.centerBased) {
-    out.centerBased = { ...model.centerBased, agentTarget: r.agents!.requested };
+    out.centerBased = { ...model.centerBased, agentTarget: r.agents!.compiled };
   }
   return out;
 }

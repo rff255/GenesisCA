@@ -25,6 +25,12 @@
 // (our own teardown, not a real loss).
 // ---------------------------------------------------------------------------
 
+import { requestGpuAdapter } from '../../model/gpuAvailability';
+
+/** No device at all, unlike a device on which something failed: the worker tells the page,
+ *  which then runs the model on another engine (gpuAvailability.ts). */
+export class NoGpuDevice extends Error {}
+
 export interface SharedGpuDevice {
   device: GPUDevice;
   adapter: GPUAdapter;
@@ -53,15 +59,14 @@ type GpuEventSink = (text: string) => void;
 let eventSink: GpuEventSink | null = null;
 /** Install the diagnostics sink (the worker calls this once at module init). */
 export function setSharedGpuEventSink(fn: GpuEventSink | null): void { eventSink = fn; }
+/** A device that was there and is gone, with every board and agent that was only in its
+ *  memory. Nothing in this worker can go on from there, so the page starts it anew. */
+let onLost: ((why: string) => void) | null = null;
+export function setSharedGpuLostHandler(fn: ((why: string) => void) | null): void { onLost = fn; }
 /** Uncaptured errors can repeat every frame — cap what reaches the log so one
  *  bad dispatch cannot evict the whole event history. */
 const UNCAPTURED_LOG_CAP = 3;
 let uncapturedLogged = 0;
-
-/** True when WebGPU is present in this context. */
-function gpuAvailable(): boolean {
-  return typeof navigator !== 'undefined' && !!(navigator as Navigator & { gpu?: unknown }).gpu;
-}
 
 /** The union of the limit keys the grid + agent runtimes request (the grid's set
  *  is the superset — the agent set is a subset of it). Requested at device
@@ -75,11 +80,9 @@ const UNION_LIMIT_KEYS = [
 ] as const;
 
 async function requestSharedDevice(): Promise<SharedGpuDevice | null> {
-  if (!gpuAvailable()) return null;
   try {
-    const gpu = (navigator as Navigator & { gpu: GPU }).gpu;
     adapterRequestCount++;
-    const adapter = await gpu.requestAdapter();
+    const adapter = await requestGpuAdapter();
     if (!adapter) return null;
     const required: Record<string, number> = {};
     const limits = adapter.limits as unknown as Record<string, number>;
@@ -116,7 +119,7 @@ async function requestSharedDevice(): Promise<SharedGpuDevice | null> {
       if (info.reason === 'destroyed') return;
       // eslint-disable-next-line no-console
       console.error(`[webgpu] shared device lost (${info.reason}): ${info.message}`);
-      eventSink?.(`[webgpu] the GPU device was lost (${info.reason}) — the simulation continues on the CPU engine. ${info.message}`);
+      onLost?.(info.message);
     });
     return { device, adapter };
   } catch {

@@ -39,7 +39,8 @@ import { inferContract } from './reproducibility';
 export function migrateReproducibilityField(model: CAModel): CAModel {
   const c = model.properties?.reproducibility;
   if (c === 'exact' || c === 'statistical') return model;
-  const resolvedAgents = resolveEngines(model).agents?.resolved ?? null;
+  // `true`: what a file gets must not depend on the computer that opens it first.
+  const resolvedAgents = resolveEngines(model, true).agents?.resolved ?? null;
   return {
     ...model,
     properties: { ...model.properties, reproducibility: inferContract(resolvedAgents) },

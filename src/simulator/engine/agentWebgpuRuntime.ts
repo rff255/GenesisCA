@@ -36,7 +36,7 @@ import { AGENT_SPRITE_MAX_LAYERS, type AgentSpriteAtlasPayload } from './agentSp
 export { AGENT_SPRITE_ATLAS_CELL, AGENT_SPRITE_MAX_LAYERS } from './agentSpriteAtlas';
 export type { AgentSpriteAtlasPayload, AgentSpriteSlot } from './agentSpriteAtlas';
 import { emitAgentForcePassWGSL, agentMirrorFields, emitForceControlStruct } from '../../modeler/vpl/compiler/agentWebgpu/forcePass';
-import { acquireSharedGpuDevice, releaseSharedGpuDevice } from './sharedGpuDevice';
+import { acquireSharedGpuDevice, NoGpuDevice, releaseSharedGpuDevice } from './sharedGpuDevice';
 import { buildSceneWireframeVerts, buildBrushPlaneVerts, SCENE_MSAA_SAMPLES, type SceneViz, type BrushPlaneSpec } from './sceneWireframe';
 import { GLOW_TONE_EXPOSURE } from '../glowTone';
 
@@ -493,12 +493,12 @@ export async function createAgentWebGPURuntime(
   usage: AgentRuntimeUsage = {},
   omShaders: AgentOMShaderInput[] = [],
 ): Promise<AgentWebGPURuntime> {
-  if (!isWebGPUAvailable()) throw new Error('navigator.gpu is unavailable in this context');
+  if (!isWebGPUAvailable()) throw new NoGpuDevice('navigator.gpu is unavailable in this context');
   // E1: take the worker's shared device (one device serves the grid + every agent
   // runtime; the union limits were requested at the singleton). Released by
   // destroyAgentWebGPURuntime. A throw past this point releases the reference.
   const sd = await acquireSharedGpuDevice();
-  if (!sd) throw new Error('WebGPU shared device unavailable (agents)');
+  if (!sd) throw new NoGpuDevice('WebGPU shared device unavailable (agents)');
   const device = sd.device, adapter = sd.adapter;
   try {
 
