@@ -66,6 +66,7 @@ const tidy = t => t.replace(/&(\w+);/g, (m, n) => ENTITY[n] ?? m).replace(/\s+/g
       }
       ts.forEachChild(n, walk);
     })(ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, f.name.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
+    for (const m of text.matchAll(/See Help [→›] ([^.'"`]+)\./g)) appLinks.push({ file: f.name, title: m[1] });
     for (const m of text.matchAll(/(?:openHelp\(|<HelpLink topic=)['"]([\w-]+)['"](?:(?:, | at=)['"]([\w-]+)['"])?/g)) appLinks.push({ file: f.name, topic: m[1], at: m[2] });
   }
 })(join(ROOT, 'src'));
@@ -116,7 +117,7 @@ function faultsOf(topics, all, shown = new Set()) {
       }
       if (type === Graph) { kinds.add(p.of.kind); if (kinds.size > 1) say('graphs of cells and of agents on one page: the nodes would show the wrong kind'); }
       if (typeof p.title === 'string') walk(p.title);
-      if (type !== 'code') walk(p.children);
+      if (type !== 'code' && type !== kit.Ui && type !== kit.Said) walk(p.children); // the app's own words are as they are
     })([t.title, t.lead, t.body()]);
   }
   return faults;
@@ -134,7 +135,8 @@ if (found !== 10) { console.error(`The check itself is broken: it found ${found}
 // --- the real ones ------------------------------------------------------------------------------
 const shown = new Set(), faults = faultsOf(TOPICS, TOPICS, shown), where = places(TOPICS);
 for (const id of Object.keys(PICTURES)) if (!shown.has(id)) faults.push(`the picture ${id} is on no page`);
-for (const l of appLinks) if (!where.has(l.topic) || (l.at && !where.get(l.topic).has(l.at))) faults.push(`${l.file} links to "${l.topic}${l.at ? `, ${l.at}` : ''}", which does not exist`);
+for (const l of appLinks) if (l.title) { if (!TOPICS.some(t => t.title === l.title)) faults.push(`${l.file} says "See Help › ${l.title}", and no page has that title`); }
+else if (!where.has(l.topic) || (l.at && !where.get(l.topic).has(l.at))) faults.push(`${l.file} links to "${l.topic}${l.at ? `, ${l.at}` : ''}", which does not exist`);
 
 const scenes = [];
 for (const f of readdirSync(join(ROOT, 'scripts/help/scenes'))) scenes.push(...(await import(pathToFileURL(join(ROOT, 'scripts/help/scenes', f)).href)).default);

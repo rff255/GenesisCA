@@ -9,7 +9,7 @@ import { navIconBtn } from './components/navStyles';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ModelerView } from './modeler/ModelerView';
 import { SimulatorView } from './simulator/SimulatorView';
-import { OPEN_HELP_EVENT } from './help/openHelp';
+import { helpPlace, OPEN_HELP_EVENT } from './help/openHelp';
 import { ModelsLibrary } from './library/ModelsLibrary';
 import { StyleReferenceView } from './styleguide/StyleReferenceView';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
@@ -33,6 +33,8 @@ import { simTransportApi } from './simulator/simTransportState';
 import { simLayoutApi } from './simulator/simLayoutState';
 import type { CAModel } from './model/types';
 import styles from './App.module.css';
+
+helpPlace.inApp = true;
 
 /** Loaded when it is first opened: its text is a good part of a megabyte. */
 const HelpView = lazy(() => import('./help/HelpView').then(m => ({ default: m.HelpView })));

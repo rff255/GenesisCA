@@ -6,6 +6,7 @@ import { ActivityBar, type PanelId } from './ActivityBar';
 import { ModelerDetailContext, type ModelerDetailValue, type PanelContentProps } from './ModelerDetailContext';
 import { NO_RIGHT_TABS, RightActivityBar, secondTab, shownTab, type RightPanelId, type RightTabs } from './RightActivityBar';
 import { SHOW_DIAGRAM_PANEL_EVENT, setDockBody, useDock } from './stateMachine/diagramDock';
+import { HelpLink } from '../components/HelpLink';
 import { PanelShell } from './PanelShell';
 import { InfoPanelContent } from './panels/InfoPanelContent';
 import { PropertiesPanelContent } from './panels/PropertiesPanelContent';
@@ -36,6 +37,16 @@ const panelTitles: Record<PanelId, string> = {
   mappings: 'Mappings',
   indicators: 'Indicators',
   variegated: 'Variegated Cells',
+};
+
+const panelHelp: Record<PanelId, React.ReactNode> = {
+  info: <HelpLink topic="modeler" />,
+  properties: <HelpLink topic="modeler" />,
+  attributes: <HelpLink topic="attributes" />,
+  neighborhoods: <HelpLink topic="neighborhoods" />,
+  mappings: <HelpLink topic="mappings" />,
+  indicators: <HelpLink topic="indicators" />,
+  variegated: <HelpLink topic="variegated" />,
 };
 
 const panelComponents: Record<PanelId, React.ComponentType<PanelContentProps>> = {
@@ -421,7 +432,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
       <div className={styles.modelerLayout}>
         <ActivityBar activePanel={activePanel} onTogglePanel={handleTogglePanel} />
         {activePanel && PanelContent && (
-          <PanelShell title={panelTitles[activePanel]} onClose={handleClosePanel}>
+          <PanelShell title={panelTitles[activePanel]} help={panelHelp[activePanel]} onClose={handleClosePanel}>
             <PanelContent mode="list" />
           </PanelShell>
         )}
@@ -464,6 +475,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
         {activeRightPanel && (
           <PanelShell
             title={activeRightPanel === 'diagram' ? dock.title : rightPanelTitles[activeRightPanel]}
+            help={activeRightPanel === 'diagram' ? <HelpLink topic="state-machines" /> : activeRightPanel === 'palette' ? <HelpLink topic="nodes" /> : <HelpLink topic="editor" />}
             onClose={handleCloseRightPanel}
             side="right"
           >

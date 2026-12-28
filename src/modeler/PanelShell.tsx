@@ -5,11 +5,13 @@ interface PanelShellProps {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  /** A `<HelpLink>` to the page about this panel. */
+  help?: ReactNode;
   /** Which side of the layout this panel is on. Controls resize handle position. Default: 'left' */
   side?: 'left' | 'right';
 }
 
-export function PanelShell({ title, onClose, children, side = 'left' }: PanelShellProps) {
+export function PanelShell({ title, onClose, children, help, side = 'left' }: PanelShellProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const isRight = side === 'right';
 
@@ -20,6 +22,7 @@ export function PanelShell({ title, onClose, children, side = 'left' }: PanelShe
     >
       <div className={styles.header}>
         <span className={styles.title}>{title}</span>
+        {help}
       </div>
       <div className={styles.body}>
         {children}

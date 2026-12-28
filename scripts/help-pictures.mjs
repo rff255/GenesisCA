@@ -30,6 +30,7 @@ const twice = scenes.find((s, i) => scenes.findIndex(o => o.id === s.id) !== i);
 if (twice) throw new Error(`two scenes are called ${twice.id}`);
 
 const taken = existsSync(MANIFEST) ? JSON.parse(/\/\*json\*\/([\s\S]*?)\/\*end\*\//.exec(readFileSync(MANIFEST, 'utf8'))[1]) : {};
+for (const s of scenes) sourceHash(ROOT, s.shows); // a file it names is gone: better now than after the work
 const isStale = s => taken[s.id]?.of !== sourceHash(ROOT, s.shows);
 if (flag('--list')) {
   for (const s of scenes) console.log(`${isStale(s) ? '*' : ' '} ${s.id.padEnd(28)} ${s.shows.join(', ')}`);
@@ -118,7 +119,11 @@ async function take(app, s) {
   } catch (e) {
     failed++;
     console.error(`FAIL  ${s.id}: ${e.message}`);
-    if (process.env.HELP_DEBUG) writeFileSync(join(process.env.HELP_DEBUG, `${s.id}.png`), await sharp((await app.shot({ x: 0, y: 0, w: 1280, h: 800 })).nocturne.data, { raw: { width: 1920, height: 1200, channels: 3 } }).png().toBuffer());
+    // What was on the screen, to see why (HELP_DEBUG=<folder>).
+    if (process.env.HELP_DEBUG) {
+      const seen = (await app.shot({ x: 0, y: 0, w: s.size?.[0] ?? 1280, h: s.size?.[1] ?? 800 })).nocturne;
+      await sharp(seen.data, { raw: { width: seen.w, height: seen.h, channels: 3 } }).png().toFile(join(process.env.HELP_DEBUG, `fail-${s.id}.png`));
+    }
   }
 }
 await server?.close();

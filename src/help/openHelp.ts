@@ -4,7 +4,9 @@
 export const OPEN_HELP_EVENT = 'genesis-open-help';
 
 /** The page the Help opens with. It stays between visits, as the Help is unmounted meanwhile. */
-export const helpPlace: { topic: string; at?: string; scroll: number } = { topic: 'welcome', scroll: 0 };
+export const helpPlace: { topic: string; at?: string; scroll: number;
+  /** There is a Help tab: true in the app, not in an exported simulation (src/viewer). */
+  inApp: boolean } = { topic: 'welcome', scroll: 0, inApp: false };
 
 export function openHelp(topic: string, at?: string): void {
   helpPlace.topic = topic;

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { HelpLink } from '../components/HelpLink';
 import { useModel } from '../model/ModelContext';
 import { countsTagOptionsOf, planTagOptionsEdit, remapTagIndex, renameSeriesColors } from '../model/tagOptions';
 import { remapTableForTagEdit } from '../model/tagOptionCascade';
@@ -16462,6 +16463,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         <div className={styles.sidePanel} ref={leftPanelRef}>
           <div className={styles.panelHeader}>
             <span className={styles.panelTitle}>Settings</span>
+            <HelpLink topic="simulator" />
           </div>
           <div
             className={styles.leftPanelResizeHandle}
@@ -18381,6 +18383,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           >
             <div className={styles.panelHeader}>
               <span className={styles.panelTitle}>Input Mapping (C{'\u2192'}A)</span>
+              <HelpLink topic="paint" />
             </div>
             <div className={styles.rightPanelSectionBody}>
             {/* Tab strip \u2014 always rendered: even when the model has zero color
@@ -18559,6 +18562,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             >
               <div className={styles.panelHeader}>
                 <span className={styles.panelTitle}>Agent Brush</span>
+                <HelpLink topic="agent-brush" />
               </div>
               <div className={styles.rightPanelSectionBody} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.66rem' }}>
                   {/* ── SHARED GEOMETRY ──────────────────────────────────────
@@ -18891,6 +18895,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             <div className={`${styles.rightPanelSection} ${styles.rightSectionIndicators}`}>
               <div className={styles.panelHeader}>
                 <span className={styles.panelTitle}>Indicators</span>
+                <HelpLink topic="indicators" />
               </div>
               <div className={styles.rightPanelSectionBody}>
               <IndicatorDisplay

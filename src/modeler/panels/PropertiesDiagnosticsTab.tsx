@@ -150,7 +150,7 @@ function CompatibilityBlock({ model }: { model: CAModel }) {
       <span style={{ color: '#777', fontSize: '0.58rem', display: 'block', fontStyle: 'italic', borderTop: '1px solid #22252c', paddingTop: 6 }}>
         <b>S</b> semantics (the engine cannot express it) · <b>R</b> reproducibility (runs, not bit-reproducibly) ·
         {' '}<b>F</b> fast path (same results, different speed) · <b>C</b> capacity (a limit with a number).
-        Computed from the same checks the compilers enforce. See Help → Bond-Graph Agents → Engine compatibility.
+        Computed from the same checks the compilers enforce. See Help → Engines and speed.
       </span>
     </div>
   );

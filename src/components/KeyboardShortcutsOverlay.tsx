@@ -15,7 +15,7 @@ type Row = [keys: string, action: string];
 
 /** `wide` — this group's key chips are long, so it spans the whole grid
  *  instead of sharing a column (see the module CSS's layout rule). */
-const GROUPS: { title: string; rows: Row[]; wide?: boolean }[] = [
+export const GROUPS: { title: string; rows: Row[]; wide?: boolean }[] = [
   {
     title: 'Global',
     rows: [

@@ -491,7 +491,7 @@ export function TracePanel() {
                 + 'random draws come from the trace’s own stream, asynchronous updates make the '
                 + 'neighbour state order-dependent, a periodic event may change the board first, WebGPU computes in 32-bit, and an indicator '
                 + 'accumulates across every element. '
-                + 'See Help › Trace a cell or an agent (Rule Trace).'}
+                + 'See Help › Trace a rule.'}
             >approximate</span>
           )}
           {entry?.truncated && (

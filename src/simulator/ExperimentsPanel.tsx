@@ -10,6 +10,7 @@
  * Pure view over the OverseerRuntime's Journal + Series stores (the parent
  * bumps `version` on every runtime update). Run/Abort + CSV/JSON export.
  */
+import { HelpLink } from '../components/HelpLink';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import styles from './SimulatorView.module.css';
 import type { OverseerRuntime, OverseerSeries, OverseerSpatialSeries, SpatialAggregate, SpatialAxisMeta } from './engine/overseerRuntime';
@@ -398,6 +399,7 @@ export function ExperimentsPanel(props: ExperimentsPanelProps) {
     <div className={`${styles.rightPanelSection} ${styles.rightSectionIndicators}`} data-sim-overlay>
       <div className={styles.panelHeader}>
         <span className={styles.panelTitle}>Overseer Experiments</span>
+        <HelpLink topic="overseer" />
       </div>
       <div className={styles.rightPanelSectionBody} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.7rem' }}>
         {!hasExperiment && !compileError && (

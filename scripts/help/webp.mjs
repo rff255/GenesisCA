@@ -45,6 +45,17 @@ const cut = (d, w, r) => {
   return out;
 };
 
+/** Only the pixels that changed, the others see-through: what stands still inside the part costs nothing. */
+async function onlyChanged(before, now, w, r) {
+  const out = Buffer.alloc(r.w * r.h * 4);
+  for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
+    const i = ((r.y + y) * w + r.x + x) * 3, o = (y * r.w + x) * 4;
+    if (before[i] === now[i] && before[i + 1] === now[i + 1] && before[i + 2] === now[i + 2]) continue;
+    out[o] = now[i]; out[o + 1] = now[i + 1]; out[o + 2] = now[i + 2]; out[o + 3] = 255;
+  }
+  return sharp(out, { raw: { channels: 4, width: r.w, height: r.h } }).webp({ lossless: true, effort: 4 }).toBuffer();
+}
+
 /** `frames`: [{ data, ms }], all of one size, raw RGB. */
 export async function animate(frames, w, h) {
   const parts = [];
@@ -52,12 +63,13 @@ export async function animate(frames, w, h) {
   for (const f of frames) {
     const r = shown ? changed(shown, f.data, w, h) : { x: 0, y: 0, w, h };
     if (!r) { parts[parts.length - 1].ms += f.ms; continue; }
-    parts.push({ r, ms: f.ms, data: cut(f.data, w, r) });
+    parts.push({ r, ms: f.ms, now: f.data, before: shown });
     shown = f.data;
   }
   const body = [];
   for (const p of parts) {
-    const file = await encode(p.data, p.r.w, p.r.h);
+    const [whole, part] = await Promise.all([encode(cut(p.now, w, p.r), p.r.w, p.r.h), p.before && onlyChanged(p.before, p.now, w, p.r)]);
+    const file = part && part.length < whole.length ? part : whole;
     // The picture itself, without the header of the single file and without what is optional.
     let image = null;
     for (let o = 12; o < file.length;) {
@@ -66,12 +78,12 @@ export async function animate(frames, w, h) {
       o = end;
     }
     body.push(chunk('ANMF', Buffer.concat([
-      le(p.r.x / 2, 3), le(p.r.y / 2, 3), le(p.r.w - 1, 3), le(p.r.h - 1, 3), le(p.ms, 3), Buffer.from([2]), image, // 2 = drawn over what is there
+      le(p.r.x / 2, 3), le(p.r.y / 2, 3), le(p.r.w - 1, 3), le(p.r.h - 1, 3), le(p.ms, 3), Buffer.from([file === part ? 0 : 2]), image, // 0: see-through pixels keep what is there
     ])));
   }
   const all = Buffer.concat([
     Buffer.from('WEBP'),
-    chunk('VP8X', Buffer.concat([Buffer.from([2, 0, 0, 0]), le(w - 1, 3), le(h - 1, 3)])),
+    chunk('VP8X', Buffer.concat([Buffer.from([0x12, 0, 0, 0]), le(w - 1, 3), le(h - 1, 3)])),
     chunk('ANIM', Buffer.from([0, 0, 0, 255, 0, 0])),
     ...body,
   ]);

@@ -1,0 +1,14 @@
+.link {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-xs);
+  line-height: 1;
+  cursor: pointer;
+}
+.link:hover, .link:focus-visible { color: var(--color-accent); border-color: var(--color-accent); }

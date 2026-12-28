@@ -11,6 +11,9 @@ export const forest = (app, upTo = 'all') => app.make(PARTS, (base, edits, _t, u
     attributes: [{
       id: A, name: 'Land', type: 'tag', description: '', isModelAttribute: false, defaultValue: '0', tagOptions: ['Tree', 'Fire'],
     }, { id: 'chance', name: 'Lightning', type: 'float', description: '', isModelAttribute: true, defaultValue: '0.0002', hasBounds: true, min: 0, max: 0.01 }],
+    indicators: upTo === 'colors' ? [{ id: 'land', name: 'Land', kind: 'linked', dataType: 'tag', defaultValue: '0', accumulationMode: 'per-generation',
+      linkedAttributeId: A, linkedAggregation: 'frequency', watched: true,
+      chartSettings: { seriesColors: { Tree: '#3f9b4f', Fire: '#e07b2c', Ash: '#8a8a8a' } } }] : [],
     neighborhoods: [{ id: N, name: 'Moore', description: '', coords: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]], margin: 2 }],
     mappings: [{ id: 'view', name: 'Land', description: '', isAttributeToColor: true, redDescription: '', greenDescription: '', blueDescription: '',
       linked: true, linkedAttributeId: A,
@@ -23,6 +26,7 @@ export const forest = (app, upTo = 'all') => app.make(PARTS, (base, edits, _t, u
   if (upTo === 'two') return m;
   m = edits.addState(m, A, { x: 160, y: 180 }, undefined, 'ash');
   m = edits.renameElement(m, A, 'ash', 'Ash');
+  m.mappings[0].linkedColors.tag[2] = { r: 74, g: 74, b: 74 }; // a new option gets a color of its own; ash is gray
   const [tree, fire] = at().states.map(s => s.id);
   m = edits.addArrow(m, A, tree, fire, 'a1');
   m = edits.addArrow(m, A, fire, 'ash', 'a2');
@@ -66,3 +70,11 @@ export const wolves = app => app.make(PARTS, (base, edits) => {
   m = edits.addArrow(m, A, first, 'hunts', 'a1');
   return edits.setCheck(m, A, 'a1', { kind: 'always' });
 });
+
+/** A model whose rule is an example graph of a page of the Help. `move` shifts nodes: { id: [x, y] }. */
+export const example = (app, page, name, move = {}, more = {}) => app.make(['/src/model/defaultModel.ts', `/src/help/topics/${page}.tsx`], (base, page, name, move, more) => {
+  const { model, nodes, edges } = structuredClone(page[name]);
+  for (const n of nodes) if (move[n.id]) n.position = { x: move[n.id][0], y: move[n.id][1] };
+  return { ...structuredClone(base.EMPTY_MODEL), ...model, graphNodes: nodes, graphEdges: edges, ...more,
+    properties: { ...base.EMPTY_MODEL.properties, ...model.properties, name: 'Example', gridWidth: 40, gridHeight: 40 } };
+}, name, move, more);

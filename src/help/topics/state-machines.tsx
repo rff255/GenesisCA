@@ -123,7 +123,7 @@ export const stateMachines: Topic = {
     </Pic>
     <ul>
       <li><Ui>Counts</Ui>, at the top right of the diagram, switches the numbers on and off.</li>
-      <li><To topic="old">Trace</To> one cell or agent: its state is filled, and the arrow it takes in this generation is lit. Hover another arrow to read why it did not fire.</li>
+      <li><To topic="trace">Trace</To> one cell or agent: its state is filled, and the arrow it takes in this generation is lit. Hover another arrow to read why it did not fire.</li>
       <li>Right-click a state or an arrow and choose <Ui>Breakpoint</Ui> to pause the run when the traced cell gets there.</li>
     </ul>
 

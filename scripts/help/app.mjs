@@ -117,23 +117,39 @@ export async function startApp(url) {
       await sleep(600);
       await app.eval(() => { for (const e of document.querySelectorAll('div')) if (/^Model ".*" loaded successfully\.$/.test(e.textContent) && !e.children.length) e.style.display = 'none'; });
     },
+    /** Drops a file on the window: its text, or a data URL. */
+    drop: (name, content) => app.eval(async (name, content) => {
+      const data = new DataTransfer();
+      data.items.add(new File([content.startsWith('data:') ? await (await fetch(content)).blob() : content], name, content.startsWith('data:') ? { type: content.slice(5, content.indexOf(';')) } : undefined));
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+    }, name, content),
     /** The same random numbers in every run, so that the same scene gives the same pictures. */
     async seed(n = 7) {
+      await app.until(() => !!window.__simWorker);
       await app.eval(n => window.__simWorker.postMessage({ type: 'setRngSeed', seed: n }), n);
       await sleep(50);
     },
     /** One generation, by its key. In a clip each one is a picture. */
     async steps(n, ms = 120) {
+      await app.eval(() => document.activeElement?.blur()); // a list or a field would take the key
       for (let i = 0; i < n; i++) {
         const before = await app.generation();
         await app.key(' ');
-        for (let k = 0; k < 40 && (await app.generation()) === before; k++) await sleep(25);
+        for (let k = 0; (await app.generation()) === before; k++) { if (k > 80) throw new Error('the key for one step did nothing'); await sleep(15); }
         if (app.clip && ms) { await sleep(60); await app.frame(ms); }
       }
+    },
+    /** Many generations that nobody sees, all but the last in one go. */
+    async skip(n) {
+      const to = await app.generation() + n - 1;
+      await app.eval(count => window.__simWorker.postMessage({ type: 'step', count, activeViewer: '', skipColorPass: true }), n - 1);
+      for (let k = 0; (await app.generation()) < to; k++) { if (k > 1200) throw new Error('the simulation did not get there'); await sleep(25); }
+      await app.steps(1, 0);
     },
     /** From the worker itself: the number on the screen comes a little later. */
     generation: () => app.eval(() => {
       const w = window.__simWorker;
+      if (!w) return 0;
       if (!w.helpGen) { w.helpGen = { n: 0 }; w.addEventListener('message', e => { if (typeof e.data?.generation === 'number') w.helpGen.n = e.data.generation; }); }
       return w.helpGen.n;
     }),
@@ -161,7 +177,7 @@ export async function startApp(url) {
       for (let i = 1; i <= n; i++) {
         const t = i / n, s = t * t * (3 - 2 * t);
         app.at = { x: from.x + (to.x - from.x) * s, y: from.y + (to.y - from.y) * s };
-        await app.mouse('mouseMoved', { buttons, button: buttons === 1 ? 'left' : buttons === 2 ? 'right' : 'none', modifiers });
+        await app.mouse('mouseMoved', { buttons, button: { 1: 'left', 2: 'right', 4: 'middle' }[buttons] ?? 'none', modifiers });
         if (app.clip) await app.frame(45);
       }
     },
@@ -179,7 +195,7 @@ export async function startApp(url) {
       await sleep(120);
     },
     async drag(from, to, { button = 'left', modifiers = 0, hold = 0, a = {}, z = {} } = {}) {
-      const buttons = button === 'right' ? 2 : 1;
+      const buttons = button === 'right' ? 2 : button === 'middle' ? 4 : 1;
       await app.move(from, a);
       await app.press(true);
       await app.mouse('mousePressed', { button, buttons, clickCount: 1, modifiers });
@@ -195,7 +211,7 @@ export async function startApp(url) {
     async key(name) {
       const parts = name.split('+'), key = parts.pop();
       const modifiers = parts.reduce((n, p) => n | { Alt: 1, Ctrl: 2, Shift: 8 }[p], 0);
-      const code = { Enter: 13, Escape: 27, Delete: 46, Tab: 9, ' ': 32, Backspace: 8 }[key] ?? key.toUpperCase().charCodeAt(0);
+      const code = { Enter: 13, Escape: 27, Delete: 46, Tab: 9, ' ': 32, Backspace: 8, End: 35, ']': 221, '[': 219 }[key] ?? key.toUpperCase().charCodeAt(0);
       const text = key === 'Enter' ? '\r' : key.length === 1 && !modifiers ? key : undefined;
       const base = { key, code: key.length === 1 && /[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : key === ' ' ? 'Space' : key, windowsVirtualKeyCode: code, modifiers };
       await b.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', text, ...base });
@@ -213,6 +229,8 @@ export async function startApp(url) {
 
     // --- pictures ---
     async shot(area) {
+      // A machine without a graphics card says so; the reader's has one, or says it itself.
+      await app.eval(() => { for (const e of document.querySelectorAll('div,span')) if (/^\W*\[webgpu\] init failed/.test(e.textContent) && e.textContent.length < 90) e.style.display = 'none'; });
       const out = {};
       for (const theme of THEMES) {
         await app.eval(async t => {

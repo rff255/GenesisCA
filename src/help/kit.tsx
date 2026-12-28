@@ -62,7 +62,7 @@ export function Model({ children }: { children: string }) {
 }
 
 /** Black or white, whichever reads better on a node's colour. */
-function inkOn(hex: string): string {
+export function inkOn(hex: string): string {
   const [r = 0, g = 0, b = 0] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
   return 0.299 * r + 0.587 * g + 0.114 * b > 153 ? '#1e2a3a' : '#fff';
 }
@@ -84,6 +84,17 @@ export function To({ topic, at, children }: { topic: string; at?: string; childr
   return <button type="button" className={styles.link} onClick={() => openHelp(topic, at)}>{children}</button>;
 }
 
+const SIGNS: Record<string, string> = { deg: '°', amp: '&', lt: '<', gt: '>', times: '×', minus: '−', rarr: '→', mdash: '—', ndash: '–', middot: '·', pi: 'π' };
+/** The sentence that the catalogue has for a node. */
+export function nodeSays(def: { description?: string; agentDescription?: string }, agents?: boolean): string {
+  return ((agents && def.agentDescription) || def.description || '').replace(/&(\w+);/g, (all, name: string) => SIGNS[name] ?? all);
+}
+
+/** Words that come from the app itself while the page is drawn, and not from its author. */
+export function Said({ children }: { children: ReactNode }) {
+  return <>{children}</>;
+}
+
 /** Every node of the catalogue that `of` accepts, with the sentence the app shows for it. */
 export function NodeList({ of, agents }: { of: (def: ReturnType<typeof getAllNodeDefs>[number]) => boolean; agents?: boolean }) {
   return (
@@ -92,7 +103,7 @@ export function NodeList({ of, agents }: { of: (def: ReturnType<typeof getAllNod
         {getAllNodeDefs().filter(of).map(d => (
           <tr key={d.type}>
             <td><Node type={d.type} agents={agents} /></td>
-            <td>{(agents && d.agentDescription) || d.description}</td>
+            <td>{nodeSays(d, agents)}</td>
           </tr>
         ))}
       </tbody>
@@ -101,7 +112,7 @@ export function NodeList({ of, agents }: { of: (def: ReturnType<typeof getAllNod
 }
 
 NodeList.textOf = (p: { of: (def: ReturnType<typeof getAllNodeDefs>[number]) => boolean }) =>
-  getAllNodeDefs().filter(p.of).map(d => `${d.label}. ${d.description ?? ''}`).join(' ');
+  getAllNodeDefs().filter(p.of).map(d => `${d.label}. ${nodeSays(d)}`).join(' ');
 
 // --- pictures ---------------------------------------------------------------
 

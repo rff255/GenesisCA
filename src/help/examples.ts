@@ -5,7 +5,7 @@
 import { EMPTY_MODEL } from '../model/defaultModel';
 import type { Attribute, CAModel, GraphEdge, GraphNode, MacroDef } from '../model/types';
 import { getEffectivePorts } from '../modeler/vpl/effectivePorts';
-import type { ActiveGraphKind } from '../modeler/vpl/graphState';
+import { getActiveGraphKind, setActiveGraphKind, type ActiveGraphKind } from '../modeler/vpl/graphState';
 import type { NodeConfig } from '../modeler/vpl/types';
 import { getNodeDef } from '../modeler/vpl/nodes/registry';
 
@@ -27,6 +27,13 @@ type Place = [x: number, y: number, type: string, config?: NodeConfig];
 function example(p: {
   kind?: ActiveGraphKind; height: number; model?: Partial<CAModel>; nodes: Record<string, Place>; wires: string;
 }): Example {
+  // Some ports are there on one kind of graph only.
+  const before = getActiveGraphKind();
+  setActiveGraphKind(p.kind ?? 'cells');
+  try { return build(p); } finally { setActiveGraphKind(before); }
+}
+
+function build(p: Parameters<typeof example>[0]): Example {
   const model: CAModel = { ...EMPTY_MODEL, ...p.model };
   const nodes = Object.entries(p.nodes).map(([id, [x, y, nodeType, config]]): GraphNode => ({
     id, type: 'caNode', position: { x, y }, data: { nodeType, config: { ...getNodeDef(nodeType)?.defaultConfig, ...config } },
@@ -38,6 +45,13 @@ function example(p: {
     if (!found) throw new Error(`Help example: no ${kind} "${id}" on "${node}"`);
     return { node, handle: `${kind}_${found.category}_${id}` };
   };
+  // A value for a port without a field does nothing in the app, so it may not stand in an example either.
+  for (const n of nodes) {
+    const { inputs } = getEffectivePorts(n.data.nodeType, n.data.config, model);
+    for (const key of Object.keys(p.nodes[n.id]?.[3] ?? {}).filter(k => k.startsWith('_port_'))) {
+      if (!inputs.find(q => `_port_${q.id}` === key)?.inlineWidget) throw new Error(`Help example: "${key}" on "${n.id}" is not a field of that node`);
+    }
+  }
   const edges = p.wires.split(/[,\n]/).filter(w => w.trim()).map((w, i): GraphEdge => {
     const [a = '', b = ''] = w.split('>');
     const from = port(a, 'output'), to = port(b, 'input');

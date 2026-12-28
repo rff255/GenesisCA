@@ -67,11 +67,19 @@
   border: 0; border-radius: var(--radius-md); cursor: pointer; text-shadow: none;
 }
 .node:hover { filter: brightness(1.15); }
-.link { padding: 0; font: inherit; color: var(--color-accent-hover); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link { text-align: left; padding: 0; font: inherit; color: var(--color-accent-hover); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .article a { color: var(--color-accent-hover); }
 
 .tip { margin: var(--space-6) 0; padding: var(--space-4) var(--space-6); border-left: 3px solid var(--color-accent); background: var(--color-overlay-row); border-radius: var(--radius-md); }
 .care { border-left-color: var(--color-warning); }
+.entry { border-bottom: 1px solid var(--color-border-muted); }
+.entry > summary { display: flex; gap: var(--space-6); align-items: baseline; padding: var(--space-4) var(--space-2); cursor: pointer; }
+.entry > summary:hover { background: var(--color-hover-bg); }
+.entry > div { padding: 0 var(--space-6) var(--space-6); }
+/* It is not set up here, and it need not be. */
+.entry [class*='warningBadge'] { display: none; }
+.entryName { flex: 0 0 190px; padding: 1px var(--space-3); border-radius: var(--radius-sm); font-size: var(--font-xs); font-weight: 600; }
+
 .more { margin: var(--space-6) 0; border: 1px solid var(--color-border-muted); border-radius: var(--radius-md); }
 .more > summary { padding: var(--space-4) var(--space-6); cursor: pointer; color: var(--color-text-primary); font-size: var(--font-sm); font-weight: 600; }
 .more > summary:hover { background: var(--color-hover-bg); }
@@ -89,6 +97,8 @@
 /* --- pictures and graphs ----------------------------------------------------- */
 
 .pic, .graph { margin: var(--space-8) 0; }
+/* A graph needs the whole width to be readable. */
+.graph { clear: both; }
 .pic { max-width: var(--pic-w); }
 .picSide { float: right; width: min(46%, var(--pic-w)); margin: var(--space-3) 0 var(--space-6) var(--space-12); }
 .picBox { position: relative; line-height: 0; border: 1px solid var(--color-border-muted); border-radius: var(--radius-lg); overflow: hidden; }
@@ -112,6 +122,8 @@
 /* --- a narrow window: the list opens over the page ------------------------------ */
 
 @media (max-width: 760px) {
+  .entry > summary { display: block; }
+  .entryName { display: inline-block; margin-bottom: var(--space-2); }
   .layout { flex-direction: column; }
   .side { width: auto; border-right: 0; border-bottom: 1px solid var(--color-border); }
   .side .list { display: none; }
