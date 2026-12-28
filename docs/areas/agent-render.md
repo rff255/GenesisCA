@@ -749,6 +749,8 @@ still-worker-presented composite until the ack commits the fresh one, exactly as
 
 ## RULE TRACE — a traced agent is a state-reading term (2026-09-12)
 
+**A watched indicator that counts agents is a state-reading term**: the agents are read back once for each picture (`pullAgentsToCount`), and one that adds up over the generations keeps them from staying on the card for a batch. See [`indicators.md`](indicators.md) § *What a linked indicator counts*.
+
 **A model whose rules read a computed indicator, or that has a periodic event, does not stay on the card**: both need the CPU at the start of a generation. See [`state-machines.md`](state-machines.md) § *What it costs*.
 
 **Rule Trace** re-evaluates one agent's behaviour against the CPU store every frame, which makes a traced

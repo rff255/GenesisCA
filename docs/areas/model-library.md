@@ -115,7 +115,7 @@ What must stay true when it is changed:
 - **`dice < 1`, never `dice == 1`**: a random input of a formula is a decimal number.
 - **Neurons are counted as "nearby agents with Charge > -1"**: agents without the attribute are left out, so the count needs no list of the three neuron states.
 - **A comment keeps its size in `data` only.** The generators also wrote it on the node (`width`, `height`, `style`); the canvas removes that, so opening the sample in the Modeler marked it as changed.
-- **The charts are counted on the rules canvas, after the three machines**: Is In State → Update Indicator. A linked indicator cannot do it, it counts cells of a grid (the file had two of them, always empty). "While here" of a state cannot either: it does not run in a generation in which the cell takes an arrow, so the curves jump whenever neurons fire.
+- **The charts are counted on the rules canvas, after the three machines**: Is In State → Update Indicator. (When they were made, a linked indicator counted cells of a grid only. Now one linked to an attribute of agents works too, but it shows the end of a generation and not its start.) "While here" of a state cannot either: it does not run in a generation in which the cell takes an arrow, so the curves jump whenever neurons fire.
 - **The view "Cells" needs its own Agent Output Mapping root**, because a view without one is painted by the first view that has one.
 - Auto runs it on WASM: the model declares nothing, so it counts as Exact.
 

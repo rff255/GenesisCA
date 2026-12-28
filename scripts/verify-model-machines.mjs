@@ -602,7 +602,7 @@ const breaks = (what, hits, from, to, file = WORKER) => ({ what, hits, edits: [{
 const CONTROLS = [
   breaks('a trace reads the model attributes of before the events', 'F', 'attrs = r.modelAttrs ?? attrs;', ''),
   breaks('a trace calls itself exact although an event changes more', 'F', "return 'unknown';\n    attrs", 'continue;\n    attrs'),
-  breaks('indicators are measured once per frame', 'A', 'function advanceGeneration(by = 1): void { setGeneration(generation + by); boardChanged(); }', 'function advanceGeneration(by = 1): void { setGeneration(generation + by); generationBegun = false; }'),
+  breaks('indicators are measured once per frame', 'A', 'setGeneration(generation + by); boardChanged();', 'setGeneration(generation + by); generationBegun = false;'),
   breaks('an edit does not measure again', 'A', "if (msg.type !== 'step') boardChanged();", ''),
   breaks('WASM does not get the new value', 'A', 'function shareModelAttrs(): void {\n  syncModelAttrsToMemory();', 'function shareModelAttrs(): void {'),
   breaks('the picture does not follow, sparse', 'E', "  colorsDirty = true;\n  sieColorDirtyAll = true;\n}", '  colorsDirty = true;\n}'),

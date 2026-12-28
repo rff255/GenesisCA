@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useModel } from '../../model/ModelContext';
 import type { PanelMode } from '../ModelerDetailContext';
-import type { AttributeType, Indicator, IndicatorChartSettings, LinkedAggregation, IndicatorXAxis, SpatialBinMode, CAModel } from '../../model/types';
+import type { Attribute, AttributeType, Indicator, IndicatorChartSettings, LinkedAggregation, IndicatorXAxis, SpatialBinMode, CAModel } from '../../model/types';
 import { useListReorder } from './useListReorder';
 import { MODEL_ELEMENT_DRAG_MIME } from '../vpl/modelElementDrag';
 import type { ModelElementDragPayload } from '../vpl/modelElementDrag';
@@ -10,6 +10,7 @@ import { useThemeTokens } from '../../styles/useThemeTokens';
 import { designTimeSeriesKeys, INDICATOR_HISTORY_HARD_CAP } from '../../simulator/indicatorChartSettings';
 import { GRAPH_METRICS, GRAPH_METRIC_INFO, DEFAULT_GRAPH_METRIC, graphMetricDataType, type GraphMetric } from '../../simulator/engine/graphMetrics';
 import { typeDisplayName } from '../../model/typeLabels';
+import { isCountable, linkableAttributes, linkedAttributeOf } from '../../model/indicatorSource';
 import { NumberField, InlineNumberInput } from '../vpl/widgets/InlineWidgets';
 import styles from './PanelContent.module.css';
 
@@ -54,7 +55,7 @@ export function IndicatorsPanelSection({ mode = 'list', selectedId, onSelect, hi
   }, [indicators]);
   const selected = indicators.find(i => i.id === selectedId);
 
-  const cellAttrs = model.attributes.filter(a => !a.isModelAttribute);
+  const linkable = linkableAttributes(model);
 
   const getAggregationOptions = (attrType: string): Array<{ value: LinkedAggregation; label: string }> => {
     switch (attrType) {
@@ -70,9 +71,14 @@ export function IndicatorsPanelSection({ mode = 'list', selectedId, onSelect, hi
     }
   };
 
-  const linkedAttr = selected?.kind === 'linked'
-    ? cellAttrs.find(a => a.id === selected.linkedAttributeId)
-    : undefined;
+  const linkedAttr = linkedAttributeOf(selected, model);
+  // An attribute of a layer that the model no longer has stays selected, but is not offered.
+  const notOffered = linkedAttr && ![...linkable.cells, ...linkable.agents].includes(linkedAttr);
+  const whyNotOffered = !linkedAttr || !isCountable(linkedAttr) ? 'An attribute of this type cannot be counted.'
+    : model.attributes.includes(linkedAttr) ? 'This model has no cells: nothing is counted.' : 'This model has no agents: nothing is counted.';
+  const attrOptions = (list: Attribute[]) => list.map(a => (
+    <option key={a.id} value={a.id}>{a.name} ({typeDisplayName(a.type)})</option>
+  ));
 
   // GRA P6 — a graph indicator measures the bond-graph agent population, so it is
   // meaningless without an agent layer. Gate the "+ Graph" affordance on the
@@ -219,7 +225,7 @@ export function IndicatorsPanelSection({ mode = 'list', selectedId, onSelect, hi
                     className={styles.selectInput}
                     value={selected.linkedAttributeId || ''}
                     onChange={e => {
-                      const attr = cellAttrs.find(a => a.id === e.target.value);
+                      const attr = [...linkable.cells, ...linkable.agents].find(a => a.id === e.target.value);
                       const aggOpts = attr ? getAggregationOptions(attr.type) : [];
                       updateIndicator(selected.id, {
                         linkedAttributeId: e.target.value,
@@ -229,11 +235,22 @@ export function IndicatorsPanelSection({ mode = 'list', selectedId, onSelect, hi
                     }}
                   >
                     <option value="">Select...</option>
-                    {cellAttrs.map(a => (
-                      <option key={a.id} value={a.id}>{a.name} ({typeDisplayName(a.type)})</option>
-                    ))}
+                    {notOffered && attrOptions([linkedAttr])}
+                    {linkable.cells.length > 0 && linkable.agents.length > 0 ? (
+                      <>
+                        <optgroup label="Cells">{attrOptions(linkable.cells)}</optgroup>
+                        <optgroup label="Agents">{attrOptions(linkable.agents)}</optgroup>
+                      </>
+                    ) : attrOptions([...linkable.cells, ...linkable.agents])}
                   </select>
                 </div>
+                {linkedAttr && (notOffered ? (
+                  <span style={{ color: '#c8963c', fontSize: '0.66rem' }}>{whyNotOffered}</span>
+                ) : agentsOn && (
+                  <span className={styles.sectionHelp} style={{ marginTop: -4 }}>
+                    {linkable.agents.includes(linkedAttr) ? 'Counts the living agents.' : 'Counts the cells of the grid.'}
+                  </span>
+                ))}
 
                 {linkedAttr && (
                   <div className={styles.field}>

@@ -2,6 +2,7 @@
 // When it is measured, and who sees it: docs/areas/state-machines.md, "Order inside a generation".
 
 import type { RuleUse } from '../../modeler/vpl/compiler/graphScans';
+import { linkedSource } from '../../model/indicatorSource';
 import { DEFAULT_GRAPH_METRIC, GRAPH_METRICS, isGraphFrequencyMetric, type GraphMetric } from './graphMetrics';
 
 export interface RuleMeasure {
@@ -10,10 +11,11 @@ export interface RuleMeasure {
   id: string;
   /** The model's own indicator. */
   of: string;
-  /** A metric of the bond graph, or an attribute of the cells. */
+  /** A metric of the bond graph, or an attribute of the cells, or of the `agents`. */
   metric?: GraphMetric;
   attrId?: string;
-  /** One category: its name, and the number that cells hold for it. Absent: a total. */
+  agents?: boolean;
+  /** One category: its name, and the number that is stored for it. Absent: a total. */
   category?: string;
   held?: number;
   /** Summed over the generations of a run. */
@@ -28,9 +30,11 @@ interface IndicatorShape {
   counts?: { of: string; category: string };
 }
 
+interface AttributeShape { id: string; type: string; tagOptions?: string[]; isModelAttribute?: boolean }
+
 /** What to measure for `use`. An indicator with no single number is not in the list. */
 export function planRuleMeasures(
-  indicators: readonly IndicatorShape[], use: RuleUse, attributes: ReadonlyArray<{ id: string; type: string; tagOptions?: string[] }>,
+  indicators: readonly IndicatorShape[], use: RuleUse, attributes: readonly AttributeShape[], agentAttributes: readonly AttributeShape[] | undefined,
 ): RuleMeasure[] {
   return indicators.flatMap((ind, slot): RuleMeasure[] => {
     const always = use.reads.includes(ind.id);
@@ -44,18 +48,18 @@ export function planRuleMeasures(
       const metric = (GRAPH_METRICS as readonly string[]).includes(base.graphMetric ?? '') ? base.graphMetric as GraphMetric : DEFAULT_GRAPH_METRIC;
       return isGraphFrequencyMetric(metric) === (category !== undefined) ? [{ ...common, metric }] : [];
     }
-    const attr = attributes.find(a => a.id === base.linkedAttributeId);
+    const source = linkedSource(base.linkedAttributeId, attributes, agentAttributes), attr = source?.attr;
     if (!attr || (base.linkedAggregation === 'total') !== (category === undefined)) return [];
     const held = category === undefined ? undefined
       : attr.type === 'bool' ? (category === 'true' ? 1 : 0)
         : attr.type === 'tag' ? (attr.tagOptions ?? []).indexOf(category) : Number(category);
-    return [{ ...common, attrId: attr.id, held }];
+    return [{ ...common, attrId: attr.id, held, ...(source!.agents && { agents: true }) }];
   });
 }
 
 type Numbers = { readonly [i: number]: number };
 
-/** The totals and counts of one attribute, in one pass over the cells that `has` it. */
+/** The totals and counts of one attribute, in one pass over the cells or agents that `has` it. */
 export function measureCells(ms: readonly RuleMeasure[], values: Numbers, total: number, has: ((i: number) => boolean) | null): number[] {
   const out = ms.map(() => 0);
   const held = ms.map(m => m.held);

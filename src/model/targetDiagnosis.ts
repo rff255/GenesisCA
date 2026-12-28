@@ -43,6 +43,8 @@ import { AGENT_NEARBY_SCRATCH_SLOTS } from '../simulator/engine/agentEngine';
 import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 import { engineIndicators, ruleUse } from '../modeler/vpl/compiler/graphScans';
 import { planRuleMeasures } from '../simulator/engine/ruleValues';
+import { linkedSource } from './indicatorSource';
+import { indicatorIsSpatial } from './indicatorValue';
 
 // ---------------------------------------------------------------------------
 // Shape
@@ -499,8 +501,10 @@ function residencyFactsFromModel(model: CAModel): ResidencyGraphFacts {
     if (t === 'agentPeriodic') usesPeriodicEvents = true;
   });
   walkNodes(model.graphNodes, model, (t) => { if (t === 'gridPeriodic') usesPeriodicEvents = true; });
-  const cellsReadGraph = model.topologyMode?.gridCells !== false
-    && planRuleMeasures(engineIndicators(model), ruleUse(model), model.attributes).some(m => m.metric);
+  const measured = planRuleMeasures(engineIndicators(model), ruleUse(model), model.attributes, model.agentAttributes);
+  const cellsReadGraph = model.topologyMode?.gridCells !== false && measured.some(m => m.metric);
+  const agentsCounted = measured.some(m => m.agents) || (model.indicators ?? []).some(i => i.kind === 'linked' && i.watched && i.accumulationMode === 'accumulated'
+    && !indicatorIsSpatial(i) && linkedSource(i.linkedAttributeId, model.attributes, model.agentAttributes)?.agents);
   const hasStopMessages = usesStop || (() => {
     let cellStop = false;
     walkNodes(model.graphNodes, model, (t) => { if (t === 'stopEvent') cellStop = true; });
@@ -510,7 +514,7 @@ function residencyFactsFromModel(model: CAModel): ResidencyGraphFacts {
     residencyClean: !structural && !radiusWrite,
     usesField,
     hasAgentAccessibleField: cellFieldAttrsOf(model).length > 0,
-    usesSpawn, usesStop, usesIndicators, cellsReadGraph, usesSpriteWrite, usesPeriodicEvents, hasStopMessages,
+    usesSpawn, usesStop, usesIndicators, cellsReadGraph, agentsCounted, usesSpriteWrite, usesPeriodicEvents, hasStopMessages,
     bondSlots: resolveMaxBonds(model.centerBased),
   };
 }

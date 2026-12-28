@@ -679,8 +679,10 @@ export function HelpView() {
             <li><strong>Standalone</strong> &mdash; Typed scalar values (binary, integer, decimal,
             or tag) that can be read and written by graph nodes (Get Indicator, Set Indicator,
             Update Indicator). They act as accumulators inside the step loop.</li>
-            <li><strong>Linked</strong> &mdash; Automatically computed from an existing cell
-            attribute after each step. The aggregation mode depends on the attribute type:
+            <li><strong>Linked</strong> &mdash; Automatically computed from an attribute after each
+            step. With an attribute of the cells it counts the cells of the grid, with an attribute
+            of the agents it counts the living agents. An attribute that only some states have counts
+            only where it exists. The aggregation mode depends on the attribute type:
             Binary and Tag support Frequency (count per value); Integer and Decimal support
             Total (sum) or Frequency.</li>
             <li><strong>Graph</strong> (Bond-Graph Agents only &mdash; the &quot;+ Graph&quot;
@@ -765,7 +767,7 @@ export function HelpView() {
             <strong> X Axis</strong> can be set to <strong>Rows</strong> or
             <strong> Columns</strong> instead of <strong>Generation</strong>. It then plots
             value <em>per grid position</em> &mdash; a live spatial histogram &mdash; rather
-            than over time, drawing one curve per series (e.g. one curve per species for a
+            than over time (an agent counts where its centre is), drawing one curve per series (e.g. one curve per species for a
             tag attribute). This reproduces the chromatogram plots common in chemistry papers
             (cell population vs column position). Choose a <strong>Bin Mode</strong>:
             <strong> Slices</strong> divides the axis into a fixed number of equal bands

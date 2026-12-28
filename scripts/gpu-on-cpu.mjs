@@ -52,7 +52,9 @@ export function installGpu() {
       return [name, seenAs(type.trim(), bound.get(+at).memory, code)];
     }));
     const size = +/@workgroup_size\((\d+)/.exec(code)[1], run = shaderOnCpu(code, entry, buffers, { x, y, z: 1 });
-    for (let row = 0; row < y; row++) for (let i = 0; i < x * size; i++) run(i, row);
+    if (!code.includes('workgroupBarrier')) { for (let row = 0; row < y; row++) for (let i = 0; i < x * size; i++) run(i, row); return; }
+    if (x * y !== 1) throw new Error(`${entry}: one workgroup at a time can wait for itself here`);
+    for (let waiting = Array.from({ length: size }, (_, i) => run(i)); waiting.length;) waiting = waiting.filter(one => !one.next().done);
   };
   const device = {
     limits: {}, features: new Set(), lost, addEventListener() {}, destroy() {}, passes,

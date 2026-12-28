@@ -98,6 +98,7 @@ import { BrushIcon, drawBrushIcon, BRUSH_ICON_CHIP_PAD, type BrushIconName } fro
 import { ManualBrushPanel } from './ManualBrushPanel';
 import { ClipIntervalSlider } from './ClipIntervalSlider';
 import { NumberField } from '../modeler/vpl/widgets/InlineWidgets';
+import { linkedAttributeOf } from '../model/indicatorSource';
 import { designTimeSeriesKeys, mergeChartSettings, historyWindow, INDICATOR_HISTORY_DEFAULT_CAP, INDICATOR_HISTORY_HARD_CAP } from './indicatorChartSettings';
 import { InspectCellPopover, InspectHoverLink, type InspectPopoverState } from './InspectCellPopover';
 import { InspectAgentPopover, type AgentPopoverState } from './InspectAgentPopover';
@@ -7830,8 +7831,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         // Linked-frequency value. Float-binned frequencies are disabled in the
         // UI (no stable category key at design time) — skip them here as a
         // safety net so a stale saved condition can't unexpectedly fire.
-        const cellAttr = (model.attributes || []).find(a => a.id === ind.linkedAttributeId);
-        if (cellAttr?.type === 'float') continue;
+        if (linkedAttributeOf(ind, model)?.type === 'float') continue;
         const category = cond.category;
         if (category === undefined || category === '') continue;
         lhs = (raw as Record<string, number>)[category] ?? 0;
@@ -7859,7 +7859,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       }
     }
     return null;
-  }, [model.indicators, model.attributes]);
+  }, [model]);
 
   const sendNextStep = useCallback(() => {
     // Overseer: the experiment owns the step cadence — the play pipeline must

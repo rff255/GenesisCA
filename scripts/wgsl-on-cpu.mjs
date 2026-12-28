@@ -26,7 +26,9 @@ const HELPERS = {
 
 /** `entry` of `shader` as a JavaScript function of its buffers, `gid.x` and `gid.y`. `buffers`:
  *  every binding by name; a `u32` buffer holds the bits, an `f32` one the numbers, and a single
- *  atomic is a list of one. `groups`: into how many workgroups the work is divided. */
+ *  atomic is a list of one. `groups`: into how many workgroups the work is divided. A shader
+ *  whose workgroup shares a list and waits for itself (`workgroupBarrier`) answers with a
+ *  generator that stops at every barrier: run all of the group to one before going on. */
 export function shaderOnCpu(shader, entry, buffers, groups = { x: 1, y: 1, z: 1 }) {
   const isDecimal = name => new RegExp(`\\b${name}: f32\\b`).test(shader);
   const zero = type => {
@@ -43,8 +45,10 @@ export function shaderOnCpu(shader, entry, buffers, groups = { x: 1, y: 1, z: 1 
     .replace(/struct \w+ \{[^}]*\};?/g, '')
     .replace(/@group\(\d+\) @binding\(\d+\) var<[^;]*;/g, '')
     .replace(/@compute @workgroup_size\([^)]*\)/g, '')
+    .replace(/\bvar<workgroup> (\w+) *: ([^;]+);/g, (_, name, type) => `const ${name} = ${zero(type.trim())};`)
+    .replace(/\bworkgroupBarrier\(\);/g, 'yield;')
     .replace(/@builtin\(\w+\) /g, '')
-    .replace(/\bfn (\w+)\(([^)]*)\)\s*(?:-> [\w<>, ]+)?\s*\{/g, (_, name, list) => `function ${name}(${list.replace(/:\s*(?:vec\d<\w+>|\w+)/g, '')}) {`)
+    .replace(/\bfn (\w+)\(([^)]*)\)\s*(?:-> [\w<>, ]+)?\s*\{/g, (_, name, list) => `function${name === entry && shader.includes('workgroupBarrier') ? '*' : ''} ${name}(${list.replace(/:\s*(?:vec\d<\w+>|\w+)/g, '')}) {`)
     .replace(/\b(\d+)u\b/g, '$1').replace(/\b(0x[\da-fA-F]+)u\b/g, '$1')
     .replace(/\bloop \{/g, 'while (true) {')
     .replace(/bitcast<([iu]32)>\((\w+)\)/g, (same, _, name) => (isDecimal(name) ? `floatToBits(${name})` : same))

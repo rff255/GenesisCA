@@ -310,10 +310,11 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
   // THEN the cell CA steps and incorporates the deposit).
   // =========================================================================
   const use = ruleUse(model);
-  const measured = planRuleMeasures(model.indicators ?? [], use, model.attributes);
+  const measured = planRuleMeasures(model.indicators ?? [], use, model.attributes, model.agentAttributes);
   const names = [...new Set(measured.map(m => model.indicators!.find(i => i.id === m.of)!.name))].join(', ');
   const cost = [
-    ...(measured.some(m => m.attrId) ? ['one more pass over the cells for each attribute that is counted (on WebGPU also a wait for the graphics card)'] : []),
+    ...(measured.some(m => m.attrId && !m.agents) ? ['one more pass over the cells for each attribute that is counted (on WebGPU also a wait for the graphics card)'] : []),
+    ...(measured.some(m => m.agents) ? ['one more pass over the agents for each attribute that is counted'] : []),
     ...(measured.some(m => m.metric) ? ['one more walk over the bonds'] : []),
   ].join(' and ');
   push({
@@ -538,8 +539,8 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
     });
   }
 
-  // Indicators aggregate over BOTH layers' state (linked = cell attributes,
-  // graph = the agent bond graph), so the phase belongs to neither half.
+  // Indicators aggregate over BOTH layers' state (linked = attributes of
+  // cells or agents, graph = the agent bond graph), so the phase belongs to neither half.
   const indicatorCount = (model.indicators ?? []).filter(i => i.kind === 'linked' || i.kind === 'graph').length;
   push({
     id: 'indicators', title: 'Indicator aggregation', owner: 'engine', tempo: 'generation',

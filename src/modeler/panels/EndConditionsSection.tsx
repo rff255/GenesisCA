@@ -3,6 +3,7 @@ import type { EndConditions, EndConditionOp, IndicatorEndCondition } from '../..
 import { NumberField } from '../vpl/widgets/InlineWidgets';
 import { useListReorder } from './useListReorder';
 import { isGraphFrequencyMetric, type GraphMetric } from '../../simulator/engine/graphMetrics';
+import { linkedAttributeOf } from '../../model/indicatorSource';
 import { CheckRow, Field, Hint } from './propertiesWidgets';
 import styles from './PanelContent.module.css';
 
@@ -48,7 +49,7 @@ export function EndConditionsSection() {
       category = '0';
       value = '0';
     } else if (firstIndicator.kind === 'linked' && firstIndicator.linkedAggregation === 'frequency') {
-      const linkedAttr = (model.attributes || []).find(a => a.id === firstIndicator.linkedAttributeId);
+      const linkedAttr = linkedAttributeOf(firstIndicator, model);
       if (linkedAttr?.type === 'bool') category = 'true';
       else if (linkedAttr?.type === 'tag') category = linkedAttr.tagOptions?.[0] ?? '';
       else if (linkedAttr?.type === 'integer') category = '0';
@@ -107,9 +108,7 @@ export function EndConditionsSection() {
               const isGraphFreq = ind?.kind === 'graph'
                 && isGraphFrequencyMetric((ind.graphMetric ?? 'nodeCount') as GraphMetric);
               const isFreq = (ind?.kind === 'linked' && ind?.linkedAggregation === 'frequency') || isGraphFreq;
-              const linkedAttr = isFreq && ind?.kind === 'linked'
-                ? (model.attributes || []).find(a => a.id === ind.linkedAttributeId)
-                : undefined;
+              const linkedAttr = isFreq ? linkedAttributeOf(ind, model) : undefined;
               const freqKind = isGraphFreq ? 'integer' : isFreq ? linkedAttr?.type : undefined; // 'bool'|'tag'|'integer'|'float'
               const floatFreqDisabled = freqKind === 'float';
               const isDragging = ecReorder.dragState?.id === cond.id;
@@ -146,7 +145,7 @@ export function EndConditionsSection() {
                         style={{ flex: 1 }}
                         value={cond.category ?? 'true'}
                         onChange={e => updateIndicatorCondition(cond.id, { category: e.target.value })}
-                        title="Category to monitor (count of cells with this value)"
+                        title="Category to monitor (how many have this value)"
                       >
                         <option value="true">true</option>
                         <option value="false">false</option>
@@ -158,7 +157,7 @@ export function EndConditionsSection() {
                         style={{ flex: 1 }}
                         value={cond.category ?? (linkedAttr?.tagOptions?.[0] ?? '')}
                         onChange={e => updateIndicatorCondition(cond.id, { category: e.target.value })}
-                        title="Tag to monitor (count of cells with this tag)"
+                        title="Tag to monitor (how many have this tag)"
                       >
                         {(linkedAttr?.tagOptions || []).map((tag, i) => (
                           <option key={i} value={tag}>{tag}</option>

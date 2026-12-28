@@ -171,6 +171,7 @@ genesis-ca/
 │   │   │   └── gl3d.ts               # 3D Grid CA: WebGL2 voxel renderer (instanced cubes, orbit, clip, pick, lighting, cell gaps)
 │   │   └── engine/
 │   │       ├── SimEngine.ts          # Fallback engine (reference only)
+│   │       ├── linkedCounts.ts       # The counting of linked indicators, cells and agents alike: total, per value, and per row / column / layer (pure)
 │   │       ├── ruleValues.ts         # What the worker measures for rules that read a total, a category or a graph metric; the running sums
 │   │       ├── graphMetrics.ts       # GRA P6: graph-global metrics over the agent population (N/E/degree stats/histogram/components) — shared by the worker AND verify-graph-rewrite.mjs
 │   │       ├── overseerRuntime.ts    # Overseer: main-thread experiment runtime (drives the worker via reqId-correlated messages; Journal + Series stores)
@@ -201,6 +202,7 @@ genesis-ca/
 │   ├── model/
 │   │   ├── ModelContext.tsx           # React Context + useReducer
 │   │   ├── typeLabels.ts             # typeDisplayName(): 'bool'→Binary, 'float'→Decimal (UI-only names)
+│   │   ├── indicatorSource.ts        # What a linked indicator counts, cells or agents, from its attribute; which attributes the panel offers
 │   │   ├── tagOptions.ts             # Tag option edits: planTagOptionsEdit (rename vs add/delete/reorder, the ONE classifier) + the name-keyed rename helpers
 │   │   ├── tagOptionCascade.ts       # …carried to everything that refers to an option: the ONE inventory of stored tag positions (node settings, wires, elements, presets)
 │   │   ├── stateMachine.ts           # A tag's state diagram: groups, options of a group, the owned graphs, and how it follows an edit of the tag's options
@@ -285,6 +287,7 @@ genesis-ca/
 │   ├── IMPACT_MAP_PWA_INSTALL.md     # PWA install + offline impact map (+ PLAN_PWA_INSTALL.md/.html)
 │   ├── IMPACT_MAP_GRAPH_REWRITING_AGENTS.md  # GRA design authority (+ PLAN_ + HANDOFF_GRAPH_REWRITING_AGENTS.md and the per-phase HANDOFF_GRA_*.md)
 │   ├── IMPACT_MAP_LIVE_SPLIT.md      # LIVE mode design authority (+ PLAN_LIVE_SPLIT.md/.html; origin BRAINSTORM_SEE_THROUGH_CANVAS.md/.html)
+│   ├── PLAN_AGENT_LINKED_INDICATORS.md  # Linked indicators that count agents: decisions and costs (+ .html pictures)
 │   ├── PLAN_PANEL_ELEMENT_AFFORDANCE.md  # Panel element rows as grabbable objects (+ .html mockup, both themes)
 │   └── NODES_REFERENCE.md            # Node catalogue + Mermaid diagrams + redundancy analysis
 ├── .github/

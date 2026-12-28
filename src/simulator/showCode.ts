@@ -32,6 +32,7 @@ import { inputBrushKindOf, inputParamsOf, paramTagOptions } from '../model/input
 import { buildLoopParams, buildCellParams, buildOutputMappingParams, is3dModel, isAgentModel, agentAbiShapeOf } from '../modeler/vpl/compiler/compile';
 import type { CompileResult } from '../modeler/vpl/compiler/compile';
 import { buildAgentAbiParams, findsNearby } from '../modeler/vpl/compiler/agentAbi';
+import { linkedAttributeOf, linkedSource } from '../model/indicatorSource';
 import { engineIndicators, ruleUse } from '../modeler/vpl/compiler/graphScans';
 import { sparseSteppingEnabled } from '../modeler/vpl/compiler/sparseStepping';
 import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
@@ -526,9 +527,10 @@ function sectionRandom(): string {
 function sectionIndicators(model: CAModel): string {
   const inds: Indicator[] = engineIndicators(model);
   if (inds.length === 0) return '';
+  const countsAgents = (ind: Indicator): boolean => ind.kind === 'linked' && !!linkedSource(ind.linkedAttributeId, model.attributes, model.agentAttributes)?.agents;
   const rows = inds.map((ind, i) => [
     String(i), ind.id, ind.name, ind.kind,
-    ind.kind === 'standalone' ? (ind.dataType ?? 'float') : (ind.counts ? `how many are "${ind.counts.category}"` : ind.kind === 'linked' ? `${ind.linkedAggregation ?? 'total'} of ${model.attributes.find(a => a.id === ind.linkedAttributeId)?.name ?? '?'}` : (ind.graphMetric ?? 'nodeCount')),
+    ind.kind === 'standalone' ? (ind.dataType ?? 'float') : (ind.counts ? `how many are "${ind.counts.category}"` : ind.kind === 'linked' ? `${ind.linkedAggregation ?? 'total'} of ${linkedAttributeOf(ind, model)?.name ?? '?'}${countsAgents(ind) ? ' (agents)' : ''}` : (ind.graphMetric ?? 'nodeCount')),
     ind.accumulationMode ?? 'per-generation',
     ind.kind === 'standalone' ? (ind.defaultValue ?? '0') : '—',
   ]);
@@ -541,13 +543,21 @@ function sectionIndicators(model: CAModel): string {
     'with Get Indicator. Any slot marked `per-generation` is RESET to its default at',
     'the top of every generation, before the step runs.',
   ];
-  if (inds.some(i => i.kind === 'linked')) {
+  if (inds.some(i => i.kind === 'linked' && !countsAgents(i))) {
     lines.push(
       '',
       'LINKED indicators are COMPUTED by scanning a cell attribute after the step —',
       'the compiled JS step below already contains that post-loop scan and writes',
       'the result into `_linkedResults`. `accumulated` ones add each generation\'s',
       'value into a running total the engine keeps.',
+    );
+  }
+  if (inds.some(countsAgents)) {
+    lines.push(
+      '',
+      'LINKED indicators marked (agents) are COMPUTED by the ENGINE, not by the code',
+      'below: for the picture it scans the attribute over the living agents. An',
+      '`accumulated` one is counted at the end of every generation and added up.',
     );
   }
   if (inds.some(i => i.counts)) {
@@ -734,7 +744,7 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
   const hasGridInit = !!result.gridInitCode;
   const gridPeriodics = result.gridPeriodicCodes ?? [];
   const hasOM = (result.outputMappingCodes ?? []).length > 0;
-  const linked = (model.indicators ?? []).some(i => i.kind === 'linked');
+  const linked = (model.indicators ?? []).some(i => i.kind === 'linked' && !linkedSource(i.linkedAttributeId, model.attributes, model.agentAttributes)?.agents);
   const perGen = (model.indicators ?? []).some(i => i.kind === 'standalone' && (i.accumulationMode ?? 'per-generation') === 'per-generation');
   const use = ruleUse(model);
   const perGenIn = (ids: string[]): boolean => ids.some(id => model.indicators.some(i => i.id === id && (i.accumulationMode ?? 'per-generation') === 'per-generation'));

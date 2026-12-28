@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan: linked indicators that count agents</title>
+<style>
+:root{--bg:#0c0d10;--panel:#15171c;--in:#0f1116;--line:#2a2e38;--text:#e6e8ec;--dim:#9aa0ac;--accent:#e8a13a;--ok:#4ade80;--bad:#f87171;--info:#4cc9f0}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 system-ui,"Segoe UI",sans-serif;padding:32px 20px 80px}
+main{max-width:980px;margin:0 auto}h1{font-size:24px;margin:0}h2{font-size:17px;color:var(--accent);margin:40px 0 12px;border-bottom:1px solid var(--line);padding-bottom:6px}
+p{color:var(--dim);max-width:75ch}.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:760px){.two{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}.tag{font-size:11px;font-weight:700}.b{color:var(--bad)}.a{color:var(--ok)}
+label{display:block;font-size:12px;color:var(--dim);margin:12px 0 4px}.sel{background:var(--in);border:1px solid #343a45;border-radius:4px;padding:5px 8px;font-size:13px;display:flex;justify-content:space-between}
+.list{background:var(--in);border:1px solid #343a45;border-top:0;padding:4px 0;font-size:13px}.list b{display:block;padding:2px 8px}.list span{display:block;padding:2px 20px;color:var(--dim)}.list span.on{background:rgba(232,161,58,.16);color:var(--text)}
+.hint{font-size:12px;color:var(--dim);margin-top:6px}svg{width:100%;height:auto}svg text{font:12px system-ui,"Segoe UI",sans-serif;fill:var(--text)}svg .d{fill:var(--dim)}
+</style></head><body><main>
+<h1>Linked indicators that count agents</h1>
+<p>An indicator linked to an attribute counted cells only. Linked to an attribute of agents, its chart stayed empty.</p>
+
+<h2>The panel</h2>
+<div class="two">
+<div class="card"><span class="tag b">BEFORE</span><p>Only cells are offered, also in a model that has no grid. An agent attribute from the file is shown as if nothing were chosen.</p>
+<label>Linked Attribute</label><div class="sel"><span>Select...</span><span>▾</span></div><div class="list"><span>food (Decimal)</span></div></div>
+<div class="card"><span class="tag a">AFTER</span><p>Two groups when the model has both layers. One line says who is counted.</p>
+<label>Linked Attribute</label><div class="sel"><span>state (Binary)</span><span>▾</span></div><div class="list"><b>Cells</b><span>food (Decimal)</span><b>Agents</b><span class="on">state (Binary)</span><span>age (Integer)</span></div>
+<div class="hint">Counts the living agents.</div></div></div>
+
+<h2>The chart</h2>
+<div class="two">
+<div class="card"><span class="tag b">BEFORE</span><svg viewBox="0 0 400 130" role="img" aria-label="An empty chart"><rect x="40" y="10" width="340" height="95" fill="#0f1116" stroke="#2a2e38"/><text class="d" x="170" y="62">no data</text></svg></div>
+<div class="card"><span class="tag a">AFTER</span><svg viewBox="0 0 400 130" role="img" aria-label="Two lines, agents that are on and agents that are off"><rect x="40" y="10" width="340" height="95" fill="#0f1116" stroke="#2a2e38"/><polyline points="40,90 80,74 120,60 160,64 200,45 240,50 280,38 320,42 380,36" fill="none" stroke="#e8a13a" stroke-width="2"/><polyline points="40,25 80,41 120,55 160,51 200,70 240,65 280,77 320,73 380,79" fill="none" stroke="#4cc9f0" stroke-width="2"/><text x="40" y="123" style="fill:#e8a13a">true</text><text x="80" y="123" style="fill:#4cc9f0">false</text></svg></div></div>
+
+<h2>When agents are counted</h2>
+<div class="card"><svg viewBox="0 0 900 250" role="img" aria-label="A batch of three generations and the points at which agents are counted">
+<g fill="#1b1e25" stroke="#3a3f4b"><rect x="20" y="70" width="190" height="60" rx="6"/><rect x="230" y="70" width="190" height="60" rx="6"/><rect x="440" y="70" width="190" height="60" rx="6"/><rect x="700" y="70" width="180" height="60" rx="6"/></g>
+<text x="75" y="105">generation 1</text><text x="285" y="105">generation 2</text><text x="495" y="105">generation 3</text><text x="745" y="105">picture sent</text>
+<g stroke="#4cc9f0" stroke-width="2"><path d="M20 62V38M230 62V38M440 62V38"/></g><text x="20" y="28" style="fill:#4cc9f0">a rule reads it: at the start of each generation</text>
+<g stroke="#e8a13a" stroke-width="2"><path d="M210 138V165M420 138V165M630 138V165"/></g><text x="210" y="184" style="fill:#e8a13a">accumulated: added at the end of each generation</text>
+<path d="M790 138V205" stroke="#4ade80" stroke-width="2"/><text x="560" y="226" style="fill:#4ade80">per generation: once, for the picture</text></svg>
+<p>Agents on the graphics card stay there for the whole batch in the last case and are read back once. In the other two they are read back after every generation. An indicator that nobody watches or reads costs nothing.</p></div>
+</main></body></html>

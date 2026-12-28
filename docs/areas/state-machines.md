@@ -211,12 +211,13 @@ but Growing Graphs (graph metrics) has an empty one and pays nothing.
 |---|---|
 | A linked total or category on JS / WASM | one pass over the cells per generation. With skipped isolated cells nothing extra, as long as ALL linked indicators can be kept up to date from the cells that change ([`simulation-engine.md`](simulation-engine.md)); otherwise that pass is the largest cost |
 | The same on WebGPU cells | counted on the card, but the few numbers come back EVERY generation, so the batch waits for each |
+| A linked total or category of agents | one pass over the agents, on the CPU; on WebGPU they do not stay on the card for a whole batch |
 | A graph metric | one pass over the agents and bonds |
 | A periodic event beside agents on WebGPU | the agents do not stay on the card for a whole batch (`residencyModelBlockers`) |
 
 Diagnostics says all of this: the phase `indicators.rules` in
 [generationPipeline.ts](src/model/generationPipeline.ts) and the facts `cellsReadGraph`,
-`usesPeriodicEvents` in [targetDiagnosis.ts](src/model/targetDiagnosis.ts).
+`agentsCounted`, `usesPeriodicEvents` in [targetDiagnosis.ts](src/model/targetDiagnosis.ts).
 
 ### Where a model attribute may be set
 

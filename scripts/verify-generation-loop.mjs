@@ -75,33 +75,33 @@ function graph(prefix) {
   const run = (at, nodeType, config, inputs) => { const id = node(nodeType, config, inputs); wire('flow', at, id, 'do'); at.splice(0, 2, id, 'next'); return id; };
   return { nodes, edges, node, run,
     root: (type, config = {}) => [node(type, config), 'do'],
-    get: id => [node('getIndicator', { indicatorId: id }), 'value'],
+    get: (id, more = {}) => [node('getIndicator', { indicatorId: id, ...more }), 'value'],
     own: id => [node('getCellAttribute', { attributeId: id }), 'value'],
     now: () => [node('getGeneration'), 'value'],
     math: (expression, a, b) => [node('expression', { expression, visibleCount: 2 }, { a, ...(b && { b }) }), 'result'] };
 }
 const attribute = (id, type, more = {}) => ({ id, name: id, type, description: '', isModelAttribute: false, defaultValue: '0', ...more });
-/** An indicator that rules write, and one that is counted from the cells. */
+/** An indicator that rules write, and one that is counted from the cells or agents. */
 const written = (id, accumulationMode, more = {}) => ({ id, name: id, kind: 'standalone', dataType: 'integer', defaultValue: '0', accumulationMode, watched: true, ...more });
 const counted = (id, linkedAttributeId, linkedAggregation, more = {}) => ({ id, name: id, kind: 'linked', dataType: 'integer', defaultValue: '0', linkedAttributeId, linkedAggregation, accumulationMode: 'accumulated', watched: true, ...more });
 
 const W = 4, H = 3, D = 2;
-/** `cells(g)` and `agents(g)` draw the rules; two agents stand still from the start. The picture
- *  is made by an Output Mapping, unless `stepPaints`. */
-function modelOf({ cells, agents, stepPaints = false, attributes = [attribute('n', 'integer')], agentAttributes = [attribute('mark', 'integer')], variables = [], indicators = [], async: serial = false, d3 = false }) {
+/** `cells(g)` and `agents(g)` draw the rules; two agents stand still from the start, each at
+ *  the x and z of its place. The picture is made by an Output Mapping, unless `stepPaints`. */
+function modelOf({ cells, agents, stepPaints = false, attributes = [attribute('n', 'integer')], agentAttributes = [attribute('mark', 'integer')], variables = [], indicators = [], async: serial = false, d3 = false, places = [[1, 0], [3, 0]] }) {
   const g = graph('c'), a = graph('a');
   cells?.(g);
   if (cells && !stepPaints) g.run(g.root('outputMapping', { mappingId: 'look' }), 'setCellLooks', { mappingId: 'look', setBackground: true }, { r: g.math('a * 10 + 3', g.now()) });
   if (agents) {
     const init = a.root('agentInit');
-    for (const x of [1, 3]) { const made = a.run(init, 'createAgent', {}, { x, y: 1, z: 0, radius: 0.5 }); a.run(init, 'addAgentToWorld', {}, { handle: [made, 'handle'] }); }
+    for (const [x, z] of places) { const made = a.run(init, 'createAgent', {}, { x, y: 1, z, radius: 0.5 }); a.run(init, 'addAgentToWorld', {}, { handle: [made, 'handle'] }); }
     agents(a);
   }
   return {
     schemaVersion: 2,
     properties: { name: 'a generation', topology: '2d-grid', boundaryTreatment: 'torus', updateMode: serial ? 'asynchronous' : 'synchronous', asyncScheme: 'cyclic', gridWidth: W, gridHeight: H, gridDepth: d3 ? D : 1, dimension: d3 ? '3d' : '2d', tags: [] },
     topologyMode: { gridCells: !!cells, agents: !!agents },
-    ...(agents && { centerBased: { enabled: true, maxAgents: 8, maxBonds: 0, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, neighbourQueryRadius: 2, agentUpdateMode: 'async',
+    ...(agents && { centerBased: { enabled: true, maxAgents: 8, maxBonds: 0, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, neighbourQueryRadius: 1, interactionRange: 1, agentUpdateMode: 'async',
       agentCapabilities: { motion: 'static', body: true, collision: 'off', bonds: 'off', autoBond: false, growth: false, division: false, lifespan: false, populationBirth: true, populationDeath: false } } }),
     attributes: cells ? attributes : [], agentAttributes: agents ? agentAttributes : [], bondAttributes: [], neighborhoods: [],
     mappings: [{ id: 'look', name: 'look', description: '', isAttributeToColor: true }, { id: 'brush', name: 'brush', description: '', isAttributeToColor: false }], agentMappings: [{ id: 'brush', name: 'brush', description: '', isAttributeToColor: false }], indicators, variables, agentVariables: variables, sprites: [],
@@ -175,7 +175,12 @@ async function start(M, spec, on, { ready = true } = {}) {
   }
   const it = {
     M, model, on, tell, said, last, answer,
-    reset: () => answer({ type: 'reset', activeViewer: 'look' }),
+    // Reset makes the agents' engine anew. Until it is there they run on JS, and the case would say nothing about it.
+    reset: async () => {
+      const answered = await answer({ type: 'reset', activeViewer: 'look' });
+      for (let t = 0; agents && engines().agentEngineActive !== on.agents; t++) { if (t > 300) throw new Error('the engine of the agents did not come back'); await pause(2); }
+      return answered;
+    },
     step: (count = 1) => answer({ type: 'step', count, activeViewer: 'look' }),
     state: async () => {
       said.splice(0, Infinity, ...said.filter(m => m.type !== 'state'));
@@ -193,9 +198,11 @@ const same = (what, got, want) => (JSON.stringify(got) === JSON.stringify(want) 
 const first = (...bad) => bad.find(Boolean) ?? '';
 const on = (...list) => list.map(x => { const [cells, agents] = x.split('+'); return { cells, agents }; });
 const CELLS = on('js', 'wasm', 'webgpu'), BOTH = on('js+js', 'wasm+wasm', 'webgpu+js', 'webgpu+wasm', 'webgpu+webgpu');
+const AGENTS = on('+js', '+wasm', '+webgpu');
 const all = v => Array(W * H).fill(v);
 
-/** name: the engines, and `run`, which answers with the first thing that is wrong. */
+/** name: the engines, and `run`, which answers with the first thing that is wrong. `edits`:
+ *  what is changed in the app so that the case can be reached without a screen. */
 const CASES = {
   // The visit order of an asynchronous model was handed to rules that do not take it.
   'an asynchronous model reads the generation outside its step': {
@@ -413,6 +420,75 @@ const CASES = {
       return first(same('S', v.S, 36), same('sum', v.sum, 36), same('T starts again', v.T, 19));
     },
   },
+  // An indicator that is linked to an attribute of agents counted cells, so it found nothing.
+  'a linked indicator counts living agents that have the attribute': {
+    engines: [...AGENTS, ...on('js+js')],
+    run: async (M, e) => {
+      const tagOptions = ['a', 'b'], shown = { accumulationMode: 'per-generation' }, along = { ...shown, spatialBinMode: 'absolute', spatialBinSize: 1 };
+      const it = await start(M, { d3: true, places: [[1, 0], [3, 1], [3, 1], [2, 1]],
+        agentAttributes: [attribute('mark', 'integer'), attribute('kind', 'tag', { tagOptions }), attribute('level', 'integer', { defaultValue: '5', parentAttributeId: 'kind', parentValues: ['1'] })],
+        indicators: [counted('marks', 'mark', 'total', shown), counted('kinds', 'kind', 'frequency', { ...shown, dataType: 'tag' }), counted('levels', 'level', 'total', shown),
+          ...['columns', 'rows', 'layers'].map(xAxis => counted(xAxis, 'mark', 'total', { ...along, xAxis }))],
+        ...(e.cells && { cells: g => g.root('step') }),
+        agents: g => g.run(g.root('behaviourStep'), 'setAttribute', { attributeId: 'mark' }, { value: g.math('a + 1', g.own('mark')) }) }, e);
+      const start0 = (await it.reset()).indicators.kinds;
+      it.tell({ type: 'paintAgents', activeViewer: 'look', ids: [1, 2, 3], sets: [{ attrId: 'kind', value: 1 }] });
+      it.tell({ type: 'killAgents', activeViewer: 'look', ids: [2] });
+      const { indicators: v } = await it.step(3);
+      // Living: one "a" at column 1, layer 0, and two "b" at columns 3 and 2, layer 1.
+      return first(same('kinds at the start', start0, { a: 4, b: 0 }), same('marks', v.marks, 9), same('kinds', v.kinds, { a: 1, b: 2 }), same('levels', v.levels, 10),
+        same('columns', v.columns, { total: [0, 3, 3, 3] }), same('rows', v.rows, { total: [0, 9, 0] }), same('layers', v.layers, { total: [3, 6] }));
+    },
+  },
+  // A whole batch may run on the card, and only its last generation comes back.
+  'agents are counted after every generation': {
+    engines: [...AGENTS, ...on('js+webgpu', 'webgpu+js')],
+    run: async (M, e) => {
+      const it = await start(M, { indicators: [counted('sum', 'mark', 'total')], ...(e.cells && { cells: g => g.root('step') }),
+        agents: g => g.run(g.root('behaviourStep'), 'setAttribute', { attributeId: 'mark' }, { value: g.math('a + 1', g.own('mark')) }) }, e);
+      await it.reset();
+      const three = (await it.step(3)).indicators.sum, four = (await it.step()).indicators.sum;
+      await it.reset();
+      return first(same('sum after 3', three, 2 + 4 + 6), same('sum after 4', four, 12 + 8), same('sum after Reset and one', (await it.step()).indicators.sum, 2));
+    },
+  },
+  'a rule reads how many agents there are': {
+    engines: [...BOTH, ...AGENTS],
+    run: async (M, e) => {
+      const it = await start(M, { agentAttributes: [attribute('mark', 'integer'), attribute('kind', 'tag', { tagOptions: ['a', 'b'] })],
+        indicators: [counted('marks', 'mark', 'total', { accumulationMode: 'per-generation', watched: false }), counted('kinds', 'kind', 'frequency', { dataType: 'tag', accumulationMode: 'per-generation', watched: false })],
+        ...(e.cells && { cells: g => g.run(g.root('step'), 'setAttribute', { attributeId: 'n' }, { value: g.math('a * 10 + b', g.get('marks'), g.get('kinds', { category: 'b' })) }) }),
+        agents: g => { const at = g.root('behaviourStep'); g.run(at, 'setAttribute', { attributeId: 'mark' }, { value: g.math('a + b + 1', g.get('marks'), g.get('kinds', { category: 'b' })) }); } }, e);
+      await it.reset();
+      it.tell({ type: 'paintAgents', activeViewer: 'look', ids: [1], sets: [{ attrId: 'kind', value: 1 }] });
+      await it.step(3);
+      // Each agent: 0 + 1 + 1 = 2, then 4 + 2 = 6, then 12 + 2 = 14. The cells read the start of the generation, too.
+      const s = await it.state();
+      return first(same('mark', s.mark, [14, 14]), e.cells && same('n', s.n, all(121)));
+    },
+  },
+  // Here the agents stay on the card, as they do when the card also draws them.
+  'agents that stay on the card are read back to be counted': {
+    engines: on('+webgpu', 'js+webgpu'),
+    edits: [{ file: 'engine/sim.worker.ts', from: 'if (agentRenderActive && !agentUiSync) {', to: 'if (!agentUiSync) {' }],
+    run: async (M, e) => {
+      const now = counted('now', 'mark', 'total', { accumulationMode: 'per-generation' }), sum = counted('sum', 'mark', 'total');
+      const it = await start(M, { indicators: [now, sum].map(i => ({ ...i, watched: false })), ...(e.cells && { cells: g => g.root('step') }),
+        agents: g => g.run(g.root('behaviourStep'), 'setAttribute', { attributeId: 'mark' }, { value: g.math('a + 1', g.own('mark')) }) }, e);
+      const show = (...ids) => it.tell({ type: 'updateIndicators', indicators: it.model.indicators.map(i => ({ ...i, watched: ids.includes(i.id) })) });
+      const stays = () => { it.tell({ type: '__graphIndicatorStats' }); return it.last('__graphIndicatorStats').agentStoreStale; };
+      it.tell({ type: 'setAgentUiSync', on: false });
+      await it.reset();
+      const hidden = (await it.step(3)).indicators, left = stays();
+      show('now');
+      const seen = (await it.step(2)).indicators.now;
+      show();
+      await it.step(2);
+      show('sum');
+      const { indicators } = await it.step(2);
+      return first(same('not shown', hidden, {}), same('left on the card', left, true), same('now after 5', seen, 10), same('sum of 8 and 9', indicators.sum, 16 + 18));
+    },
+  },
 };
 
 // --- controls ----------------------------------------------------------------------
@@ -441,14 +517,23 @@ const CONTROLS = [
   breaks('the card trusts another compiler for the place of an indicator', 'stored fits', 'n.data.config._indicatorIdx = (model.indicators ?? []).findIndex(d => d.id === n.data.config.indicatorId);', '', 'compiler/webgpu/compile.ts'),
   breaks('a trace forgets the agents', 'a trace knows', 'agentWriteSlots = slotsOf(ruleUse.agentWrites)', 'agentWriteSlots = []'),
   breaks('an edit starts all again', 'an edited', 'if (k < 0 || meaning(', 'if (true || meaning('),
+  breaks('dead agents count', 'living agents', 'owned ? i => s.alive[i] !== 0 && owned(i) : i => s.alive[i] !== 0', 'owned ? owned : () => true'),
+  breaks('agents count without having the attribute', 'living agents', 'const owned = hasAttrIn(attr, agentAttrs, s.attrRead)', 'const owned = null'),
+  breaks('a layer is taken for a row', 'living agents', "def.xAxis === 'layers' ? s?.z", "def.xAxis === 'layers' ? s?.y"),
+  breaks('nobody says that a sum needs every generation', 'after every generation', 'agentLinkedDefs.some(d => d.watched && addsUp(d))', 'false'),
+  breaks('a rule finds no agents', 'a rule reads how many', 'agents.set(m.attrId!, [...(agents.get(m.attrId!) ?? []), m]); continue;', 'continue;'),
+  breaks('the picture counts old agents', 'stay on the card', 'if (agentLinkedDefs.some(d => d.watched)) await ensureAgentStoreFresh();', ''),
+  breaks('a sum starts from old agents', 'stay on the card', " || msg.type === 'updateIndicators'))", '))'),
 ];
 
-async function run(M, only = '') {
+/** Over the app with these places changed. */
+async function run(edits, only = '') {
+  const M = await load(edits);
   const failed = [];
   let passed = 0;
-  for (const [name, { engines, run: body }] of Object.entries(CASES)) if (name.includes(only)) for (const e of engines) {
+  for (const [name, { engines, run: body, edits: own }] of Object.entries(CASES)) if (name.includes(only)) for (const e of engines) {
     let bad;
-    try { bad = await body(M, e); } catch (x) { bad = `threw: ${x.message}`; }
+    try { bad = await body(own ? await load([...edits, ...own]) : M, e); } catch (x) { bad = `threw: ${x.message}`; }
     if (bad) failed.push(`${name}, ${[e.cells, e.agents].filter(Boolean).join(' and ')}: ${bad}`); else passed++;
   }
   return { failed, passed };
@@ -456,13 +541,13 @@ async function run(M, only = '') {
 const card = installGpu();
 let bad = 0;
 try {
-  const { failed, passed } = await run(await load(), ONLY);
+  const { failed, passed } = await run([], ONLY);
   for (const f of failed) console.log(`  ✗ ${f}`);
   console.log(`${passed} passed, ${failed.length} failed`);
   bad = failed.length || (passed === 0 ? 1 : 0);
   for (const c of process.argv.includes('--no-controls') ? [] : CONTROLS) {
     if (!c.hits.includes(ONLY)) continue;
-    const { failed: hit } = await run(await load(c.edits), c.hits);
+    const { failed: hit } = await run(c.edits, c.hits);
     console.log(`  ${hit.length ? '✓' : '✗ NOT CAUGHT:'} control: ${c.what}${hit.length ? ` (${hit.length})` : ''}`);
     if (!hit.length) bad++;
   }

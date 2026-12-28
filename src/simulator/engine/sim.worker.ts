@@ -31,6 +31,8 @@ import { packNI, packNI3 } from '../../modeler/vpl/compiler/niCodec';
 import type { Attribute, CenterBasedConfig, SkipIsolatedEmptyConfig } from '../../model/types';
 import type { RuleUse } from '../../modeler/vpl/compiler/graphScans';
 import { measureCells, planRuleMeasures, RuleSums, type RuleMeasure } from './ruleValues';
+import { countAlong, countLinked } from './linkedCounts';
+import { linkedSource } from '../../model/indicatorSource';
 import { cbNum, usesBondingPhysics, usesSoftCollision, usesPositionalCollision, usesEngineSprings, usesEngineGrowth, chargeBinEdgeOf, chargeParamsOf, usesGlobalCharge, layoutIterationsOf, effectiveAgentDt, legacyPhysicsFlagsInEffect } from '../../model/centerBased';
 import { normalizeFieldGates, ALL_FIELD_GATES_ON, motionModeCode, type AgentFieldGates } from '../../model/agentFieldGating';
 // C1 — the MODEL-derivable half of residency eligibility, shared with the
@@ -1020,7 +1022,7 @@ function setGeneration(v: number): void {
 /** Named `advanceGeneration`, not `bumpGeneration`: `runAgentBatchResident`
  *  already takes a BOOLEAN param called `bumpGeneration`, and a module function it
  *  shadows would be a trap waiting to happen. */
-function advanceGeneration(by = 1): void { setGeneration(generation + by); boardChanged(); }
+function advanceGeneration(by = 1): void { setGeneration(generation + by); boardChanged(); accumulateAgentCounts(); }
 
 // SoA: one typed array per attribute, double-buffered (A = read, B = write)
 let attrsA: Record<string, ArrayLike<number> & { [i: number]: number; length: number }> = {};
@@ -3457,6 +3459,7 @@ function agentResidentEligible(): boolean {
     usesStop: !!rt.usesStop,
     usesIndicators: !!rt.indicatorsBuf,   // indicator accumulation needs per-gen sync
     cellsReadGraph: cellRulesMayReadGraph(),
+    agentsCounted: agentsCountedEachGeneration(),
     usesSpriteWrite: !!rt.usesSpriteWrite, // the CPU ticks sprite frames per generation
     // GLOBAL periodic events are per-generation CPU functions on BOTH layers —
     // derived from what the worker actually COMPILED, not re-scanned.
@@ -4606,7 +4609,7 @@ function boardChanged(): void {
   generationBegun = false;
   indicatorsPulled = false;
 }
-let linkedDefs: Array<{
+interface LinkedDef {
   id: string;
   accumulationMode: string;
   /** Enough info to compute the aggregation directly from the grid buffer.
@@ -4634,7 +4637,10 @@ let linkedDefs: Array<{
    *  the outgoing indicators payload. Absent/empty = all. Applied in sendColors
    *  (post-aggregation), so it covers JS/WASM/WebGPU + generation/spatial. */
   trackedValues?: string[];
-}> = [];
+}
+/** Those that count cells, and those that count agents. */
+let linkedDefs: LinkedDef[] = [];
+let agentLinkedDefs: LinkedDef[] = [];
 let hasSpatialIndicators = false;
 // GRA P6 — graph indicators. One entry per `kind: 'graph'` indicator; EMPTY for
 // every model that declares none, which is what makes the whole feature zero-cost
@@ -5292,15 +5298,20 @@ function parseAttrValue(attr: AttrDef, valueStr: string | undefined): number {
 }
 
 /** `subAttrInfo` over the worker's own list: an AttrDef has every field it reads. */
-function subInfoOf(attr: AttrDef | undefined): ReturnType<typeof subAttrInfo> {
-  return subAttrInfo(attr as unknown as Attribute | undefined, { attributes: cellAttrs as unknown as Attribute[] });
+function subInfoOf(attr: AttrDef | undefined, list = cellAttrs): ReturnType<typeof subAttrInfo> {
+  return subAttrInfo(attr as unknown as Attribute | undefined, { attributes: list as unknown as Attribute[] });
 }
 
 /** Tests whether cell `i` has the sub-attribute (every parent of its chain matches).
  *  Null when every cell has it. */
 function cellHasAttr(attr: AttrDef | undefined): ((i: number) => boolean) | null {
-  const parents = subInfoOf(attr)?.owners.flatMap(o => {
-    const values = readAttrs[o.parent.id] as unknown as { [k: number]: number } | undefined;
+  return hasAttrIn(attr, cellAttrs, readAttrs);
+}
+
+/** The same for any list of attributes and what its entities hold. */
+function hasAttrIn(attr: AttrDef | undefined, list: AttrDef[], held: Record<string, ArrayLike<number>>): ((i: number) => boolean) | null {
+  const parents = subInfoOf(attr, list)?.owners.flatMap(o => {
+    const values = held[o.parent.id];
     return values ? [{ values, allowed: new Set(o.values) }] : [];
   });
   if (!parents?.length) return null;
@@ -5334,15 +5345,17 @@ const addsUp = (def: { accumulationMode: string; xAxis?: string }): boolean =>
 function accumulateLinked(): void {
   for (const def of linkedDefs) {
     const cur = linkedResults[def.id];
-    if (!addsUp(def) || cur === undefined) continue;
-    if (typeof cur === 'number') linkedAccumulators[def.id] = ((linkedAccumulators[def.id] as number) || 0) + cur;
-    else {
-      const sum = { ...linkedAccumulators[def.id] as Record<string, number> | undefined };
-      for (const [k, v] of Object.entries(cur as Record<string, number>)) sum[k] = (sum[k] || 0) + v;
-      linkedAccumulators[def.id] = sum;
-    }
+    if (addsUp(def)) addToSum(def.id, cur as number | Record<string, number> | undefined);
   }
   showLinkedSums();
+}
+
+function addToSum(id: string, counts: number | Record<string, number> | undefined): void {
+  if (counts === undefined) return;
+  if (typeof counts === 'number') { linkedAccumulators[id] = ((linkedAccumulators[id] as number) || 0) + counts; return; }
+  const sum = { ...linkedAccumulators[id] as Record<string, number> | undefined };
+  for (const [k, v] of Object.entries(counts)) sum[k] = (sum[k] || 0) + v;
+  linkedAccumulators[id] = sum;
 }
 
 /** The sums are what an accumulated indicator shows, not the counts of the board. */
@@ -6342,7 +6355,7 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
 
 /** Must the Init Events run on the CPU although the card has the cells? See `runInit`. */
 function cpuMustInit(): boolean {
-  return gridInitFn !== null || ruleUse.initWrites.length > 0 || ruleMeasures.some(m => m.attrId && !m.eventsOnly);
+  return gridInitFn !== null || ruleUse.initWrites.length > 0 || ruleMeasures.some(m => m.attrId && !m.agents && !m.eventsOnly);
 }
 
 /** Run the per-cell Init function for the entire grid (one cell per
@@ -6786,6 +6799,7 @@ function initIndicators(defs: IndicatorDef[]): void {
   standaloneIds = [];
   indicatorSlotById = new Map(defs.map((d, i) => [d.id, i] as const));
   linkedDefs = [];
+  agentLinkedDefs = [];
   hasSpatialIndicators = false;
   graphDefs = [];
   graphResults = {};
@@ -6802,9 +6816,8 @@ function initIndicators(defs: IndicatorDef[]): void {
       standaloneDefaults[i] = dv;
       standaloneIds.push({ idx: i, id: ind.id });
     } else if (ind.kind === 'linked') {
-      const linkedAttr = cellAttrs.find(a => a.id === ind.linkedAttributeId)
-        || modelAttrsList.find(a => a.id === ind.linkedAttributeId);
-      linkedDefs.push({
+      const source = linkedSource(ind.linkedAttributeId, cellAttrs, agentAttrs), linkedAttr = source?.attr;
+      (source?.agents ? agentLinkedDefs : linkedDefs).push({
         id: ind.id,
         accumulationMode: ind.accumulationMode,
         attrId: ind.linkedAttributeId,
@@ -6819,14 +6832,14 @@ function initIndicators(defs: IndicatorDef[]): void {
         // the GPU and the reduction shader would aggregate over every cell
         // (including non-matching cells whose storage is scrubbed to
         // defaultValue, double-counting that bucket).
-        isSubAttribute: !!subInfoOf(linkedAttr),
+        isSubAttribute: !source?.agents && !!subInfoOf(linkedAttr),
         xAxis: ind.xAxis,
         spatialBinMode: ind.spatialBinMode,
         spatialBinCount: ind.spatialBinCount,
         spatialBinSize: ind.spatialBinSize,
         trackedValues: ind.trackedValues,
       });
-      if (ind.xAxis === 'rows' || ind.xAxis === 'columns' || ind.xAxis === 'layers') hasSpatialIndicators = true;
+      if (!source?.agents && isSpatialAxis(ind.xAxis)) hasSpatialIndicators = true;
     } else if (ind.kind === 'graph') {
       // GRA P6 — worker-computed graph-global metric. No compiler presence at
       // all: nothing in a rule graph writes it, so it never occupies a
@@ -6898,7 +6911,7 @@ function defsToCountOnGpu(): typeof linkedDefs {
 
 /** What `ruleUse` means for the indicators of this model, as places in `cachedIndicators`. */
 function setupRuleUse(defs: IndicatorDef[]): void {
-  ruleMeasures = planRuleMeasures(defs, ruleUse, cellAttrs);
+  ruleMeasures = planRuleMeasures(defs, ruleUse, cellAttrs, agentAttrs);
   const slotsOf = (ids: string[], keep: (d: IndicatorDef) => boolean = () => true): number[] =>
     defs.flatMap((d, i) => (ids.includes(d.id) && keep(d) ? [i] : []));
   ruleReadSlots = slotsOf(ruleUse.reads);
@@ -6935,13 +6948,14 @@ function measureForRules(counted?: Record<string, number | Record<string, number
     sieColorDirtyAll = true;   // an Output Mapping may read it
   };
   if (due.some(m => m.metric) && !graphResultsFresh) computeGraphIndicators();
-  const cells = new Map<string, RuleMeasure[]>();
+  const cells = new Map<string, RuleMeasure[]>(), agents = new Map<string, RuleMeasure[]>();
   for (const m of due) {
     if (m.metric) {
       const v = graphResults[m.of];
       put(m, typeof v === 'number' ? v : (v as Record<string, number> | undefined)?.[m.category ?? ''] ?? 0);
       continue;
     }
+    if (m.agents) { agents.set(m.attrId!, [...(agents.get(m.attrId!) ?? []), m]); continue; }
     const v = counted?.[m.of];
     if (v !== undefined) put(m, typeof v === 'number' ? v : v[m.category ?? ''] ?? 0);
     // Kept up by the CPU's own step only, so on a WebGPU grid they are those of the start.
@@ -6954,6 +6968,10 @@ function measureForRules(counted?: Record<string, number | Record<string, number
     const has = cellHasAttr(cellAttrs.find(a => a.id === attrId));
     measureCells(ms, readAttrs[attrId]!, gridCellsEnabled ? total : 0, has).forEach((v, k) => put(ms[k]!, v));
   }
+  for (const [attrId, ms] of agents) {
+    const s = agentStore, values = s?.attrRead[attrId];
+    measureCells(ms, values ?? [], s && values ? s.highWater : 0, s && agentHasAttr(s, agentAttrs.find(a => a.id === attrId))).forEach((v, k) => put(ms[k]!, v));
+  }
 }
 
 /** The same while the card holds the cells: it counts what it can (`webgpuReduce.ts`), and
@@ -6962,7 +6980,7 @@ function measureForRules(counted?: Record<string, number | Record<string, number
 async function measureForRulesOnGpu(): Promise<void> {
   const rt = webgpuRuntime;
   if (ruleValuesFresh || ruleMeasures.length === 0) return;
-  const due = ruleMeasuresDue().filter(m => m.attrId);
+  const due = ruleMeasuresDue().filter(m => m.attrId && !m.agents);
   if (!rt || !gpuOwnsAttrs || due.length === 0) { measureForRules(); return; }
   const counted = await countOnCard(rt, id => due.some(m => m.of === id));
   await pullAttrs(rt, due.filter(m => !(m.of in counted)).map(m => m.attrId!));
@@ -7033,231 +7051,86 @@ function uploadIndicatorSlots(slots: number[]): void {
   uploadIndicatorsAt(webgpuRuntime, slots, values, isIntEncodedIndicator);
 }
 
-/** WASM-path fallback. The JS-compiled step function contains injected
- *  post-loop code that computes frequency/total for each watched linked
- *  indicator and writes into `linkedResults`. The WASM step emits no such
- *  code, so we replicate the aggregation here, reading directly from the
- *  shared typed-array buffers. Mirrors `buildLinkedIndicatorCode` in
- *  `compiler/compile.ts` ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â keep the two in sync when that logic changes. */
+/** The counts of the watched linked indicators over the cells, for the steps that do not make
+ *  them: WASM, WebGPU, and JS when it skips cells. The usual JS step has made them already. */
 function computeLinkedIndicatorsFromBuffer(defs = linkedDefs): void {
   for (const def of defs) {
-    if (!def.watched) continue;
-    const arr = readAttrs[def.attrId ?? ''];
-    if (!arr || !def.attrType || !def.aggregation) continue;
-    // Sub-attribute guard: cells that do not have the attribute count in no bucket.
+    const values = readAttrs[def.attrId ?? ''];
+    if (!def.watched || !values || !def.attrType || !def.aggregation) continue;
     const has = cellHasAttr(cellAttrs.find(a => a.id === def.attrId));
-
-    if (def.aggregation === 'total') {
-      let sum = 0;
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        sum += arr[i] ?? 0;
-      }
-      linkedResults[def.id] = sum;
-      continue;
-    }
-    // frequency
-    if (def.attrType === 'bool') {
-      let t = 0;
-      let counted = 0;
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        counted++;
-        if (arr[i]) t++;
-      }
-      linkedResults[def.id] = { 'true': t, 'false': counted - t };
-    } else if (def.attrType === 'tag') {
-      const opts = def.tagOptions || [];
-      const freq: Record<string, number> = {};
-      for (const name of opts) freq[name] = 0;
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        const idx = arr[i] ?? 0;
-        const name = opts[idx];
-        if (name !== undefined) freq[name] = (freq[name] ?? 0) + 1;
-      }
-      linkedResults[def.id] = freq;
-    } else if (def.attrType === 'integer') {
-      const freq: Record<string, number> = {};
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        const k = String(arr[i] ?? 0);
-        freq[k] = (freq[k] ?? 0) + 1;
-      }
-      linkedResults[def.id] = freq;
-    } else if (def.attrType === 'float') {
-      const bins = Math.max(1, def.binCount ?? 10);
-      let mn = Infinity, mx = -Infinity;
-      let counted = 0;
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        const v = arr[i] ?? 0;
-        if (v < mn) mn = v;
-        if (v > mx) mx = v;
-        counted++;
-      }
-      if (!Number.isFinite(mn) || !Number.isFinite(mx)) {
-        // No matching / degenerate range (e.g. no cells) \u2014 single bucket.
-        linkedResults[def.id] = { [`${(mn || 0).toFixed(2)}\u2013${(mn || 0).toFixed(2)}`]: counted };
-        continue;
-      }
-      // Finite all-equal field: widen the range and bin normally so the histogram
-      // shape matches the JS-embedded path (compile.ts) + the spatial branch \u2014
-      // the single-bucket collapse here used to diverge from JS for a uniform field.
-      if (mn === mx) mx = mn + 1;
-      const range = mx - mn;
-      const step = range / bins;
-      const counts: number[] = new Array(bins).fill(0);
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        const v = arr[i] ?? 0;
-        let b = Math.floor(((v - mn) / range) * bins);
-        if (b >= bins) b = bins - 1;
-        if (b < 0) b = 0;
-        counts[b]! += 1;
-      }
-      const freq: Record<string, number> = {};
-      for (let b = 0; b < bins; b++) {
-        const lo = mn + b * step;
-        const hi = b === bins - 1 ? mx : mn + (b + 1) * step;
-        freq[`${lo.toFixed(2)}\u2013${hi.toFixed(2)}`] = counts[b]!;
-      }
-      linkedResults[def.id] = freq;
-    }
+    const counts = countLinked(def, { values, n: total, has });
+    if (counts !== undefined) linkedResults[def.id] = counts;
   }
 }
 
-/** Spatial indicators (chromatogram): for each watched linked indicator whose
- *  xAxis is 'rows' or 'columns', bin every cell by its position along that axis
- *  and aggregate per bin using the SAME per-attribute-type logic as
- *  computeLinkedIndicatorsFromBuffer. The result is `Record<seriesKey, number[]>`
- *  \u2014 each array indexed by position bin (length = bin count), each key a series
- *  (a curve in the chromatogram). Reuses the existing per-type buckets as
- *  series: bool \u2192 true/false; tag \u2192 one per option; integer freq \u2192 one per
- *  distinct value; total \u2192 single 'total'; float freq \u2192 one per value-bin (a
- *  2-D value\u00d7position histogram).
- *
- *  CPU-only, runs on all targets post-step (see the runStep call site and the
- *  finalizeStepWebGPU readback path). Reads `readAttrs`, which holds the
- *  just-computed generation at every call site. Mirror of the linked path \u2014
- *  keep the per-type branches in sync. */
+/** Spatial indicators (chromatogram) over the cells, on all targets after a step (see the
+ *  runStep call site and the finalizeStepWebGPU readback path). `readAttrs` holds the
+ *  just-computed generation at every call site. */
 function computeSpatialIndicators(): void {
+  const WH = width * height;
+  if (WH < 1) return;
   for (const def of linkedDefs) {
-    if (!def.watched) continue;
-    // 3D Grid CA: 'layers' is the Z spatial axis (bins by floor(i/(W*H))).
-    if (def.xAxis !== 'rows' && def.xAxis !== 'columns' && def.xAxis !== 'layers') continue;
-    const arr = readAttrs[def.attrId ?? ''];
-    if (!arr || !def.attrType || !def.aggregation) continue;
-    if (width < 1 || height < 1) continue;
-
-    // --- Resolve the position-bin count + a per-cell position\u2192bin mapper. ---
-    const axisLen = def.xAxis === 'layers' ? depth : def.xAxis === 'rows' ? height : width;
-    const mode = def.spatialBinMode === 'absolute' ? 'absolute' : 'slices';
-    let binSize = 1;
-    let B: number;
-    if (mode === 'absolute') {
-      binSize = Math.max(1, Math.floor(def.spatialBinSize ?? 1));
-      B = Math.max(1, Math.ceil(axisLen / binSize));
-    } else {
-      B = Math.max(2, Math.min(axisLen, Math.floor(def.spatialBinCount ?? 50)));
-    }
-    if (B < 1) continue;
-    const xAxis = def.xAxis;  // 'rows' | 'columns' | 'layers'
-    const WH = width * height;
-    const posBin = (i: number): number => {
-      // 3D-correct decode (layer/row/col within the layer); 2D reduces to it.
-      const layer = Math.floor(i / WH);
-      const rem = i - layer * WH;
-      const row = Math.floor(rem / width);
-      const col = rem - row * width;
-      const pos = xAxis === 'layers' ? layer : xAxis === 'rows' ? row : col;
-      let b = mode === 'absolute'
-        ? Math.floor(pos / binSize)
-        : Math.floor((pos / axisLen) * B);
-      if (b >= B) b = B - 1;
-      else if (b < 0) b = 0;
-      return b;
-    };
-
-    // --- Sub-attribute guard (identical to the linked path). ---
+    const values = readAttrs[def.attrId ?? ''];
+    if (!def.watched || !isSpatialAxis(def.xAxis) || !values || !def.attrType || !def.aggregation) continue;
+    // 3D-correct decode (layer/row/col within the layer); 2D reduces to it.
+    const placeOf = def.xAxis === 'layers' ? (i: number): number => Math.floor(i / WH)
+      : def.xAxis === 'rows' ? (i: number): number => Math.floor((i % WH) / width)
+        : (i: number): number => i % width;
     const has = cellHasAttr(cellAttrs.find(a => a.id === def.attrId));
-    const newSeries = (): number[] => new Array(B).fill(0) as number[];
-
-    if (def.aggregation === 'total') {
-      const series = newSeries();
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        series[posBin(i)]! += arr[i] ?? 0;
-      }
-      linkedResults[def.id] = { total: series };
-      continue;
-    }
-    // frequency
-    if (def.attrType === 'bool') {
-      const t = newSeries();
-      const f = newSeries();
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        const b = posBin(i);
-        if (arr[i]) t[b]! += 1; else f[b]! += 1;
-      }
-      linkedResults[def.id] = { 'true': t, 'false': f };
-    } else if (def.attrType === 'tag') {
-      const opts = def.tagOptions || [];
-      const result: Record<string, number[]> = {};
-      for (const name of opts) result[name] = newSeries();
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        const name = opts[arr[i] ?? 0];
-        if (name !== undefined) result[name]![posBin(i)]! += 1;
-      }
-      linkedResults[def.id] = result;
-    } else if (def.attrType === 'integer') {
-      const result: Record<string, number[]> = {};
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        const k = String(arr[i] ?? 0);
-        (result[k] ?? (result[k] = newSeries()))[posBin(i)]! += 1;
-      }
-      linkedResults[def.id] = result;
-    } else if (def.attrType === 'float') {
-      // 2-D histogram: value-bins (via binCount) become series; each series is
-      // an array over position bins. Pre-scan min/max over matching cells.
-      const vbins = Math.max(1, def.binCount ?? 10);
-      let mn = Infinity, mx = -Infinity;
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        const v = arr[i] ?? 0;
-        if (v < mn) mn = v;
-        if (v > mx) mx = v;
-      }
-      if (!Number.isFinite(mn) || !Number.isFinite(mx)) {
-        linkedResults[def.id] = {};
-        continue;
-      }
-      if (mn === mx) mx = mn + 1;
-      const range = mx - mn;
-      const vstep = range / vbins;
-      const labels: string[] = [];
-      const result: Record<string, number[]> = {};
-      for (let vb = 0; vb < vbins; vb++) {
-        const lo = mn + vb * vstep;
-        const hi = vb === vbins - 1 ? mx : mn + (vb + 1) * vstep;
-        const lab = `${lo.toFixed(2)}\u2013${hi.toFixed(2)}`;
-        labels.push(lab);
-        result[lab] = newSeries();
-      }
-      for (let i = 0; i < total; i++) {
-        if (has && !has(i)) continue;
-        const v = arr[i] ?? 0;
-        let vb = Math.floor(((v - mn) / range) * vbins);
-        if (vb >= vbins) vb = vbins - 1;
-        else if (vb < 0) vb = 0;
-        result[labels[vb]!]![posBin(i)]! += 1;
-      }
-      linkedResults[def.id] = result;
-    }
+    const counts = countAlong(def, { values, n: total, has }, placeOf, axisLength(def.xAxis));
+    if (counts) linkedResults[def.id] = counts;
   }
+}
+
+const isSpatialAxis = (xAxis: string | undefined): boolean => xAxis === 'rows' || xAxis === 'columns' || xAxis === 'layers';
+const axisLength = (xAxis: string | undefined): number => (xAxis === 'layers' ? depth : xAxis === 'rows' ? height : width);
+
+// ---------------------------------------------------------------------------
+// LINKED INDICATORS THAT COUNT AGENTS
+//
+// The agents of every engine come back to `agentStore`, so they are counted there and no
+// compiler knows about it. Only living agents count, and of those only the ones that have
+// the attribute. Watched ones are counted when a picture is sent, so agents that stay on the
+// card (a resident batch) are read back once for it. A sum over the generations needs every
+// one of them, and so does a rule that reads one: `agentsCountedEachGeneration` keeps such
+// a model from running a whole batch on the card.
+// ---------------------------------------------------------------------------
+
+/** Tests whether agent `i` lives and has the attribute. */
+function agentHasAttr(s: AgentStore, attr: AttrDef | undefined): (i: number) => boolean {
+  const owned = hasAttrIn(attr, agentAttrs, s.attrRead);
+  return owned ? i => s.alive[i] !== 0 && owned(i) : i => s.alive[i] !== 0;
+}
+
+function agentsCountedEachGeneration(): boolean {
+  return ruleMeasures.some(m => m.agents) || agentLinkedDefs.some(d => d.watched && addsUp(d));
+}
+
+/** While agents are on the card and are to be counted for the picture: read them back. */
+async function pullAgentsToCount(): Promise<void> {
+  if (agentLinkedDefs.some(d => d.watched)) await ensureAgentStoreFresh();
+}
+
+/** What an indicator counts in the agents as they stand. */
+function countAgents(def: LinkedDef): typeof linkedResults[string] | undefined {
+  const s = agentStore, values = s?.attrRead[def.attrId ?? ''];
+  const counted = { values: values ?? [], n: s && values ? s.highWater : 0, has: s && agentHasAttr(s, agentAttrs.find(a => a.id === def.attrId)) };
+  if (!isSpatialAxis(def.xAxis)) return countLinked(def, counted);
+  const place = def.xAxis === 'layers' ? s?.z : def.xAxis === 'rows' ? s?.y : s?.x;
+  return countAlong(def, counted, i => place?.[i] ?? 0, axisLength(def.xAxis));
+}
+
+/** For the picture: the counts, or the sums that `accumulateAgentCounts` made. */
+function showAgentCounts(): void {
+  for (const def of agentLinkedDefs) {
+    const counts = !def.watched ? undefined : addsUp(def) ? linkedAccumulators[def.id] : countAgents(def);
+    if (counts === undefined) delete linkedResults[def.id]; else linkedResults[def.id] = counts;
+  }
+}
+
+/** At the end of each generation. The board a run starts from is not added, as with cells. */
+function accumulateAgentCounts(): void {
+  for (const def of agentLinkedDefs) if (def.watched && addsUp(def)) addToSum(def.id, countAgents(def) as number | Record<string, number> | undefined);
 }
 
 /** Build and post the current attribute values for every cell index the main
@@ -7348,10 +7221,11 @@ function sendColors(): void {
   stepAckId = undefined;
   // Only build indicators payload when there are entries (avoids overhead when no indicators)
   const hasStandalone = standaloneIds.length > 0;
-  const hasLinked = linkedDefs.length > 0;
+  const hasLinked = linkedDefs.length + agentLinkedDefs.length > 0;
   // GRA P6 — refresh the graph-global metrics from the SETTLED agent graph (the
   // structural phase has already run for this batch). No-op when none declared.
   computeGraphIndicators();
+  showAgentCounts();
   // Agent mappings below see the indicators of the board they paint. The next generation
   // begins with the same board, so this is not measured twice.
   measureForRules();
@@ -7364,7 +7238,7 @@ function sendColors(): void {
     }
     for (const id of Object.keys(linkedResults)) {
       const result = linkedResults[id]!;
-      const def = linkedDefs.find(d => d.id === id);
+      const def = linkedDefs.find(d => d.id === id) ?? agentLinkedDefs.find(d => d.id === id);
       if (def && def.aggregation === 'frequency'
           && def.trackedValues && def.trackedValues.length
           && result && typeof result === 'object') {
@@ -8354,8 +8228,10 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
   // B1's agentGpuUploadPending re-seeds the fresh runtime from it) makes a soft
   // recompile lossless. Reuses the one-and-only one-shot mechanism — no new
   // await/teardown sequencing inside buildAgentWebGPUIfNeeded.
+  // `updateIndicators` too: one that now counts agents after each generation ends the
+  // resident batches, and a step outside them starts from the CPU store.
   if (agentStoreStale && agentWebgpuRuntime && agentStore
-      && (AGENT_GPU_DEFER_TYPES.has(msg.type) || msg.type === 'getAgentState' || msg.type === 'getBondState' || msg.type === 'readAgents' || msg.type === 'getState' || msg.type === 'recompile')) {
+      && (AGENT_GPU_DEFER_TYPES.has(msg.type) || msg.type === 'getAgentState' || msg.type === 'getBondState' || msg.type === 'readAgents' || msg.type === 'getState' || msg.type === 'recompile' || msg.type === 'updateIndicators')) {
     asyncStepBatchInFlight = true;   // no message may interleave the one-shot readback
     deferredDuringAsyncBatch.push(msg);
     // The flag MUST be cleared from a finally (audit H2): a throw here would leave
@@ -9015,6 +8891,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
                 // Sparse-safe grid colour pass (only steps ran since the last pass).
                 if (!msg.skipColorPass) runColorPass(true);
               }
+              await pullAgentsToCount();
               sendColors();
               // RULE TRACE — the sampled cadence for the RESIDENT batch. The
               // agent store may be a frame behind here (free-mode residency
@@ -10937,6 +10814,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         usesStop: !!rt?.usesStop,
         usesIndicators: !!rt?.indicatorsBuf,
         cellsReadGraph: cellRulesMayReadGraph(),
+        agentsCounted: agentsCountedEachGeneration(),
         usesSpriteWrite: !!rt?.usesSpriteWrite,
         hasStopMessages: stopMessages.length > 0,
         bondSlots: s.maxBonds,

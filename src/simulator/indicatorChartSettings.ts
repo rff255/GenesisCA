@@ -1,5 +1,6 @@
 import type { CAModel, Indicator, IndicatorChartSettings } from '../model/types';
 import { resolveMaxBonds } from '../model/centerBased';
+import { linkedAttributeOf } from '../model/indicatorSource';
 import { degreeHistogramKeys, isGraphFrequencyMetric, type GraphMetric } from './engine/graphMetrics';
 
 /** Series key used by scalar charts (sparkline) in `seriesColors`. */
@@ -25,8 +26,7 @@ export function designTimeSeriesKeys(ind: Indicator, model: CAModel): string[] {
   if (ind.linkedAggregation === 'total') return [SCALAR_SERIES_KEY];
   if (ind.dataType === 'bool') return ['false', 'true'];
   if (ind.dataType === 'tag') {
-    const attr = model.attributes.find(a => a.id === ind.linkedAttributeId);
-    return [...(attr?.tagOptions ?? [])].sort();
+    return [...(linkedAttributeOf(ind, model)?.tagOptions ?? [])].sort();
   }
   return [];
 }

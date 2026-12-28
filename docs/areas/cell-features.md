@@ -233,7 +233,7 @@ JS-target nodes that emit attribute reads call `ctx.readAttrExpr(attrId, idxExpr
 
 ### Indicator aggregation
 
-`computeLinkedIndicatorsFromBuffer` (sim.worker.ts) is an iteration context. For sub-attribute linked indicators, the per-cell loop prepends a parent-check guard — non-matching cells contribute to neither frequency buckets nor total sums. As a free upside, "total energy of predators"–style indicators become trivially expressible: mark `energy` as a sub-attribute of `creatureType` with `parentValues=[Predator]` and use a vanilla Total linked indicator on `energy`.
+`computeLinkedIndicatorsFromBuffer` (sim.worker.ts) is an iteration context. For sub-attribute linked indicators, the per-cell loop prepends a parent-check guard — non-matching cells contribute to neither frequency buckets nor total sums. As a free upside, "total energy of predators"–style indicators become trivially expressible: mark `energy` as a sub-attribute of `creatureType` with `parentValues=[Predator]` and use a vanilla Total linked indicator on `energy`. Indicators that count agents follow the same rule (`hasAttrIn`).
 
 ### Cascade behaviour
 

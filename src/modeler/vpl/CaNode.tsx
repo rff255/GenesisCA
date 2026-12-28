@@ -8,6 +8,7 @@ import { VECTOR_OP_COLLAPSED_LABELS } from './nodes/VectorOpNode';
 import { detectMissingConfig, detectCapabilityRequirements, detectWebGPUIncompatibilities, detectWasmIncompatibilities, countMacroSubgraphIssues, detectAgentInitContextIssue } from './nodes/nodeValidation';
 import { modelAttrWriteIssues } from './nodes/modelAttrWriteIssues';
 import { categoryChoice } from '../../model/indicatorCategory';
+import { linkedAttributeOf } from '../../model/indicatorSource';
 import { resolveEngines } from '../../model/engineResolution';
 import { INTERPOLATION_METHODS, INTERPOLATION_SHORT_LABELS, DEFAULT_INTERPOLATION_METHOD } from './nodes/interpolationMethods';
 import type { InterpolationMethod } from './nodes/interpolationMethods';
@@ -3304,7 +3305,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
             : null;
           const isFreq = (sel?.kind === 'linked' && (sel.linkedAggregation ?? 'frequency') === 'frequency')
             || graphCats !== null;
-          const srcAttr = sel?.kind === 'linked' && isFreq ? model.attributes.find(a => a.id === sel?.linkedAttributeId) : undefined;
+          const srcAttr = isFreq ? linkedAttributeOf(sel, model) : undefined;
           const knownCats = graphCats ?? (srcAttr?.type === 'bool' ? ['false', 'true']
             : srcAttr?.type === 'tag' ? (srcAttr.tagOptions ?? [])
             : null);
@@ -3352,7 +3353,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
             i.kind === 'linked' && i.xAxis && i.xAxis !== 'generation');
           const sel = eligible.find(i => i.id === nodeData.config.indicatorId);
           const isFreq = sel && (sel.linkedAggregation ?? 'frequency') === 'frequency';
-          const srcAttr = isFreq ? model.attributes.find(a => a.id === sel?.linkedAttributeId) : undefined;
+          const srcAttr = isFreq ? linkedAttributeOf(sel, model) : undefined;
           const knownCats = srcAttr?.type === 'bool' ? ['false', 'true']
             : srcAttr?.type === 'tag'
               ? (sel?.trackedValues?.length ? sel.trackedValues : (srcAttr.tagOptions ?? []))
