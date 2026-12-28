@@ -23,8 +23,8 @@ export const SetArrayElementNode: NodeTypeDef = {
     void nodeId;
     if (!variableId) return '';
     const safe = variableId.replace(/[^a-zA-Z0-9_]/g, '_');
-    // Bounds-check at write time. Out-of-range writes silently skip (matches
-    // typed-array behaviour, but explicit for readability).
-    return `if (${index} >= 0 && ${index} < _var_${safe}.length) _var_${safe}[${index}] = ${value};\n`;
+    // A place outside of the array: nothing is stored. A decimal place is cut, as Get Array
+    // Element does (a typed array would lose the value).
+    return `{ const _i = (${index}) | 0; if (_i >= 0 && _i < _var_${safe}.length) _var_${safe}[_i] = ${value}; }\n`;
   },
 };

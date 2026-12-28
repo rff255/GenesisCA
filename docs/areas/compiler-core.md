@@ -203,6 +203,18 @@ Fix: extend the existing **volatile-hoist** mechanism (previously only `getVaria
 
 ---
 
+## What a rule stores fits its place (`storedKinds.ts`)
+
+`fitStoredKinds(nodes, edges, model, side)` runs after `expandComposites` in all five compilers, so they agree on what a value becomes when it is stored:
+
+- **Binary** (attribute, variable, list, indicator, bond attribute, Affect Cells Under): Yes when it is not 0. A value that may be something other than 0 or 1 goes through an added Logic node (`value OR No`). Without it a byte store cuts 0.5 and 256 to 0, and an f64 keeps 2.
+- **Whole number** (integer, tag): cut toward 0. Typed arrays do that by themselves; variables and indicators are plain numbers on some engines, so their node gets the mark `_cut`. **A new emitter of `setVariable`, `setArrayElement`, `setIndicator` or `updateIndicator` must obey `_cut`.**
+- A model in which nothing of this can happen compiles to the same output as without the pass. **A new node that stores a value** needs a line in `storedAsBinary` / `STORES_NUMBER`.
+
+**Lists and single numbers in one input.** Every input for a list takes several wires (Aggregate, Count Matching, For Each, Array Length, the options of Get Random, ...), lists and single numbers mixed: a list gives all its elements, in the order of the wires. JS spreads it (`...`), WASM cells and WebGPU cells join in `listOfSources`, the agent compilers in `joinWires`; each is behind `resolveInputArray`. **Lists of whole numbers are joined as whole numbers**: the place of a neighbour has more digits than an f32 holds.
+
+**Nothing to choose from.** Group Reduce min / max of an empty list is 0 at Position -1 on every engine. Aggregate min / max of nothing is still Infinity / -Infinity on JS and WASM and ±3.4e38 on WebGPU, which has no infinity: test the length first.
+
 ## Multi-Attribute Slots on Get/Set Attribute (branch `multi_attr_slots`)
 
 The four attribute-accessor nodes — **`getCellAttribute` / `setAttribute`** (universal, cell OR agent graph; `setAttribute` additionally takes an OPTIONAL agent id), **`getModelAttribute`** and the by-id agent read **`getAgentAttribute`** — take a **dynamic number of attribute slots** (the `moveSelfToNeighbor` payload-slot / Switch-Sequence dynamic-port pattern applied to the accessors): one Get reads N attributes through N output ports, one Set writes N attributes through N input ports. Collapses the "one node + one wire per attribute" clutter. Plan + mockup: [docs/PLAN_MULTI_ATTR_SLOTS.md](docs/PLAN_MULTI_ATTR_SLOTS.md)/`.html`.
@@ -688,7 +700,7 @@ Sync mode seeds the write buffer from the read buffer, runs the due fns, then co
 
 **⚠ THE `gpuOwnsAttrs` STALE-MIRROR CASE, handled explicitly.** On the WebGPU grid target `readAttrs` is stale after a step. `runGridPeriodicEvents` deliberately does NOT read back itself (it is synchronous; the readback is async) — **the CALLER owns it**: the `webgpuActive` batch branch tests `gridPeriodicDue(true)` first (`true`: only events whose code touches cells count), and only on a firing does `await ensureCpuAttrsFresh()` → run → `uploadAttrs` + `gpuOwnsAttrs = false`. So an evolved GPU board is never clobbered by a stale mirror, and **the round trip costs nothing on the generations that do not fire** — which is the whole reason `gridPeriodicDue()` exists as a separate cheap predicate (one modulo per event).
 
-**⚠ The event has no `order` parameter.** `buildLoopArgs()` passes the visit order in an asynchronous model, and only the STEP declares it; the event's call leaves it out (`visitOrder = false`). With it, everything behind it moves by two places and Get Generation reads the order array.
+**⚠ The event has no `order` parameter.** In an asynchronous model only the STEP declares the visit order, so only its call asks `buildLoopArgs` for it (`visitOrder = true`). With it, everything behind it moves by two places and Get Generation reads the order array, as it did in the Init Events and in Output Mappings until 2026-12-27.
 
 ### The agent half — the Agent Init Event's ABI, REUSED
 `agentPeriodic` compiles against **`buildAgentInitParams`** (the `'init'` ABI kind) and is called through the SAME `buildAgentInitArgs` with the SAME module-level **grow-only** spawn closures (`agentBehaviourCreate` / `agentBehaviourAddToWorld`) and the SAME leak sweep the behaviour graph uses. **That reuse is the design**: it adds NO ABI kind, no `deriveAgentAbi` arm, no worker arg builder and no `test-agent-abi` shape — the root is entirely off the ABI-mirror surface, and Create Agent → set-by-handle → Add Agent To World works with zero new machinery. `compile.ts` maps it to `agentRoot: 'init'` for exactly this reason. Its extra `seedIndexBase` value-out is `highWater` at the firing (so a spawn loop can number its own batch). The worker's DEV arity assert gained a FIFTH `!arityOk(` site for the new fn list (pinned by `test-rule-cadence`).

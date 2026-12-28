@@ -18,6 +18,7 @@ const HELPERS = {
   select: (no, yes, test) => (test ? yes : no), clamp: (x, low, high) => Math.min(Math.max(x, low), high),
   round: x => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r; }, // to even
   addTo: (list, i, by) => { const old = list[i]; list[i] += by; return old; },
+  orTo: (list, i, by) => { const old = list[i]; list[i] |= by; return old; }, andTo: (list, i, by) => { const old = list[i]; list[i] &= by; return old; },
   swapIf: (list, i, was, now) => { const old_value = list[i], exchanged = old_value === was; if (exchanged) list[i] = now; return { old_value, exchanged }; },
   fract: x => x - Math.floor(x), copy: x => (ArrayBuffer.isView(x) ? x.slice() : x),
   ...Object.fromEntries(['abs', 'min', 'max', 'floor', 'ceil', 'trunc', 'sqrt', 'sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'pow', 'atan2', 'sign'].map(f => [f, Math[f]])),
@@ -34,6 +35,7 @@ export function shaderOnCpu(shader, entry, buffers, groups = { x: 1, y: 1, z: 1 
   };
   const js = shader.replace(/\/\/[^\n]*/g, '')
     .replace(/&(\w+)(?=[,)])/g, '&$1[0]')
+    .replace(/&(\w+)\.(\w+)(?=[,)])/g, "&$1['$2']") // an atomic field of a struct
     // The random numbers: whole numbers without a sign, from which every product keeps its
     // lowest 32 bits. In JavaScript's own numbers they would be rounded.
     .replace(/\bfn \w+\(\w+: u32\) -> u32 \{[^}]*\}/g, f => f.replace(/ >> /g, ' >>> ')
@@ -46,10 +48,12 @@ export function shaderOnCpu(shader, entry, buffers, groups = { x: 1, y: 1, z: 1 
     .replace(/\b(\d+)u\b/g, '$1').replace(/\b(0x[\da-fA-F]+)u\b/g, '$1')
     .replace(/\bloop \{/g, 'while (true) {')
     .replace(/bitcast<([iu]32)>\((\w+)\)/g, (same, _, name) => (isDecimal(name) ? `floatToBits(${name})` : same))
-    .replace(/bitcast<f32>\(/g, 'bitsToFloat(').replace(/bitcast<u32>\((?=f32\()/g, 'floatToBits(').replace(/bitcast<(\w+)>\(/g, 'bits_$1(')
+    .replace(/bitcast<u32>\((\()(\w+)(?= [-+] )/g, (same, open, name) => (isDecimal(name) ? `floatToBits(${open}${name}` : same))
+    .replace(/bitcast<f32>\(/g, 'bitsToFloat(').replace(/bitcast<u32>\((?=f32\(|select\(0\.0, )/g, 'floatToBits(').replace(/bitcast<(\w+)>\(/g, 'bits_$1(')
     .replace(/\batomicStore\(&(\w+\[[^;]*?\]), /g, '($1 = ').replace(/\batomicLoad\(&/g, '(')
-    .replace(/\batomicAdd\(&(\w+)\[([^;]*?)\], /g, 'addTo($1, $2, ').replace(/\batomicCompareExchangeWeak\(&(\w+)\[([^;]*?)\], /g, 'swapIf($1, $2, ')
-    .replace(/\b(?:let|var(?:<function>)?) (\w+)(?:: ([\w<>, ]+?))? = ([^;]*);/g, (_, name, type, value) => `let ${name} = ${type === 'f32' ? `f32(${value})` : type === 'i32' || type === 'u32' ? `Math.trunc(${value})` : value};`) // / between whole numbers drops the rest
+    .replace(/\batomicAdd\(&(\w+)\[([^;]*?)\], /g, 'addTo($1, $2, ').replace(/\batomic(Or|And)\(&(\w+)\[([^;]*?)\], /g, (_, op, list, i) => `${op.toLowerCase()}To(${list}, ${i}, `)
+    .replace(/\batomicCompareExchangeWeak\(&(\w+)\[([^;]*?)\], /g, 'swapIf($1, $2, ')
+    .replace(/\b(?:let|var(?:<function>)?) (\w+)(?: ?: ([\w<>, ]+?))? = ([^;]*);/g, (_, name, type, value) => `let ${name} = ${type === 'f32' ? `f32(${value})` : type === 'i32' || type === 'u32' ? `Math.trunc(${value})` : value};`) // / between whole numbers drops the rest
     // An array is copied where it is assigned. Where it is declared (`var b = a;`) it should be too, but cards were seen that then
     // read `a`, so here it stays the same one.
     .replace(/^(\s*\w+) = (\w+);/gm, '$1 = copy($2);')

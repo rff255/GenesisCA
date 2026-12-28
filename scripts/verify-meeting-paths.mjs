@@ -35,6 +35,7 @@
 //       the two Filters, over whole numbers and decimals, compared with either; the result and
 //       the Positions; lists of an attribute that only some have.
 //   K — decimals where a node asks for Yes or No, or adds to a whole number.
+//   L — lists and single numbers wired into one input; Group Reduce of nothing; places that are decimals.
 //   Z — NEGATIVE CONTROLS, always run: over a source mutated in memory, the section named
 //       must fail.
 //
@@ -128,7 +129,7 @@ async function load(edits = []) {
 //                                             places? } what the neighbours of a cell hold (`places`: asked by their
 //                                             places), { matching: LIST, is: E } where E is in the list (`by`: another
 //                                             operation of Count Matching or Group Assert), { choose: [E, LIST, LIST] },
-//                                             { these: [E, ..] } several wires into one input
+//                                             { these: [E or LIST, ..] } several wires into one input
 //              | ['yes', E, [..], [..]]      a Conditional on the number itself: everything but 0 is Yes
 //              | ['grow', name, operation, E] Update Attribute (Update Indicator without an entity)
 //              | ['bonds', [..]]              once for every bond of an agent: two passes
@@ -167,7 +168,7 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.chance) { const from = value(e.from ?? 0); return Math.floor(draw() * (1000 - from)) + from; }
     if (e.arr) return [...arr];
     if (e.two) return [...two];
-    if (e.these) return e.these.map(value);
+    if (e.these) return e.these.flatMap(x => value(x));
     if (e.hood) return HOODS[e.hood].map(String);
     if (e.filter) { const holds = value(e.holds); return value(e.filter).filter(j => KEEPS[e.by ?? 'equals'](near.a(j), holds)); }
     if (e.held || e.attr) return (e.held ? near.of(e.held) : value(e.attr)).map(near[e.of ?? 'a']).filter(a => a !== undefined);
@@ -175,18 +176,24 @@ function interpret(program, read, write, indicators, near, draw) {
     if (e.times) return value(e.times[0]) * value(e.times[1]);
     if (e.matching) { const x = value(e.is), to = value(e.to ?? 5); return value(e.matching).flatMap((y, k) => (PASSES[e.by ?? 'equals'](y, x, to) ? [k] : [])); }
     if (e.get) return value(e.get)[value(e.place)] ?? 0;
-    if (e.fold) return folds(e.op)(value(e.of), value(e.is ?? 0), value(e.to ?? 5));
+    if (e.fold) {
+      const list = value(e.of);
+      return e.fold === 'groupOperator' && /^m..$/.test(e.op) && list.length === 0 ? 0 : folds(e.op)(list, value(e.is ?? 0), value(e.to ?? 5));
+    }
     if (e.any || e.anyAgent) { const list = value(e.any ?? e.anyAgent); return list[Math.floor(draw() * list.length)]; }
     if (e.someAgents) return [value({ any: e.someAgents })];
     if (e.nearby !== undefined) return near(value(e.nearby));
     if (e.join) return [...new Set(e.join.flatMap(value))].filter(x => x !== -1);
     if (e.around !== undefined) return near(value(e.around), e.by);
     if (e.count) return value(e.count).length;
-    if (e.placeOf) return value(e.placeOf.of.of).length ? 0 : -1; // any place is right; the first is the simplest
+    if (e.placeOf) { // of one picked at random any place is right; the first is the simplest
+      const { op, of } = e.placeOf.one ? e.placeOf.of : e.placeOf, list = value(of);
+      return op === 'random' ? Math.min(list.length, 1) - 1 : list.indexOf(FOLDS[op](list));
+    }
     if (e.choose) return value(e.choose[0]) !== 0 ? value(e.choose[1]) : value(e.choose[2]);
     if (e.near !== undefined) return near(value(e.near)).length;
     if (e.len) return value(e.len).length;
-    if (e.at !== undefined) return arr[value(e.at)];
+    if (e.at !== undefined) return arr[Math.trunc(value(e.at))];
     if (e.logic) return +LOGIC[e.logic](...e.of.map(x => Boolean(value(x))));
     if (e.formula) return +!!FORMULAS[e.formula](...e.of.map(value));
     if (e.minus) return value(e.minus[0]) - value(e.minus[1]);
@@ -207,14 +214,17 @@ function interpret(program, read, write, indicators, near, draw) {
     if (s[0] === 'pick') return run(s[2][value(s[1])], on);
     if (s[0] === 'twice') { part(s[1], on); return part(s[2], on); }
     if (s[0] === 'macro') return part(s[1], on);
-    if (s[0] === 'set') write[s[1]] = write === indicators ? value(s[2]) : value(s[2]) | 0;
+    if (s[0] === 'set') write[s[1]] = write === indicators ? Math.trunc(value(s[2])) : value(s[2]) | 0;
     else if (s[0] === 'var') vars[s[1]] = value(s[2]);
-    else if (s[0] === 'arr') { const at = value(s[1]); arr[at] = value(s[2]); }
+    else if (s[0] === 'arr') { const at = Math.trunc(value(s[1])); if (at in arr) arr[at] = value(s[2]); }
     else if (s[0] === 'two') { const at = value(s[1]); two[at] = value(s[2]); }
     else if (s[0] === 'all') { const c = value(s[2]); for (const j of value(s[1])) near.setC(j, c); }
-    else if (s[0] === 'ind') indicators[s[1]] = value(s[2]);
+    else if (s[0] === 'ind') indicators[s[1]] = Math.trunc(value(s[2]));
     else if (s[0] === 'up') { indicators[s[1]] += value(s[2]); largest = Math.max(largest, Math.abs(indicators[s[1]])); }
-    else if (s[0] === 'grow') { const y = GROW[s[2]](write[s[1]], value(s[3])); write[s[1]] = write === indicators ? y : y | 0; }
+    else if (s[0] === 'grow') { // of an indicator, which many add to, every number is cut by itself
+      const x = value(s[3]);
+      write[s[1]] = write === indicators ? GROW[s[2]](write[s[1]], /or|and/.test(s[2]) ? x : Math.trunc(x)) : GROW[s[2]](write[s[1]], x) | 0;
+    }
     else if (s[0] === 'yes') run(value(s[1]) !== 0 ? s[2] : s[3]);
     else if (s[0] === 'if') run(COMPARE[s[1][0]](value(s[1][1]), s[1][2]) ? s[2] : s[3]);
     else if (s[0] === 'cases' || s[0] === 'casesOf') {
@@ -1046,10 +1056,29 @@ const DECIMALS = {
 const WHOLE = { 'Set to a decimal': [['set', 'b', HALF], ['set', 'c', PART]], ...Object.fromEntries(Object.keys(GROW).map(op => [`Update, ${op}`, [['set', 'b', 1], ['grow', 'b', op, PART]]])), 'Update, from below 0': [['set', 'b', -4], ['grow', 'b', 'increment', HALF]] };
 /** Cells only: an agent's whole number is a decimal of the card, with room for 24 bits. */
 const LARGE = { 'Update, past the largest whole number': [['set', 'b', 2 ** 31 - 1], ['grow', 'b', 'increment', HALF]], 'Update, near the largest whole number': [['set', 'b', 2e9 + 1], ['grow', 'b', 'decrement', HALF]] };
-/** An indicator that counts in whole numbers does so on a card, and keeps decimals on JS and WASM: not compared. */
 function decimalRules(o) {
-  const { kind, entity, gpu } = ROOTS[o.root];
-  return { ...DECIMALS, ...((entity || !gpu || !o.sync) && WHOLE), ...(kind === 'cells' && entity && LARGE) };
+  const { kind, entity } = ROOTS[o.root];
+  return { ...DECIMALS, ...WHOLE, ...(kind === 'cells' && entity && LARGE) };
+}
+/** The Position that belongs to the result, and the result. */
+const SMALLEST = (op, of) => [['set', 'b', plus({ placeOf: { fold: 'groupOperator', op, of } }, 3)], ['set', 'c', plus({ fold: 'groupOperator', op, of }, 1)]];
+/** Lists and numbers in one input, a list with nothing in it, a place that is a decimal. */
+function listRules(o) {
+  const { kind, entity, reads } = ROOTS[o.root], agents = kind === 'agents', there = entity || reads, mixed = { these: [A_, ARR, 5] };
+  const none = one('none', agents ? { filter: NEAR2, holds: 99 } : { around: 99 }), total = of => ({ fold: 'aggregate', op: 'sum', of });
+  const lists = { 'two arrays': [ARR, TWO], ...(there && (agents ? { 'what agents hold': [{ attr: NEAR2 }, A_], 'what only some agents have': [A_, { attr: NEAR2, of: 'd' }] }
+    : { 'what neighbours hold': [{ held: 'ring' }, A_], 'the same, by their places': [{ held: 'ring', places: 1 }, A_], 'what only some neighbours have': [A_, { held: 'ring', of: 'd' }, 7] })) };
+  return {
+    ...Object.fromEntries(Object.entries(lists).map(([what, these]) => [`the sum of a list and more: ${what}`, [['set', 'b', total({ these })]]])),
+    'the median of numbers and a list': [['set', 'b', { times: [{ fold: 'aggregate', op: 'median', of: mixed }, 2] }]],
+    'the largest of numbers and a list': SMALLEST('max', mixed),
+    'which of numbers and a list are larger': [['set', 'b', { fold: 'groupCounting', op: 'greater', of: mixed, is: 2 }], ['set', 'c', total({ matching: mixed, is: 2, by: 'greater' })]],
+    'are any of numbers and a list larger': [['set', 'b', { fold: 'groupStatement', op: 'anyGreater', of: mixed, is: plus(A_, 7) }]],
+    'one of numbers and a list at random': [['set', 'b', { any: { these: [ARR, ARR] } }]],
+    'the smallest of several numbers': SMALLEST('min', { these: [2, A_, plus(A_, 1)] }), 'the largest of several numbers': SMALLEST('max', { these: [2, A_, plus(A_, 1)] }),
+    ...(there && { 'the smallest of nothing': SMALLEST('min', none), 'the largest of nothing, as a list': SMALLEST('max', { these: [none, none] }) }),
+    'an array element at a decimal place': [['arr', half(A_), 7], ['arr', PART, 8], ['set', 'b', plus({ at: 0 }, { times: [{ at: 1 }, 100] })], ['set', 'c', { at: half(A_) }]],
+  };
 }
 const WITH = { 'a decimal': [1.5, 2.5], 'a computed decimal': [half(A_), plus(half(A_), 1)], 'a whole number': [plus(A_, 1), 3] };
 
@@ -1119,6 +1148,7 @@ const RULES_OF = {
     for (const [rule, program] of programs) yield { rule, program: [...FILL, ...program], made: true, card: true };
   },
   *K(o) { for (const [rule, program] of Object.entries(decimalRules(o))) yield { rule, program: [...FILL, ...program], card: true }; },
+  *L(o) { for (const [rule, program] of Object.entries(listRules(o))) yield { rule, program: [...FILL, ...program], card: !rule.includes('random') }; },
 };
 /** WASM against JS, for rules whose answer is not written down. */
 async function alike(M, program, o) {
@@ -1359,6 +1389,17 @@ const CONTROLS = [
   breaks('1 - 0.5 is 1: WebGPU cells', 'K', 'webgpu/compile.ts', "newExpr = !isF && v.type === 'f32' && !Number.isInteger(Number(v.expr)) ?", 'newExpr = false ?'),
   breaks('a whole number is rounded: WebGPU agents, Update', 'K', 'agentWebgpu/compile.ts', '`trunc(${expr})`', '`round(${expr})`'),
   breaks('a whole number is rounded: WebGPU agents, Set', 'K', 'agentWebgpu/compile.ts', "          if (t !== 'float') v = `trunc(${v})`;\n          ctx.lines.push(`  ${attrAt(ctx, attr, 'idx'", "          if (t !== 'float') v = `round(${v})`;\n          ctx.lines.push(`  ${attrAt(ctx, attr, 'idx'"),
+  // Lists and numbers in one input: each engine leaves something out.
+  breaks('a list among numbers is one element: JS', 'L', 'compile.ts', "(sourceYieldsArray(s.nodeId, s.portId) ? '...' : '')", "''"),
+  breaks('it is left out: WASM cells', 'L', 'wasm/compile.ts', "for (const l of lists) { em.localGet(l.lenLocal); em.op(OP_I32_ADD); }", ''),
+  breaks('it is left out: WASM agents', 'L', 'agentWasm/compile.ts', "sources.some(ctx.givesList) ? joinWires(ctx, sources) : materialiseScalars(ctx, sources)", "materialiseScalars(ctx, sources.filter(s => !ctx.givesList(s)))"),
+  breaks('only the first wire counts: WebGPU cells', 'L', 'webgpu/compile.ts', 'sources.length > 1 && sources.some(s => givesList(ctx, s))', 'false'),
+  breaks('only the first wire counts: WebGPU agents', 'L', 'agentWebgpu/compile.ts', 'if (sources.length > 1 && sources.some(ctx.givesList)) return', 'if (false) return'),
+  { what: 'the smallest of nothing is no number: JS', hits: 'L', edits: [{ file: 'nodes/GroupOperatorNode.ts', from: '_index < 0 ? 0 : ', to: '_index < 0 ? NaN : ' }] },
+  breaks('the largest of nothing is minus infinity: WASM cells', 'L', 'wasm/compile.ts', 'zeroOfNothing(em, accLocal, bestIdxLocal)', ''),
+  breaks('the same: WebGPU cells', 'L', 'webgpu/compile.ts', '{ ${acc.name} = 0.0; }', '{}'),
+  breaks('the smallest of several numbers has no Position: WASM cells', 'L', 'wasm/compile.ts', "if (place >= 0) setCachedPort(ctx, node.id, 'index', { localIdx: place, valtype: I32 });", ''),
+  { what: 'a decimal place is no place: JS', hits: 'L', edits: [{ file: 'nodes/SetArrayElementNode.ts', from: ' | 0;', to: ';' }] },
   breaks('a union is cut off at twice the largest neighbourhood', 'I', 'webgpu/compile.ts', 'const size = Math.max(1, cap);', 'const size = Math.max(1, Math.min(cap, 10));'),
   breaks('no path gets its own copy', 'A', IN, 'if (![...into.values()].some(n => n > 1))', 'if (true)'),
   ...[['compile.ts', 'unshareFlow(graphNodes, graphEdges, model)', '{ nodes: graphNodes, edges: graphEdges, origin: undefined }', 'JS cells'],

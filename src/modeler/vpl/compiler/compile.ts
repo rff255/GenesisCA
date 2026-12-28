@@ -34,6 +34,7 @@ import { lowerVectorAttrs } from './vectorAttr';
 import { lowerFacingSource } from './facingSource';
 import { computeAsyncReadWriteHazards, writesAreSeen } from './asyncWriteHazard';
 import { walksCopy } from './flowCopies';
+import { fitStoredKinds } from './storedKinds';
 import { unshareFlow } from './unshareFlow';
 import { sparseSteppingEnabled } from './sparseStepping';
 import { expandMacros } from './macroExpand';
@@ -1082,7 +1083,8 @@ function compileRoot(
     for (const port of def.ports) {
       if (port.kind !== 'input' || port.category !== 'value') continue;
       // Multi-input support for isArray ports (e.g., Aggregate node).
-      // - sources.length > 1: build a JS array literal of each source's varName.
+      // - sources.length > 1: build a JS array literal of each source's varName; what a
+      //   list holds stands in it one by one, beside the single numbers.
       // - sources.length === 1: pass the source's varName directly. If the source's
       //   own output port is also `isArray` (e.g. filterNeighbors → aggregate), the
       //   varName resolves to a typed-array / scratch-array name and downstream
@@ -1095,7 +1097,7 @@ function compileRoot(
       const sources = inputToSources.get(`${nodeId}:${port.id}`);
       if (port.isArray && sources && sources.length > 1) {
         for (const s of sources) compileValueNode(s.nodeId);
-        inputVars[port.id] = `[${sources.map(s => varName(s.nodeId, s.portId)).join(', ')}]`;
+        inputVars[port.id] = `[${sources.map(s => (sourceYieldsArray(s.nodeId, s.portId) ? '...' : '') + varName(s.nodeId, s.portId)).join(', ')}]`;
       } else {
         const source = inputToSource.get(`${nodeId}:${port.id}`);
         if (source) {
@@ -1331,14 +1333,17 @@ function compileRoot(
         }
         flowLines.push(`${indent}}`);
       } else if (node.data.nodeType === 'forEachInArray') {
-        const arraySource = inputToSource.get(`${node.id}:array`);
-        if (!arraySource) {
+        const arraySources = inputToSources.get(`${node.id}:array`) ?? [];
+        if (arraySources.length === 0) {
           // No array wired; body is unreachable, skip.
           continue;
         }
-        compileValueNode(arraySource.nodeId);
-        let arrayVar = varName(arraySource.nodeId, arraySource.portId);
-        if (walksCopy(node)) {
+        for (const s of arraySources) compileValueNode(s.nodeId);
+        let arrayVar = varName(arraySources[0]!.nodeId, arraySources[0]!.portId);
+        if (arraySources.length > 1) {
+          flowLines.push(`${indent}const _walk${node.id} = [${arraySources.map(s => (sourceYieldsArray(s.nodeId, s.portId) ? '...' : '') + varName(s.nodeId, s.portId)).join(', ')}];`);
+          arrayVar = `_walk${node.id}`;
+        } else if (walksCopy(node)) {
           flowLines.push(`${indent}const _walk${node.id} = ${arrayVar}.slice();`);
           arrayVar = `_walk${node.id}`;
         }
@@ -2024,6 +2029,8 @@ export function compileGraph(
     const r = expandComposites(graphNodes, graphEdges, model);
     graphNodes = r.nodes; graphEdges = r.edges; fold(r.origin);
   }
+  // What a rule stores fits its place: Yes or No, or a whole number. See storedKinds.ts.
+  { const r = fitStoredKinds(graphNodes, graphEdges, model, 'cells'); graphNodes = r.nodes; graphEdges = r.edges; fold(r.origin); }
 
   // Linked Output Mappings — synthesize the auto color pass for any mapping
   // marked `linked` (ephemeral; rebuilt from the live model each compile). Done
@@ -3183,6 +3190,8 @@ export function compileAgentGraph(
   // Vector stored-attribute lowering (agent scope) — see the cell compiler + vectorAttr.ts.
   { const r = lowerVectorAttrs(agentNodes, agentEdges, model); agentNodes = r.nodes; agentEdges = r.edges; model = r.model; fold(r.origin); }
   { const r = expandComposites(agentNodes, agentEdges, model); agentNodes = r.nodes; agentEdges = r.edges; fold(r.origin); }
+  // What a rule stores fits its place: Yes or No, or a whole number. See storedKinds.ts.
+  { const r = fitStoredKinds(agentNodes, agentEdges, model, 'agents'); agentNodes = r.nodes; agentEdges = r.edges; fold(r.origin); }
   // Agent Output Mappings: synthesize the LINKED colour passes and sequence them
   // with any user agentOutputMapping roots (the agent analogue of the cell
   // injectLinkedOutputMappings). After this the augmented graph carries one

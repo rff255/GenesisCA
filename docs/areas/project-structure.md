@@ -125,6 +125,7 @@ genesis-ca/
 │   │           ├── asyncWriteHazard.ts # Shared analyzer: attribute and indicator reads that may follow a write (seeded into volatile set)
 │   │           ├── rerouteCollapse.ts # Pre-compile pass: strips reroute relay nodes, rewires consumers to the real source
 │   │           ├── multiAttrExpand.ts # Pre-compile pass: expands multi-slot Get/Set Attribute nodes (extraCount + attr_N slots) into single-slot primitives (gets split per slot, sets become a flow splice) — all 6 front-ends; also exports the editor slot-port builder
+│   │           ├── storedKinds.ts    # Pre-compile pass: what a rule stores fits its place: Binary is Yes when not 0, whole numbers are cut, alike on every engine
 │   │           ├── expandComposites.ts # Pre-compile pass: lowers vector/color Make/Break/Vector-Op (+ Apply Force vector mode) to scalar arithmeticOperator/getConstant nodes — so all 3 targets run composites natively
 │   │           ├── censusExpand.ts    # Pre-compile pass (GRA P1): lowers Neighbour Census to the gather + one Count Matching per CONSUMED state port (+ Array Length for Total) in all 3 agent front-ends — zero per-target emit; also exports the editor count-port builder
 │   │           ├── densityExpand.ts   # Pre-compile pass: an ACTIVE Radius on Neighbour Density lowers it to Get Nearby Agents + Array Length in all 3 agent front-ends (zero per-target emit); also owns the activation predicate + `agentGraphReadsEngineDensity`, THE shared engine-density-consumer gate
@@ -253,6 +254,7 @@ genesis-ca/
 │   ├── wgsl-on-cpu.mjs              # Shared by harnesses: runs a shader of ours in Node (WGSL turned into JS), so WebGPU output is checked by value; f64, one thread, not a card
 │   ├── code-features.mjs            # Shared: what the code emitted for a test case has that no other has (lines of JS / WGSL, rows of WASM instructions), and the choice of the cases that are needed
 │   ├── pick-gpu-models.mjs          # Of the models that harnesses wrote with --write <dir>, those a real graphics card must run: one per construct; --machines: which random machines verify-state-machines.mjs runs (state-machines-random.json)
+│   ├── verify-generation-loop.mjs    # What one generation is, in the real worker on every pair of engines: small models against values worked out by hand; source-mutation controls
 │   ├── verify-model-machines.mjs     # State machines of the whole model, rules that set model attributes, and the order inside a generation: the real worker through random scripts against model-machine-interpreter.mjs; --write <dir> for model-machine-gpu-page.mjs. All three drive a worker through model-machine-follow.mjs
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --full for all random machines; --write <dir> for pick-gpu-models.mjs and then state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
 │   ├── verify-live-diagram.mjs       # The real worker: counts per state, state breakpoints, brush and ownership, an empty graph; source-mutation controls

@@ -69,6 +69,7 @@ import { canonicalizeAccessorEdges } from '../accessorCSE';
 import { ownerIdsOf, subAttrInfo, undefinedNumber } from '../subAttribute';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { listOwner, walksCopy } from '../flowCopies';
+import { fitStoredKinds } from '../storedKinds';
 import { unshareFlow } from '../unshareFlow';
 import { ListSlots, TooManyLists } from '../listSlots';
 import { computeVolatileHoist, drawsBefore } from '../volatileHoist';
@@ -1121,7 +1122,7 @@ function emitGetRandom(ctx: AgentWgpuCtx, node: GraphNode, portId: string = 'val
     // a single array-producer source picks at its runtime length.
     const fb = castTo(resolveValueInput(ctx, node, 'fallback', 0), 'f32');
     const sources = ctx.adj.inputToSources.get(`${node.id}:options`) ?? [];
-    const singleProducer = sources.length === 1 && ctx.givesList(sources[0]!);
+    const singleProducer = sources.some(ctx.givesList); // several wires with a list among them are one list
     const res = fresh(ctx, 'ropt');
     if (singleProducer || (sources.length === 0 && ctx.adj.inputToSource.get(`${node.id}:options`))) {
       const arr = resolveInputArray(ctx, node, 'options');
@@ -2222,8 +2223,26 @@ function resolveInputArray(ctx: AgentWgpuCtx, node: GraphNode, portId: string): 
     ctx.lines.push(`  let ${lenName}: i32 = ${numbers.length};`, `  var ${arrName}: array<f32, ${numbers.length}>;`, ...numbers.map((x, k) => `  ${arrName}[${k}] = ${x};`));
     return { arrName, lenName, elemType: 'f32' };
   }
+  if (sources.length > 1 && sources.some(ctx.givesList)) return joinWires(ctx, sources);
   if (!ctx.givesList(src)) throw new Error(`agentWebgpu: "${portId}" needs a list, and ${ctx.adj.nodeMap.get(src.nodeId)?.data.nodeType} gives none`);
   return compileArrayNode(ctx, src.nodeId, src.portId);
+}
+
+/** Several wires of which one is a list: the numbers and what the lists hold, one after the other. */
+function joinWires(ctx: AgentWgpuCtx, sources: Array<{ nodeId: string; portId: string }>): AgentArrayRef {
+  const parts = sources.map(s => (ctx.givesList(s) ? compileArrayNode(ctx, s.nodeId, s.portId) : compileValueNode(ctx, s.nodeId, s.portId)));
+  const arrName = fresh(ctx, 'wires'), lenName = fresh(ctx, 'wiresLen');
+  const room = parts.reduce((sum, p) => sum + ('lenName' in p ? arrCapOf(ctx) : 1), 0);
+  ctx.lines.push(`  var ${arrName}: array<f32, ${room}>;`, `  var ${lenName}: i32 = 0;`);
+  const add = (x: string): void => { ctx.lines.push(`    ${arrName}[${lenName}] = ${x}; ${lenName} = ${lenName} + 1;`); };
+  for (const part of parts) {
+    if (!('lenName' in part)) { add(castTo(part, 'f32')); continue; }
+    const k = fresh(ctx, 'wiresK');
+    ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${part.lenName}; ${k} = ${k} + 1) {`);
+    add(`f32(${arrLoad(part, k)})`);
+    ctx.lines.push(`  }`);
+  }
+  return { arrName, lenName, elemType: 'f32' };
 }
 
 /** Get Agents Attribute — gather ONE agent attribute over an id-array → a values
@@ -2595,7 +2614,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
     case 'setVariable': {
       const variableId = (node.data.config?.['variableId'] as string) || '';
       const name = variableId ? ctx.varNames.get(variableId) : undefined;
-      if (name) ctx.lines.push(`  ${name} = ${inF32(ctx, node, 'value', 0)};`);
+      if (name) ctx.lines.push(`  ${name} = ${fitted(ctx, node)};`);
       compileFlowChain(ctx, node.id, 'next');
       break;
     }
@@ -2604,7 +2623,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
       const av = variableId ? ctx.arrayVarNames.get(variableId) : undefined;
       if (av) {
         const i = castTo(resolveValueInput(ctx, node, 'index', 0), 'i32');
-        const v = inF32(ctx, node, 'value', 0);
+        const v = fitted(ctx, node);
         const iL = fresh(ctx, 'saeI');
         ctx.lines.push(`  { let ${iL}: i32 = ${i}; if (${iL} >= 0 && ${iL} < ${av.len}) { ${av.name}[${iL}] = ${v}; } }`);
       }
@@ -2755,7 +2774,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
         ctx.usesIndicators = true;
         const isInt = node.data.config?.['_indicatorIsInt'] === true;
         const v = inF32(ctx, node, 'value', 0);
-        const bits = isInt ? `bitcast<u32>(i32(round(${v})))` : `bitcast<u32>(${v})`;
+        const bits = isInt ? `bitcast<u32>(i32(${v}))` : `bitcast<u32>(${v})`;
         ctx.lines.push(`  atomicStore(&indicators[${off}u], ${bits});`);
       }
       compileFlowChain(ctx, node.id, 'next');
@@ -3519,9 +3538,15 @@ function emitAllPairs(ctx: AgentWgpuCtx, test: (jExpr: string) => void): void {
  *  joinAgents / pickNRandomAgents = i32 id arrays, getAgentsAttribute = an f32
  *  values array). The per-iteration `element` is the array's `elemType`. */
 /** Update Indicator — atomic in-place modify of a standalone indicator (the
- *  `indicators` atomic<u32> buffer). inc/dec/max/min (int via atomicAdd/Max/Min;
+ *  `indicators` atomic<u32> buffer). inc/dec/max/min (int via atomicAdd or, for max/min, a CAS loop;
  *  float via a CAS loop) + or/and (bool). toggle/next/previous reject at the gate
  *  (order-dependent — same as the lattice WebGPU). Mirrors the lattice emit. */
+/** The number for a variable or a list; for a whole-number one it is cut (storedKinds.ts). */
+function fitted(ctx: AgentWgpuCtx, node: GraphNode): string {
+  const v = resolveValueInput(ctx, node, 'value', 0);
+  return node.data.config?._cut ? `f32(${castTo(v, 'i32')})` : castTo(v, 'f32');
+}
+
 function emitUpdateIndicator(ctx: AgentWgpuCtx, node: GraphNode): void {
   const slot = node.data.config?.['_indicatorIdx'];
   const off = typeof slot === 'number' ? slot : -1;
@@ -3541,14 +3566,10 @@ function emitUpdateIndicator(ctx: AgentWgpuCtx, node: GraphNode): void {
     ctx.lines.push(`  atomicAdd(&indicators[${off}u], bitcast<u32>(${sign}(${vi})));`);
     return;
   }
-  if (isInt && (op === 'max' || op === 'min')) {
-    const vi = castTo(resolveValueInput(ctx, node, 'value', 0), 'i32');
-    const fn = op === 'max' ? 'atomicMax' : 'atomicMin';
-    ctx.lines.push(`  ${fn}(&indicators[${off}u], bitcast<u32>(${vi}));`);
-    return;
-  }
-  // float CAS loop.
-  const vf = inF32(ctx, node, 'value', op === 'increment' || op === 'decrement' ? 1 : 0);
+  // A CAS loop: the word holds a decimal's or a whole number's bits, and atomicMax of a
+  // u32 would take a negative number for a very large one.
+  const kind = isInt ? 'i32' : 'f32';
+  const vf = castTo(resolveValueInput(ctx, node, 'value', op === 'increment' || op === 'decrement' ? 1 : 0), kind);
   let fnExpr: string;
   switch (op) {
     case 'decrement': fnExpr = `(_old_f - (${vf}))`; break;
@@ -3558,8 +3579,9 @@ function emitUpdateIndicator(ctx: AgentWgpuCtx, node: GraphNode): void {
   }
   ctx.lines.push(`  loop {`);
   ctx.lines.push(`    let _old_u: u32 = atomicLoad(&indicators[${off}u]);`);
-  ctx.lines.push(`    let _old_f: f32 = bitcast<f32>(_old_u);`);
-  ctx.lines.push(`    let _new_u: u32 = bitcast<u32>(${fnExpr});`);
+  ctx.lines.push(`    let _old_f: ${kind} = bitcast<${kind}>(_old_u);`);
+  ctx.lines.push(`    let _new_f: ${kind} = ${fnExpr};`);
+  ctx.lines.push(`    let _new_u: u32 = bitcast<u32>(_new_f);`);
   ctx.lines.push(`    let _r = atomicCompareExchangeWeak(&indicators[${off}u], _old_u, _new_u);`);
   ctx.lines.push(`    if (_r.exchanged) { break; }`);
   ctx.lines.push(`  }`);
@@ -3933,7 +3955,7 @@ function preEmitAgentValues(ctx: AgentWgpuCtx, rootId: string): void {
 }
 
 function computeVolatile(ctx: AgentWgpuCtx, extraSeeds?: Set<string>): void {
-  const { nodeMap, inputToSource } = ctx.adj;
+  const { nodeMap, inputToSources } = ctx.adj;
   // extraSeeds = the async read-after-write hazard reads (shared analyzer) —
   // pinned to re-emit at use so a "Set Attribute → read later in flow" shape
   // reads post-write like JS/WASM instead of a hoisted stale snapshot.
@@ -3944,9 +3966,8 @@ function computeVolatile(ctx: AgentWgpuCtx, extraSeeds?: Set<string>): void {
     changed = false;
     for (const [, node] of nodeMap) {
       if (volatileSet.has(node.id)) continue;
-      for (const [, src] of wiresOf(inputToSource, node.id)) {
-        
-        if (volatileSet.has(src.nodeId)) { volatileSet.add(node.id); changed = true; break; }
+      for (const [, srcs] of wiresOf(inputToSources, node.id)) {
+        if (srcs.some(s => volatileSet.has(s.nodeId))) { volatileSet.add(node.id); changed = true; break; }
       }
     }
   }
@@ -3999,6 +4020,8 @@ function flattenAgentGraph(nodes: GraphNode[], edges: GraphEdge[], model: CAMode
   // Composite-type lowering — vector / colour nodes become scalar nodes BEFORE
   // the gate + emitter see the graph, so a vector agent model runs on WebGPU.
   ({ nodes: n, edges: e } = expandComposites(n, e, model));
+  // What a rule stores fits its place: Yes or No, or a whole number. See storedKinds.ts.
+  ({ nodes: n, edges: e } = fitStoredKinds(n, e, model, 'agents'));
   // Flow wires that meet: each path gets its own copy of a node that would otherwise
   // read a value too early. See unshareFlow.ts.
   ({ nodes: n, edges: e } = unshareFlow(n, e, model));
@@ -4179,8 +4202,7 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
   }
   // Every array input (forEachInArray.array / pick*.agents / getAgentsAttribute.agents
   // / filter/join inputs) must come from an agent-array producer OR an array Local
-  // Variable. The `values` of aggregate and group* also take single numbers, but not
-  // both at once.
+  // Variable. The `values` of aggregate and group* also take single numbers.
   const map = new Map(reachNodes.map(n => [n.id, n] as const));
   const adj = buildAdjacency(reachNodes, edges), givesList = listSources(adj, model);
   const ARRAY_INPUT_PORTS = new Set(['array', 'agents', 'a', 'b']);
@@ -4202,10 +4224,6 @@ function agentSubsetSupported(reachNodes: GraphNode[], edges: GraphEdge[], flatN
       || (ct === 'arrayLength' && tgt.portId === 'array');
     if (!isArrayConsumer) continue;
     if (map.has(e.source) && !givesList({ nodeId: e.source, portId: parseHandle(e.sourceHandle)?.portId ?? '' })) return false;
-  }
-  for (const n of reachNodes) {
-    const sources = adj.inputToSources.get(`${n.id}:values`) ?? [];
-    if (sources.length > 1 && sources.some(givesList)) return false;
   }
   return true;
 }

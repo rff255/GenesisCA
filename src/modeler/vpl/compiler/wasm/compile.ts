@@ -29,7 +29,7 @@ import { asCountMatching } from '../../nodes/GroupStatementNode';
 import {
   ValType, F64, I32, OP_F64_ABS, OP_F64_ADD, OP_F64_CEIL, OP_F64_CONVERT_I32_S, OP_F64_CONVERT_I32_U, OP_F64_DIV,
   OP_F64_EQ, OP_F64_FLOOR, OP_F64_GE, OP_F64_GT, OP_F64_LE, OP_F64_LT,
-  OP_F64_MAX, OP_F64_MIN, OP_F64_MUL, OP_F64_NE, OP_F64_SQRT, OP_F64_SUB,
+  OP_F64_MAX, OP_F64_MIN, OP_F64_MUL, OP_F64_NE, OP_F64_SQRT, OP_F64_SUB, OP_F64_TRUNC,
   OP_I32_ADD, OP_I32_AND, OP_I32_DIV_S, OP_I32_EQ, OP_I32_EQZ, OP_I32_GE_S,
   OP_I32_GT_S, OP_I32_LT_S, OP_I32_MUL, OP_I32_OR, OP_I32_REM_S, OP_I32_SHL,
   OP_I32_SHR_S, OP_I32_SHR_U, OP_I32_SUB, OP_I32_WRAP_F64, OP_I32_XOR, OP_F64_NEG, OP_SELECT,
@@ -61,6 +61,7 @@ import { withStep } from '../emptyStep';
 import { computeVolatileHoist } from '../volatileHoist';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { walksCopy } from '../flowCopies';
+import { fitStoredKinds } from '../storedKinds';
 import { unshareFlow } from '../unshareFlow';
 import { makeProducesArray } from '../arrayRelay';
 import { ownerIdsOf, subAttrInfo } from '../subAttribute';
@@ -836,6 +837,61 @@ function listOfNumbers(ctx: WasmCompileCtx, sources: Array<{ nodeId: string; por
     em.f64Store(i * 8, 3);
   }
   return arr;
+}
+
+/** The number for an indicator; for a whole-number one it is cut (storedKinds.ts). */
+function pushIndicatorValue(em: WasmEmitter, node: GraphNode, v: ValueRef): void {
+  pushValueAs(em, v, F64);
+  if (node.data.config._cut) em.op(OP_F64_TRUNC);
+}
+
+type Source = { nodeId: string; portId: string };
+const givesList = (ctx: WasmCompileCtx, { nodeId, portId }: Source): boolean => {
+  const node = ctx.nodeMap.get(nodeId);
+  return !!node && (node.data.nodeType === 'getNeighborsAttribute' || ctx.producesArray(node, portId));
+};
+/** Several wires into an input for a list, and one of them is a list itself. */
+const joinsLists = (ctx: WasmCompileCtx, sources: Source[]): boolean => sources.length > 1 && sources.some(s => givesList(ctx, s));
+
+/** Several wires into an input for a list: the numbers and what the lists hold, one after the other. */
+function listOfSources(ctx: WasmCompileCtx, sources: Source[]): ArrayRef | null {
+  if (!joinsLists(ctx, sources)) return listOfNumbers(ctx, sources);
+  const em = ctx.emitter, parts: Array<ArrayRef | LocalRef> = [];
+  for (const s of sources) {
+    const { nodeType, config } = ctx.nodeMap.get(s.nodeId)!.data;
+    let part: ArrayRef | LocalRef | null;
+    if (nodeType === 'getNeighborsAttribute') {
+      const nbr = getNbr(ctx.layout, String(config.neighborhoodId)), attr = getAttr(ctx.layout, String(config.attributeId));
+      part = nbr && attr && listOfNeighbours(ctx, nbr, attr, getSubAttrWasm(ctx, attr.id));
+    } else part = givesList(ctx, s) ? compileArrayNode(s.nodeId, ctx, s.portId) : compileValueNode(s.nodeId, ctx, s.portId);
+    if (!part) { ctx.errors.push(`a list of several wires: ${s.nodeId} gives nothing`); return null; }
+    parts.push(part);
+  }
+  const lists = parts.filter((p): p is ArrayRef => 'lenLocal' in p), numbers = parts.length - lists.length;
+  const len = em.allocLocal(I32), at = em.allocLocal(I32), k = em.allocLocal(I32);
+  em.i32Const(numbers);
+  for (const l of lists) { em.localGet(l.lenLocal); em.op(OP_I32_ADD); }
+  em.localSet(len);
+  // Lists of whole numbers stay so: a place of a neighbour is taken apart bit by bit.
+  const whole = numbers === 0 && lists.every(l => l.elemValtype === I32), bytes = whole ? 4 : 8;
+  const all = allocArrayInScratch(ctx, len, numbers + lists.reduce((sum, l) => sum + l.most, 0), whole ? I32 : F64, bytes);
+  em.localGet(all.offsetLocal); em.localSet(at);
+  const store = (pushNumber: () => void): void => {
+    em.localGet(at); pushNumber();
+    if (whole) em.i32Store(0, 2); else em.f64Store(0, 3);
+    em.localGet(at); em.i32Const(bytes); em.op(OP_I32_ADD); em.localSet(at);
+  };
+  for (const part of parts) {
+    if (!('lenLocal' in part)) { store(() => pushValueAs(em, part, F64)); continue; }
+    em.i32Const(0); em.localSet(k);
+    em.block(() => em.loop(() => {
+      em.localGet(k); em.localGet(part.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
+      store(() => { em.localGet(k); emitArrayLoadElem(em, part); if (part.elemValtype === I32 && !whole) em.i32ToF64(); });
+      em.localGet(k); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(k);
+      em.br(0);
+    }));
+  }
+  return all;
 }
 
 /** Emit a load from an ArrayRef element at i32 index on the top of stack.
@@ -1909,12 +1965,13 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
         return storeResult(em, F64);
       }
 
-      if (sources.length === 1) {
+      const joined = joinsLists(ctx, sources);
+      if (sources.length === 1 || joined) {
         const src = sources[0]!;
         const srcNode = ctx.nodeMap.get(src.nodeId);
-        if (srcNode && ctx.producesArray(srcNode, src.portId)) {
-          // Single array source: idx = i32(uniform * len); guard len > 0.
-          const arr = compileArrayNode(src.nodeId, ctx, src.portId);
+        if (joined || (srcNode && ctx.producesArray(srcNode, src.portId))) {
+          // An array: idx = i32(uniform * len); guard len > 0.
+          const arr = joined ? listOfSources(ctx, sources) : compileArrayNode(src.nodeId, ctx, src.portId);
           if (!arr) return null;
           // Stack: [uniform_f64]
           em.localGet(arr.lenLocal); em.i32ToF64();
@@ -2066,7 +2123,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
         () => {
           ctx.emitter.i32Const(0);
           emitArrayLoadElem(ctx.emitter, arrRef);
-          if (arrRef.elemValtype === F64) ctx.emitter.f64ToI32();
+          if (arrRef.elemValtype === F64) ctx.emitter.f64ToWhole();
           ctx.emitter.localSet(niLocal);
         },
         () => {
@@ -2262,7 +2319,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
         () => {
           em.i32Const(0);
           emitArrayLoadElem(em, arrRef);
-          if (arrRef.elemValtype === F64) em.f64ToI32();
+          if (arrRef.elemValtype === F64) em.f64ToWhole();
           em.localSet(niLocal);
         },
         () => {
@@ -2926,6 +2983,10 @@ function emitGroupStatement(
       const a = compileArrayNode(firstSrc.nodeId, ctx, firstSrc.portId);
       if (a) arrayPath = { arr: a };
     }
+  } else if (joinsLists(ctx, sources)) {
+    const arr = listOfSources(ctx, sources);
+    if (!arr) return null;
+    arrayPath = { arr };
   }
 
   const cmpOp = (() => {
@@ -3132,6 +3193,11 @@ function emitAggregateOrCount(
   const isNbrPath = sources.length === 1
     && firstSrcNode?.data.nodeType === 'getNeighborsAttribute';
 
+  if (joinsLists(ctx, sources)) {
+    const arr = listOfSources(ctx, sources);
+    return arr && emitArrayAggregate(ctx, node, inputs, arr, mode);
+  }
+
   // Path 2: single ArrayRef-producing source
   if (sources.length === 1 && !isNbrPath
       && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)) {
@@ -3231,7 +3297,7 @@ function emitAggregateOrCount(
   const trackIndex = mode === 'groupOperator' && (op === 'min' || op === 'max');
   const bestIdxLocal = trackIndex ? ctx.emitter.allocLocal(I32) : -1;
   if (trackIndex) {
-    ctx.emitter.i32Const(0);
+    ctx.emitter.i32Const(-1);
     ctx.emitter.localSet(bestIdxLocal);
   }
 
@@ -3433,6 +3499,8 @@ function emitAggregateOrCount(
     }
   }
 
+  if (trackIndex) zeroOfNothing(ctx.emitter, accLocal, bestIdxLocal);
+
   // Multi-output nodes need their non-default port refs cached explicitly
   // (the wrapper in compileValueNode only caches 'value' + the SINGLE output
   // port name; both groupCounting and groupOperator have two output ports,
@@ -3452,6 +3520,13 @@ function emitAggregateOrCount(
     }
   }
   return { localIdx: accLocal, valtype: accValtype };
+}
+
+/** The smallest and the largest of an empty list is 0 (at Position -1), as on JS. */
+function zeroOfNothing(em: WasmEmitter, best: number, place: number): void {
+  em.localGet(best); em.f64Const(0);
+  em.localGet(place); em.i32Const(0); em.op(OP_I32_GE_S);
+  em.op(OP_SELECT); em.localSet(best);
 }
 
 /** xorshift32 → integer in [0, n). Returns the i32 local containing the index. */
@@ -3479,22 +3554,13 @@ function pickRandomIndex(ctx: WasmCompileCtx, n: number): number {
   return idxLocal;
 }
 
-/** aggregate median via scratch: copy nbr values into scratch, insertion-sort, take middle.
- *  Used when mode=aggregate, op=median, source=getNeighborsAttribute.
- *
- *  Sub-attribute handling: when `sub` is non-null, the fill loop is wrapped
- *  in `ifThen(parent_match)` and the scratch slot index uses a separate
- *  `filledLocal` counter so only matching neighbors land in the prefix.
- *  `lenLocal` is then narrowed to `filledLocal`, so the in-place insertion
- *  sort + median pick operate over the filtered prefix only. The over-
- *  allocated scratch tail past `filledLocal` is harmless (never read).
- *  Empty filtered set returns 0 (matches the JS AggregateNode contract). */
-function emitMedianViaScratchFromNbr(
+/** What the neighbours hold as a list of decimals; without those that do not have a sub-attribute. */
+function listOfNeighbours(
   ctx: WasmCompileCtx,
   nbr: NbrInfo,
   attr: AttrInfo,
   sub: WasmSubAttrInfo | null,
-): LocalRef | null {
+): ArrayRef {
   const em = ctx.emitter;
   const elemValtype = F64;
   const elemBytes = 8;
@@ -3567,7 +3633,27 @@ function emitMedianViaScratchFromNbr(
     em.localGet(filledLocal);
     em.localSet(lenLocal);
   }
+  return arr;
+}
 
+/** aggregate median via scratch: copy nbr values into scratch, insertion-sort, take middle.
+ *  Used when mode=aggregate, op=median, source=getNeighborsAttribute.
+ *
+ *  Sub-attribute handling: when `sub` is non-null, the fill loop is wrapped
+ *  in `ifThen(parent_match)` and the scratch slot index uses a separate
+ *  `filledLocal` counter so only matching neighbors land in the prefix.
+ *  `lenLocal` is then narrowed to `filledLocal`, so the in-place insertion
+ *  sort + median pick operate over the filtered prefix only. The over-
+ *  allocated scratch tail past `filledLocal` is harmless (never read).
+ *  Empty filtered set returns 0 (matches the JS AggregateNode contract). */
+function emitMedianViaScratchFromNbr(
+  ctx: WasmCompileCtx,
+  nbr: NbrInfo,
+  attr: AttrInfo,
+  sub: WasmSubAttrInfo | null,
+): LocalRef | null {
+  const em = ctx.emitter;
+  const arr = listOfNeighbours(ctx, nbr, attr, sub), { lenLocal } = arr;
   insertionSortF64(ctx, arr);
 
   // Median: empty-set → 0 (matches JS AggregateNode contract); even → mean of
@@ -3974,7 +4060,7 @@ function emitArrayAggregate(
 
   const trackIndex = mode === 'groupOperator' && (op === 'min' || op === 'max');
   const bestIdxLocal = trackIndex ? em.allocLocal(I32) : -1;
-  if (trackIndex) { em.i32Const(0); em.localSet(bestIdxLocal); }
+  if (trackIndex) { em.i32Const(-1); em.localSet(bestIdxLocal); }
 
   if (mode === 'count') em.i32Const(0);
   else if (op === 'sum' || op === 'average') em.f64Const(0);
@@ -4037,6 +4123,7 @@ function emitArrayAggregate(
     });
   });
 
+  if (trackIndex) zeroOfNothing(em, accLocal, bestIdxLocal);
   if (op === 'average') {
     em.localGet(accLocal);
     em.localGet(arr.lenLocal); em.i32ToF64();
@@ -4059,9 +4146,8 @@ function emitArrayAggregate(
 }
 
 /**
- * Multi-source aggregate: each source is a scalar value (or itself an array,
- * but for now we only support scalars here — getNeighborsAttribute as one of
- * many sources isn't yet flattened). Each scalar is computed via
+ * Multi-source aggregate: each source is a scalar value (with a list among them:
+ * `listOfSources`). Each scalar is computed via
  * compileValueNode and combined into a single accumulator using the operation.
  */
 function emitScalarAggregate(
@@ -4229,9 +4315,17 @@ function emitScalarAggregate(
   else if (op === 'or') ctx.emitter.i32Const(0);
   else { ctx.errors.push(`scalarAggregate: unsupported op ${op}`); return null; }
   ctx.emitter.localSet(accLocal);
+  const place = mode === 'groupOperator' && (op === 'min' || op === 'max') ? ctx.emitter.allocLocal(I32) : -1;
 
   // Combine each source
-  for (const ref of sourceRefs) {
+  for (const [i, ref] of sourceRefs.entries()) {
+    if (place >= 0) { // the first of the smallest, as on JS
+      const take = (): void => { pushValueAs(ctx.emitter, ref, F64); ctx.emitter.localSet(accLocal); ctx.emitter.i32Const(i); ctx.emitter.localSet(place); };
+      if (i === 0) { take(); continue; }
+      pushValueAs(ctx.emitter, ref, F64); ctx.emitter.localGet(accLocal); ctx.emitter.op(op === 'min' ? OP_F64_LT : OP_F64_GT);
+      ctx.emitter.ifThen(take);
+      continue;
+    }
     if (mode === 'count') {
       pushCounts(ctx.emitter, ref, node.data.config, inputs);
       ctx.emitter.ifThen(() => {
@@ -4297,6 +4391,7 @@ function emitScalarAggregate(
   }
   if (mode === 'groupOperator') {
     setCachedPort(ctx, node.id, 'result', { localIdx: accLocal, valtype: accValtype });
+    if (place >= 0) setCachedPort(ctx, node.id, 'index', { localIdx: place, valtype: I32 });
   }
 
   return { localIdx: accLocal, valtype: accValtype };
@@ -4532,7 +4627,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         const idxElem = ctx.emitter.allocLocal(I32);
         ctx.emitter.localGet(k);
         emitArrayLoadElem(ctx.emitter, inArr);
-        if (inArr.elemValtype === F64) ctx.emitter.f64ToI32();
+        if (inArr.elemValtype === F64) ctx.emitter.f64ToWhole();
         ctx.emitter.localSet(idxElem);
         // Resolve neighbor cell idx once and stash; used for both parent_match
         // (sub-attr) and the attribute value load.
@@ -4624,7 +4719,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
           em.localGet(outLenLocal); em.i32Const(4); em.op(OP_I32_MUL);
           em.localGet(outOffsetLocal); em.op(OP_I32_ADD);
           em.localGet(i); emitArrayLoadElem(em, a);
-          if (a.elemValtype === F64) em.f64ToI32();
+          if (a.elemValtype === F64) em.f64ToWhole();
           em.i32Store(0, 2);
           em.localGet(outLenLocal); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(outLenLocal);
           em.localGet(i); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(i);
@@ -4638,7 +4733,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
           // bElem = b[j]
           const bElem = em.allocLocal(I32);
           em.localGet(j); emitArrayLoadElem(em, b);
-          if (b.elemValtype === F64) em.f64ToI32();
+          if (b.elemValtype === F64) em.f64ToWhole();
           em.localSet(bElem);
           // walk current out[0..outLen) — if found, skip
           const k2 = em.allocLocal(I32);
@@ -4679,7 +4774,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
           em.localGet(i); em.localGet(a.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
           const aElem = em.allocLocal(I32);
           em.localGet(i); emitArrayLoadElem(em, a);
-          if (a.elemValtype === F64) em.f64ToI32();
+          if (a.elemValtype === F64) em.f64ToWhole();
           em.localSet(aElem);
           const k2 = em.allocLocal(I32);
           const found = em.allocLocal(I32);
@@ -4689,7 +4784,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
             em.loop(() => {
               em.localGet(k2); em.localGet(b.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
               em.localGet(k2); emitArrayLoadElem(em, b);
-              if (b.elemValtype === F64) em.f64ToI32();
+              if (b.elemValtype === F64) em.f64ToWhole();
               em.localGet(aElem);
               em.op(OP_I32_EQ);
               em.ifThen(() => { em.i32Const(1); em.localSet(found); });
@@ -4734,7 +4829,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
 
     if (!isNbrPath) {
       const arrSrc = firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId) && sources.length === 1
-        ? compileArrayNode(firstSrc.nodeId, ctx, firstSrc.portId) : listOfNumbers(ctx, sources);
+        ? compileArrayNode(firstSrc.nodeId, ctx, firstSrc.portId) : listOfSources(ctx, sources);
       if (!arrSrc) return null;
       // Loop over arrSrc, push matching n into out scratch.
       const em = ctx.emitter;
@@ -4886,7 +4981,7 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         // Load idxIn = inArr[k] (packed NI)
         const idxIn = ctx.emitter.allocLocal(I32);
         ctx.emitter.localGet(k); emitArrayLoadElem(ctx.emitter, inArr);
-        if (inArr.elemValtype === F64) ctx.emitter.f64ToI32();
+        if (inArr.elemValtype === F64) ctx.emitter.f64ToWhole();
         ctx.emitter.localSet(idxIn);
         // Resolve neighbor cell idx, stash for parent_match + value load.
         pushNiCellIdx(ctx, idxIn);
@@ -5024,11 +5119,11 @@ const ARRAY_NODE_EMITTERS: Record<string, NodeArrayEmitter> = {
         // a = myArr[k] | 0; b = theirArr[k] | 0
         const a = ctx.emitter.allocLocal(I32);
         ctx.emitter.localGet(k); emitArrayLoadElem(ctx.emitter, myArr);
-        if (myArr.elemValtype === F64) ctx.emitter.f64ToI32();
+        if (myArr.elemValtype === F64) ctx.emitter.f64ToWhole();
         ctx.emitter.localSet(a);
         const b = ctx.emitter.allocLocal(I32);
         ctx.emitter.localGet(k); emitArrayLoadElem(ctx.emitter, theirArr);
-        if (theirArr.elemValtype === F64) ctx.emitter.f64ToI32();
+        if (theirArr.elemValtype === F64) ctx.emitter.f64ToWhole();
         ctx.emitter.localSet(b);
         if (ndDims) {
           // a = clamp(a − min0, 0, d0−1); b = clamp(b − min1, 0, d1−1)
@@ -5318,6 +5413,8 @@ function resolveInputArray(
   if (!src) return null;
   const srcNode = ctx.nodeMap.get(src.nodeId);
   if (!srcNode) return null;
+  const sources = ctx.inputToSources.get(`${node.id}:${portId}`) ?? [];
+  if (joinsLists(ctx, sources)) return listOfSources(ctx, sources);
   if (!ctx.producesArray(srcNode, src.portId)) return null;
   return compileArrayNode(src.nodeId, ctx, src.portId);
 }
@@ -5587,7 +5684,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     const off = ctx.layout.indicatorOffset[id]!;
     const v = inputs['value'] ?? { inline: true, value: 0, valtype: F64 };
     ctx.emitter.i32Const(0);
-    pushValueAs(ctx.emitter, v, F64);
+    pushIndicatorValue(ctx.emitter, node, v);
     ctx.emitter.f64Store(off, 3);
     return true;
   },
@@ -5661,22 +5758,22 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     switch (op) {
       case 'increment':
         if (!v) { ctx.errors.push('updateIndicator increment: missing value'); return false; }
-        pushValueAs(em, v, F64);
+        pushIndicatorValue(em, node, v);
         em.op(OP_F64_ADD);
         break;
       case 'decrement':
         if (!v) { ctx.errors.push('updateIndicator decrement: missing value'); return false; }
-        pushValueAs(em, v, F64);
+        pushIndicatorValue(em, node, v);
         em.op(OP_F64_SUB);
         break;
       case 'max':
         if (!v) { ctx.errors.push('updateIndicator max: missing value'); return false; }
-        pushValueAs(em, v, F64);
+        pushIndicatorValue(em, node, v);
         em.op(OP_F64_MAX);
         break;
       case 'min':
         if (!v) { ctx.errors.push('updateIndicator min: missing value'); return false; }
-        pushValueAs(em, v, F64);
+        pushIndicatorValue(em, node, v);
         em.op(OP_F64_MIN);
         break;
       case 'toggle':
@@ -5870,7 +5967,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
           writeOne(() => {
             ctx.emitter.localGet(k);
             emitArrayLoadElem(ctx.emitter, indexArr!);
-            if (indexArr!.elemValtype === F64) ctx.emitter.f64ToI32();
+            if (indexArr!.elemValtype === F64) ctx.emitter.f64ToWhole();
           });
           ctx.emitter.localGet(k); ctx.emitter.i32Const(1); ctx.emitter.op(OP_I32_ADD); ctx.emitter.localSet(k);
           ctx.emitter.br(0);
@@ -5938,7 +6035,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
           writeOne(() => {
             ctx.emitter.localGet(k);
             emitArrayLoadElem(ctx.emitter, indexArr!);
-            if (indexArr!.elemValtype === F64) ctx.emitter.f64ToI32();
+            if (indexArr!.elemValtype === F64) ctx.emitter.f64ToWhole();
           });
           ctx.emitter.localGet(k); ctx.emitter.i32Const(1); ctx.emitter.op(OP_I32_ADD); ctx.emitter.localSet(k);
           ctx.emitter.br(0);
@@ -6157,7 +6254,7 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
           writeOne(() => {
             em.localGet(k);
             emitArrayLoadElem(em, indexArr!);
-            if (indexArr!.elemValtype === F64) em.f64ToI32();
+            if (indexArr!.elemValtype === F64) em.f64ToWhole();
           });
           em.localGet(k); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(k);
           em.br(0);
@@ -7591,6 +7688,8 @@ export function compileGraphWasm(
   // Composite-type lowering — vector / colour nodes become scalar nodes so the
   // WASM emitters compile them natively (no JS-only clamp). See expandComposites.ts.
   ({ nodes: graphNodes, edges: graphEdges } = expandComposites(graphNodes, graphEdges, model));
+  // What a rule stores fits its place: Yes or No, or a whole number. See storedKinds.ts.
+  ({ nodes: graphNodes, edges: graphEdges } = fitStoredKinds(graphNodes, graphEdges, model, 'cells'));
 
   // Linked Output Mappings — synthesize the auto color pass for `linked`
   // mappings (ephemeral; rebuilt from the live model each compile). After macro

@@ -42,6 +42,7 @@ import { INVALID_NI, packNI, packNI3, NI_ARRAY_PRODUCERS } from '../niCodec';
 import { analyzeSinkScopes, CELL_TOP, type ScopeId, type SinkAnalysisResult } from '../sinkAnalysis';
 import { canonicalizeAccessorEdges } from '../accessorCSE';
 import { walksCopy } from '../flowCopies';
+import { fitStoredKinds } from '../storedKinds';
 import { unshareFlow } from '../unshareFlow';
 import { injectLinkedOutputMappings } from '../linkedOutputMappings';
 import { collapseReroutes } from '../rerouteCollapse';
@@ -857,6 +858,8 @@ function resolveInputArray(ctx: CompileCtx, node: GraphNode, portId: string): Ar
   if (!src) return null;
   const srcNode = ctx.nodeMap.get(src.nodeId);
   if (!srcNode) return null;
+  const sources = ctx.inputToSources.get(`${node.id}:${portId}`) ?? [];
+  if (joinsLists(ctx, sources)) return listOfSources(ctx, node.data.nodeType, sources);
   if (!ctx.producesArray(srcNode, src.portId)) return null;
   return compileArrayNode(ctx, src.nodeId, src.portId);
 }
@@ -1895,15 +1898,16 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
         return emitLet(ctx, 'f32', castTo(fallback, 'f32'), 'rof');
       }
 
-      if (sources.length === 1) {
+      const joined = joinsLists(ctx, sources);
+      if (sources.length === 1 || joined) {
         const src = sources[0]!;
         const srcNode = ctx.nodeMap.get(src.nodeId);
-        if (srcNode && ctx.producesArray(srcNode, src.portId)) {
-          // Single array source: pick at random with fallback guard for empty.
+        if (joined || (srcNode && ctx.producesArray(srcNode, src.portId))) {
+          // An array: pick at random with fallback guard for empty.
           // For len == 0 the idx evaluates to 0; the static `array<T, maxLen>`
           // is zero-initialised, so the `arr[0]` read is well-defined garbage
           // that select() discards in favour of fbCast.
-          const arr = compileArrayNode(ctx, src.nodeId, src.portId);
+          const arr = joined ? listOfSources(ctx, 'getRandom', sources) : compileArrayNode(ctx, src.nodeId, src.portId);
           if (!arr) return null;
           const fbCast = castTo(fallback, arr.elemType);
           const idxName = fresh(ctx, 'roI');
@@ -2524,6 +2528,38 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
 // Aggregate / GroupCounting / GroupOperator — neighbour-loop or scalar-fold
 // ---------------------------------------------------------------------------
 
+type Source = { nodeId: string; portId: string };
+const givesList = (ctx: CompileCtx, { nodeId, portId }: Source): boolean => {
+  const node = ctx.nodeMap.get(nodeId);
+  return !!node && (node.data.nodeType === 'getNeighborsAttribute' || ctx.producesArray(node, portId));
+};
+/** Several wires into an input for a list, and one of them is a list itself. */
+const joinsLists = (ctx: CompileCtx, sources: Source[]): boolean => sources.length > 1 && sources.some(s => givesList(ctx, s));
+
+/** Those wires as one list: the numbers and what the lists hold, one after the other. */
+function listOfSources(ctx: CompileCtx, op: string, sources: Source[]): ArrayRef | null {
+  const parts: Array<ArrayRef | ValueRef> = [];
+  for (const s of sources) {
+    const node = ctx.nodeMap.get(s.nodeId);
+    const part = node?.data.nodeType === 'getNeighborsAttribute' ? materialiseFoldInput(ctx, op, [s], true, node)
+      : givesList(ctx, s) ? compileArrayNode(ctx, s.nodeId, s.portId) : compileValueNode(ctx, s.nodeId, s.portId);
+    if (!part) { ctx.errors.push(`${op}: ${s.nodeId} gives nothing`); return null; }
+    parts.push(part);
+  }
+  // Lists of whole numbers stay so: a place of a neighbour has more digits than an f32 holds.
+  const type = parts.every(p => 'lenName' in p && p.elemType === 'i32') ? 'i32' : 'f32';
+  const all = allocArray(ctx, type, 'fldAll', parts.reduce((sum, p) => sum + ('lenName' in p ? p.maxLen : 1), 0));
+  const add = (x: ValueRef): void => { ctx.lines.push(`    ${all.name}[${all.lenName}] = ${castTo(x, type)}; ${all.lenName} = ${all.lenName} + 1;`); };
+  for (const part of parts) {
+    if (!('lenName' in part)) { add(part); continue; }
+    const k = fresh(ctx, 'fldJ');
+    ctx.lines.push(`  for (var ${k}: i32 = 0; ${k} < ${part.lenName}; ${k} = ${k} + 1) {`);
+    add({ expr: arrLoad(part, k), type: part.elemType });
+    ctx.lines.push(`  }`);
+  }
+  return all;
+}
+
 /** Materialise the `values` input(s) of an aggregate/groupOperator into a
  *  per-thread f32 `var<function>` array — shared by the three ops that need a
  *  random-access / sortable copy (median, uniform random, weightedRandom).
@@ -2533,7 +2569,7 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
  *       parent-match FILTERING (non-matching neighbours are excluded, matching
  *       the JS/WASM iteration semantics so the median/pick operate over the
  *       filtered prefix only)
- *    3. multi-source scalars (each compiled independently)
+ *    3. multi-source scalars (each compiled independently), or with a list among them
  *  Returns null (after pushing an error) on a resolution failure. */
 function materialiseFoldInput(
   ctx: CompileCtx,
@@ -2574,6 +2610,7 @@ function materialiseFoldInput(
     ctx.lines.push(`  }`);
     return tmp;
   }
+  if (joinsLists(ctx, sources)) return listOfSources(ctx, op, sources);
   // Scalar-fold: materialise each scalar source independently.
   const N = sources.length;
   const tmp = allocArray(ctx, 'f32', 'fldSc', N);
@@ -2740,7 +2777,7 @@ function emitAggregateOrCount(
   // groupOperator min/max also tracks index
   const trackIndex = mode === 'groupOperator' && (op === 'min' || op === 'max');
   let bestIdx: { name: string; type: WgslType } | null = null;
-  if (trackIndex) bestIdx = emitVar(ctx, 'i32', '0', 'bi');
+  if (trackIndex) bestIdx = emitVar(ctx, 'i32', '-1', 'bi');
 
   // For count: comparison setup
   let cmpRef: ValueRef | null = null;
@@ -2804,6 +2841,9 @@ function emitAggregateOrCount(
   }
   if (isArrayPath && !fusedNbrAttrPath) {
     arrRef = compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId);
+    if (!arrRef) return null;
+  } else if (joinsLists(ctx, sources)) {
+    arrRef = listOfSources(ctx, mode, sources);
     if (!arrRef) return null;
   }
 
@@ -2889,6 +2929,8 @@ function emitAggregateOrCount(
     ctx.lines.push(`  ${acc.name} = ${acc.name} / max(1.0, f32(${arrRef.lenName}));`);
   }
 
+  // Of an empty list: 0, at Position -1, as on JS.
+  if (bestIdx) ctx.lines.push(`  if (${bestIdx.name} < 0) { ${acc.name} = 0.0; }`);
   const result: ValueRef = { expr: acc.name, type: accType };
   if (mode === 'groupOperator') {
     setCachedPort(ctx, node.id, 'result', result);
@@ -3008,7 +3050,8 @@ function emitGroupStatement(c: NodeEmitContext): ValueRef | null {
 
   const arrRef = sources.length === 1 && !isNbrPath
     && firstSrcNode && ctx.producesArray(firstSrcNode, firstSrc.portId)
-    ? compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId) : null;
+    ? compileArrayNode(ctx, firstSrc.nodeId, firstSrc.portId)
+    : joinsLists(ctx, sources) ? listOfSources(ctx, 'groupStatement', sources) : null;
 
   if (isNbrPath) {
     const srcNode = firstSrcNode!;
@@ -3253,16 +3296,10 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
       ctx.lines.push(`  atomicAdd(&indicators[${idx}u], bitcast<u32>(${sign}(${vi})));`);
       return true;
     }
-    if (isInt && (op === 'max' || op === 'min')) {
-      const vi = castTo(v, 'i32');
-      const fn = op === 'max' ? 'atomicMax' : 'atomicMin';
-      ctx.lines.push(`  ${fn}(&indicators[${idx}u], bitcast<u32>(${vi}));`);
-      return true;
-    }
-
-    // Float (or integer used in float arithmetic): CAS loop. Indicator is a
-    // f32 packed in u32 bits.
-    const vf = castTo(v, 'f32');
+    // A CAS loop: the word holds a decimal's or a whole number's bits, and atomicMax of
+    // a u32 would take a negative number for a very large one.
+    const kind = isInt ? 'i32' : 'f32';
+    const vf = castTo(v, kind);
     const fnExpr = (() => {
       switch (op) {
         case 'increment': return `(_old_f + (${vf}))`;
@@ -3277,8 +3314,8 @@ const FLOW_NODE_EMITTERS: Record<string, NodeFlowEmitter> = {
     if (fnExpr === null) return false;
     ctx.lines.push(`  loop {`);
     ctx.lines.push(`    let _old_u: u32 = atomicLoad(&indicators[${idx}u]);`);
-    ctx.lines.push(`    let _old_f: f32 = bitcast<f32>(_old_u);`);
-    ctx.lines.push(`    let _new_f: f32 = ${fnExpr};`);
+    ctx.lines.push(`    let _old_f: ${kind} = bitcast<${kind}>(_old_u);`);
+    ctx.lines.push(`    let _new_f: ${kind} = ${fnExpr};`);
     ctx.lines.push(`    let _new_u: u32 = bitcast<u32>(_new_f);`);
     ctx.lines.push(`    let _r = atomicCompareExchangeWeak(&indicators[${idx}u], _old_u, _new_u);`);
     ctx.lines.push(`    if (_r.exchanged) { break; }`);
@@ -4190,7 +4227,9 @@ export function compileGraphWebGPU(
   model = vlowered.model;
   // Composite-type lowering — vector / colour nodes become scalar nodes so the
   // WGSL emitters compile them natively (no JS-only clamp). See expandComposites.ts.
-  const lowered = expandComposites(vlowered.nodes, vlowered.edges, model);
+  const scalars = expandComposites(vlowered.nodes, vlowered.edges, model);
+  // What a rule stores fits its place: Yes or No, or a whole number. See storedKinds.ts.
+  const lowered = fitStoredKinds(scalars.nodes, scalars.edges, model, 'cells');
   // Linked Output Mappings — synthesize the auto color pass for `linked`
   // mappings (ephemeral; rebuilt from the live model each compile). MUST rebind
   // `nodes` so the output-mapping emission loop below sees the synthetic root —

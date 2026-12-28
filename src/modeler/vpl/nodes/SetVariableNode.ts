@@ -21,6 +21,6 @@ export const SetVariableNode: NodeTypeDef = {
     void nodeId;
     if (!variableId) return ''; // validation surfaces the missing config
     const safe = variableId.replace(/[^a-zA-Z0-9_]/g, '_');
-    return `_var_${safe} = ${value};\n`;
+    return `_var_${safe} = ${config._cut ? `(${value}) | 0` : value};\n`;
   },
 };

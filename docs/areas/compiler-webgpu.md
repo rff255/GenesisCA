@@ -57,6 +57,7 @@
 
 ### Not implemented on WebGPU (compile-time rejected, worker falls back to JS) — the genuine fundamentals ONLY
 - Async update mode and async-only nodes (`setNeighborhoodAttribute`, `setNeighborAttributeByIndex`, `markCellUpdated`, `setFacingOrientation`, `setNeighborOrientationByIndex`, `moveSelfToNeighbor`). Async = "a write is visible to a later cell this step" — fundamentally serial, no parallel-GPU representation. The user keeps async by picking WASM/JS.
+- **Max and min of a whole number are a compare-and-swap loop over `i32`**, for cells and agents, not `atomicMax` / `atomicMin`: the buffer is `atomic<u32>`, and there -1 is the largest number of all.
 - `updateIndicator` with `toggle` / `next` / `previous` (order-dependent non-commutative mutation of one shared accumulator by parallel writers — the lone node-op-level fundamental; or/and/max/min/inc/dec ARE supported via atomics).
 
 These two are the **complete** WebGPU-grid reject set. f32 precision + per-cell PCG bar NO node.

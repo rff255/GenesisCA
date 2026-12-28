@@ -45,6 +45,9 @@
 
 ---
 
+> **Storing a decimal in a Binary or whole-number place** is the same on every engine: `fitStoredKinds`, see
+> [`compiler-core.md`](compiler-core.md) § *What a rule stores fits its place*.
+
 ## RGBA Colours (alpha through the colour-producer chain — branch `presentation_export`)
 
 Alpha flows end-to-end from every colour **producer** to the `colors` buffer, on all five compilers (JS / WASM / WebGPU × cell + agent), 2D + 3D, grid + agents. Impact map + illustrated plan: [docs/IMPACT_MAP_RGBA_COLORS.md](docs/IMPACT_MAP_RGBA_COLORS.md) / [PLAN_RGBA_COLORS.md](docs/PLAN_RGBA_COLORS.md) (+ `.html`).

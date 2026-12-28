@@ -16,6 +16,6 @@ export const SetIndicatorNode: NodeTypeDef = {
     const idx = Number(config._indicatorIdx ?? -1);
     const value = inputs['value'] || '0';
     void nodeId;
-    return `_indicators[${idx}] = ${value};\n`;
+    return `_indicators[${idx}] = ${config._cut ? `Math.trunc(${value})` : value};\n`;
   },
 };

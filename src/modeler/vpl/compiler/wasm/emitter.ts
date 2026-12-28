@@ -16,7 +16,7 @@ import {
   opBlock, opBr, opBrIf, opF64Const, opF64Load, opF64Store, opI32Const,
   opI32Load, opI32Load8U, opI32Store, opI32Store8, opIf, opLocalGet,
   opLocalSet, opLocalTee, opLoop, opMemoryCopy,
-  OP_ELSE, OP_END, OP_F64_CONVERT_I32_S, OP_I32_TRUNC_F64_S,
+  OP_ELSE, OP_END, OP_F64_CONVERT_I32_S, OP_F64_MIN, OP_I32_TRUNC_F64_S, OP_I32_WRAP_F64,
 } from './encoder';
 
 export class WasmEmitter {
@@ -114,8 +114,15 @@ export class WasmEmitter {
 
   /** Convert top-of-stack i32 → f64 (signed). */
   i32ToF64(): void { this.emit(OP_F64_CONVERT_I32_S); }
-  /** Convert top-of-stack f64 → i32 (signed truncation). */
+  /** Convert top-of-stack f64 → i32 (signed truncation). STOPS THE RUN on NaN, Infinity and
+   *  numbers past 2^31: only for what is known to be small. A value of a rule: `f64ToWhole`. */
   f64ToI32(): void { this.emit(OP_I32_TRUNC_F64_S); }
+  /** The f64 on the stack as JS stores it in an Int32Array: cut, too large wraps around, NaN
+   *  and Infinity (the smallest of an empty list) are 0. */
+  f64ToWhole(): void {
+    this.f64Const(2 ** 62); this.emit(OP_F64_MIN);   // or Infinity would become -1
+    this.emit(OP_I32_WRAP_F64);
+  }
 
   /** memory.copy — pops dst, src, n from the stack (in push order) and copies n bytes. */
   memoryCopy(): void { this.emit(opMemoryCopy()); }
@@ -174,7 +181,7 @@ export function pushValueAs(em: WasmEmitter, v: ValueRef, want: ValType): void {
   pushValue(em, v);
   if (v.valtype !== want) {
     if (want === F64) em.i32ToF64();
-    else em.f64ToI32();
+    else em.f64ToWhole();
   }
 }
 

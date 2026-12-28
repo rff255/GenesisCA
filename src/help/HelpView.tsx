@@ -1415,8 +1415,8 @@ export function HelpView() {
             <tbody>
               <tr><td>Group Counting</td><td>Count neighbors matching a condition (equals, not equals, greater, lesser). Also supports <strong>Between</strong> and <strong>Not Between</strong> for interval counts &mdash; reveals a Compare High input and two picklists for the interval sides; <em>Not Between</em> counts elements outside the interval.</td></tr>
               <tr><td>Group Statement</td><td>Check if all/none/any neighbors satisfy a condition.</td></tr>
-              <tr><td>Group Operator</td><td>Reduce an array: sum, product, max, min, mean, median, AND, OR, pick <em>random</em>, or <em>weighted random</em>. Min/max/random/weighted-random also output the picked <em>position</em>. <em>Weighted Random</em> treats the array as weights and returns the picked weight + index (empty/zero-sum &rarr; index &minus;1); always advances the RNG. Every op runs on all three grid targets (the WebGPU grid sorts median in a per-thread loop and picks random from its per-cell RNG &mdash; the random index differs cross-target by f32/RNG design).</td></tr>
-              <tr><td>Aggregate</td><td>Accepts multiple value connections on a single input port. Operations: Sum, Product, Max, Min, Average, Median. Use to combine values from different sources without needing arrays.</td></tr>
+              <tr><td>Group Operator</td><td>Reduce an array: sum, product, max, min, mean, median, AND, OR, pick <em>random</em>, or <em>weighted random</em>. Min/max/random/weighted-random also output the picked <em>position</em>; min and max of an empty list are 0 at position &minus;1. <em>Weighted Random</em> treats the array as weights and returns the picked weight + index (empty/zero-sum &rarr; index &minus;1); always advances the RNG. Every op runs on all three grid targets (the WebGPU grid sorts median in a per-thread loop and picks random from its per-cell RNG &mdash; the random index differs cross-target by f32/RNG design).</td></tr>
+              <tr><td>Aggregate</td><td>Accepts multiple value connections on a single input port. Operations: Sum, Product, Max, Min, Average, Median. Use to combine values from different sources without needing arrays. A list wired in as well adds all its elements.</td></tr>
             </tbody>
           </table>
 
@@ -1457,8 +1457,8 @@ export function HelpView() {
             <thead><tr><th>Node</th><th>Description</th></tr></thead>
             <tbody>
               <tr><td>Get Indicator</td><td>Read an indicator whose value is a single number — standalone, a linked Total, or a scalar graph metric (nodes / edges / mean degree / max degree / components). For an indicator that counts each value, choose one value in the second list. The frequency of a Decimal and curves by row or column are listed but disabled. A computed value is measured at the start of each generation.</td></tr>
-              <tr><td>Set Indicator</td><td>Set a standalone indicator to a specific value.</td></tr>
-              <tr><td>Update Indicator</td><td>Modify a standalone indicator based on its current value and an input (increment, decrement, max, min, toggle, OR, AND, next, previous).</td></tr>
+              <tr><td>Set Indicator</td><td>Set a standalone indicator to a specific value. An integer indicator holds whole numbers: 2.7 becomes 2.</td></tr>
+              <tr><td>Update Indicator</td><td>Modify a standalone indicator based on its current value and an input (increment, decrement, max, min, toggle, OR, AND, next, previous). With an integer indicator each number is cut to a whole one before it is added, so make the indicator Decimal to add up decimals.</td></tr>
             </tbody>
           </table>
         </section>

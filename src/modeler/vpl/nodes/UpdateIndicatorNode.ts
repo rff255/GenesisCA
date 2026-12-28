@@ -20,8 +20,8 @@ export const UpdateIndicatorNode: NodeTypeDef = {
   },
   compile: (nodeId, config, inputs) => {
     const idx = Number(config._indicatorIdx ?? -1);
-    const value = inputs['value'] || '0';
-    const op = config.operation as string;
+    const op = config.operation as string, given = inputs['value'] || '0';
+    const value = config._cut && op !== 'or' && op !== 'and' ? `Math.trunc(${given})` : given;
     const key = String(idx);
     void nodeId;
     switch (op) {

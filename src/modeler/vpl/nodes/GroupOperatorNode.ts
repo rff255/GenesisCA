@@ -72,18 +72,19 @@ export const GroupOperatorNode: NodeTypeDef = {
         `}`,
       ].join(' ') + '\n';
     }
+    // Of an empty list, as every other operation here: 0, at Position -1.
     if (op === 'max') {
       return [
-        `let _v${nodeId}_index = 0;`,
+        `let _v${nodeId}_index = ${values}.length > 0 ? 0 : -1;`,
         `for (let ${gi} = 1; ${gi} < ${values}.length; ${gi}++) { if (${values}[${gi}] > ${values}[_v${nodeId}_index]) _v${nodeId}_index = ${gi}; }`,
-        `const _v${nodeId}_result = ${values}[_v${nodeId}_index];`,
+        `const _v${nodeId}_result = _v${nodeId}_index < 0 ? 0 : ${values}[_v${nodeId}_index];`,
       ].join(' ') + '\n';
     }
     if (op === 'min') {
       return [
-        `let _v${nodeId}_index = 0;`,
+        `let _v${nodeId}_index = ${values}.length > 0 ? 0 : -1;`,
         `for (let ${gi} = 1; ${gi} < ${values}.length; ${gi}++) { if (${values}[${gi}] < ${values}[_v${nodeId}_index]) _v${nodeId}_index = ${gi}; }`,
-        `const _v${nodeId}_result = ${values}[_v${nodeId}_index];`,
+        `const _v${nodeId}_result = _v${nodeId}_index < 0 ? 0 : ${values}[_v${nodeId}_index];`,
       ].join(' ') + '\n';
     }
 

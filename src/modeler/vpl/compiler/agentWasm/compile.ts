@@ -80,7 +80,7 @@ import {
   OP_I32_GE_S, OP_I32_GT_S, OP_I32_GT_U, OP_I32_LT_S, OP_I32_NE, OP_I32_EQ, OP_I32_EQZ, OP_UNREACHABLE,
   OP_I32_AND, OP_I32_OR, OP_I32_XOR, OP_I32_SHL, OP_I32_SHR_U,
   OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV,
-  OP_F64_ABS, OP_F64_NEG, OP_F64_SQRT, OP_F64_MIN, OP_F64_MAX, OP_F64_FLOOR, OP_F64_CEIL,
+  OP_F64_ABS, OP_F64_NEG, OP_F64_SQRT, OP_F64_MIN, OP_F64_MAX, OP_F64_FLOOR, OP_F64_CEIL, OP_F64_TRUNC,
   OP_DROP,
   OP_F64_EQ, OP_F64_NE, OP_F64_LT, OP_F64_GT, OP_F64_LE, OP_F64_GE,
   OP_F64_CONVERT_I32_S, OP_F64_CONVERT_I32_U, OP_I32_TRUNC_F64_S, OP_I32_TRUNC_SAT_F64_S, OP_SELECT,
@@ -93,6 +93,7 @@ import {
 } from '../../nodes/GetRandomNode';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
 import { listOwner, walksCopy } from '../flowCopies';
+import { fitStoredKinds } from '../storedKinds';
 import { unshareFlow } from '../unshareFlow';
 import { ListSlots, TooManyLists } from '../listSlots';
 import { computeVolatileHoist, drawsBefore } from '../volatileHoist';
@@ -451,16 +452,13 @@ function pushValue(em: WasmEmitter, v: ValueRef): void {
   else em.localGet(v.localIdx);
 }
 
-/** Push a value as the requested valtype. The f64→i32 path uses SATURATING
- *  truncation (NaN→0, ±Inf→saturate) so a NaN/Inf intermediate (an aggregate.max
- *  over an empty array → -Inf, an expression with sin/sqrt) does NOT TRAP — unlike
- *  the shared `pushValueAs`'s `i32.trunc_f64_s`. For finite in-range values it is
- *  bit-identical to plain truncation (so the verified bit-parity is preserved). */
+/** Push a value as the requested valtype. A decimal becomes a whole number as on JS, and NaN
+ *  or Infinity (an aggregate.max over an empty array) does not stop the run: `f64ToWhole`. */
 function pushValueAs(em: WasmEmitter, v: ValueRef, want: typeof I32 | typeof F64): void {
   pushValue(em, v);
   if (v.valtype !== want) {
     if (want === F64) em.op(OP_F64_CONVERT_I32_S);
-    else em.op(OP_I32_TRUNC_SAT_F64_S);
+    else em.f64ToWhole();
   }
 }
 
@@ -558,7 +556,7 @@ function pushArrayElemI32(em: WasmEmitter, arr: AgentArrayRef, kLocal: number): 
   em.localGet(arr.offsetLocal);
   em.localGet(kLocal); em.i32Const(arr.elemBytes); em.op(OP_I32_MUL);
   em.op(OP_I32_ADD);
-  if (arr.elemBytes === 8) { em.f64Load(); em.f64ToI32(); }
+  if (arr.elemBytes === 8) { em.f64Load(); em.f64ToWhole(); }
   else em.i32Load();
 }
 /** Store element `k` of `arr` (value already on stack as the elem type). */
@@ -685,8 +683,8 @@ function emitAgentAttrStore(ctx: AgentWasmCtx, attrId: string): void {
   const em = ctx.em;
   const kind = agentAttrKindOf(ctx, attrId);
   if (kind === 'float64') em.f64Store();
-  else if (kind === 'int32') { em.f64ToI32(); em.i32Store(); }
-  else { em.f64ToI32(); em.i32Store8(); }   // bool: store the low byte (0/1)
+  else if (kind === 'int32') { em.f64ToWhole(); em.i32Store(); }
+  else { em.f64ToWhole(); em.i32Store8(); }   // bool: store the low byte (0/1)
 }
 
 // ---------------------------------------------------------------------------
@@ -985,9 +983,8 @@ function emitSetBondAttribute(ctx: AgentWasmCtx, node: GraphNode): void {
   const store = (slotLocal: number) => {
     pushBondAttrAddr(ctx, attrId, slotLocal, off);
     em.localGet(val);
-    // int32 regions truncate toward zero — the JS `Int32Array[i] = x` semantics
-    // (OP_I32_TRUNC_SAT_F64_S, non-trapping on NaN/Inf like ToInt32).
-    if (isF64) em.f64Store(); else { em.f64ToI32(); em.i32Store(); }
+    // int32 regions truncate toward zero — the JS `Int32Array[i] = x` semantics.
+    if (isF64) em.f64Store(); else { em.f64ToWhole(); em.i32Store(); }
   };
   // own side
   const ownSlot = emitBondSlotLocal(ctx, node, 'partnerId');
@@ -2343,8 +2340,35 @@ function resolveInputArray(ctx: AgentWasmCtx, node: GraphNode, portId: string): 
     // a single SCALAR source → a length-1 array (matches JS `[scalar]`).
     return materialiseScalars(ctx, [s]);
   }
-  // multiple scalar sources → a scratch f64 array (matches JS `[s0, s1, ...]`).
-  return materialiseScalars(ctx, sources);
+  // several wires → a scratch f64 array (matches JS `[s0, ...list, s1]`).
+  return sources.some(ctx.givesList) ? joinWires(ctx, sources) : materialiseScalars(ctx, sources);
+}
+
+/** Several wires of which one is a list: the numbers and what the lists hold, one after the other. */
+function joinWires(ctx: AgentWasmCtx, sources: Array<{ nodeId: string; portId: string }>): AgentArrayRef {
+  const em = ctx.em;
+  const parts = sources.map(s => (ctx.givesList(s) ? compileArrayNode(ctx, s.nodeId, s.portId) : compileValueNode(ctx, s.nodeId, s.portId)));
+  const lists = parts.filter((p): p is AgentArrayRef => 'lenLocal' in p), numbers = parts.length - lists.length;
+  const len = em.allocLocal(I32), at = em.allocLocal(I32), k = em.allocLocal(I32);
+  em.i32Const(numbers);
+  for (const l of lists) { em.localGet(l.lenLocal); em.op(OP_I32_ADD); }
+  em.localSet(len);
+  const all = allocScratch(ctx, len, numbers + lists.reduce((sum, l) => sum + l.most, 0), 8, true);
+  em.i32Const(0); em.localSet(at);
+  const store = (pushNumber: () => void): void => {
+    storeArrayElemAddr(em, all, at); pushNumber(); em.f64Store();
+    em.localGet(at); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(at);
+  };
+  for (const part of parts) {
+    if (!('lenLocal' in part)) { store(() => pushValueAs(em, part, F64)); continue; }
+    em.i32Const(0); em.localSet(k);
+    em.block(() => { em.loop(() => {
+      em.localGet(k); em.localGet(part.lenLocal); em.op(OP_I32_GE_S); em.brIf(1);
+      store(() => pushArrayElemF64(em, part, k));
+      em.localGet(k); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(k); em.br(0);
+    }); });
+  }
+  return all;
 }
 
 /** Materialise a list of scalar sources into a fresh f64 scratch array. */
@@ -2868,11 +2892,10 @@ function emitGroupOperator(ctx: AgentWasmCtx, node: GraphNode, a: AgentArrayRef,
       em.ifThen(() => { em.localGet(gi); em.localSet(idxLoc); });
       em.localGet(gi); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(gi); em.br(0);
     }); });
-    // result = arr[idx] (when empty, idx stays 0 and arr[0] is oob → 0; JS reads undefined
-    // → NaN, but the position-ops are hidden/unused on empty; mirror len>0 guard)
+    // Of an empty list: 0, at Position -1, as on JS.
     em.f64Const(0); em.localSet(resLoc);
     em.localGet(a.lenLocal); em.i32Const(0); em.op(OP_I32_GT_S);
-    em.ifThen(() => { pushArrayElemF64(em, a, idxLoc); em.localSet(resLoc); });
+    em.ifThenElse(() => { pushArrayElemF64(em, a, idxLoc); em.localSet(resLoc); }, () => { em.i32Const(-1); em.localSet(idxLoc); });
     return finish();
   }
   // sum/mul/mean/and/or — index = -1
@@ -3124,7 +3147,11 @@ function compileFlowNode(ctx: AgentWasmCtx, nodeId: string): void {
     case 'setVariable': {
       const variableId = (node.data.config?.['variableId'] as string) || '';
       const local = variableId ? ctx.varLocals.get(variableId) : undefined;
-      if (local !== undefined) { pushValueInputF64(ctx, node, 'value', 0); em.localSet(local); }
+      if (local !== undefined) {
+        pushValueInputF64(ctx, node, 'value', 0);
+        if (node.data.config?._cut) { em.f64ToWhole(); em.i32ToF64(); }
+        em.localSet(local);
+      }
       compileFlowChain(ctx, node.id, 'next');
       break;
     }
@@ -3349,7 +3376,7 @@ function compileFlowNode(ctx: AgentWasmCtx, nodeId: string): void {
     }
     case 'setIndicator': {
       const idxN = (node.data.config?.['_indicatorIdx'] as number) ?? -1;
-      if (idxN >= 0) { em.i32Const(0); pushValueInputF64(ctx, node, 'value', 0); em.f64Store(ctx.layout.indicatorsOffset + idxN * 8, 3); }
+      if (idxN >= 0) { em.i32Const(0); pushIndicatorValue(ctx, node, 0); em.f64Store(ctx.layout.indicatorsOffset + idxN * 8, 3); }
       compileFlowChain(ctx, node.id, 'next');
       break;
     }
@@ -3522,7 +3549,7 @@ function emitSetArrayElement(ctx: AgentWasmCtx, node: GraphNode): void {
   em.ifThen(() => {
     storeArrayElemAddr(em, arr, i);
     pushValueInputF64(ctx, node, 'value', 0);
-    if (arr.elemBytes === 8) em.f64Store(); else { em.f64ToI32(); em.i32Store(); }
+    if (arr.elemBytes === 8) em.f64Store(); else { em.f64ToWhole(); em.i32Store(); }
   });
 }
 
@@ -3556,6 +3583,12 @@ function emitUpdateAttribute(ctx: AgentWasmCtx, node: GraphNode): void {
 
 /** Update Indicator — all ops (the agent loop is sequential, so toggle/next/prev
  *  are well-defined, unlike WebGPU's parallel writers). */
+/** The number for an indicator; for a whole-number one it is cut (storedKinds.ts). */
+function pushIndicatorValue(ctx: AgentWasmCtx, node: GraphNode, fallback: number): void {
+  pushValueInputF64(ctx, node, 'value', fallback);
+  if (node.data.config?._cut) ctx.em.op(OP_F64_TRUNC);
+}
+
 function emitUpdateIndicator(ctx: AgentWasmCtx, node: GraphNode): void {
   const em = ctx.em;
   const cfg = node.data.config as Record<string, unknown>;
@@ -3567,10 +3600,10 @@ function emitUpdateIndicator(ctx: AgentWasmCtx, node: GraphNode): void {
   const cur = em.allocLocal(F64); em.i32Const(0); em.f64Load(off, 3); em.localSet(cur);
   const next = em.allocLocal(F64);
   switch (op) {
-    case 'increment': em.localGet(cur); pushValueInputF64(ctx, node, 'value', 1); em.op(OP_F64_ADD); em.localSet(next); break;
-    case 'decrement': em.localGet(cur); pushValueInputF64(ctx, node, 'value', 1); em.op(OP_F64_SUB); em.localSet(next); break;
-    case 'max': em.localGet(cur); pushValueInputF64(ctx, node, 'value', 0); em.op(OP_F64_MAX); em.localSet(next); break;
-    case 'min': em.localGet(cur); pushValueInputF64(ctx, node, 'value', 0); em.op(OP_F64_MIN); em.localSet(next); break;
+    case 'increment': em.localGet(cur); pushIndicatorValue(ctx, node, 1); em.op(OP_F64_ADD); em.localSet(next); break;
+    case 'decrement': em.localGet(cur); pushIndicatorValue(ctx, node, 1); em.op(OP_F64_SUB); em.localSet(next); break;
+    case 'max': em.localGet(cur); pushIndicatorValue(ctx, node, 0); em.op(OP_F64_MAX); em.localSet(next); break;
+    case 'min': em.localGet(cur); pushIndicatorValue(ctx, node, 0); em.op(OP_F64_MIN); em.localSet(next); break;
     case 'toggle': em.localGet(cur); em.f64Const(0); em.op(OP_F64_EQ); em.i32ToF64(); em.localSet(next); break;
     case 'next': em.localGet(cur); em.f64ToI32(); em.i32Const(1); em.op(OP_I32_ADD); em.i32Const(tagLen); em.op(OP_I32_REM_S); em.i32ToF64(); em.localSet(next); break;
     case 'previous': em.localGet(cur); em.f64ToI32(); em.i32Const(1); em.op(OP_I32_SUB); em.i32Const(tagLen); em.op(OP_I32_ADD); em.i32Const(tagLen); em.op(OP_I32_REM_S); em.i32ToF64(); em.localSet(next); break;
@@ -5721,6 +5754,8 @@ function flattenAgentGraph(nodes: GraphNode[], edges: GraphEdge[], model: CAMode
   // the gate + emitter see the graph, so a vector agent model runs on WASM (the
   // lowered arithmeticOperator/getConstant nodes are in the agent allowlist).
   ({ nodes: n, edges: e } = expandComposites(n, e, model));
+  // What a rule stores fits its place: Yes or No, or a whole number. See storedKinds.ts.
+  ({ nodes: n, edges: e } = fitStoredKinds(n, e, model, 'agents'));
   // Flow wires that meet: each path gets its own copy of a node that would otherwise
   // read a value too early. See unshareFlow.ts.
   ({ nodes: n, edges: e } = unshareFlow(n, e, model));

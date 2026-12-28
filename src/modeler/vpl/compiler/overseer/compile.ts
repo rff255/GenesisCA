@@ -207,7 +207,7 @@ export function compileOverseerGraph(
       const sources = inputToSources.get(key);
       if (isArray && sources && sources.length > 1) {
         for (const s of sources) emitValueNode(s.nodeId, into, emitted, indent);
-        inputVars[portId] = `[${sources.map(s => refFor(s.nodeId, s.portId).ref).join(', ')}]`;
+        inputVars[portId] = `[${sources.map(s => (sourceYieldsArray(s.nodeId, s.portId) ? '...' : '') + refFor(s.nodeId, s.portId).ref).join(', ')}]`;
         return;
       }
       const source = inputToSource.get(key);
