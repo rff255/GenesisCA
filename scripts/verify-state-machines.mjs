@@ -1931,7 +1931,7 @@ const CONTROLS = [
   breaks('indicators count cells without the attribute, WASM', 'G the worker, indicators', ['const has = cellHasAttr(cellAttrs.find(a => a.id === def.attrId));', 'const has = cellHasAttr(undefined);', WORKER]),
   breaks('indicators look at one parent, WASM', 'G the worker, indicators', ['parents.every(p =>', 'parents.some(p =>', WORKER]),
   breaks('indicators count cells without the attribute, JS', 'G the worker, indicators', ["`(${parentMatchExprJS(subInf.owners, '_i', 'w')})`", "'true'", 'src/modeler/vpl/compiler/compile.ts']),
-  breaks('an indicator in a formula has no position', 'A counts of others', ['...(readable ? {} : { _indicatorIdx })', '...(readable ? {} : { _nothing: _indicatorIdx })']),
+  breaks('an indicator in a formula has no position', 'A counts of others', ['n.data.config._indicatorIdx = (model.indicators', 'n.data.config._nothing = (model.indicators', 'src/modeler/vpl/compiler/webgpu/compile.ts']),
   breaks('a random number is drawn once for good', 'C', ["_port_max: number(x.max, 'the maximum')", '_port_max: x.min']),
   breaks('a machine may run itself', 'D a machine that runs itself', ['if (path.includes(attr)) {', 'if (false) {']),
   breaks('a machine may run under any event', 'D run under', ['if (OTHER_ROOTS[type]) fail(', 'if (false) fail(']),

@@ -255,11 +255,6 @@ class Builder {
   }
 }
 
-const indicatorAt = (model: CAModel, id: string): number | undefined => {
-  const at = model.indicators.findIndex(i => i.id === id);
-  return at >= 0 ? at : undefined;
-};
-
 /** `a` is one of `options`. */
 const oneOf = (name: string, options: readonly number[]): string =>
   (options.length > 0 ? `(${options.map(o => `${name} == ${o}`).join(' OR ')})` : 'false');
@@ -733,13 +728,11 @@ class Lowering {
       }
       case 'indicator': {
         const ind = this.model.indicators.find(i => i.id === x.indicatorId);
-        const blocker = ind && indicatorReadBlocker(ind, x.category, this.model);
+        if (!ind) return no('its indicator is missing.');
+        const blocker = indicatorReadBlocker(ind, x.category, this.model);
         if (blocker) no(`"${ind.name}" ${blocker}.`);
-        // The WebGPU compile reads the position the JS compile stamped on the user's own
-        // node; this one is new each time, so it carries its position from the start.
-        const _indicatorIdx = indicatorAt(this.model, x.indicatorId) ?? no('its indicator is missing.');
         return {
-          node: b.node('getIndicator', { indicatorId: x.indicatorId, ...(readable ? {} : { _indicatorIdx }), ...(x.category ? { category: x.category } : {}) }),
+          node: b.node('getIndicator', { indicatorId: x.indicatorId, ...(x.category ? { category: x.category } : {}) }),
           port: 'value',
         };
       }
