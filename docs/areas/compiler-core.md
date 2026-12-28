@@ -686,6 +686,22 @@ The once-per-firing-generation counterpart to the PER-AGENT `Agent Periodic Step
 
 **THE RENAME THAT CAME WITH THEM.** `periodicStep`'s label became **`Agent Periodic Step`** (the type id is unchanged — ids are never renamed). The user's report is the whole justification: *"it got me very confused into thinking that it was a global periodic step"*. The two names are deliberately **first-word-distinct** — "Agent Periodic **Step**" vs "**Population** Periodic **Event**" — because the confusion was about SCANNING a name, so a shared prefix would have reproduced it.
 
+### A node under an event that cannot run it
+
+The function of an event has only what its parameters give. `gridInit` / `gridPeriodic` have no `idx`; `agentInit`,
+`agentPeriodic` and a spawner `agentInputMapping` have no agent; `markCellUpdated` needs the `_skipped` of a running
+generation. A node that asks for more used to compile and fail in the worker with a bare `idx is not defined`.
+
+- **One answer, [misplacedNodes.ts](src/modeler/vpl/nodes/misplacedNodes.ts), asked by both sides**: the compiler leaves
+  the function out and returns the sentence as its error, the editor marks the node with the same sentence (and every
+  macro on the way to it). `NEEDS_THE_STEP` (`agent-capabilities.md`) goes through it too.
+- **The lists are `needsOne.ts`**, shared with the machines of a whole model. A new node that emits `idx` belongs there:
+  `verify-model-machines.mjs` section D compiles every node under every such event with the rule switched off, asks
+  TypeScript which names the function does not have, and fails for a node too few or too many.
+- ⚠ **Marked is not always refused, on the agents' side.** Get Agent Position, Get Agent Attribute, Get Agent Radius and
+  Set Velocity without a wired Agent do nothing there by design (they give 0). They are marked, and the function runs:
+  `failsWithoutAgent` looks at the emitted code.
+
 ### The architecture — the Grid Init Event's, verbatim
 Each root compiles to **ONE JS function the worker executes**, on JS, WASM and WebGPU alike. The WASM/WebGPU **step** compilers only walk the `step` / `initEvent` / mapping (and behaviour) roots, so they never see `gridPeriodic` or `agentPeriodic` — **no per-target emit, no supported-type set to widen, no capability gate to change**, and ALL-TARGET delivery holds by construction rather than by care. `AGENT_WASM_CPU_ROOT_TYPES` gains `agentPeriodic`, which is what makes `gen-capability-docs` classify it `exempt` on both agent targets (the generated `agentGapsWasm` / `agentGapsWebgpu` stay **0**).
 

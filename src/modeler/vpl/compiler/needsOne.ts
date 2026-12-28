@@ -67,8 +67,12 @@ export const AGENT_SELF_ONLY_WHEN_UNWIRED: Record<string, string> = {
   setTargetRadius: 'agentId',
 };
 
-/** The same for the Cells graph: nodes about "this cell". A Grid Periodic Event runs once,
- *  for no cell, and its generated function has no cell number to read or write.
+/** Self-only nodes that are not when they name a Model Attribute. In the Cells graph they are
+ *  not in the list below at all, so whoever asks that one asks this one too. */
+export const WHOLE_MODEL_WHEN_NAMED: ReadonlySet<string> = new Set(['isInState', 'runStateMachine', 'setAttribute']);
+
+/** The same for the Cells graph: nodes about "this cell". A Grid Init Event and a Grid
+ *  Periodic Event run once, for no cell, and their functions have no cell number to use.
  *  `scripts/verify-model-machines.mjs` runs every node there and fails when this list has
  *  one too few or one too many. */
 export const CELL_SELF_ONLY_TYPES: ReadonlySet<string> = new Set<string>([

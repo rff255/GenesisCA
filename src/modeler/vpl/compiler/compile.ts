@@ -6,7 +6,7 @@ import { buildAgentAbiParams, findsNearby, type AgentAbiShape } from './agentAbi
 import { getAllNodeDefs, getNodeDef } from '../nodes/registry';
 import { CURRENT_VIEWER_SENTINEL } from '../nodes/SetCellLooksNode';
 import { hemifieldArraysUsed } from '../nodes/SenseHemifieldNode';
-import { stepNodesUnder } from '../nodes/needsTheStep';
+import { failsWithoutAgent, misplacedNodes } from '../nodes/misplacedNodes';
 import { parseHandleId, type CompileContext } from '../types';
 import { classifyLoopInvariant } from './loopInvariant';
 import { safeId } from './identifierSafe';
@@ -1979,6 +1979,19 @@ export function compileGraph(
   // (collapseReroutes contributes NO origin entries: it only DROPS relay nodes,
   //  it never synthesizes one, so there is nothing a record could land on.)
   ({ nodes: graphNodes, edges: graphEdges } = collapseReroutes(graphNodes, graphEdges));
+  // A node under an event that cannot run it: the event is left out and the message names the
+  // node, instead of "idx is not defined" from the worker. Each attribute slot is a node here,
+  // as it is for the mark in the editor (misplacedNodes.ts).
+  let misplacedError: string | undefined;
+  {
+    const single = expandMultiAttrs(graphNodes, graphEdges, model);
+    const misplaced = misplacedNodes(single.nodes, single.edges, model);
+    if (misplaced.length > 0) {
+      misplacedError = misplaced[0]!.why;
+      const out = new Set(misplaced.map(m => m.root));
+      graphNodes = graphNodes.filter(n => !out.has(n.id));
+    }
+  }
   // Composite (vector / colour) SHAPE mismatches — the same "report by NAME"
   // discipline as the dangling-reference gate, for a wire `expandComposites`
   // cannot lower. `isValidConnection` refuses to create one, so this only fires
@@ -2882,6 +2895,7 @@ export function compileGraph(
 
   const error = asyncValidationError
     ?? variegatedValidationError
+    ?? misplacedError
     ?? (!stepNode ? 'No Generation Step node found. Add one: the rules of the cells start there.' : undefined);
 
   return {
@@ -3445,13 +3459,14 @@ export function compileAgentGraph(
   // Collected error messages for the single-agent and the Output Mapping functions: a
   // broken one is left out and named, and must not take the rest with it.
   const omErrors: string[] = [];
-  /** What stops a single-agent function: a node that only the agents' step can serve. */
-  const outsideStep = (root: GraphNode, kind: 'division' | 'input'): string => stepNodesUnder(root, kind, drawn.nodes, drawn.edges)[0]?.why ?? '';
+  /** What an event cannot run (misplacedNodes.ts). */
+  const misplaced = misplacedNodes(drawn.nodes, drawn.edges, model);
+  const notUnder = (root: GraphNode): string => misplaced.find(m => m.root === root.id)?.why ?? '';
 
   // --- Division Event (single-agent function, runs per daughter) ---
   let divisionCode = '';
   const divNode = agentNodes.find(n => n.data.nodeType === 'divisionEvent');
-  const noDivision = divNode ? outsideStep(divNode, 'division') : '';
+  const noDivision = divNode ? notUnder(divNode) : '';
   if (noDivision) omErrors.push(`Division Event: ${noDivision}`);
   if (divNode && !noDivision) {
     const dv = compileRoot(
@@ -3554,6 +3569,8 @@ export function compileAgentGraph(
       ...(trace ? [] : ['  _rngState[0] = _rs;']),
       '})',
     ].join('\n');
+    const why = notUnder(initNode);
+    if (why && failsWithoutAgent(initCode)) { initCode = ''; omErrors.push(`Agent Init Event: ${why}`); }
   }
 
   // --- Population Periodic Events (GLOBAL once-per-FIRING-generation functions) --
@@ -3574,38 +3591,38 @@ export function compileAgentGraph(
     const pId = pNode.id;
     const pVars = buildVariableJS(model.agentVariables || []);
     if (trace) traceParamNames[traceAgentPeriodicKey(pId)] = [...splitParams(buildAgentInitParams(model)), '_tr'];
-    periodicCodes.push({
-      period, phase,
-      code: [
-        `(function(${buildAgentInitParams(model)}${trace ? ', _tr' : ''}) {`,
-        ...pScratch,
-        ...viewerHoistLines,
-        ...pVars.preLoop,
-        // Local Variable scalar `let`s + array fills — ONCE per firing (no loop).
-        ...pVars.inLoopReset.map(l => l.trimStart()).map(l => '  ' + l),
-        // Value-out preamble — the Agent Init Event's, plus `stepIndex`.
-        `  const _v${pId}_worldWidth = _fieldW;`,
-        `  const _v${pId}_worldHeight = _fieldH;`,
-        // worldDepth derived from the threaded field dims (`_fieldD` is NOT in the
-        // 'init' ABI) — the Agent Init Event's own trick, so no ABI change.
-        ...(is3d ? [`  const _v${pId}_worldDepth = (_fieldW > 0 && _fieldH > 0) ? Math.round(_fieldTotal / (_fieldW * _fieldH)) : 1;`] : []),
-        `  const _v${pId}_seedIndexBase = _agentSeedBase;`,
-        // `_generation` is guaranteed threaded: the root's presence makes
-        // `agentUsesGeneration` true (generationUse.ts rule 3).
-        `  const _v${pId}_stepIndex = Math.floor(_generation / ${period});`,
-        ...(trace
-          ? ['worldWidth', 'worldHeight', ...(is3d ? ['worldDepth'] : []), 'seedIndexBase', 'stepIndex']
-            .map(portId => `  _tr.v(${JSON.stringify(pId)}, ${JSON.stringify(portId)}, _v${pId}_${portId});`)
-          : []),
-        '  let _rs = _rngState[0] || 0x12345678;',
-        ...pv.preLoopValueLines,
-        ...pv.valueLines,
-        '',
-        ...pv.flowLines,
-        ...(trace ? [] : ['  _rngState[0] = _rs;']),
-        '})',
-      ].join('\n'),
-    });
+    const code = [
+      `(function(${buildAgentInitParams(model)}${trace ? ', _tr' : ''}) {`,
+      ...pScratch,
+      ...viewerHoistLines,
+      ...pVars.preLoop,
+      // Local Variable scalar `let`s + array fills — ONCE per firing (no loop).
+      ...pVars.inLoopReset.map(l => l.trimStart()).map(l => '  ' + l),
+      // Value-out preamble — the Agent Init Event's, plus `stepIndex`.
+      `  const _v${pId}_worldWidth = _fieldW;`,
+      `  const _v${pId}_worldHeight = _fieldH;`,
+      // worldDepth derived from the threaded field dims (`_fieldD` is NOT in the
+      // 'init' ABI) — the Agent Init Event's own trick, so no ABI change.
+      ...(is3d ? [`  const _v${pId}_worldDepth = (_fieldW > 0 && _fieldH > 0) ? Math.round(_fieldTotal / (_fieldW * _fieldH)) : 1;`] : []),
+      `  const _v${pId}_seedIndexBase = _agentSeedBase;`,
+      // `_generation` is guaranteed threaded: the root's presence makes
+      // `agentUsesGeneration` true (generationUse.ts rule 3).
+      `  const _v${pId}_stepIndex = Math.floor(_generation / ${period});`,
+      ...(trace
+        ? ['worldWidth', 'worldHeight', ...(is3d ? ['worldDepth'] : []), 'seedIndexBase', 'stepIndex']
+          .map(portId => `  _tr.v(${JSON.stringify(pId)}, ${JSON.stringify(portId)}, _v${pId}_${portId});`)
+        : []),
+      '  let _rs = _rngState[0] || 0x12345678;',
+      ...pv.preLoopValueLines,
+      ...pv.valueLines,
+      '',
+      ...pv.flowLines,
+      ...(trace ? [] : ['  _rngState[0] = _rs;']),
+      '})',
+    ].join('\n');
+    const why = notUnder(pNode);
+    if (why && failsWithoutAgent(code)) omErrors.push(`Population Periodic Event: ${why}`);
+    else periodicCodes.push({ period, phase, code });
   }
 
   // --- Agent Output Mappings — compile EVERY `agentOutputMapping` root in the
@@ -3677,8 +3694,8 @@ export function compileAgentGraph(
         // (a `self`), `spawner` = once per brush application (no self, but the
         // brush geometry + the spawn closures).
         const isSpawner = inputBrushKindForNode('agentInputMapping', imNode.data.config, model) === 'spawner';
-        const why = isSpawner ? '' : outsideStep(imNode, 'input');
-        if (why) throw new Error(why);
+        const why = notUnder(imNode);
+        if (why && !isSpawner) throw new Error(why);
         const r = compileRoot(
           imNode, 'do', nodeMap, inputToSource, inputToSources, flowOutputToTargets,
           loopInvariant, fusion, agentNodes, agentEdges, model, trace,
@@ -3733,6 +3750,7 @@ export function compileAgentGraph(
           ...(trace ? [] : ['  _rngState[0] = _rs;']),
           '})',
         ].join('\n');
+        if (why && failsWithoutAgent(code)) throw new Error(why);
         // `channels` MUST come from the SAME `imResolved` the leading params were
         // emitted from — the whole point is that the worker's arity check mirrors
         // this emit rather than assuming the legacy 3.

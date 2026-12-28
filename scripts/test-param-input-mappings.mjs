@@ -49,7 +49,7 @@ export {
   defaultImageChannelSources, imageChannelSourceLabel,
 } from '../src/model/inputMappingParams.ts';
 export { gridifyImage } from '../src/simulator/imageMapping.ts';
-export { detectMissingConfig, detectAgentInitContextIssue } from '../src/modeler/vpl/nodes/nodeValidation.ts';
+export { detectMissingConfig, detectMisplacedNode } from '../src/modeler/vpl/nodes/nodeValidation.ts';
 export { setActiveGraphKind } from '../src/modeler/vpl/graphState.ts';
 export {
   LEGACY_PARAM, LEGACY_COLOR_PARAM_KEY,
@@ -1312,13 +1312,13 @@ console.log('== 12. BRUSH KINDS — Editor vs Spawner (real closures, real store
     const model = modelOf('spawner');
     model.agentGraphNodes = g.nodes; model.agentGraphEdges = g.edges;
     M.setActiveGraphKind('agents');
-    const issues = M.detectAgentInitContextIssue(pos.id, model);
+    const issues = M.detectMisplacedNode(pos.id, model);
     check('a self-reader in a SPAWNER graph is badged', issues.length === 1, JSON.stringify(issues));
     check('...and the badge names the SPAWNER root, not the Init Event',
-      (issues[0] ?? '').includes('SPAWNER'), issues[0] ?? '');
+      (issues[0] ?? '').includes('with a Spawner brush'), issues[0] ?? '');
     const editorModel = { ...model, agentMappings: [brushMapping({})] };
     check('NEG: the same graph under the EDITOR kind is fine (it HAS a self)',
-      M.detectAgentInitContextIssue(pos.id, editorModel).length === 0);
+      M.detectMisplacedNode(pos.id, editorModel).length === 0);
     M.setActiveGraphKind('cells');
   }
 }

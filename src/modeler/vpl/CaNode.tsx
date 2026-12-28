@@ -5,7 +5,7 @@ import { getNodeDef } from './nodes/registry';
 import { CURRENT_VIEWER_SENTINEL } from './nodes/SetCellLooksNode';
 import { ARITHMETIC_UNARY_OPS } from './nodes/ArithmeticOperatorNode';
 import { VECTOR_OP_COLLAPSED_LABELS } from './nodes/VectorOpNode';
-import { detectMissingConfig, detectCapabilityRequirements, detectWebGPUIncompatibilities, detectWasmIncompatibilities, countMacroSubgraphIssues, detectAgentInitContextIssue } from './nodes/nodeValidation';
+import { detectMissingConfig, detectCapabilityRequirements, detectWebGPUIncompatibilities, detectWasmIncompatibilities, countMacroSubgraphIssues, detectMisplacedNode } from './nodes/nodeValidation';
 import { modelAttrWriteIssues } from './nodes/modelAttrWriteIssues';
 import { categoryChoice } from '../../model/indicatorCategory';
 import { linkedAttributeOf } from '../../model/indicatorSource';
@@ -1338,7 +1338,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       // Init-vs-Behaviour footgun: a per-agent (self) node wired into the Agent
       // Init Event (which has no per-agent `idx` loop) — a design-time warning
       // instead of the cryptic "init compile failed: idx is not defined" at runtime.
-      const initCtx = [...detectAgentInitContextIssue(id, model),
+      const initCtx = [...detectMisplacedNode(id, model),
         ...(nodeData.nodeType === 'setAttribute' || nodeData.nodeType === 'macro' ? modelAttrWriteIssues(id, model) : [])];
       const own = useWebGPU
         ? [...base, ...capability, ...initCtx, ...detectWebGPUIncompatibilities(nodeData.nodeType, nodeData.config, model)]
@@ -1408,7 +1408,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
       model.properties.updateMode,
       model.properties.dimension,
       model.variegatedCells?.enabled,
-      // detectAgentInitContextIssue walks the agent graph (flow + value cone from
+      // detectMisplacedNode walks the agent graph (flow + value cone from
       // the agentInit root) — recompute the badge when the agent graph changes.
       id,
       model.agentGraphNodes,

@@ -11,7 +11,8 @@
 //       and asynchronous, 2D and 3D, sparse stepping; steps in batches and one by one.
 //   B - chance: an arrow with a random number, at the rate it asks for, the same on JS and WASM.
 //   C - what is refused, on every engine, and that the message says where it can be done.
-//   D - the lists of nodes that need one cell or agent, against the generated code.
+//   D - nodes under an event that cannot run them: refused by name and marked in the editor,
+//       and only those whose function would ask for what the event does not have.
 //   E - what the worker reports: the start values, the count of outside changes.
 //   Z - NEGATIVE CONTROLS, always run: the same suite over a source mutated in memory must
 //       FAIL, in the section named.
@@ -19,6 +20,7 @@
 // Run from the repo root:  node scripts/verify-model-machines.mjs
 //   --write <dir>   also write the models of A for a real graphics card (model-machine-gpu-page.mjs)
 import { build } from 'esbuild';
+import ts from 'typescript';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { spawn } from 'child_process';
 import { tmpdir } from 'os';
@@ -42,7 +44,7 @@ export { engineIndicators, ruleUse } from './src/modeler/vpl/compiler/graphScans
 export { CELL_SELF_ONLY_TYPES, AGENT_SELF_ONLY_TYPES, AGENT_SELF_ONLY_WHEN_UNWIRED } from './src/modeler/vpl/compiler/needsOne.ts';
 export { OTHER_EVENTS, WHOLE_MODEL_ROOTS } from './src/modeler/vpl/compiler/modelAttrWrites.ts';
 export { getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
-export { isNodeAvailable } from './src/modeler/vpl/nodes/nodeValidation.ts';
+export { isNodeAvailable, detectMisplacedNode } from './src/modeler/vpl/nodes/nodeValidation.ts';
 export { setActiveGraphKind } from './src/modeler/vpl/graphState.ts';
 export { describeGenerationPipeline } from './src/model/generationPipeline.ts';
 export { diagnoseTargets } from './src/model/targetDiagnosis.ts';
@@ -369,7 +371,7 @@ async function suite(M, sections, log, { random = [0, RANDOM], untilOne = false 
     check('B the same on JS and WASM', counts[0] === counts[1] ? '' : String(counts));
   }
   if (sections.includes('C')) refusals(M, check);
-  if (sections.includes('D')) needsOne(M, check);
+  if (sections.includes('D')) await misplaced(M, check);
   if (sections.includes('E')) await reports(M, check);
   if (sections.includes('F')) await foretold(M, check, log);
   return { passed, failed };
@@ -412,32 +414,49 @@ function refusals(M, check) {
   refused('a value that the tag does not have', /byKind.*"gone"/, own, reads('gone'));
 }
 
-/** Section D: each node, alone under the event that runs once: does its code name one cell or agent? */
-function needsOne(M, check) {
+/** Section D: each node under each event that cannot run them all (misplacedNodes.ts). A node
+ *  whose function would ask for what is not there ("idx is not defined") is refused by name and
+ *  marked in the editor; every other one runs. What a function asks for is found by compiling
+ *  it with the rule switched off, so the lists in needsOne.ts can have none too few and none
+ *  too many. */
+async function misplaced(M, check) {
   const known = [...M.OTHER_EVENTS, ...M.WHOLE_MODEL_ROOTS], defs = M.getAllNodeDefs();
   for (const d of defs.filter(x => x.category === 'event' && !x.requirements?.overseer && !x.ports.some(p => p.kind === 'input' && p.category === 'flow'))) check(`D the event ${d.type} is known`, known.includes(d.type) ? '' : 'modelAttrWrites.ts does not list it');
-  let ran = 0;
-  for (const agents of [false, true]) {
-    const list = agents ? M.AGENT_SELF_ONLY_TYPES : M.CELL_SELF_ONLY_TYPES;
-    for (const def of defs) {
-      const { type } = def;
-      if (known.includes(type) || /^(macro|macroInput|macroOutput|runStateMachine|isInState|setAttribute|setVariable|getVariable)$/.test(type)) continue;
+  const Raw = await load([{ file: 'src/modeler/vpl/nodes/misplacedNodes.ts', from: 'const type = n.data.nodeType, at', to: "if (n) return '';\n  const type = n.data.nodeType, at" }]);
+  const rows = [];
+  // [event, its setup, its code in the result, the name in front of the message]
+  const EVENTS = {
+    cells: [
+      ['gridInit', {}, r => r.gridInitCode], ['gridPeriodic', { period: 1, phase: 0 }, r => r.gridPeriodicCodes?.[0]?.code], ['initEvent', {}, r => r.initCode],
+      ['inputColor', { mappingId: 'brush' }, r => r.inputColorCodes?.find(c => c.mappingId === 'brush')?.code], ['outputMapping', { mappingId: 'look' }, r => r.outputMappingCodes?.find(c => c.mappingId === 'look')?.code],
+    ],
+    agents: [
+      ['agentInit', {}, r => r.initCode], ['agentPeriodic', { period: 1, phase: 0 }, r => r.periodicCodes?.[0]?.code],
+      ['agentInputMapping', { mappingId: 'spawn' }, r => r.inputMappingCodes?.find(c => c.mappingId === 'spawn')?.code],
+    ],
+  };
+  for (const agents of [false, true]) for (const def of defs) {
+    const { type } = def;
+    if (known.includes(type) || /^(macro|macroInput|macroOutput|runStateMachine|setVariable|getVariable)$/.test(type)) continue;
+    // What is not wired may be left out of the code, or do nothing without an agent.
+    for (const [event, setup, codeOf] of EVENTS[agents ? 'agents' : 'cells']) for (const wired of agents ? [true, false] : [true]) {
       const model = modelOf(bare({ cells: !agents, agents, sync: false })), nodes = agents ? model.agentGraphNodes : model.graphNodes, edges = agents ? model.agentGraphEdges : model.graphEdges;
+      for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i].data.nodeType === event) nodes.splice(i, 1);
       model.variegatedCells = { enabled: !agents, faceLabels: [], palettes: [], sourceAttributeId: 'kind', facePatterns: {} };
       model.neighborhoods = [{ id: 'hood', name: 'hood', description: '', coords: [[0, 1], [1, 0]], margin: 1, tags: { 0: 'east' } }];
       model.bondAttributes = [{ id: 'bond', name: 'bond', description: '', type: 'integer', isModelAttribute: false, defaultValue: '0' }];
       model.attributes.push({ id: 'table', name: 'table', description: '', type: 'lookupTable', isModelAttribute: true, defaultValue: '0', rowKeySource: { kind: 'tagAttr', attributeId: 'sky' }, colKeySource: { kind: 'tagAttr', attributeId: 'sky' }, valueType: 'float', tableValues: {} });
-      if (agents) model.agentMappings = [{ id: 'look', name: 'look', description: '', isAttributeToColor: true }];
+      if (agents) model.agentMappings = [{ id: 'look', name: 'look', description: '', isAttributeToColor: true }, { id: 'spawn', name: 'spawn', description: '', isAttributeToColor: false, brushKind: 'spawner' }];
+      else model.mappings.push({ id: 'brush', name: 'brush', description: '', isAttributeToColor: false, redDescription: '', greenDescription: '', blueDescription: '' });
       M.setActiveGraphKind(agents ? 'agents' : 'cells');
       if (!M.isNodeAvailable(def, model)) continue;
       const at = (id, nodeType, config = {}) => nodes.push({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } });
       const link = (source, out, target, into, cat) => edges.push({ id: `l${edges.length}`, source, target, sourceHandle: `output_${cat}_${out}`, targetHandle: `input_${cat}_${into}` });
-      at('root', agents ? 'agentPeriodic' : 'gridPeriodic', { period: 1, phase: 0 });
+      at('root', event, setup);
       const elements = { attributeId: type === 'getModelAttribute' ? 'level' : /ondAttribute/.test(type) ? 'bond' : /nteraction/.test(type) ? 'table' : agents ? 'e' : 'n', neighborhoodId: 'hood', indicatorId: 'evAcc', mappingId: 'look', tagIndex: 0, directionTag: 'E' };
       at('it', type, { ...def.defaultConfig, ...Object.fromEntries(Object.entries(elements).filter(([k]) => k in (def.defaultConfig ?? {}))) });
-      // What is not wired may be left out of the code altogether.
-      for (const p of def.ports.filter(x => x.kind === 'input' && x.category === 'value' && !x.isArray)) { at(`one_${p.id}`, 'getConstant', { constType: 'integer', constValue: '1' }); link(`one_${p.id}`, 'value', 'it', p.id, 'value'); }
-      for (const p of def.ports.filter(x => x.kind === 'input' && x.isArray)) { at(`list_${p.id}`, 'getAllNeighborIndexes', { neighborhoodId: 'hood' }); link(`list_${p.id}`, 'indexes', 'it', p.id, 'value'); }
+      if (wired) for (const p of def.ports.filter(x => x.kind === 'input' && x.category === 'value' && !x.isArray)) { at(`one_${p.id}`, 'getConstant', { constType: 'integer', constValue: '1' }); link(`one_${p.id}`, 'value', 'it', p.id, 'value'); }
+      if (wired) for (const p of def.ports.filter(x => x.kind === 'input' && x.isArray)) { at(`list_${p.id}`, 'getAllNeighborIndexes', { neighborhoodId: 'hood' }); link(`list_${p.id}`, 'indexes', 'it', p.id, 'value'); }
       const flowIn = def.ports.find(p => p.kind === 'input' && p.category === 'flow'), out = def.ports.find(p => p.kind === 'output' && p.category === 'value');
       if (flowIn) link('root', 'do', 'it', flowIn.id, 'flow');
       else if (out) {
@@ -448,19 +467,34 @@ function needsOne(M, check) {
         else if (part) { at('part', part[0]); link('it', out.id, 'part', part[1], 'value'); link('part', part[2], 'use', 'value', 'value'); }
         else link('it', out.id, 'use', 'value', 'value');
       } else continue;
-      const r = agents ? M.compileAgentGraph(nodes, edges, model, 0) : M.compileGraph(nodes, edges, model);
-      const code = (agents ? r.periodicCodes : r.gridPeriodicCodes)?.[0]?.code ?? '';
-      if (process.env.SHOW) console.log(agents, type, r.error || (code ? 'ran' : 'no code'), type === process.env.SHOW ? code : '');
-      const where = `D ${type}, ${agents ? 'agents' : 'cells'}`;
-      if (r.error || !code) { check(where, `it was not tested: ${r.error || 'no code'}`); continue; }
-      ran++;
-      const uses = /\b(idx|colorIdx|_row|_col|_layer)\b/.test(code.replace(/\/\/.*$/gm, ''));
-      const listed = list.has(type) || (agents && type in M.AGENT_SELF_ONLY_WHEN_UNWIRED);
-      check(where, uses === listed || (agents && listed) ? '' : uses ? 'its code needs one, and needsOne.ts does not list it' : 'needsOne.ts lists it, and its code needs none');
+      const ask = X => (agents ? X.compileAgentGraph(nodes, edges, model, 0) : X.compileGraph(nodes, edges, model));
+      const now = ask(M), raw = ask(Raw);
+      rows.push({ where: `D ${type}${wired ? '' : ', nothing wired,'} under ${event}`, label: def.label, code: codeOf(now) ?? '', error: now.error ?? '', raw: codeOf(raw) ?? '', rawError: raw.error ?? '', mark: M.detectMisplacedNode('it', model).join(' ') });
     }
   }
   M.setActiveGraphKind('cells');
-  check('D enough nodes were tested', ran > 120 ? '' : `only ${ran}`);
+  // The names that a function neither has nor gets: asked of TypeScript, for all of them at once.
+  const starts = [];
+  let text = '';
+  for (const r of rows) { starts.push(text.length); text += `(${r.raw || '0'});\n`; }
+  const host = ts.createCompilerHost({}), file = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, v) => (name === 'all.js' ? ts.createSourceFile(name, text, v, true) : file(name, v));
+  const program = ts.createProgram(['all.js'], { allowJs: true, checkJs: true, noEmit: true, target: ts.ScriptTarget.ES2022, lib: ['lib.es2022.d.ts'], types: [] }, host);
+  for (const d of program.getSemanticDiagnostics(program.getSourceFile('all.js'))) {
+    if (![2304, 2552, 2663].includes(d.code)) continue;   // "Cannot find name"
+    let i = starts.findLastIndex(s => s <= d.start);
+    (rows[i].missing ??= new Set()).add(text.slice(d.start, d.start + d.length));
+  }
+  for (const r of rows) {
+    const missing = [...r.missing ?? []].join(', '), refused = r.error.includes(`"${r.label}" does not work `);
+    check(r.where, !r.raw || r.rawError ? `it was not tested: ${r.rawError || 'no code'}`
+      : missing && !refused ? `its function has no ${missing}, and it is not refused: ${r.error || 'accepted'}`
+        : !missing && r.error ? `it would run, and is refused: ${r.error}`
+          : refused && r.code ? 'it is refused, and its function is there'
+            : !refused && r.code !== r.raw ? 'its function changed'
+              : refused && !(r.mark && r.error.endsWith(r.mark)) ? `the editor says "${r.mark}", the compiler "${r.error}"` : '');
+  }
+  check('D enough nodes were tested', rows.length > 700 && rows.filter(r => r.missing).length > 100 ? '' : `only ${rows.length}, ${rows.filter(r => r.missing).length} of them refused`);
 }
 
 /** Section E. */
@@ -628,6 +662,9 @@ const CONTROLS = [
   breaks('the bounds are not kept', 'A', '`Math.min(${Number(config._max)}, Math.max(${Number(config._min)}, ${typed}))`', 'typed', 'src/modeler/vpl/compiler/modelAttrWrites.ts'),
   breaks('a node is missing from the list for cells', 'D', "'getCellAttribute', 'updateAttribute', 'getCellPosition',", "'getCellAttribute', 'updateAttribute',", 'src/modeler/vpl/compiler/needsOne.ts'),
   breaks('a node too many in the list for cells', 'D', "'getCellAttribute', 'updateAttribute', 'getCellPosition',", "'getCellAttribute', 'updateAttribute', 'getCellPosition', 'getConstant',", 'src/modeler/vpl/compiler/needsOne.ts'),
+  breaks('a misplaced node of the agents is not refused', 'D', 'if (why && failsWithoutAgent(initCode))', 'if (false)', 'src/modeler/vpl/compiler/compile.ts'),
+  breaks('what only does nothing is refused too', 'D', 'if (why && failsWithoutAgent(code)) omErrors', 'if (why) omErrors', 'src/modeler/vpl/compiler/compile.ts'),
+  breaks('the editor marks nothing', 'D', "return [...last[kind]!.issues.get(`${openMacro}/${nodeId}`) ?? []];", 'return [];', 'src/modeler/vpl/nodes/misplacedNodes.ts'),
 ];
 
 async function controls(from, to) {

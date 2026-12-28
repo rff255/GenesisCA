@@ -61,7 +61,7 @@ export { createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents
 export { compileOverseerGraph } from './src/modeler/vpl/compiler/overseer/compile.ts';
 export { migrateForHarness } from './src/dev/compileHarness.ts';
 export { getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
-export { isNodeAvailable, detectMissingConfig, detectAgentInitContextIssue } from './src/modeler/vpl/nodes/nodeValidation.ts';
+export { isNodeAvailable, detectMissingConfig, detectMisplacedNode } from './src/modeler/vpl/nodes/nodeValidation.ts';
 export { setActiveGraphKind, setOpenMacroScope } from './src/modeler/vpl/graphState.ts';
 export { withStateMachines, stateMachineView, ALLOWED_IN_CHECK, formulaAsGraph } from './src/modeler/vpl/compiler/stateMachines.ts';
 export * from './src/model/diagramEdits.ts';
@@ -1656,7 +1656,7 @@ function whenDivided(M, check) {
     return m;
   };
   /** What the editor's badge says on a node of the canvas. */
-  const badge = (m, id) => { M.setActiveGraphKind('agents'); const said = M.detectAgentInitContextIssue(id, m).join(' '); M.setActiveGraphKind('cells'); return said; };
+  const badge = (m, id) => { M.setActiveGraphKind('agents'); const said = M.detectMisplacedNode(id, m).join(' '); M.setActiveGraphKind('cells'); return said; };
   const inAction = (def, config, element, deep) => {
     const m = make(), action = actionOf(m, element), input = action.nodes.find(n => n.data.nodeType === 'macroInput').id;
     if (!deep) { place(action, input, def, config); return m; }
@@ -1866,7 +1866,7 @@ const WHILE_STATE = "      b.pick(v.from, states.map(s => [s.option, this.action
 const CLEAR_NEW = '        ...cleared(v.to, v.from), // what only the new state has\n', CLEAR_OLD = '        ...cleared(v.from, v.to), // what only the old state had\n';
 const DIVIDED_GROUPS = "      ...groups.map(g => b.when(() => b.formula(oneOf('a', g.options), [b.read(from)]), this.action(b, attr, 'divided', g.id))),\n";
 const DIVIDED_STATE = "      b.pick(from, states.map(s => [s.option, this.action(b, attr, 'divided', s.id)])),\n";
-const SUB = 'src/modeler/vpl/compiler/subAttribute.ts', AW = 'src/modeler/vpl/compiler/agentWasm/compile.ts', ABI = 'src/modeler/vpl/compiler/agentAbi.ts', MARKS = 'src/modeler/vpl/nodes/needsTheStep.ts', SLOTS = 'src/modeler/vpl/compiler/listSlots.ts', WORKER = 'src/simulator/engine/sim.worker.ts';
+const SUB = 'src/modeler/vpl/compiler/subAttribute.ts', AW = 'src/modeler/vpl/compiler/agentWasm/compile.ts', ABI = 'src/modeler/vpl/compiler/agentAbi.ts', MARKS = 'src/modeler/vpl/nodes/misplacedNodes.ts', SLOTS = 'src/modeler/vpl/compiler/listSlots.ts', WORKER = 'src/simulator/engine/sim.worker.ts';
 const OWN = 'A attributes that belong', DIVIDED = 'A "when divided"', LISTS = 'A more lists of agents';
 const swap = (a, b) => [a + b, b + a];
 const VIEW = '  model = stateMachineView(model);\n';
@@ -1934,9 +1934,9 @@ const CONTROLS = [
   breaks('one node may run under two events', 'D one node under two events', ['if (divided.has(placed) && stepped.has(placed)) {', 'if (divided.has(placed) && false) {']),
   breaks('one node too few is refused', 'D under a Division Event', ["'addAgentToWorld', 'killAgent']", "'addAgentToWorld']", ABI]),
   breaks('one node too many is refused', 'D "when divided": some nodes', ["'addAgentToWorld', 'killAgent']", "'addAgentToWorld', 'killAgent', 'secreteToField']", ABI]),
-  breaks('the editor does not look into macros', 'D the editor marks a macro', ['from ? [...from.macroPath ?? [], from.nodeId] : [id]', '[id]', MARKS]),
+  breaks('the editor does not look into macros', 'D the editor marks a macro', ['from ? [...from.macroPath ?? [], from.nodeId] : [placed]', '[placed]', MARKS]),
   breaks('the editor marks only the macro on the canvas', 'D with inner open', ['from ? [...from.macroPath ?? [], from.nodeId]', 'from ? from.macroPath', MARKS]),
-  breaks('the editor does not mark what an Input Mapping refuses', 'D the editor marks applyForce under an Input Mapping', ["=== 'editor' ? 'input' : null", "=== 'spawner' ? 'input' : null", MARKS]),
+  breaks('the editor does not mark what an Input Mapping refuses', 'D the editor marks applyForce under an Input Mapping', ["return NEEDS_THE_STEP.input.has(type) ?", "return false ?", MARKS]),
   breaks('one node too few is refused while painting', 'D under an Input Mapping', ["'rewireBond', 'transferBond']", "'rewireBond']", ABI]),
   breaks('a node inside a macro is not looked at', 'D "when divided" with', ['    walkNodes(this.model, def.nodes, n => {\n      const type', '    walkNodes({ ...this.model, macroDefs: [] }, def.nodes, n => {\n      const type']),
   breaks('what is lowered is lowered again', 'H attributes that belong', ['if (graph.nodes.some(n => n.id === `${OWN_START}0`)) return graph;', '']),

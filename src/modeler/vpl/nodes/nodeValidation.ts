@@ -17,9 +17,8 @@ import { indicatorReadBlocker } from '../../../model/indicatorCategory';
 import { modelAttrWriteBlocker } from '../compiler/modelAttrWrites';
 import { isMultiAxisTable, resolveAxes, MAX_LOOKUP_TABLE_ENTRIES } from '../compiler/variegation';
 import { is3dModelLike } from '../compiler/niCodec';
-import { needsTheStepIssues } from './needsTheStep';
-import { AGENT_SELF_ONLY_TYPES, AGENT_SELF_ONLY_WHEN_UNWIRED } from '../compiler/needsOne';
-import { inputBrushKindForNode, rootOutputPortIdsForNode } from '../../../model/inputMappingParams';
+import { misplacedIssues } from './misplacedNodes';
+import { rootOutputPortIdsForNode } from '../../../model/inputMappingParams';
 import { optionsIn } from '../../../model/stateMachine';
 
 /** Return a list of human-readable issue strings for a node's configuration.
@@ -1044,113 +1043,12 @@ export const OVERSEER_UNIVERSAL_TYPES = new Set<string>([
   'interpolation', 'arrayElement', 'arrayLength', 'getModelAttribute',
 ]);
 
-/** Self-only nodes that are not when they name a Model Attribute. */
-const WHOLE_MODEL_WHEN_NAMED: ReadonlySet<string> = new Set(['isInState', 'runStateMachine', 'setAttribute']);
-
-/** Memoised "which nodes reachable from the agentInit root are init-invalid agent
- *  readers" set, keyed on the agent graph arrays' identity (ModelContext hands
- *  fresh arrays on every edit, so this invalidates naturally). */
-let _agentInitSelfCache: { nodes: unknown; edges: unknown; mappings: unknown; attributes: unknown; set: Map<string, string> } | null = null;
-
-/** Kill Agent is init-invalid EITHER WAY (its `_killRequest` buffer is loop-only
- *  in the init ABI) but SPAWNER-valid when wired — the spawner kind carries the
- *  lane so a brush can remove agents by id. Unwired it targets `idx`, which a
- *  spawner does not have, so it stays reported there. */
-const SPAWNER_SELF_ONLY_WHEN_UNWIRED: Record<string, string> = {
-  ...AGENT_SELF_ONLY_WHEN_UNWIRED,
-  killAgent: 'agentId',
-};
-
-function agentInitSelfOnlyNodeIds(model: CAModel): Map<string, string> {
-  const nodes = model.agentGraphNodes ?? [];
-  const edges = model.agentGraphEdges ?? [];
-  // The SPAWNER roots are resolved from `agentMappings`, so a brush-kind flip
-  // must invalidate this cache too (it changes which roots have no `self`).
-  const mappings = model.agentMappings;
-  const attributes = model.attributes;
-  if (_agentInitSelfCache && _agentInitSelfCache.attributes === attributes && _agentInitSelfCache.nodes === nodes
-    && _agentInitSelfCache.edges === edges && _agentInitSelfCache.mappings === mappings) {
-    return _agentInitSelfCache.set;
-  }
-  /** nodeId -> the reason string (which selfless root it was reached from). */
-  const result = new Map<string, string>();
-  // EVERY root whose ABI has no `self`: the Agent Init Event, the Population
-  // Periodic Event (which REUSES the init ABI kind verbatim) and every
-  // SPAWNER-kind Agent Input Mapping. They share the footgun exactly (no `idx`,
-  // no live-population buffers), so they share one walk.
-  const selflessRoots = nodes.filter(n =>
-    n.data?.nodeType === 'agentInit'
-    || n.data?.nodeType === 'agentPeriodic'
-    || (n.data?.nodeType === 'agentInputMapping'
-      && inputBrushKindForNode('agentInputMapping', n.data?.config, model) === 'spawner'));
-  for (const initNode of selflessRoots) {
-    const isSpawner = initNode.data?.nodeType === 'agentInputMapping';
-    const isPeriodic = initNode.data?.nodeType === 'agentPeriodic';
-    const whenUnwired = isSpawner ? SPAWNER_SELF_ONLY_WHEN_UNWIRED : AGENT_SELF_ONLY_WHEN_UNWIRED;
-    const nodeMap = new Map(nodes.map(n => [n.id, n] as const));
-    // flow-output adjacency (src → targets) + value-input adjacency (node → sources).
-    const flowOut = new Map<string, string[]>();
-    const valIn = new Map<string, string[]>();
-    // `${nodeId}:${portId}` for every wired value INPUT — the wiredness test the
-    // conditional (optional-id) types below need.
-    const wiredValuePorts = new Set<string>();
-    for (const e of edges) {
-      const sh = e.sourceHandle || '', th = e.targetHandle || '';
-      if (sh.startsWith('output_flow_') && th.startsWith('input_flow_')) {
-        (flowOut.get(e.source) ?? (flowOut.set(e.source, []), flowOut.get(e.source)!)).push(e.target);
-      } else if (sh.startsWith('output_value_') && th.startsWith('input_value_')) {
-        (valIn.get(e.target) ?? (valIn.set(e.target, []), valIn.get(e.target)!)).push(e.source);
-        wiredValuePorts.add(`${e.target}:${th.slice('input_value_'.length)}`);
-      }
-    }
-    // Flow-reachable from init (the nodes that RUN in the init function body).
-    const reached = new Set<string>();
-    const stack = [initNode.id];
-    while (stack.length) {
-      const id = stack.pop()!;
-      if (reached.has(id)) continue;
-      reached.add(id);
-      for (const t of flowOut.get(id) ?? []) stack.push(t);
-    }
-    // + their transitive value cone (the value nodes they compile).
-    const vseen = new Set<string>(reached);
-    const vstack = [...reached];
-    while (vstack.length) {
-      const id = vstack.pop()!;
-      for (const s of valIn.get(id) ?? []) if (!vseen.has(s)) { vseen.add(s); vstack.push(s); }
-    }
-    for (const id of vseen) {
-      const n = nodeMap.get(id);
-      if (!n || !AGENT_SELF_ONLY_TYPES.has(n.data?.nodeType)) continue;
-      // The attribute the node names is one value of the whole model, which needs no agent.
-      const named = n.data.config?.attributeId;
-      if (WHOLE_MODEL_WHEN_NAMED.has(n.data.nodeType) && model.attributes.some(a => a.id === named && a.isModelAttribute)) continue;
-      // Conditional types are init-valid once their id port is wired (by-id guard).
-      const idPort = whenUnwired[n.data?.nodeType];
-      if (idPort && wiredValuePorts.has(`${id}:${idPort}`)) continue;
-      if (!result.has(id)) {
-        result.set(id, isSpawner
-          ? 'Reads agent state — unavailable in a SPAWNER-kind Agent Input Mapping, which runs ONCE per brush application (no current agent) to CREATE agents by handle: Create Agent → Set Agent Position/Radius/Attribute → Add Agent To World. Switch the mapping to the Editor brush kind to run per painted agent.'
-          : isPeriodic
-            ? 'Reads agent state — unavailable in a Population Periodic Event, which runs ONCE per firing generation (no current agent) to SPAWN + configure agents by handle: Create Agent → Set Agent Position/Radius/Attribute → Add Agent To World. For a rule that runs FOR EVERY agent on those generations use an Agent Periodic Step instead.'
-            : 'Reads agent state — unavailable in the Agent Init Event, which runs once (no current agent, no live population) to SPAWN + configure NEW agents by handle: Create Agent → Set Agent Position/Radius/Attribute → Add Agent To World.');
-      }
-    }
-  }
-  _agentInitSelfCache = { nodes, edges, mappings, attributes, set: result };
-  return result;
-}
-
-/** Design-time badge for the SELFLESS-ROOT footgun: a per-agent (self) node
- *  wired into a root whose ABI has no current agent — the Agent Init Event, or a
- *  SPAWNER-kind Agent Input Mapping. Returns an issue string ONLY for a node in
- *  `AGENT_SELF_ONLY_TYPES` that is reachable (flow or value cone) from such a
- *  root on the Agents graph, and the string names WHICH root. And for a node that only the
- *  agents' step can serve, under a Division Event or an Input Mapping. Empty otherwise. */
-export function detectAgentInitContextIssue(nodeId: string, model: CAModel): string[] {
-  if (getActiveGraphKind() !== 'agents' || !model.topologyMode?.agents) return [];
-  const reason = agentInitSelfOnlyNodeIds(model).get(nodeId);
-  return [...(reason ? [reason] : []), ...needsTheStepIssues(nodeId, model, getOpenMacroScope().slice(-1)[0])];
+/** The marks of a node under an event that cannot run it (misplacedNodes.ts), on the graph
+ *  that is open. */
+export function detectMisplacedNode(nodeId: string, model: CAModel): string[] {
+  const kind = getActiveGraphKind();
+  if (kind === 'overseer' || (kind === 'agents' && !model.topologyMode?.agents)) return [];
+  return misplacedIssues(nodeId, model, kind, getOpenMacroScope().slice(-1)[0]);
 }
 
 /** How many node types the model's SETUP hides on the ACTIVE graph — the

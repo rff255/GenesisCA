@@ -37,7 +37,7 @@ const ENTRY = `
 export { compileAgentGraph } from '../src/modeler/vpl/compiler/compile.ts';
 export { compileAgentGraphWasmForModel, isAgentGraphWasmSupported } from '../src/modeler/vpl/compiler/agentWasm/compile.ts';
 export { compileAgentGraphWebGPUForModel, isAgentGraphWebGPUSupported } from '../src/modeler/vpl/compiler/agentWebgpu/compile.ts';
-export { detectMissingConfig, detectAgentInitContextIssue } from '../src/modeler/vpl/nodes/nodeValidation.ts';
+export { detectMissingConfig, detectMisplacedNode } from '../src/modeler/vpl/nodes/nodeValidation.ts';
 export { setActiveGraphKind } from '../src/modeler/vpl/graphState.ts';
 export { migrateForHarness } from '../src/dev/compileHarness.ts';
 `;
@@ -226,7 +226,7 @@ for (const kind of Object.keys(READERS)) {
   check(`${kind}: init degrades to the typed default (= 0)`, /_v\w+(_x|_y|_z)?\s*=\s*0\b/.test(code), code.slice(0, 200));
   // …and the modeler says so rather than leaving a silent zero.
   M.setActiveGraphKind('agents');
-  const badge = M.detectAgentInitContextIssue(un.readerId, un.model);
+  const badge = M.detectMisplacedNode(un.readerId, un.model);
   check(`${kind}: init placement is BADGED`, badge.length > 0 && /Agent Init Event/.test(badge[0]), badge[0] || '(none)');
 }
 

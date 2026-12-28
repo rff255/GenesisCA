@@ -81,9 +81,9 @@ mapping now declares **`brushKind: 'editor' | 'spawner'`** (`Mapping.brushKind`,
   `+`, the footprint/area-highlight scans are skipped (a spawner touches no existing agent), and the
   two-click Line staging is bypassed. Its tab is marked `⊕`. 2D AND 3D (the 3D plane-pick cell IS the
   world position, the identity Push/Pull already relies on).
-- **Validation**: a spawner root has no self, so the Agent-Init-Event footgun walk was generalised —
-  `agentInitSelfOnlyNodeIds` now walks EVERY selfless root (`agentInit` + every spawner
-  `agentInputMapping`) and the badge NAMES which one. Kill Agent is spawner-valid when its id is
+- **Validation**: a spawner root has no self, like the Agent Init Event. `misplacedNodes.ts` marks what
+  cannot run there and names the event, and the compiler refuses the same (`compiler-core.md`,
+  *A node under an event that cannot run it*). Kill Agent is spawner-valid when its id is
   WIRED (the lane exists there) and reported when unwired. `SetVelocity` / `KillAgent` /
   `SetAgentSprite` degrade an UNWIRED self-write to a NO-OP in a selfless root rather than emitting a
   reference to an `idx` that does not exist.
