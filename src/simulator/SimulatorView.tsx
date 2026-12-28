@@ -6848,6 +6848,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     const parentH = canvas.parentElement?.clientHeight ?? 500;
     if (canvas.width !== parentW) canvas.width = parentW;
     if (canvas.height !== parentH) canvas.height = parentH;
+    // No room at all: the Modeler is in front, or a splitter of Live is at its end. There is
+    // nothing to see, and `drawImage` throws for a canvas without size (the layers of blobs
+    // and glow have the size of this one). Whoever shows the board again draws it.
+    if (parentW < 1 || parentH < 1) { fpsFrames.current++; return; }
 
     // Build 1:1 pixel source from RGBA buffer.
     // P7 direct render: when the canvas was transferred to the worker, the
@@ -8072,7 +8076,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         }
       }
       const gen = msg.generation as number;
-      gpsGens.current += gen - lastGenForGps.current;
+      // Fewer than before: the board was reset (an experiment does it for each run).
+      gpsGens.current += gen >= lastGenForGps.current ? gen - lastGenForGps.current : gen;
       lastGenForGps.current = gen;
 
       pendingStep.current = false;
