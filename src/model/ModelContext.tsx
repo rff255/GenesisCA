@@ -2273,6 +2273,18 @@ export function ModelProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** A model that is only SHOWN (the examples of the Help). What is drawn inside reads this
+ *  model through `useModel` like everywhere else, and every edit does nothing: the open
+ *  model and its undo history are out of reach. */
+export function ExampleModelProvider({ model, children }: { model: CAModel; children: ReactNode }) {
+  const value = useMemo(() => {
+    const own: Partial<ModelContextValue> = { model, getModel: () => model, isDirty: false };
+    const nothing = () => {};
+    return new Proxy(own, { get: (t, key) => (key in t ? t[key as keyof typeof t] : nothing) }) as ModelContextValue;
+  }, [model]);
+  return <ModelContext.Provider value={value}>{children}</ModelContext.Provider>;
+}
+
 // ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------

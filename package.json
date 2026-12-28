@@ -10,7 +10,9 @@
     "build": "npm run build:viewer && tsc -b && vite build",
     "preview": "vite preview",
     "generate-pwa-assets": "pwa-assets-generator",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "help:pictures": "node scripts/help-pictures.mjs",
+    "help:check": "node scripts/check-help.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.0",

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { ModelProvider, useModel } from './model/ModelContext';
 import { readModelFile } from './model/fileOperations';
@@ -9,7 +9,7 @@ import { navIconBtn } from './components/navStyles';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ModelerView } from './modeler/ModelerView';
 import { SimulatorView } from './simulator/SimulatorView';
-import { HelpView } from './help/HelpView';
+import { OPEN_HELP_EVENT } from './help/openHelp';
 import { ModelsLibrary } from './library/ModelsLibrary';
 import { StyleReferenceView } from './styleguide/StyleReferenceView';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
@@ -33,6 +33,9 @@ import { simTransportApi } from './simulator/simTransportState';
 import { simLayoutApi } from './simulator/simLayoutState';
 import type { CAModel } from './model/types';
 import styles from './App.module.css';
+
+/** Loaded when it is first opened: its text is a good part of a megabyte. */
+const HelpView = lazy(() => import('./help/HelpView').then(m => ({ default: m.HelpView })));
 
 type AppMode = 'modeler' | 'simulator' | 'live' | 'help' | 'library' | 'styleref';
 
@@ -286,6 +289,13 @@ function AppInner() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isLive]);
+
+  // A link to a page of the Help, from anywhere (help/openHelp.ts).
+  useEffect(() => {
+    const show = () => setMode('help');
+    window.addEventListener(OPEN_HELP_EVENT, show);
+    return () => window.removeEventListener(OPEN_HELP_EVENT, show);
+  }, []);
 
   /** Shared post-load flow: land in the Simulator, confirm the load. */
   const afterLoad = (modelName: string) => {
@@ -631,7 +641,7 @@ function AppInner() {
             live={isLive}
           />
         </div>
-        {mode === 'help' && <HelpView />}
+        {mode === 'help' && <Suspense fallback={null}><HelpView /></Suspense>}
         {mode === 'library' && <ModelsLibrary onLoadModel={handleLoadLibraryModel} />}
         {mode === 'styleref' && <StyleReferenceView />}
       </main>

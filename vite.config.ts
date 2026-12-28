@@ -378,6 +378,7 @@ export default defineConfig(({ command, mode }) => {
                   'models/*.thumb.{gif,png,jpg,jpeg,webp,webm}',
                   'macros/index.json',
                   'macros/*.gcamacro',
+                  'help/*.webp',
                 ]
               : []),
           ],
