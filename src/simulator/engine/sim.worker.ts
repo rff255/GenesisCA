@@ -1407,6 +1407,9 @@ let agentBatchPresented = false;
  *  (grid + agents), NOT the agent-only present. Set only for 2D grid+agents with a
  *  WebGPU grid on the shared device; agents-only / two-canvas configs leave it false. */
 let agentCompositeActive = false;
+/** Counts the times the agents' engine, and what it draws on, was dropped. Attaching a canvas
+ *  waits for its shaders: when the count moved meanwhile, that canvas belongs to nothing. */
+let agentSurfaceDrops = 0;
 /** The last camera/tiling/graphics uniform (re-applied on attach / refocus).
  *  2D disc view OR the Phase C 3D sphere view (routed by applyAgentRenderView). */
 let agentRenderView: AgentRenderViewAny | null = null;
@@ -1533,7 +1536,7 @@ function initAgents(): void {
   agentGpuUploadPending = true;
   // A1: re-allocating the store drops the agent runtime below — its render canvas
   // needs re-attach (the main thread re-attaches on agentRuntimeReady).
-  agentRenderActive = false; agentStoreStale = false; agentCompositeActive = false;
+  agentRenderActive = false; agentStoreStale = false; agentCompositeActive = false; agentSurfaceDrops++;
   // Re-allocating the store invalidates any GPU agent runtime bound to the old
   // store/dims ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â drop it (buildAgentWebGPUIfNeeded rebuilds against the fresh one).
   if (agentWebgpuRuntime) { destroyAgentWebGPURuntime(agentWebgpuRuntime); agentWebgpuRuntime = null; }
@@ -1744,7 +1747,7 @@ function buildAgentWebGPUIfNeeded(): void {
   if (agentWebgpuRuntime) { destroyAgentWebGPURuntime(agentWebgpuRuntime); agentWebgpuRuntime = null; }
   // A1: the render pipeline lived on the old runtime — the main thread must
   // re-attach its canvas once the new runtime is ready (agentRuntimeReady below).
-  agentRenderActive = false; agentStoreStale = false; agentCompositeActive = false;
+  agentRenderActive = false; agentStoreStale = false; agentCompositeActive = false; agentSurfaceDrops++;
   // A2: a re-init/recompile may have swapped the store/dims — drop the CPU
   // render-only surface too (the main thread re-attaches on agentRuntimeReady).
   if (agentRenderRuntime) { destroyAgentRenderSurface(agentRenderRuntime); agentRenderRuntime = null; }
@@ -3820,7 +3823,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
     if (agentWebgpuRuntime === rt) {
       postFallback('[agents] WebGPU step failed, falling back to JS: ' + ((e as Error)?.message || e));
       destroyAgentWebGPURuntime(agentWebgpuRuntime); agentWebgpuRuntime = null;
-      agentRenderActive = false; agentStoreStale = false; agentCompositeActive = false;   // A1: runtime gone → render off
+      agentRenderActive = false; agentStoreStale = false; agentCompositeActive = false; agentSurfaceDrops++;   // A1: runtime gone → render off
     }
     return false;
   }
@@ -4581,6 +4584,7 @@ let ruleReadSlots: number[] = [];
 let earlyWriteSlots: number[] = [];
 let eventPerGenSlots: number[] = [];
 let agentPerGenSlots: number[] = [];
+let agentWriteSlots: number[] = [];
 /** Standalone ones that the cells' step changes. */
 let cellWriteSlots: number[] = [];
 /** `ruleMeasures` hold for the board as it stands. */
@@ -6899,6 +6903,7 @@ function setupRuleUse(defs: IndicatorDef[]): void {
     defs.flatMap((d, i) => (ids.includes(d.id) && keep(d) ? [i] : []));
   ruleReadSlots = slotsOf(ruleUse.reads);
   earlyWriteSlots = slotsOf([...ruleUse.eventWrites, ...ruleUse.agentWrites]);
+  agentWriteSlots = slotsOf(ruleUse.agentWrites);
   cellWriteSlots = slotsOf(ruleUse.cellWrites);
   const perGeneration = (d: IndicatorDef): boolean => d.kind === 'standalone' && d.accumulationMode === 'per-generation';
   eventPerGenSlots = slotsOf(ruleUse.eventWrites, perGeneration);
@@ -7654,6 +7659,8 @@ interface TraceFnEntry {
    *  `traceApproximate`). */
   usesRng: boolean;
   usesIndicatorWrite: boolean;
+  /** Places in `_indicators` that the root reads. */
+  readsIndicators: number[];
   usesAgentHash: boolean;
 }
 
@@ -7715,10 +7722,11 @@ let currentAgentHashGen = -1;
  *  literal token sequences the node emitters produce (GetRandomNode &co's
  *  xorshift advance, UpdateIndicator/SetIndicator's accumulator write, the
  *  spatial-hash stencil the nearby/vision nodes emit). */
-function traceMarkers(code: string): Pick<TraceFnEntry, 'usesRng' | 'usesIndicatorWrite' | 'usesAgentHash'> {
+function traceMarkers(code: string): Pick<TraceFnEntry, 'usesRng' | 'usesIndicatorWrite' | 'readsIndicators' | 'usesAgentHash'> {
   return {
     usesRng: code.includes('_rs = (_rs ^'),
     usesIndicatorWrite: /_indicators\[[^\]]*\]\s*(?:=[^=]|\+=|-=)/.test(code),
+    readsIndicators: [...code.matchAll(/_indicators\[(\d+)\](?!\s*(?:=[^=]|\+=|-=))/g)].map(m => Number(m[1])),
     usesAgentHash: code.includes('_hashBinStart['),
   };
 }
@@ -7863,6 +7871,8 @@ function traceApproximateTerm(entry: TraceFnEntry, isRule: boolean): TraceApprox
     if (updateMode === 'asynchronous') return 'asyncCells';
     if (eventsAhead) return 'periodicEvents';
     if (entry.usesIndicatorWrite) return 'indicators';
+    // The agents' step comes between this trace and the cells' step.
+    if (isRule && agentStore && simulateAgents && entry.readsIndicators.some(i => agentWriteSlots.includes(i))) return 'agentIndicators';
     if (agentStore && simulateAgents && agentUsesField) return 'agentField';
     if (entry.usesRng) return 'rng';
     return null;
@@ -10010,6 +10020,16 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         break;
       }
       void (async () => {
+        // An engine dropped while this waits (Reset right after loading): stop WITHOUT an
+        // answer. The main thread attaches a new canvas when the new engine is ready, and a
+        // late "failed" would make it give that one up.
+        const drops = agentSurfaceDrops;
+        let own: AgentRenderSurface | null = null;   // built here, not yet known to anyone
+        const dropped = (): boolean => {
+          if (drops === agentSurfaceDrops) return false;
+          if (own) destroyAgentRenderSurface(own);
+          return true;
+        };
         try {
           let rt: AgentRenderSurface | null = agentWebgpuRuntime;
           if (!rt) {
@@ -10029,7 +10049,8 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
               rt = prev;
             } else {
               if (prev) { destroyAgentRenderSurface(prev); agentRenderRuntime = null; }
-              rt = await createAgentRenderOnlyRuntime(want);
+              rt = own = await createAgentRenderOnlyRuntime(want);
+              if (dropped()) return;
               if (!rt) { self.postMessage({ type: 'agentRenderStatus', active: false }); return; }
             }
           }
@@ -10042,6 +10063,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           const ok = wantComposite
             ? await setupAgentCompositeRender(rt, msg.canvas)
             : await setupAgentDirectRender(rt, msg.canvas);
+          if (dropped()) return;
           if (!ok) {
             // A render-only surface (possibly the REUSED one) is torn down here —
             // clear the module ref too so a later attach can't hand out a destroyed
@@ -10054,6 +10076,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
             return;
           }
           if (rt !== agentWebgpuRuntime) agentRenderRuntime = rt;
+          own = null;
           agentRenderActive = true;
           agentCompositeActive = wantComposite;
           // A canvas re-attach (display resize / pane refocus) does NOT rebuild the
@@ -10066,6 +10089,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           // CPU is genuinely authoritative), so the CPU is truly fresh before the
           // present uploads it — an identity upload, no revert.
           await ensureAgentStoreFresh();
+          if (dropped()) return;
           if (agentRenderView) applyAgentRenderView(rt, agentRenderView);
           uploadAgentViz(rt, agentViz3d, agentPlane3d);   // re-apply the scene geometry (wireframes + brush plane)
           presentAgentsIfActive();
@@ -10074,6 +10098,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           // main thread mirrors what the worker reports instead of assuming ON.
           self.postMessage({ type: 'agentRenderStatus', active: true, composite: agentCompositeActive, uiSync: agentUiSync });
         } catch (e) {
+          if (dropped()) return;
           agentRenderActive = false;
           self.postMessage({ type: 'agentRenderStatus', active: false, message: (e as Error)?.message || String(e) });
         }

@@ -33,7 +33,8 @@ export { emitAgentForcePassWGSL } from '${VPL}agentWebgpu/forcePass.ts';
 export { bondReqSlotsForModel } from '${VPL}bondRequestQueue.ts';
 export { resolveAgentFieldGates } from '${SRC}model/agentFieldGating.ts';
 export { engineIndicators, ruleUse, agentGraphUsesField } from '${VPL}graphScans.ts';
-export { migrateForHarness } from '${SRC}dev/compileHarness.ts';`;
+export { migrateForHarness } from '${SRC}dev/compileHarness.ts';
+export { traceCodesFromCompile } from '${SRC}simulator/engine/traceProtocol.ts';`;
 
 let bundles = 0;
 /** The app's code with these places changed. Each has a worker of its own. */
@@ -117,7 +118,8 @@ const attrsOf = ({ attrs, highWater }) => Object.fromEntries(Object.entries(attr
 function compiled(M, model, on) {
   const p = model.properties, { gridCells, agents } = model.topologyMode;
   const js = M.compileGraph(model.graphNodes, model.graphEdges, model);
-  const wasm = gridCells && M.compileGraphWasm(model.graphNodes, model.graphEdges, model, M.computeLayoutFromModel(model), M.buildViewerIds(model));
+  // Only for its own engine, as the app does: a compiler may leave marks on the nodes that another one then misses.
+  const wasm = gridCells && on.cells === 'wasm' && M.compileGraphWasm(model.graphNodes, model.graphEdges, model, M.computeLayoutFromModel(model), M.buildViewerIds(model));
   const card = gridCells && on.cells === 'webgpu' && M.compileGraphWebGPU(model.graphNodes, model.graphEdges, model);
   const aJs = agents && M.compileAgentGraph(model.agentGraphNodes, model.agentGraphEdges, model, js.stopMessages.length);
   const aWasm = agents && on.agents === 'wasm' && M.compileAgentGraphWasmForModel(model), aCard = agents && on.agents === 'webgpu' && M.compileAgentGraphWebGPUForModel(model);
@@ -382,6 +384,23 @@ const CASES = {
       } finally { card.createComputePipelineAsync = createComputePipelineAsync; }
     },
   },
+  // The trace is made before the agents' step, and called itself exact.
+  'a trace knows that agents change what the rule reads': {
+    engines: on('js+js', 'wasm+wasm'),
+    run: async (M, e) => {
+      const reasonOf = async writes => {
+        const it = await start(M, { indicators: [written('S', 'accumulated')], cells: g => g.run(g.root('step'), 'setAttribute', { attributeId: 'n' }, { value: g.get('S') }),
+          agents: g => { const at = g.root('behaviourStep'); if (writes) g.run(at, 'updateIndicator', { indicatorId: 'S', operation: 'increment' }, { value: 100 }); } }, e);
+        const c = M.compileGraph(it.model.graphNodes, it.model.graphEdges, it.model, { trace: true });
+        it.tell({ type: 'setTrace', target: { kind: 'cell', idx: 0 }, codes: M.traceCodesFromCompile(c, null), breakpoints: [], states: [], everyGen: false });
+        for (let i = 0; i < 200 && !it.last('trace'); i++) await pause(2);
+        await it.step();
+        const t = it.said.find(m => m.type === 'trace' && m.root === 'step'), said = t?.writes.find(w => w.param === 'w_n' && w.index === 0)?.value;
+        return [said === (await it.state()).n[0], t?.approximateReason ?? null];
+      };
+      return first(same('with agents that write: right, reason', await reasonOf(true), [false, 'agentIndicators']), same('without', await reasonOf(false), [true, null]));
+    },
+  },
   'an edited indicator leaves the others alone': {
     engines: CELLS,
     run: async (M, e) => {
@@ -419,6 +438,8 @@ const CONTROLS = [
   breaks('a negative number is a large one, cells', 'stored fits', "const kind = isInt ? 'i32' : 'f32'", "const kind = isInt ? 'u32' : 'f32'", 'compiler/webgpu/compile.ts'),
   breaks('a negative number is a large one, agents', 'stored fits', "const kind = isInt ? 'i32' : 'f32'", "const kind = isInt ? 'u32' : 'f32'", 'compiler/agentWebgpu/compile.ts'),
   breaks('a whole number is made as before', 'no whole number', 'this.f64Const(2 ** 62); this.emit(OP_F64_MIN);', 'if (true) return this.f64ToI32();', 'wasm/emitter.ts'),
+  breaks('the card trusts another compiler for the place of an indicator', 'stored fits', 'n.data.config._indicatorIdx = (model.indicators ?? []).findIndex(d => d.id === n.data.config.indicatorId);', '', 'compiler/webgpu/compile.ts'),
+  breaks('a trace forgets the agents', 'a trace knows', 'agentWriteSlots = slotsOf(ruleUse.agentWrites)', 'agentWriteSlots = []'),
   breaks('an edit starts all again', 'an edited', 'if (k < 0 || meaning(', 'if (true || meaning('),
 ];
 

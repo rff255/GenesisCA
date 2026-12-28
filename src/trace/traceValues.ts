@@ -807,6 +807,7 @@ export function approximateReason(opts: {
     case 'asyncAgents': return 'approximate — agent attributes update asynchronously';
     case 'indicators':
       return 'approximate — the rule accumulates an indicator other cells also write this generation';
+    case 'agentIndicators': return 'approximate — agents change an indicator that this rule reads, after this trace';
     case 'agentField': return 'approximate — agents deposit into the field after this trace';
     case 'periodicEvents': return 'approximate — a periodic event of this generation changes something after this trace';
     case 'staleAgentHash': return 'approximate — the neighbour hash was built a generation ago';

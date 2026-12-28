@@ -4230,6 +4230,12 @@ export function compileGraphWebGPU(
   const scalars = expandComposites(vlowered.nodes, vlowered.edges, model);
   // What a rule stores fits its place: Yes or No, or a whole number. See storedKinds.ts.
   const lowered = fitStoredKinds(scalars.nodes, scalars.edges, model, 'cells');
+  // The place of each indicator, found HERE. That the JS compiler has written it on the
+  // nodes of the model does not help a node that a pass above has copied.
+  for (const n of lowered.nodes) {
+    if (n.data.nodeType !== 'getIndicator' && n.data.nodeType !== 'setIndicator' && n.data.nodeType !== 'updateIndicator') continue;
+    n.data.config._indicatorIdx = (model.indicators ?? []).findIndex(d => d.id === n.data.config.indicatorId);
+  }
   // Linked Output Mappings — synthesize the auto color pass for `linked`
   // mappings (ephemeral; rebuilt from the live model each compile). MUST rebind
   // `nodes` so the output-mapping emission loop below sees the synthetic root —

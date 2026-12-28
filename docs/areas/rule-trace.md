@@ -455,18 +455,19 @@ recognise degrades to the generic fallback rather than putting worker prose on s
 | `asyncCells` | the cell's real turn comes after some neighbours have already written this generation |
 | `asyncAgents` | agent attributes are single-buffered (the engine default) |
 | `indicators` | the rule accumulates into an indicator every OTHER element also writes this generation |
+| `agentIndicators` | the agents' step, which runs between the trace point and the cells' step, changes an indicator that the rule reads |
 | `agentField` | the agents deposit into a cell field AFTER the trace point |
 | `periodicEvents` | a periodic event of this generation, which also runs AFTER the trace point, changes more than model attributes, or by chance |
 | `staleAgentHash` | a spatial-hash query against a hash built for an earlier generation |
 | `rng` | the sandbox draws from its own per-(element, generation) stream, so the draws differ from the real run's |
 
-Three terms are **STATIC** — read off the emitted text once at install time (`usesRng` tests for the
+Four terms are **STATIC** — read off the emitted text once at install time (`usesRng` tests for the
 inlined PCG step, `usesIndicatorWrite` for an `_indicators[…] =` / `+=` / `-=`, `usesAgentHash` for a
 `_hashBinStart[` read) — and the rest are **DYNAMIC**, read off the run's own state. The order is per
 side, and it is *how much this moves the answer*:
 
 ```
-cell:   asyncCells → periodicEvents → indicators → agentField → rng
+cell:   asyncCells → periodicEvents → indicators → agentIndicators → agentField → rng
 agent:  asyncAgents → periodicEvents → indicators → staleAgentHash → rng
 ```
 

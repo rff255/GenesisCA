@@ -214,6 +214,7 @@ Fix: extend the existing **volatile-hoist** mechanism (previously only `getVaria
 **Lists and single numbers in one input.** Every input for a list takes several wires (Aggregate, Count Matching, For Each, Array Length, the options of Get Random, ...), lists and single numbers mixed: a list gives all its elements, in the order of the wires. JS spreads it (`...`), WASM cells and WebGPU cells join in `listOfSources`, the agent compilers in `joinWires`; each is behind `resolveInputArray`. **Lists of whole numbers are joined as whole numbers**: the place of a neighbour has more digits than an f32 holds.
 
 **Nothing to choose from.** Group Reduce min / max of an empty list is 0 at Position -1 on every engine. Aggregate min / max of nothing is still Infinity / -Infinity on JS and WASM and ±3.4e38 on WebGPU, which has no infinity: test the length first.
+- **It COPIES the nodes it changes, so what another compiler wrote on the nodes of the model is lost for them.** Each compiler must find what it needs after this pass by itself. The WebGPU compiler took the place of an indicator (`_indicatorIdx`) from the JS compiler's visit, and a wired whole-number indicator stopped the engine ("bad index -1"). A harness that compiles WebAssembly first hides this kind of fault, because the app compiles JS and the chosen engine only; `verify-generation-loop.mjs` does as the app.
 
 ## Multi-Attribute Slots on Get/Set Attribute (branch `multi_attr_slots`)
 
