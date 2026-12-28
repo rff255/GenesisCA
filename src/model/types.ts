@@ -850,6 +850,20 @@ export interface StateDiagram {
   groups: DiagramGroup[];
   /** Arrows with the same `from` are tested in the order of this array. */
   arrows: DiagramArrow[];
+  /** Notes for whoever reads the diagram. The simulation never sees them. Absent = none. */
+  comments?: DiagramComment[];
+}
+
+/** A box with text. It is in the groups that its middle lies in; that is not stored. */
+export interface DiagramComment {
+  id: string;
+  text: string;
+  /** '#rrggbb'. Absent = the colour comments have on the rule graphs. */
+  color?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface DiagramState {

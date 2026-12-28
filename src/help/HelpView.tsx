@@ -1161,7 +1161,8 @@ export function HelpView() {
             Add free-floating comments to document parts of the graph via the right-click
             <strong> Add Comment</strong> action. When a comment is selected you can drag
             its corner to resize it (the size persists across saves) and click the color
-            swatch in the top-right corner to change its background color.
+            swatch in the top-right corner to change its background color. State diagrams have
+            the same comments.
           </p>
 
           <h3 className={styles.h3}>Insert a Node Into a Wire (press and hold)</h3>
@@ -1763,6 +1764,7 @@ export function HelpView() {
             <li><strong>Double-click the background</strong> for a new state. The one with the dot is where new cells or agents start.</li>
             <li><strong>Drag from the edge of a state</strong> to another one to draw an arrow. Drop it on the background to make the state there as well, or on the state it came from for an arrow to itself.</li>
             <li>Put states that share something in a <strong>group</strong> (+ Group, then drag states into it). An arrow from the group applies to every state in it.</li>
+            <li><strong>+ Comment</strong> adds a note for whoever reads the diagram, like the comments on the rule graphs. One that lies in a group moves with it, and the simulation never looks at it.</li>
             <li>Press <strong>Add Run State Machine</strong> above the diagram. Without that node nothing runs it.</li>
           </ol>
           <p className={styles.p}>

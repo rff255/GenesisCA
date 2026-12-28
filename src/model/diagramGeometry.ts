@@ -9,6 +9,8 @@ export const STATE_H = 40;
 export const GROUP_BAR = 26;
 const PAD = 22;
 export const GROUP_MIN = { w: 200, h: 120 };
+export const COMMENT_SIZE = { w: 220, h: 80 };
+export const COMMENT_MIN = { w: 120, h: 50 };
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
@@ -18,7 +20,13 @@ export const overlaps = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < 
 
 export function rectOf(d: StateDiagram, elementId: string): Rect | undefined {
   const s = d.states.find(x => x.id === elementId);
-  return s ? { x: s.x, y: s.y, w: STATE_W, h: STATE_H } : d.groups.find(g => g.id === elementId);
+  return s ? { x: s.x, y: s.y, w: STATE_W, h: STATE_H } : d.groups.find(g => g.id === elementId) ?? d.comments?.find(c => c.id === elementId);
+}
+
+/** The comments whose middle lies in a group: they move along with it. */
+export function commentsIn(d: StateDiagram, groupId: string): string[] {
+  const g = d.groups.find(x => x.id === groupId);
+  return g ? (d.comments ?? []).filter(c => contains(g, centerOf(c))).map(c => c.id) : [];
 }
 
 /** The states and groups directly inside a group (or directly on the canvas). */
@@ -76,10 +84,11 @@ export function elementAt(d: StateDiagram, p: { x: number; y: number }): string 
 
 /** Room for one more box as near as possible to a point, to its right and below it, outside
  *  every other box. */
-export function freeSpot(d: Pick<StateDiagram, 'states' | 'groups'>, near: { x: number; y: number }, size: { w: number; h: number } = { w: STATE_W, h: STATE_H }, inGroup?: string): { x: number; y: number } {
+export function freeSpot(d: Pick<StateDiagram, 'states' | 'groups' | 'comments'>, near: { x: number; y: number }, size: { w: number; h: number } = { w: STATE_W, h: STATE_H }, inGroup?: string): { x: number; y: number } {
   const taken: Rect[] = [
     ...d.states.map(s => ({ x: s.x, y: s.y, w: STATE_W, h: STATE_H })),
     ...d.groups.filter(g => g.id !== inGroup && !aroundGroup(d, inGroup).has(g.id)),
+    ...(d.comments ?? []),
   ];
   const free = (x: number, y: number): boolean => !taken.some(r => overlaps(r, { x: x - 12, y: y - 12, w: size.w + 24, h: size.h + 24 }));
   let best = near, distance = Infinity;

@@ -26,16 +26,16 @@ export function DiagramPanel({ onRemoveDiagram, openCheck, addExitTo }: {
 }) {
   const { attr, d } = useDiagramTools();
   const { ids } = useDiagramSelection(attr.id, d);
-  const id = ids.length === 1 ? ids[0]! : undefined, arrow = d.arrows.find(a => a.id === id);
+  const id = ids.length === 1 ? ids[0]! : undefined, arrow = d.arrows.find(a => a.id === id), comment = d.comments?.find(c => c.id === id);
   const title = ids.length > 1 ? `${ids.length} selected`
     : arrow ? `Arrow: ${elementName(attr, arrow.from)} → ${arrow.exits.map(x => elementName(attr, x.to)).join(' / ')}`
-      : id ? `${d.groups.some(g => g.id === id) ? 'Group' : 'State'}: ${elementName(attr, id)}` : `Diagram: ${attr.name}`;
+      : comment ? 'Comment' : id ? `${d.groups.some(g => g.id === id) ? 'Group' : 'State'}: ${elementName(attr, id)}` : `Diagram: ${attr.name}`;
   useLayoutEffect(() => { setDock({ title }); }, [title]);
   return (
     <div className={styles.panelBody} key={id ?? ids.length}>
       {ids.length > 1 ? <SeveralPanel ids={ids} />
         : arrow ? <ArrowPanel arrow={arrow} openCheck={openCheck} addExitTo={addExitTo} />
-          : id ? <ElementPanel id={id} /> : <WholePanel onRemoveDiagram={onRemoveDiagram} />}
+          : comment ? <CommentPanel id={comment.id} /> : id ? <ElementPanel id={id} /> : <WholePanel onRemoveDiagram={onRemoveDiagram} />}
     </div>
   );
 }
@@ -75,6 +75,7 @@ function WholePanel({ onRemoveDiagram }: { onRemoveDiagram: () => void }) {
       <div className={styles.note}>Drag from the edge of a state or group: an arrow. Drop it on the background to make a state there.</div>
       <div className={styles.note}>Drag a state into a group, or out of it.</div>
       <div className={styles.note}>Double-click a name: rename. Right-click: everything else.</div>
+      <div className={styles.note}>+ Comment: a note for whoever reads the diagram.</div>
     </div>
     <div className={styles.section}>
       <div className={styles.heading}>Settings</div>
@@ -82,6 +83,20 @@ function WholePanel({ onRemoveDiagram }: { onRemoveDiagram: () => void }) {
       <button className={styles.button} onClick={onRemoveDiagram}>Remove diagram…</button>
     </div>
   </>;
+}
+
+function CommentPanel({ id }: { id: string }) {
+  const { remove, setRenaming } = useDiagramTools();
+  return (
+    <div className={styles.section}>
+      <div className={styles.note}>Text for whoever reads the diagram. It changes nothing in the simulation.</div>
+      <div className={styles.note}>Double-click it to write, drag its edges to resize it. The square in its corner is its colour.</div>
+      <div className={styles.row}>
+        <button className={styles.button} onClick={() => setRenaming(id)}>Edit text</button>
+        <button className={styles.button} onClick={() => remove([id])}>Delete</button>
+      </div>
+    </div>
+  );
 }
 
 function SeveralPanel({ ids }: { ids: readonly string[] }) {
@@ -92,7 +107,7 @@ function SeveralPanel({ ids }: { ids: readonly string[] }) {
   };
   return (
     <div className={styles.section}>
-      <div className={styles.note}>{[...count(d.states, 'state'), ...count(d.groups, 'group'), ...count(d.arrows, 'arrow')].join(', ')}</div>
+      <div className={styles.note}>{[...count(d.states, 'state'), ...count(d.groups, 'group'), ...count(d.arrows, 'arrow'), ...count(d.comments ?? [], 'comment')].join(', ')}</div>
       <button className={styles.button} onClick={() => remove(ids)}>Delete…</button>
     </div>
   );

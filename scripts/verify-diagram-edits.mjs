@@ -41,6 +41,7 @@ export { automaticName, changeInput, firstCondition, inputText, renameInput, sho
 export { whyNotHere } from './src/modeler/vpl/ownedGraph.ts';
 export { setOpenMacroScope } from './src/modeler/vpl/graphState.ts';
 export { diagramAttrListFor } from './src/modeler/vpl/explicitControls.ts';
+export { freeSpot } from './src/model/diagramGeometry.ts';
 export { arrowShapes } from './src/modeler/stateMachine/arrowShapes.ts';
 `;
 
@@ -183,6 +184,31 @@ function suite(M, sections, log) {
       check(`A the start of a group must be in it, ${on}`, diagram(start).groups[0].initialStateId === 's2' && diagram(M.startOfGroup(m, 'type', 'g1', 's0')).groups[0].initialStateId === undefined
         && diagram(M.moveOutOfGroup(start, 'type', 's2')).groups[0].initialStateId === undefined);
       check(`A start here, ${on}`, find(M.startIn(m, 'type', 's3'), 'type').defaultValue === '3');
+    }
+    {
+      // g1 is around (230, 40) … (380, 140). `c` lies in it, `far` does not.
+      const at = { x: 250, y: 50 }, g = d.groups[0], noted = M.addComment(M.addComment(m, 'type', at, 'c'), 'type', { x: 900, y: 400 }, 'far');
+      const of = (x, id = 'c') => diagram(x).comments?.find(y => y.id === id);
+      check(`A a comment is only added, ${on}`, eq({ ...diagram(noted), comments: undefined }, d) && of(noted).x === 250 && of(noted).text !== '' && faults(noted).length === 0, faults(noted));
+      const changed = M.changeComment(noted, 'type', 'c', { text: 'Why', color: '#804020', w: 1, h: 300 });
+      check(`A a comment changes, never too small to see, ${on}`, of(changed).text === 'Why' && of(changed).color === '#804020' && of(changed).w >= 100 && of(changed).h === 300 && eq(of(changed, 'far'), of(noted, 'far')));
+      check(`A the same text again is no edit, ${on}`, M.changeComment(changed, 'type', 'c', { text: 'Why' }) === changed && M.changeComment(changed, 'type', 'nobody', { text: '?' }) === changed);
+      const alone = M.moveElements(noted, 'type', { c: { x: -500, y: 9 } });
+      check(`A a comment moves alone and makes no group grow, ${on}`, of(alone).x === -500 && eq({ ...diagram(alone), comments: undefined }, d));
+      const along = M.moveElements(noted, 'type', { g1: { x: g.x + 1000, y: g.y + 100 } });
+      check(`A a group takes the comments in it along, ${on}`, of(along).x === 1250 && of(along).y === 150 && eq(of(along, 'far'), of(noted, 'far')));
+      const both = M.moveElements(noted, 'type', { g1: { x: g.x + 1000, y: g.y + 100 }, c: { x: 1250, y: 150 } });
+      check(`A a comment dragged with its group moves once, ${on}`, eq(of(both), of(along)));
+      check(`A no arrow starts or ends at a comment, ${on}`, M.addArrow(noted, 'type', 's0', 'c') === noted && M.addArrow(noted, 'type', 'c', 's0') === noted);
+      check(`A a new state keeps off a comment, ${on}`, (p => p.x + 150 <= 900 || p.x >= 1120 || p.y + 40 <= 400 || p.y >= 480)(M.freeSpot(diagram(noted), { x: 950, y: 420 })));
+      check(`A a deleted group leaves its comment, ${on}`, eq(of(M.deleteElements(noted, 'type', ['g1'])), of(noted)));
+      check(`A deleted comments go, the last with the list, ${on}`, eq(M.deleteElements(noted, 'type', ['c', 'far']), m) && !('comments' in diagram(M.deleteElements(noted, 'type', ['c', 'far']))) && diagram(M.deleteElements(noted, 'type', ['c'])).comments.length === 1);
+      check(`A nothing is asked before a comment is deleted, ${on}`, M.isHarmless(M.deletionOf(noted, 'type', ['c'])));
+      const s = store(M, noted);
+      s.edit(x => M.changeComment(x, 'type', 'c', { text: 'W' }), { key: 'comment c' });
+      s.edit(x => M.changeComment(x, 'type', 'c', { text: 'Wh' }), { key: 'comment c' });
+      s.travel('undo');
+      check(`A writing a comment is one step of undo, ${on}`, eq(s.model, noted));
     }
     {
       const a = diagram(M.addArrow(m, 'type', 's3', 's3', 'self')).arrows[2];
@@ -441,6 +467,9 @@ function suite(M, sections, log) {
       move: id => { const e = place(id); return M.moveElements(s.model, id, { [e]: spot() }, next(2) ? { [e]: one([undefined, ...dia(id).groups.map(g => g.id)]) } : {}); },
       resize: id => M.resizeGroup(s.model, id, one(dia(id).groups)?.id, { w: next(500), h: next(500) }),
       out: id => M.moveOutOfGroup(s.model, id, place(id)),
+      comment: id => M.addComment(s.model, id, spot()),
+      write: id => M.changeComment(s.model, id, one(dia(id).comments ?? [])?.id, { text: `t${next(9)}`, w: next(400), h: next(300) }),
+      moveComment: id => { const c = one(dia(id).comments ?? []); return c ? M.moveElements(s.model, id, { [c.id]: spot() }) : s.model; },
       start: id => M.startIn(s.model, id, one(dia(id).states)?.id),
       groupStart: id => M.startOfGroup(s.model, id, one(dia(id).groups)?.id, one(dia(id).states)?.id),
       addArrow: id => M.addArrow(s.model, id, place(id), place(id)),
@@ -453,7 +482,7 @@ function suite(M, sections, log) {
       addExit: id => M.addExit(s.model, id, one(dia(id).arrows)?.id, place(id)),
       rule: id => { const role = one(['enter', 'while', 'leave', 'divided']), e = place(id); return e && !s.model.macroDefs.some(d => d.id === `${role}_${e}`) ? fill(s.model, id, role, e) : s.model; },
       action: id => { const a = one(dia(id).arrows), x = a && one(a.exits); return x && !s.model.macroDefs.some(d => d.id === `action_${x.id}`) ? fill(s.model, id, 'action', x.id) : s.model; },
-      delete: id => M.deleteElements(s.model, id, [one([place(id), one(dia(id).arrows)?.id, one(dia(id).arrows)?.exits[0]?.id])].filter(Boolean), one(['delete', 'keep'])),
+      delete: id => M.deleteElements(s.model, id, [one([place(id), one(dia(id).arrows)?.id, one(dia(id).arrows)?.exits[0]?.id, one(dia(id).comments ?? [])?.id])].filter(Boolean), one(['delete', 'keep'])),
       deleteMany: id => M.deleteElements(s.model, id, [place(id), place(id), one(dia(id).arrows)?.id].filter(Boolean), one(['delete', 'keep'])),
       owner: () => { const a = one(['iron', 'age', 'mood', 'type', 'sick']), all = listOf(s.model); return find(s.model, a) ? M.setOwner(s.model, a, one([undefined, ...M.possibleOwners(all, find(s.model, a)).owners.map(x => x.id)])) : s.model; },
       belongs: () => { const a = one(listOf(s.model).filter(x => x.parentAttributeId)); if (!a) return s.model; const p = find(s.model, a.parentAttributeId); const element = one([...(p.tagOptions ?? ['true', 'false']).map((o, i) => (p.type === 'tag' ? String(i) : o)), ...(p.diagram?.groups.map(g => g.id) ?? [])]); return element ? M.setBelongs(s.model, a.id, element, next(3) > 0) : s.model; },
@@ -725,8 +754,11 @@ const CONTROLS = [
   breaks('the graphs of what is gone stay', 'B random edits', S, 'if (gone.has(def.owner.elementId)) return [];', ''),
   breaks('a lost exit leaves its wire', 'A an exit that goes', S, 'edges: def.edges.filter(e => !(ends.has(e.target) && exits.some(x => e.targetHandle.endsWith(`_${x}`)))),', 'edges: def.edges,'),
   breaks('groups do not grow', 'A a group grows', G, 'if (!need) return;', 'return;'),
-  breaks('a group leaves its content behind', 'A a group moves', E, 'if (to) for (const id of insideOf(d, g.id))', 'if (false) for (const id of insideOf(d, g.id))'),
+  breaks('a group leaves its content behind', 'A a group moves', E, 'if (to) for (const id of [...insideOf(d, g.id),', 'if (to) for (const id of ['),
   breaks('a group can go into itself', 'A a group does not go into itself', E, 'if (target === id || (target && insideOf(out, id).has(target))) continue;', ''),
+  breaks('a group leaves its comments behind', 'A a group takes the comments', E, '...insideOf(d, g.id), ...commentsIn(d, g.id)', '...insideOf(d, g.id)'),
+  breaks('new states land on comments', 'A a new state keeps off', G, '...(d.comments ?? []),', ''),
+  breaks('the last comment leaves an empty list', 'A deleted comments go', E, 'return left.length > 0 ?', 'return true ?'),
   breaks('the start of a group may be outside', 'A the start of a group', E, '!insideOf(d, g.id).has(g.initialStateId) ?', 'false ?'),
   breaks('any name goes', 'A a name that is taken', E, 'return taken.includes(text) ? ', 'return false ? '),
   breaks('a new arrow always fires', 'A a new arrow', E, "check: { kind: 'formula', expression: '', inputs: [] }, exits: [{ id: exitId", "check: { kind: 'always' }, exits: [{ id: exitId"),

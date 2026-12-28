@@ -51,12 +51,13 @@ An arrow to a **group** arrives at the group's start state (`initialStateId`, el
 
 ## The schema
 
-[types.ts](src/model/types.ts): `Attribute.diagram?: StateDiagram { states, groups, arrows }`.
+[types.ts](src/model/types.ts): `Attribute.diagram?: StateDiagram { states, groups, arrows, comments? }`.
 
 - ⚠ `states` is **parallel to `tagOptions`**: `states[i]` is option `i` and the option's text is its name. Everything else names a state by `id`, which a rename or a reorder never changes. Every edit of the options goes through `applyTagOptionsEdit` ([tagOptionCascade.ts](src/model/tagOptionCascade.ts)), which moves the diagram along (`followTagOptionsInDiagrams`).
 - ⚠ No array in here may be called `nodes`, `edges` or `coords`: the file writer formats arrays by those names.
 - An arrow's `check` is `always`, a `formula` with named inputs, or `graph`. `DiagramTest.value` holds a tag option by POSITION, so it is a holder in tagOptionCascade.ts.
 - **Owned graphs**: a check graph, an action, and the four rules of a state are `MacroDef`s with an `owner { attributeId, elementId, role }`. They have no instances and are never a macro in the palette. The flow input is called `do`; a check has one output per exit, whose `portId` is the exit's id: a flow (first one reached wins) or a yes/no value (first true one wins).
+- **Comments** (`DiagramComment`) are text for the reader. No compiler looks at them, and the list is absent when there is none. Which group one is in is not stored: the middle of its box decides (`commentsIn`), and it moves with that group. A group does not grow for a comment.
 - An attribute belongs to states through `parentAttributeId` + `parentValues` (options) + `parentGroups` (group ids). See [`cell-features.md`](cell-features.md) § *Attributes that belong to states*.
 
 ## From diagram to nodes (`stateMachines.ts`)
@@ -101,13 +102,13 @@ What follows from a deleted or retyped attribute is one function for all three a
 
 ## Copies, macro files, damaged files
 
-Ids of states, groups, arrows, exits and owned graphs are unique in a model. **Everything that makes a second diagram gives all of them new ids** (`freshElementIds`, [machineCopy.ts](src/model/machineCopy.ts)); `Renaming` carries the two maps, attribute ids and ids inside a diagram, to every place that names one: `renamedDiagram`, `ownedByCopy`, node settings, exit handles (`exitPort`), `parentGroups`. A new place that stores such an id must be added there AND in [macroImportPlan.ts](src/model/macroImportPlan.ts).
+Ids of states, groups, arrows, exits, comments and owned graphs are unique in a model. **Everything that makes a second diagram gives all of them new ids** (`freshElementIds`, [machineCopy.ts](src/model/machineCopy.ts)); `Renaming` carries the two maps, attribute ids and ids inside a diagram, to every place that names one: `renamedDiagram`, `ownedByCopy`, node settings, exit handles (`exitPort`), `parentGroups`. A new place that stores such an id must be added there AND in [macroImportPlan.ts](src/model/macroImportPlan.ts).
 
 - **Duplicate an attribute** (`duplicateAttribute`): the copy has its own diagram and owned graphs. What they say about the original they say about the copy; the canvas, other attributes and other machines still mean the original. It asks nothing about the kind of attribute.
 - **A macro file** (`collectMacroExport`, [macroReferences.ts](src/model/macroReferences.ts)) takes the diagram and its owned graphs along if something in the macro runs the machine or asks for one of its states, by a node or by a formula. ⚠ A tag that is only read or written goes as a **plain tag**; `parentGroups` that name its groups become `parentValues`.
 - **Import**: a tag that is imported as new gets its diagram with new ids. A tag that is remapped keeps the diagram it has HERE; the one in the file stays out, with its owned graphs and with everything only they need (`neededRows`; the dialog says "stays out"). States and groups are found by name. The suggestion is "Import as new" when the tag here lacks a state or group.
 - ⚠ Consequence: import a macro that only reads a tag, then one that runs its machine, and there are two tags, because the first came without a diagram.
-- **Loading a model** runs `repairDiagrams` ([repairDiagrams.ts](src/model/repairDiagrams.ts)): one state per option, no unknown or double ids, no rings of groups, no owned graph without a place (it is kept as an ordinary macro). The rest of the app relies on this and does not check again. A sound model comes back as the same object; what was repaired is a warning in the console. What the user can see and repair in the editor is left to the list of problems.
+- **Loading a model** runs `repairDiagrams` ([repairDiagrams.ts](src/model/repairDiagrams.ts)): one state per option, no unknown or double ids, no rings of groups, no owned graph without a place (it is kept as an ordinary macro). ⚠ It builds the diagram anew from the lists it knows, as `renamedDiagram` does for copies: **a new list in `StateDiagram` must be added to both**, or it is gone after loading or duplicating. The rest of the app relies on the repair and does not check again. A sound model comes back as the same object; what was repaired is a warning in the console. What the user can see and repair in the editor is left to the list of problems.
 - ⚠ **A version of the app without state machines** loads and saves a file with diagrams without losing them, and its rules skip Run State Machine without an error. Options added or deleted there are repaired on the next load ("Check which state is which"); options REORDERED there give the states other names, and nothing can notice it.
 - A `.gcastate`, a preset and a CSV hold values, never a diagram.
 
@@ -118,6 +119,7 @@ Ids of states, groups, arrows, exits and owned graphs are unique in a model. **E
 - **The canvas** ([StateDiagramCanvas.tsx](src/modeler/stateMachine/StateDiagramCanvas.tsx)) uses React Flow only for pan, zoom, box selection and dragging boxes. Arrows are drawn by [arrowShapes.ts](src/modeler/stateMachine/arrowShapes.ts) (pure: positions in, shapes out), and drawing or moving an arrow is our own pointer gesture (`follow`).
 - **Positions are absolute**, also inside a group ([diagramGeometry.ts](src/model/diagramGeometry.ts)). Groups grow with what is in them and never shrink by themselves.
 - **The panel** ([DiagramPanel.tsx](src/modeler/stateMachine/DiagramPanel.tsx)) is the **Diagram tab** of the right side panel, which stands in the place of Palette while a diagram is open: a diagram takes no nodes. ModelerView owns the panel, the diagram editor draws into its body (a portal), and they meet in [diagramDock.ts](src/modeler/stateMachine/diagramDock.ts). `showDiagramPanel()` opens it for what can only be done there (the formula of an arrow, a new exit). When it opens later, the selection is brought back into view, as the canvas gets narrower. In Live, opening a diagram closes the side panels first, since half a window has no room for both.
+- **Comments** are the same box as on the rule graphs ([CommentBox.tsx](src/modeler/vpl/CommentBox.tsx)); there the node's data holds the text, here `changeComment`. They lie above groups and below arrows and states, so they are never in the way of what the diagram says.
 - **An owned graph** is edited on the rules canvas. Start and end nodes follow from the diagram and cannot be deleted. `whyNotHere` greys nodes that cannot work there, in every way to add one. `isThereNow` narrows attribute pickers to what the state has; "Show all" lifts it.
 - **An empty owned graph is not saved.** Opening an action makes the def, leaving it untouched drops it (`dropUntouched`), and neither is an undo step.
 
@@ -137,7 +139,7 @@ Ids of states, groups, arrows, exits and owned graphs are unique in a model. **E
 - States lie above arrows, so the handles of a selected arrow need a layer of their own (`.grips`), or they cannot be grabbed under a state.
 - A gesture that calls `preventDefault` on `pointerdown` also keeps the focus where it was: `follow` blurs the active field, or a name being typed would stay open.
 - The editor waits with the canvas until its width is known (`narrow === undefined`): React Flow fits the view once, to the room it has at that moment.
-- Formula text is stored 500 ms after the last key or when the field is left. Each store recompiles the rule, and in Live it runs.
+- The text of a formula or a comment is stored 500 ms after the last key or when the field is left ([useDraft.ts](src/modeler/stateMachine/useDraft.ts)). A stored formula recompiles the rule, and in Live it runs; a comment changes nothing there.
 - A formula input that compares a tag must store an option's position; a value that is no option is an error, not a comparison that never holds.
 - The clipboard carries nodes and macros, no attributes: a Run State Machine pasted into another model names an attribute that is not there and gets the amber badge, like any other node. Use a macro file to take the machine along.
 - A node that is grey in Add Node can still be pasted. The compiler refuses it (`stateMachines.ts` reads the same lists).

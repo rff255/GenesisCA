@@ -1,6 +1,6 @@
 import type { ArrowCheck, Attribute, CAModel, DiagramArrow, DiagramGroup, DiagramInput, DiagramState, DiagramTest, MacroDef, MacroOwner, StateDiagram } from './types';
 import { exitPort } from './diagramEdits';
-import { freeSpot, GROUP_MIN } from './diagramGeometry';
+import { COMMENT_SIZE, freeSpot, GROUP_MIN } from './diagramGeometry';
 import { groupPath, newId, optionsIn, withoutLost } from './stateMachine';
 
 /**
@@ -68,6 +68,10 @@ function repairedDiagram(raw: Loose, count: number): StateDiagram {
   d.arrows = listOf(raw.arrows).map((a): DiagramArrow => ({
     ...a, id: own(a.id, 'arrow'), from: text(a.from), check: repairedCheck(a.check), exits: listOf(a.exits).map(x => ({ ...x, id: own(x.id, 'exit'), to: text(x.to) })),
   })).filter(a => a.exits.length > 0);
+  if (Array.isArray(raw.comments)) d.comments = listOf(raw.comments).map(({ color, ...c }) => ({
+    ...c, id: own(c.id, 'comment'), text: text(c.text), x: at(c.x, 40), y: at(c.y, 40), w: at(c.w, COMMENT_SIZE.w), h: at(c.h, COMMENT_SIZE.h),
+    ...(/^#[0-9a-f]{6}$/i.test(text(color)) ? { color: text(color) } : {}),
+  }));
   return withoutLost(d);
 }
 

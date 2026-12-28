@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ArrowCheck, Attribute, CAModel, DiagramArrow, DiagramInput, DiagramTest, Indicator } from '../../model/types';
 import { isThere, setCheck, siblingsOf, subjectOf, type Subject } from '../../model/diagramEdits';
 import { automaticName, changeInput, firstCondition, inputText, OPERATORS, renameInput, unusedInputs, wordProblem } from '../../model/diagramText';
@@ -9,40 +9,12 @@ import { NumberField } from '../vpl/widgets/InlineWidgets';
 import { setShowAllAttributes, useShowAllAttributes } from './attributeScope';
 import { capital, useDiagramTools } from './diagramTools';
 import { StateSelect } from './StateSelect';
+import { useDraft } from './useDraft';
 import styles from './StateDiagram.module.css';
 
 type Formula = Extract<ArrowCheck, { kind: 'formula' }>;
 type Kind = DiagramInput['kind'] | 'bonded';
 const MAX_INPUTS = 8;
-
-/** Text that is stored when the typing pauses, or when the field is left: the rule is built
- *  again on every change, and in Live it runs. */
-function useDraft(value: string, store: (text: string) => void): { text: string; set: (text: string) => void; flush: () => void } {
-  const [draft, setDraft] = useState<string | null>(null);
-  const pending = useRef<{ text: string; timer: number } | null>(null);
-  const save = useRef(store);
-  save.current = store;
-  const flush = (): void => {
-    const p = pending.current;
-    if (!p) return;
-    clearTimeout(p.timer);
-    pending.current = null;
-    save.current(p.text);
-    setDraft(null);
-  };
-  const leave = useRef(flush);
-  leave.current = flush;
-  useEffect(() => () => leave.current(), []);
-  return {
-    text: draft ?? value,
-    set: text => {
-      if (pending.current) clearTimeout(pending.current.timer);
-      setDraft(text);
-      pending.current = { text, timer: window.setTimeout(() => leave.current(), 500) };
-    },
-    flush,
-  };
-}
 
 const single = (a: Attribute): boolean => a.type !== 'vector' && a.type !== 'color' && a.type !== 'lookupTable';
 const isChoice = (a: Attribute | undefined): boolean => a?.type === 'tag' || a?.type === 'bool';

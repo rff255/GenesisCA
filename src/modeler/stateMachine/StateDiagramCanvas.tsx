@@ -5,10 +5,10 @@ import {
 } from '@xyflow/react';
 import type { DiagramArrow, StateDiagram } from '../../model/types';
 import {
-  addArrow, addGroup, addState, arrowOf, attributeOf, moveArrowEnd, moveElements, moved, renameElement, resizeGroup,
+  addArrow, addComment, addGroup, addState, arrowOf, attributeOf, changeComment, moveArrowEnd, moveElements, moved, renameElement, resizeGroup,
 } from '../../model/diagramEdits';
 import {
-  centerOf, contains, fitGroups, GROUP_BAR, GROUP_MIN, groupAt, insideOf, rectOf, STATE_H, STATE_W, freeSpot,
+  centerOf, COMMENT_SIZE, contains, fitGroups, GROUP_BAR, GROUP_MIN, groupAt, insideOf, rectOf, STATE_H, STATE_W, freeSpot,
 } from '../../model/diagramGeometry';
 import { elementName, groupPath, newId } from '../../model/stateMachine';
 import { checkText, shortened } from '../../model/diagramText';
@@ -16,12 +16,14 @@ import { getLiveFocus, getLiveShown, setLiveGraphDragging } from '../../live/liv
 import { isTypingTarget, overlayOwnsKeyboard } from '../../live/liveKeyboard';
 import { useThemeTokens } from '../../styles/useThemeTokens';
 import { diagramScopeId, getSavedGraphViewport, setSavedGraphViewport, showGridGlobal, snapEnabledGlobal } from '../vpl/graphState';
+import { CommentBox, type CommentRect } from '../vpl/CommentBox';
 import { arrowShapes, type ArrowShape, type Point } from './arrowShapes';
 import { select, useDiagramSelection } from './diagramSelection';
 import { capital, newcomers, useDiagramLive, useDiagramTools } from './diagramTools';
 import { DiagramMenu, type MenuPlace } from './DiagramMenu';
 import { BreakpointDot, Count } from './liveDiagram';
 import { NameField } from './NameField';
+import { useDraft } from './useDraft';
 import styles from './StateDiagram.module.css';
 
 /** An arrow being drawn, or an end of one being moved. */
@@ -37,13 +39,19 @@ interface Pull {
  *  canvas), where a new state is made. */
 interface Target { element?: string; group?: string }
 
-type BoxData = { hot: boolean; pull: (e: React.PointerEvent, id: string) => void; resize?: (e: React.PointerEvent, id: string) => void };
+type BoxData = {
+  hot: boolean;
+  pull: (e: React.PointerEvent, id: string) => void;
+  resize: (e: React.PointerEvent, id: string) => void;
+  /** A comment gets this place and size; `done` when the edge is let go. */
+  resizeComment: (id: string, rect: CommentRect, done: boolean) => void;
+};
 
 const PAN_BUTTONS = [2];
 const PRO = { hideAttribution: true } as const;
 const SNAP: [number, number] = [20, 20];
 // Not 'group': React Flow draws its own box around a node type of that name.
-const NODE_TYPES = { state: StateBox, stateGroup: GroupBox };
+const NODE_TYPES = { state: StateBox, stateGroup: GroupBox, diagramComment: Comment };
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 
 /** Follow the pointer until it is let go. Escape gives up. */
@@ -126,8 +134,24 @@ function GroupBox({ id, data }: NodeProps<Node<BoxData>>) {
     <div className={`${styles.group} ${data.hot ? styles.hot : ''}`}>
       <div className={styles.groupBar} style={{ height: GROUP_BAR }}><BreakpointDot id={id} /><BoxName id={id} /><Count id={id} /><Badge id={id} /></div>
       <Edges id={id} pull={data.pull} />
-      <span className={`nodrag ${styles.corner}`} onPointerDown={e => { if (e.button === 0) data.resize!(e, id); }} title="Drag to resize" />
+      <span className={`nodrag ${styles.corner}`} onPointerDown={e => { if (e.button === 0) data.resize(e, id); }} title="Drag to resize" />
     </div>
+  );
+}
+
+function Comment({ id, data, selected }: NodeProps<Node<BoxData>>) {
+  const { attr, d, edit, renaming, setRenaming } = useDiagramTools();
+  const c = d.comments?.find(x => x.id === id);
+  const { text, set, flush } = useDraft(c?.text ?? '', next => edit(m => changeComment(m, attr.id, id, { text: next }), `comment ${id}`));
+  if (!c) return null;
+  return (
+    <CommentBox
+      text={text} color={c.color} selected={!!selected} selectAll={c.text === 'Comment'}
+      editing={renaming === id} setEditing={on => setRenaming(on ? id : undefined)}
+      onText={set} onTextLeft={flush}
+      onColor={color => edit(m => changeComment(m, attr.id, id, { color }), `comment color ${id}`)}
+      onResize={r => data.resizeComment(id, r, false)} onResizeEnd={r => data.resizeComment(id, r, true)}
+    />
   );
 }
 
@@ -205,13 +229,15 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
   // --- what is being dragged ---
   const [drag, setDrag] = useState<{ at: Record<string, Point>; into?: string } | null>(null);
   const [size, setSize] = useState<{ id: string; w: number; h: number } | null>(null);
+  const [commentAt, setCommentAt] = useState<{ id: string; rect: CommentRect } | null>(null);
   const [pull, setPull] = useState<Pull | null>(null);
   const [menu, setMenu] = useState<MenuPlace | null>(null);
   /** The diagram as it is on screen, half way through a gesture included. */
   const shown = useMemo((): StateDiagram => {
-    const sized = size ? fitGroups({ ...d, groups: d.groups.map(g => (g.id === size.id ? { ...g, w: size.w, h: size.h } : g)) }) : d;
+    const sized = size ? fitGroups({ ...d, groups: d.groups.map(g => (g.id === size.id ? { ...g, w: size.w, h: size.h } : g)) })
+      : commentAt ? { ...d, comments: d.comments?.map(c => (c.id === commentAt.id ? { ...c, ...commentAt.rect } : c)) } : d;
     return drag ? moved(sized, drag.at) : sized;
-  }, [d, drag, size]);
+  }, [d, drag, size, commentAt]);
   const now = useRef({ d, chosen, shown, menu });
   now.current = { d, chosen, shown, menu };
 
@@ -284,6 +310,11 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
     });
   }, [attr.id, edit, flowAt]);
 
+  const resizeComment = useCallback((id: string, rect: CommentRect, done: boolean) => {
+    setCommentAt(done ? null : { id, rect });
+    if (done) edit(m => changeComment(m, attr.id, id, rect));
+  }, [attr.id, edit]);
+
   // --- boxes ---
   const lit = pull?.over.element ?? pull?.over.group ?? drag?.into;
   const nodes = useMemo((): Array<Node<BoxData>> => {
@@ -291,13 +322,15 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
       id, type, position: { x, y }, width: w, height: h, measured: { width: w, height: h }, zIndex, selected: chosen.includes(id),
       // The inside of a group belongs to the background: only its bar and edges can be grabbed.
       style: { width: w, height: h, ...(type === 'stateGroup' ? { pointerEvents: 'none' as const } : {}) },
-      data: { hot: lit === id, pull: pullNew, resize },
+      data: { hot: lit === id, pull: pullNew, resize, resizeComment },
     });
     return [
       ...shown.groups.map(g => box(g.id, 'stateGroup', g.w, g.h, g.x, g.y, groupPath(shown, g.id).length)),
+      // Above the groups, below the arrows (100, `.arrows`) and the states: never in their way.
+      ...(shown.comments ?? []).map(c => box(c.id, 'diagramComment', c.w, c.h, c.x, c.y, 50)),
       ...shown.states.map(s => box(s.id, 'state', STATE_W, STATE_H, s.x, s.y, 200)),
     ];
-  }, [shown, chosen, lit, pullNew, resize]);
+  }, [shown, chosen, lit, pullNew, resize, resizeComment]);
 
   /** Where the pointer went down, for a box selection that starts inside a group: that
    *  group, and those around it, are not what the user is selecting. */
@@ -370,6 +403,14 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
     select(attr.id, [id], { reveal: true });
     setRenaming(id);
   }, [attr.id, edit, rf, setRenaming]);
+  const newComment = useCallback((at?: Point, parent?: string) => {
+    const id = newId('comment'), g = now.current.d.groups.find(x => x.id === parent);
+    // Inside the group it was asked for, so that it moves with it.
+    if (at && g) at = { x: Math.max(g.x + 8, Math.min(at.x, g.x + g.w - COMMENT_SIZE.w - 8)), y: Math.max(g.y + 32, Math.min(at.y, g.y + g.h - COMMENT_SIZE.h - 8)) };
+    edit(m => addComment(m, attr.id, at ?? freeSpot(now.current.d, viewCorner(root.current!, rf), COMMENT_SIZE), id));
+    select(attr.id, [id], { reveal: true });
+    setRenaming(id);
+  }, [attr.id, edit, rf, setRenaming]);
   const fit = useCallback(() => { void rf.fitView({ padding: 0.15, maxZoom: 1, duration: 200 }); }, [rf]);
 
   // --- the keyboard ---
@@ -382,7 +423,7 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
       const { d: now_, chosen: ids } = now.current;
       if (e.key === 'Delete' || e.key === 'Backspace') { if (ids.length > 0) remove(ids); }
       else if (e.key === 'Escape') { if (ids.length > 0) pick([]); else onUp(); }
-      else if ((e.ctrlKey || e.metaKey) && e.key === 'a') pick([...now_.states, ...now_.groups, ...now_.arrows].map(x => x.id));
+      else if ((e.ctrlKey || e.metaKey) && e.key === 'a') pick([...now_.states, ...now_.groups, ...now_.arrows, ...(now_.comments ?? [])].map(x => x.id));
       else return;
       e.preventDefault();
     };
@@ -491,10 +532,11 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
       <div className={styles.toolbar}>
         <button className={styles.button} onClick={() => newState(undefined)} title="Add a state (or double-click the background)">+ State</button>
         <button className={styles.button} onClick={() => newGroup(undefined)} title="Add a group. Drag states into it">+ Group</button>
+        <button className={styles.button} onClick={() => newComment()} title="Add a comment for whoever reads the diagram">+ Comment</button>
         <button className={styles.button} onClick={fit} title="Show the whole diagram">Fit</button>
       </div>
       {d.states.length === 0 && <div className={styles.empty}>Double-click to add the first state.</div>}
-      {menu && <DiagramMenu menu={menu} close={() => setMenu(null)} newState={newState} newGroup={newGroup} fit={fit} editArrow={onEditArrow} addExitTo={onAddExit} />}
+      {menu && <DiagramMenu menu={menu} close={() => setMenu(null)} newState={newState} newGroup={newGroup} newComment={newComment} fit={fit} editArrow={onEditArrow} addExitTo={onAddExit} />}
     </div>
   );
 }

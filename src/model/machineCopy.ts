@@ -10,13 +10,14 @@ import { newId } from './stateMachine';
  * copy names the copy.
  */
 
-/** Old id → new id of the states, groups, arrows and exits of one diagram. */
+/** Old id → new id of the states, groups, arrows, exits and comments of one diagram. */
 export type ElementIds = ReadonlyMap<string, string>;
 
 export const freshElementIds = (d: StateDiagram): ElementIds => new Map([
   ...d.states.map(x => [x.id, newId('state')] as const),
   ...d.groups.map(x => [x.id, newId('group')] as const),
   ...d.arrows.flatMap(a => [[a.id, newId('arrow')] as const, ...a.exits.map(x => [x.id, newId('exit')] as const)]),
+  ...(d.comments ?? []).map(x => [x.id, newId('comment')] as const),
 ]);
 
 /** How the things a copy names are called from now on. */
@@ -51,6 +52,7 @@ export function renamedDiagram(d: StateDiagram, own: ElementIds, to: Renaming): 
       ...a, id: its(a.id), from: its(a.from), exits: a.exits.map(x => ({ ...x, id: its(x.id), to: its(x.to) })),
       check: a.check.kind === 'formula' ? { ...a.check, inputs: a.check.inputs.map(x => renamedInput(x, to)) } : a.check,
     })),
+    ...(d.comments ? { comments: d.comments.map(c => ({ ...c, id: its(c.id) })) } : {}),
   };
 }
 

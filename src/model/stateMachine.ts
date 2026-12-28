@@ -100,7 +100,7 @@ export const newId = (prefix: string): string => `${prefix}_${Date.now().toStrin
 function followStates(d: StateDiagram, edit: TagOptionsEdit): StateDiagram {
   const states: DiagramState[] = [];
   edit.fromOld.forEach(oi => states.push(d.states[oi]
-    ?? { id: newId('state'), ...freeSpot({ states: [...d.states, ...states], groups: d.groups }, { x: 40, y: 40 }) }));
+    ?? { id: newId('state'), ...freeSpot({ states: [...d.states, ...states], groups: d.groups, comments: d.comments }, { x: 40, y: 40 }) }));
   if (states.length === d.states.length && states.every((s, i) => s === d.states[i])) return d;
   return withoutLost({ ...d, states });
 }
@@ -152,7 +152,7 @@ export const forgetTestValues = (model: CAModel, attrId: string): CAModel => map
   ('test' in x && x.test && x.attributeId === attrId ? { ...x, test: { ...x.test, value: '' } } : x)));
 
 export const idsOf = (d: StateDiagram | undefined): string[] =>
-  (d ? [...d.states, ...d.groups, ...d.arrows, ...d.arrows.flatMap(a => a.exits)].map(x => x.id) : []);
+  (d ? [...d.states, ...d.groups, ...d.arrows, ...d.arrows.flatMap(a => a.exits), ...(d.comments ?? [])].map(x => x.id) : []);
 
 const mapDiagrams = (model: CAModel, change: (a: Attribute, d: StateDiagram) => StateDiagram): CAModel => {
   const attribute = (a: Attribute): Attribute => {

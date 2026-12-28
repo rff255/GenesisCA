@@ -97,6 +97,7 @@ export const NodeExplorer = forwardRef<NodeExplorerHandle>(function NodeExplorer
   const elements = attr?.diagram && [
     ...outline(attr.diagram).map(l => ({ id: l.id, name: elementName(attr, l.id), what: l.group ? 'Group' : 'State', depth: l.depth })),
     ...attr.diagram.arrows.map(a => ({ id: a.id, name: arrowName(attr, a).slice(1, -1), what: 'Arrow', depth: 0 })),
+    ...(attr.diagram.comments ?? []).map(c => ({ id: c.id, name: c.text.trim().replace(/\s+/g, ' ') || 'Comment', what: 'Comment', depth: 0 })),
   ].filter(e => e.name.toLowerCase().includes(search.toLowerCase()));
 
   return (

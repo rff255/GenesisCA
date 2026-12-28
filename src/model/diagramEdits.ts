@@ -1,10 +1,10 @@
 import type {
-  ArrowCheck, Attribute, CAModel, DiagramArrow, GraphEdge, GraphNode, MacroDef, MacroOwner, StateDiagram,
+  ArrowCheck, Attribute, CAModel, DiagramArrow, DiagramComment, GraphEdge, GraphNode, MacroDef, MacroOwner, StateDiagram,
 } from './types';
 import { planTagOptionsEdit } from './tagOptions';
 import { applyTagOptionsEdit } from './tagOptionCascade';
 import { arrivalOption, elementName, forgetElements, idsOf, newId, optionsIn, ownedDef, withoutLost } from './stateMachine';
-import { fitGroups, freeSpot, GROUP_MIN, insideOf } from './diagramGeometry';
+import { COMMENT_MIN, COMMENT_SIZE, commentsIn, fitGroups, freeSpot, GROUP_MIN, insideOf } from './diagramGeometry';
 import { removeWithOwned, withoutOwner } from './attributeCascade';
 
 /**
@@ -134,19 +134,20 @@ export function renameElement(model: CAModel, attrId: string, elementId: string,
   return edit(model, attrId, d => ({ ...d, groups: d.groups.map(g => (g.id === elementId ? { ...g, name: name.trim() } : g)) }));
 }
 
-/** New positions; a group takes all that is inside it along. */
+/** New positions; a group takes all that is inside it along, comments too. */
 export function moved(d: StateDiagram, at: Readonly<Record<string, { x: number; y: number }>>): StateDiagram {
   const shift = new Map<string, { dx: number; dy: number }>();
   for (const g of d.groups) {
     const to = at[g.id];
-    if (to) for (const id of insideOf(d, g.id)) shift.set(id, { dx: to.x - g.x, dy: to.y - g.y });
+    if (to) for (const id of [...insideOf(d, g.id), ...commentsIn(d, g.id)]) shift.set(id, { dx: to.x - g.x, dy: to.y - g.y });
   }
   const place = <T extends { id: string; x: number; y: number }>(e: T): T => {
     const by = shift.get(e.id), to = at[e.id] ?? (by && { x: e.x + by.dx, y: e.y + by.dy });
     return !to || (to.x === e.x && to.y === e.y) ? e : { ...e, x: to.x, y: to.y };
   };
-  const states = d.states.map(place), groups = d.groups.map(place);
-  return states.some((s, i) => s !== d.states[i]) || groups.some((g, i) => g !== d.groups[i]) ? { ...d, states, groups } : d;
+  const states = d.states.map(place), groups = d.groups.map(place), comments = d.comments?.map(place);
+  return states.some((s, i) => s !== d.states[i]) || groups.some((g, i) => g !== d.groups[i]) || comments?.some((c, i) => c !== d.comments![i])
+    ? { ...d, states, groups, ...(comments ? { comments } : {}) } : d;
 }
 
 /** A start that is no longer in its group is none. */
@@ -190,8 +191,28 @@ export function moveOutOfGroup(model: CAModel, attrId: string, elementId: string
     if (!group) return d;
     const out = regrouped(d, { [elementId]: group.parentId });
     const self = out.groups.find(g => g.id === elementId);
-    const others = { states: out.states.filter(s => s.id !== elementId), groups: out.groups.filter(g => g.id !== elementId && !insideOf(out, elementId).has(g.id)) };
+    const others = { states: out.states.filter(s => s.id !== elementId), groups: out.groups.filter(g => g.id !== elementId && !insideOf(out, elementId).has(g.id)), comments: out.comments?.filter(c => !commentsIn(out, elementId).includes(c.id)) };
     return fitGroups(moved(out, { [elementId]: freeSpot(others, { x: group.x + group.w + 40, y: group.y }, self, group.parentId) }));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Comments
+// ---------------------------------------------------------------------------
+
+export function addComment(model: CAModel, attrId: string, at: { x: number; y: number }, id = newId('comment')): CAModel {
+  return edit(model, attrId, d => ({ ...d, comments: [...(d.comments ?? []), { id, text: 'Comment', ...at, ...COMMENT_SIZE }] }));
+}
+
+export function changeComment(model: CAModel, attrId: string, id: string, changes: Partial<Omit<DiagramComment, 'id'>>): CAModel {
+  return edit(model, attrId, d => {
+    const old = d.comments?.find(c => c.id === id);
+    if (!old) return d;
+    const next = { ...old, ...changes };
+    next.w = Math.max(next.w, COMMENT_MIN.w);
+    next.h = Math.max(next.h, COMMENT_MIN.h);
+    const keys = Object.keys(next) as Array<keyof DiagramComment>;
+    return keys.every(k => next[k] === old[k]) ? d : { ...d, comments: d.comments!.map(c => (c === old ? next : c)) };
   });
 }
 
@@ -370,7 +391,7 @@ export function attributesOnlyOf(model: CAModel, attrId: string, ids: ReadonlySe
     && (a.parentValues ?? []).length + (a.parentGroups ?? []).length > 0 && !kept(a));
 }
 
-/** `ids`: states, groups, arrows, exits. The content of a deleted group moves one level out.
+/** `ids`: states, groups, arrows, exits, comments. The content of a deleted group moves one level out.
  *  `owned`: what to do with attributes that would belong to nothing. */
 export function deleteElements(model: CAModel, attrId: string, ids: readonly string[], owned: 'delete' | 'keep' = 'delete'): CAModel {
   const start = attributeOf(model, attrId)?.diagram;
@@ -400,6 +421,11 @@ export function deleteElements(model: CAModel, attrId: string, ids: readonly str
       return exits.length === a.exits.length ? [a] : exits.length > 0 ? [{ ...a, exits }] : [];
     });
     return arrows.length === d.arrows.length && arrows.every((a, i) => a === d.arrows[i]) ? d : { ...d, arrows };
+  });
+  m = edit(m, attrId, d => {
+    if (!d.comments?.some(c => gone.has(c.id))) return d;
+    const { comments, ...rest } = d, left = comments.filter(c => !gone.has(c.id));
+    return left.length > 0 ? { ...rest, comments: left } : rest;
   });
   for (const id of orphans) m = owned === 'delete' ? removeWithOwned(m, id) : withAttribute(m, id, withoutOwner);
   const now = attributeOf(m, attrId)!;

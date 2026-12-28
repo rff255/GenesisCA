@@ -73,12 +73,14 @@ genesis-ca/
 │   │   │   ├── StateDiagramCanvas.tsx  # Boxes, arrows and all pointer gestures
 │   │   │   ├── arrowShapes.ts          # Where arrows, diamonds and labels are drawn (pure)
 │   │   │   ├── DiagramPanel.tsx, FormulaEditor.tsx, NameField.tsx, StateSelect.tsx, DiagramMenu.tsx
+│   │   │   ├── useDraft.ts             # Text of a formula or a comment, stored when the typing pauses
 │   │   │   ├── AttributeStates.tsx     # In the Attributes panel: Add / Open diagram, "Belongs to"
 │   │   │   ├── askedDeletions.tsx, DeletionDialog.tsx  # Every deletion that takes something along
 │   │   │   ├── liveDiagram.tsx         # In Live: counts, the traced one, breakpoints on the diagram
 │   │   │   └── diagramSelection.ts, diagramDock.ts, diagramTools.ts, attributeScope.ts, openAttribute.ts
 │   │   └── vpl/                      # Visual Programming Language editor
 │   │       ├── CaNode.tsx            # Custom React Flow node component
+│   │       ├── CommentBox.tsx, CommentNodeComponent.tsx # The comment box, and a comment on a rule graph (state diagrams use the same box)
 │   │       ├── RerouteNodeComponent.tsx # Tiny pass-through reroute dot (editor-only; collapsed at compile time)
 │   │       ├── types.ts              # Port/node type definitions
 │   │       ├── GraphEditor.tsx

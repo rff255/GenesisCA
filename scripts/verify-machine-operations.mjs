@@ -276,6 +276,9 @@ function copyInPlace(M, model, id) {
   return { copy, model: { ...rest, [key]: [...rest[key], copy], macroDefs: [...rest.macroDefs, ...after.macroDefs.filter(d => d.owner?.attributeId === copy.id)] } };
 }
 
+/** A comment on every diagram of every model. */
+const NOTE = { text: 'Why it does that', color: '#804020', x: -300, y: -200, w: 180, h: 90 };
+
 /** Without the number the compiler notes on a Divide Agent node. */
 const plain = v => JSON.parse(JSON.stringify(v, (k, x) => (k === '_divideIdx' ? undefined : x)));
 const written = new Map();
@@ -293,6 +296,7 @@ async function suite(M, entries, sections, log) {
     const label = `${section} ${entry.label}`;
     const f = broken(model);
     check(`${label}: holds together`, f.length === 0, f[0]);
+    check(`${label}: keeps the comments`, listOf(model).every(a => !a.diagram || eq(a.diagram.comments?.map(c => ({ ...c, id: '' })), [{ ...NOTE, id: '' }])));
     const bad = await play(M, model, want);
     check(`${label}: runs as before`, !bad, bad);
     // Where agents are, what they are bonded to and when they divide is another matter in the app.
@@ -314,6 +318,7 @@ async function suite(M, entries, sections, log) {
       }
       if (sections.includes('D')) for (const tag of listOf(loaded).filter(a => a.diagram)) {
         const { copy, model } = copyInPlace(M, loaded, tag.id);
+        check(`D ${entry.label}, ${tag.id}: the comments have ids of their own`, copy.diagram.comments?.[0].id !== tag.diagram.comments[0].id);
         await same('D', { ...entry, label: `${entry.label}, ${tag.id}` }, model, expected(entry, id => (id === tag.id ? copy.id : id)));
       }
       if (!sections.includes('X') && !sections.includes('P')) continue;
@@ -574,6 +579,9 @@ const CONTROLS = [
   breaks('a taken id is taken for the same thing', 'I', PLAN, 'if (space !== itsSpace || !compatible(space, el, its)) return false;', 'return true;'),
   breaks('what nobody needs is imported', 'I', PLAN, 'if (!needed.has(row.id)) continue;', ''),
   breaks('a file is taken as it is', 'R', STORE, 'repairDiagrams(m);', '({ model: m, found: [] });'),
+  breaks('a copy loses its comments', 'D', COPY, '...(d.comments ? {', '...(false ? {'),
+  breaks('a comment of a copy keeps its id', 'D', COPY, "[x.id, newId('comment')]", '[x.id, x.id]'),
+  breaks('loading loses the comments', 'L', FIX, 'if (Array.isArray(raw.comments)) d.comments =', 'const lost ='),
   breaks('groups in a ring stay in a ring', 'R', FIX, 'if (g.parentId && groupPath(d, g.parentId).includes(g)) delete g.parentId;', ''),
   breaks('a state too few stays a state too few', 'R', FIX, 'while (states.length < count)', 'while (false)'),
   breaks('loading drops the generation from a formula', 'I', FIX, "case 'generation': return [{ name, kind: x.kind }];", ''),
@@ -596,7 +604,10 @@ async function entriesFrom() {
   }
   return readdirSync(from).filter(f => /^state-machines-(A|B-)/.test(f)).flatMap(f => JSON.parse(readFileSync(join(from, f), 'utf8')))
     // A comparison with a number that is written as an object cannot be kept in JSON.
-    .map(e => ({ ...e, trail: e.trail.slice(0, 12) }));
+    .map(e => {
+      for (const a of listOf(e.model)) if (a.diagram) a.diagram.comments = [{ id: `note_${a.id}`, ...NOTE }];
+      return { ...e, trail: e.trail.slice(0, 12) };
+    });
 }
 
 const all = await entriesFrom();

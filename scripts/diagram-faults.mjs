@@ -26,7 +26,8 @@ export function faults(m) {
     if (new Set(names).size !== names.length) out.push(`${a.name}: a name twice (${names})`);
     const places = new Map([...d.states, ...d.groups].map(x => [x.id, x]));
     const around = x => { const path = []; for (let g = x.groupId ?? x.parentId; g; g = places.get(g)?.parentId) { if (path.includes(g)) return null; path.push(g); } return path; };
-    ids.push(...places.keys(), ...d.arrows.flatMap(x => [x.id, ...x.exits.map(e => e.id)]));
+    for (const c of d.comments ?? []) if (typeof c.text !== 'string' || ![c.x, c.y, c.w, c.h].every(Number.isFinite)) out.push(`the comment ${c.id} is nowhere`);
+    ids.push(...(d.comments ?? []).map(c => c.id), ...places.keys(), ...d.arrows.flatMap(x => [x.id, ...x.exits.map(e => e.id)]));
     for (const x of places.values()) {
       const path = around(x);
       if (!path || path.includes(x.id)) { out.push(`${x.id} is inside itself`); continue; }

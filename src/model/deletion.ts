@@ -110,6 +110,7 @@ export function deletionOfDiagram(model: CAModel, attrId: string, withAttribute:
     const groups = d.groups.length, arrows = d.arrows.length;
     if (groups) also.push(plural(groups, 'group'));
     if (arrows) also.push(plural(arrows, 'arrow'));
+    if (d.comments?.length) also.push(plural(d.comments.length, 'comment'));
     const graphs = model.macroDefs.filter(x => x.owner?.attributeId === attrId && !isUntouched(x)).length;
     if (graphs) also.push(plural(graphs, 'graph of a rule or check', 'graphs of rules and checks'));
   }

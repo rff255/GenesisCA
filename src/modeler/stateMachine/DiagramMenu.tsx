@@ -12,11 +12,12 @@ import styles from '../vpl/GraphEditor.module.css';
 export interface MenuPlace { x: number; y: number; at: Point; element?: string; arrow?: string }
 
 /** The menu of whatever is under the pointer. */
-export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, addExitTo }: {
+export function DiagramMenu({ menu, close, newState, newGroup, newComment, fit, editArrow, addExitTo }: {
   menu: MenuPlace;
   close: () => void;
   newState: (at: Point, group?: string) => void;
   newGroup: (at: Point, parent?: string) => void;
+  newComment: (at: Point, parent?: string) => void;
   fit: () => void;
   editArrow: (arrow: DiagramArrow) => void;
   addExitTo: (arrow: DiagramArrow) => void;
@@ -73,6 +74,7 @@ export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, a
       {group && <>
         {item('Add state here', () => newState(menu.at, id))}
         {item('Add group here', () => newGroup(menu.at, id))}
+        {item('Add comment here', () => newComment(menu.at, id))}
         {line}
       </>}
       {item('Rename', () => setRenaming(id))}
@@ -85,11 +87,18 @@ export function DiagramMenu({ menu, close, newState, newGroup, fit, editArrow, a
       {breakpoint(id, `when the traced ${subject} has come ${group ? 'into this group' : 'into this state'}`)}
       {item('Delete', () => remove([id]))}
     </>;
+  } else if (d.comments?.some(c => c.id === element)) {
+    title = 'Comment';
+    items = <>
+      {item('Edit text', () => setRenaming(element))}
+      {item('Delete', () => remove([element!]))}
+    </>;
   } else {
     title = attr.name;
     items = <>
       {item('Add state', () => newState(menu.at))}
       {item('Add group', () => newGroup(menu.at))}
+      {item('Add comment', () => newComment(menu.at))}
       {item('Fit', fit)}
     </>;
   }
