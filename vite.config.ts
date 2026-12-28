@@ -182,9 +182,12 @@ function modelsLibraryPlugin(): Plugin {
   return {
     name: 'models-library-index',
 
-    // Dev server: generate into public/ so Vite serves it
-    async configureServer() {
-      await generateIndex(resolve(__dirname, 'public'));
+    // Dev server: generate into public/ so Vite serves it. HERE and not in
+    // configureServer: by then Vite has listed what is in public/, and answers a
+    // file it did not see with the app's page (200, text/html). A first start then
+    // had 2 of its 26 card pictures.
+    async config(_config, { command, isPreview }) {
+      if (command === 'serve' && !isPreview) await generateIndex(resolve(__dirname, 'public'));
     },
 
     // Production build: generate into dist/ after files are copied
@@ -227,8 +230,9 @@ function macrosLibraryPlugin(): Plugin {
 
   return {
     name: 'macros-library-index',
-    configureServer() {
-      generateIndex(resolve(__dirname, 'public'));
+    // Before Vite lists what is in public/, as for the models above.
+    config(_config, { command, isPreview }) {
+      if (command === 'serve' && !isPreview) generateIndex(resolve(__dirname, 'public'));
     },
     closeBundle() {
       generateIndex(resolve(__dirname, 'dist'));
@@ -323,6 +327,11 @@ export default defineConfig(({ command, mode }) => {
   // '/GenesisCA/' subpath ONLY if the custom domain is removed and the bare
   // github.io project URL (rff255.github.io/GenesisCA/) is used directly.
   const base = process.env.GHPAGES ? '/GenesisCA/' : '/';
+  // Under `vite dev` the network comes first, the cache only offline: these files
+  // change while the app is developed, and the dev server answers a missing one with
+  // a page, which 'CacheFirst' would keep in the place of the picture for 30 days.
+  const cached = (inBuild: 'StaleWhileRevalidate' | 'CacheFirst') => (command === 'build' ? inBuild : 'NetworkFirst');
+
   return {
     base,
     plugins: [
@@ -384,18 +393,18 @@ export default defineConfig(({ command, mode }) => {
             {
               urlPattern: ({ url }: { url: URL }) =>
                 url.pathname.endsWith('/models/index.json') || url.pathname.endsWith('/macros/index.json'),
-              handler: 'StaleWhileRevalidate',
+              handler: cached('StaleWhileRevalidate'),
               options: { cacheName: 'gca-index' },
             },
             {
               urlPattern: ({ url }: { url: URL }) =>
                 url.pathname.endsWith('.gcaproj') || url.pathname.endsWith('.gcamacro'),
-              handler: 'StaleWhileRevalidate',
+              handler: cached('StaleWhileRevalidate'),
               options: { cacheName: 'gca-models' },
             },
             {
               urlPattern: ({ url }: { url: URL }) => /\.thumb\.(gif|png|jpe?g|webp|webm)$/.test(url.pathname),
-              handler: 'CacheFirst',
+              handler: cached('CacheFirst'),
               options: {
                 cacheName: 'gca-thumbnails',
                 expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 30 },
