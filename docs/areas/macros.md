@@ -290,7 +290,7 @@ The undo history spans all scopes ([`state-machines.md`](state-machines.md) § *
 - ID generation: NEVER use counter-based IDs (`nextId++`) — they collide after page reload with saved models. Always use `Date.now().toString(36) + Math.random().toString(36).slice(2,5)`
 - Worker message types: adding new messages requires updating the `WorkerMsg` union type in sim.worker.ts
 - Vite base path: `const base = process.env.GHPAGES ? '/GenesisCA/' : '/'` — the production site is served at the ROOT of the custom domain **genesisca.online** (pinned by [public/CNAME](public/CNAME)), so the deploy ([deploy.yml](.github/workflows/deploy.yml)) builds with base `/` — the same as `npm run dev`, local `npm run build`/`preview`, and the Tauri shell. `GHPAGES` is an opt-in fallback: set it to rebuild under the `/GenesisCA/` subpath ONLY if the custom domain is removed and the bare `rff255.github.io/GenesisCA/` project URL is used directly. Don't hardcode `/GenesisCA/` for local builds.
-- Reset must run one step via compiled stepFn so model-defined color mappings apply (not hardcoded fallback)
+- Reset must colour the board with the model's own rules (not a hardcoded fallback): with the Output Mapping, or, for a viewer that only the step colours, with `paintByStep`, which runs the step and puts everything but the colours back
 - Models Library: Vite plugin in vite.config.ts auto-generates `models/index.json` from `public/models/*.gcaproj` — no manual manifest; card metadata comes from `ModelProperties`
 
 ---

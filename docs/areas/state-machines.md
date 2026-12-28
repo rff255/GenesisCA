@@ -180,7 +180,8 @@ once, that rules now CHANGE model attributes, and that the order inside a genera
    graph metric) is measured from the board as it stands, right from generation 0 and also after a
    brush stroke, once. Standalone per-generation indicators that an EVENT writes go back to their default.
 2. **Grid Periodic Events**, then **Population Periodic Events**, in the order of the nodes in the
-   file. An event sees what the event before it set.
+   file. An event sees what the event before it set. After them, the per-generation indicators that
+   AGENTS write go back to their default: an event still reads the count of the generation before.
 3. **The agents' step.** It sees the new model attributes.
 4. **The cells' step.** It sees them too. The other per-generation standalone indicators go back to
    their default here.
@@ -188,8 +189,9 @@ once, that rules now CHANGE model attributes, and that the order inside a genera
 
 - An accumulated indicator sums the boards of the generations AFTER the start; the board a run starts
   from counts as 0, as in the panel.
-- The events do not run when the generation cannot advance (`generationCanAdvance`: a frozen layer in
-  Simulator, a GPU engine still being built). Otherwise a timer in a rule would run on.
+- Nothing runs when the generation cannot advance (`generationCanAdvance`: every layer frozen in
+  Simulator, a GPU engine still being built): no event, no agent, no cell. Otherwise a timer in a rule
+  would run on, and agents would go on without the cells.
 - **An outside change wins until the next arrow.** It becomes the start value as well, so Reset gives
   back what the user chose. A `stepped` that was under way when the user moved a slider still holds the
   old value; the view sends a number (`seq`) with each change, the worker repeats the last one in
@@ -261,8 +263,8 @@ renames it (`tagOptionCascade.ts`), and a name that is gone is refused with a me
 
 - The board can be edited several times inside one message (Reset seeds, then a Grid Init Event runs),
   so `rebuildActiveSetFromGrid` clears `ruleValuesFresh`; a new path that writes cells must go through it.
-- `buildLoopArgs()` passes `order` and `_skipped` in an asynchronous model. Only the STEP declares them.
-  Periodic events use `buildLoopArgs(true, undefined, false)`.
+- In an asynchronous model only the STEP declares `order` and `_skipped`, so only it calls
+  `buildLoopArgs(…, true)`. Any other function would take the order for its generation number.
 - On a WebGPU grid Reset runs the Init Events on the CPU when a rule measures cells (`cpuMustInit`): the
   first colours may need the measurement before anything could be read back.
 - The counts that skipped isolated cells keep up to date (`sieIncrementalActive`) belong to the CPU's own

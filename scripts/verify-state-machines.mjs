@@ -1927,7 +1927,7 @@ const CONTROLS = [
   breaks('an engine takes a rule it has no room for', 'D five do not', ['if (ctx.nearbySlots.used > agentLayout.nearbyScratchSlots)', 'if (ctx.nearbySlots.used < 0)', AW]),
   breaks('Diagnostics does not say which machine', 'D five do not', ['names.push(', 'void (', 'src/model/targetDiagnosis.ts']),
   // --- the worker ---
-  breaks('nothing is cleared before an asynchronous step', 'G the worker, values, cells, async', ['    applySubAttributeAsyncScrub();', '', WORKER]),
+  breaks('nothing is cleared before an asynchronous step', 'G the worker, values, cells, async', ['  applySubAttributeAsyncScrub();', '', WORKER]),
   breaks('indicators count cells without the attribute, WASM', 'G the worker, indicators', ['const has = cellHasAttr(cellAttrs.find(a => a.id === def.attrId));', 'const has = cellHasAttr(undefined);', WORKER]),
   breaks('indicators look at one parent, WASM', 'G the worker, indicators', ['parents.every(p =>', 'parents.some(p =>', WORKER]),
   breaks('indicators count cells without the attribute, JS', 'G the worker, indicators', ["`(${parentMatchExprJS(subInf.owners, '_i', 'w')})`", "'true'", 'src/modeler/vpl/compiler/compile.ts']),

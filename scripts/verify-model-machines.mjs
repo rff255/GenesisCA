@@ -610,7 +610,7 @@ const CONTROLS = [
   breaks('Reset keeps what rules did', 'A', 'Object.assign(cachedModelAttrs, startModelAttrs);', ''),
   breaks('a slider is not a start value', 'A', '        startModelAttrs[key] = val;\n', ''),
   breaks('a loaded board forgets its start', 'A', 'startModelAttrs = { ...cachedModelAttrs, ...msg.startModelAttrs };', 'startModelAttrs = { ...cachedModelAttrs };'),
-  breaks('the cell step wipes what an event wrote', 'A', '(perGeneration(d) && !eventPerGenSlots.includes(i) ? [i] : [])', '(perGeneration(d) ? [i] : [])'),
+  breaks('the cell step wipes what an event wrote', 'A', '(perGeneration(d) && !earlyWriteSlots.includes(i) ? [i] : [])', '(perGeneration(d) ? [i] : [])'),
   breaks('an event indicator does not start again', 'A', 'for (const i of eventPerGenSlots) cachedIndicators[i] = standaloneDefaults[i]!;', ''),
   breaks('sums count a board twice', 'A', 's.value = s.before + (generation === this.start ? 0 : measured);', 's.value += generation === this.start ? 0 : measured;', VALUES),
   breaks('sums count the start', 'A', '(generation === this.start ? 0 : measured)', 'measured', VALUES),
@@ -618,8 +618,8 @@ const CONTROLS = [
   breaks('cells without the attribute are counted', 'A', 'if (has && !has(i)) continue;', '', VALUES),
   breaks('an event overwrites the cells of the one before', 'A', 'if (!wrote && p.cells && isSync) {', 'if (p.cells && isSync) {'),
   breaks('what an event did to cells is lost', 'A', '  if (!wrote) return ran;', '  if (ran) return ran;'),
-  breaks('an asynchronous event gets the visit order as the generation', 'A', 'buildLoopArgs(true, undefined, false)', 'buildLoopArgs()'),
-  breaks('events run in a frozen world', 'E', 'if (!generationCanAdvance()) return 0;', ''),
+  breaks('an asynchronous event gets the visit order as the generation', 'A', 'const eventArgs = (): unknown[] => buildLoopArgs();', 'const eventArgs = (): unknown[] => buildLoopArgs(true, undefined, true);'),
+  breaks('events run in a frozen world', 'E', 'if (!generationCanAdvance()) {', 'if (false) {'),
   breaks('a changed rule keeps the old list of what to measure', 'E', "    case 'recompile': {", "    case 'recompile': {\n      delete (msg as { ruleUse?: unknown }).ruleUse;"),
   breaks('everything is reported', 'E', 'Object.fromEntries(ruleUse.sets.map(', 'Object.fromEntries(Object.keys(cachedModelAttrs).map('),
   breaks('the scan does not look into machines', 'A', 'const m = stateMachineView(model);\n  const computed', 'const m = model;\n  const computed', SCANS),
@@ -673,6 +673,6 @@ const lane = async () => {
     if (code !== 0) failures++;
   }
 };
-await Promise.all(Array.from({ length: 4 }, lane));
+await Promise.all(Array.from({ length: 2 }, lane));
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} PARTS FAILED`);
 process.exit(failures === 0 ? 0 : 1);

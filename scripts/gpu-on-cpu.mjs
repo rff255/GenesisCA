@@ -10,16 +10,21 @@ import { shaderOnCpu } from './wgsl-on-cpu.mjs';
 const VIEWS = { f32: Float32Array, i32: Int32Array, u32: Uint32Array };
 const BINDING = /@group\(0\)\s*@binding\((\d+)\)\s*var<[^>]*>\s*(\w+)\s*:\s*([^;]+);/g;
 
-/** What the shader sees at a binding: a list, one number that several agents change, or the fields of a struct. */
+/** What the shader sees at a binding: a list, one number that several agents change, a list of four numbers each, or the fields of a struct. */
 function seenAs(type, memory, shader) {
+  if (/^array<vec4<f32>/.test(type)) return Array.from({ length: memory.byteLength / 16 }, (_, i) => { const [x, y, z, w] = new Float32Array(memory, i * 16, 4); return { x, y, z, w }; });
   const [, list, of, one] = /^(?:(array)<(?:atomic<)?(\w+)>*|atomic<(\w+)>)$/.exec(type) ?? [];
   if (list || one) return new VIEWS[of ?? one](memory);
-  const fields = new RegExp(`struct ${type} \\{([^}]*)\\}`).exec(shader)[1].replace(/\/\/[^\n]*/g, '').matchAll(/(\w+)\s*:\s*(\w+)/g);
-  return Object.fromEntries([...fields].map(([, name, kind], k) => [name, new VIEWS[kind](memory)[k]]));
+  const fields = new RegExp(`struct ${type} \\{([^}]*)\\}`).exec(shader)[1].replace(/\/\/[^\n]*/g, '').matchAll(/(\w+)\s*:\s*(?:atomic<)?(\w+)/g);
+  return Object.defineProperties({}, Object.fromEntries([...fields].map(([, name, kind], k) => {
+    const view = new VIEWS[kind](memory);
+    return [name, { get: () => view[k], set: v => { view[k] = v; } }];
+  })));
 }
 
 class Buffer {
   constructor(size) { this.memory = new ArrayBuffer(size); }
+  get size() { return this.memory.byteLength; }
   mapAsync() { return Promise.resolve(); }
   getMappedRange(from = 0, size = this.memory.byteLength - from) { return this.memory.slice(from, from + size); }
   unmap() {}
@@ -55,9 +60,11 @@ export function installGpu() {
     createBuffer: ({ size }) => new Buffer(size),
     createShaderModule: ({ code }) => ({ code, getCompilationInfo: async () => ({ messages: [] }) }),
     createBindGroupLayout: x => x, createPipelineLayout: x => x, createBindGroup: x => x,
-    createComputePipelineAsync: async ({ compute }) => ({ code: compute.module.code, entry: compute.entryPoint }),
+    createComputePipeline: ({ compute }) => ({ code: compute.module.code, entry: compute.entryPoint }),
+    createComputePipelineAsync: async x => device.createComputePipeline(x),
     queue: {
       writeBuffer(to, at, data, from, count) { new Uint8Array(to.memory).set(bytes(data, from, count), at); },
+      onSubmittedWorkDone: async () => {},
       submit(lists) { for (const list of lists) for (const command of list) command(); },
     },
     createCommandEncoder() {

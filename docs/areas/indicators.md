@@ -24,6 +24,7 @@
 ### Architecture:
 - Three kinds: **Standalone** (typed scalar, graph-writable), **Linked** (auto-computed from cell attributes) and **Graph** (GRA P6 — a graph-global measurement of the bond-graph AGENT population; see "Graph Indicators" below)
 - Standalone indicators support all types: bool, integer, float, tag — stored as JS numbers in `_indicators` object
+- **A whole-number (integer, tag) one holds whole numbers on every engine**: what a rule stores is cut (2.7 is 2, -2.7 is -2; `fitStoredKinds`, see [`compiler-core.md`](compiler-core.md)). For Update Indicator EACH number is cut before it is added, not the sum: many cells add in no order, and only this gives one answer everywhere. To add up decimals, make the indicator Decimal.
 - Linked indicators aggregate cell attribute arrays: Frequency (count per value) or Total (sum)
 - Both kinds have Accumulation Mode: per-generation (reset each step) or accumulated (running total, reset on simulator reset)
 - **X-axis** (linked only): `generation` (default — classic time-history) or `rows`/`columns` (a live **spatial histogram** = chromatogram; see Spatial Indicators below). Standalone indicators are Generation-only (a graph-written scalar has no spatial extent).
@@ -50,13 +51,14 @@
 
 ### Worker Integration:
 - `cachedIndicators: Record<string, number>` — mutable during step function execution
-- `standalonePerGenIds` — per-generation indicators reset to defaults before each step
+- `standalonePerGenIdx` — per-generation indicators reset to defaults before the cells' step; `eventPerGenSlots` — those that a periodic event writes, reset at the start of the generation; `agentPerGenSlots` — those that agents write (and no event), reset after the events, before the agents' step. Else the cells' step would wipe what they wrote, and without cells nothing would reset them. So the rule is one: a count starts again when the first who writes it begins, and until then everybody reads the generation before
+- **WebGPU grid with events or agents**: the card holds what cells write. `pullIndicators()` fetches it before events and agents that use one of those, `giveIndicatorsToCard()` gives back what they wrote, `syncIndicatorsCpuToGpu()` what an Init Event or the brush wrote
 - `computeLinkedIndicators()` — iterates typed arrays after each step (frequency, total, with float binning)
 - `computeSpatialIndicators()` — the spatial (rows/columns) sibling: bins each cell by position and aggregates per bin using the SAME per-type branches; writes `Record<seriesKey, number[]>` into `linkedResults` (see Spatial Indicators)
-- `linkedAccumulators` — running state for accumulated linked indicators
+- `linkedAccumulators` — running state for accumulated linked indicators, added to once per GENERATION. On WebGPU that takes a round trip per generation (`accumulateOnCard`), only in a model that shows such an indicator
 - Indicator values included in `stepped` message as `indicators: Record<string, number | Record<string, number> | Record<string, number[]>>` (the `number[]` arm carries spatial series)
 - `initIndicators()` called on init, `resetIndicators()` on reset
-- `updateIndicators` message rebuilds indicator state when definitions change
+- `updateIndicators` message rebuilds indicator state when definitions change. An indicator whose own definition means the same as before keeps its value and its sum; only one that now counts something else starts again
 
 ### Modeler UI:
 - `IndicatorsPanelSection` LIST rendered inside `IndicatorsPanelContent` — the Indicators panel is its OWN left-bar tab (the line-chart icon), which also hosts End Conditions (master-detail; the selected indicator's editor opens in the shared second detail panel — see the Modeler UX "Detail editor in a SECOND left panel" section). It's a controlled child: `mode`/`selectedId`/`onSelect` from the Indicators panel's bare-id selection slot.

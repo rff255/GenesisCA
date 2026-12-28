@@ -78,6 +78,8 @@ export class RuleSums {
 
   restart(generation: number): void { this.sums.clear(); this.start = generation; }
 
+  forget(id: string): void { this.sums.delete(id); }
+
   add(id: string, generation: number, measured: number): number {
     const s = this.sums.get(id) ?? { before: 0, value: 0, generation };
     if (s.generation !== generation) { s.before = s.value; s.generation = generation; }

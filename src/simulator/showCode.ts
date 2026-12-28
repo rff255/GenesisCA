@@ -737,7 +737,8 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
   const linked = (model.indicators ?? []).some(i => i.kind === 'linked');
   const perGen = (model.indicators ?? []).some(i => i.kind === 'standalone' && (i.accumulationMode ?? 'per-generation') === 'per-generation');
   const use = ruleUse(model);
-  const eventsWritePerGen = use.eventWrites.some(id => model.indicators.some(i => i.id === id && (i.accumulationMode ?? 'per-generation') === 'per-generation'));
+  const perGenIn = (ids: string[]): boolean => ids.some(id => model.indicators.some(i => i.id === id && (i.accumulationMode ?? 'per-generation') === 'per-generation'));
+  const eventsWritePerGen = perGenIn(use.eventWrites), agentsWritePerGen = perGenIn(use.agentWrites.filter(id => !use.eventWrites.includes(id)));
   const variegated = !!model.variegatedCells?.enabled;
   const sparse = sparseSteppingEnabled(model);
   const stops = (result.stopMessages ?? []).length > 0;
@@ -816,6 +817,7 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
       L.push('  // through the Agent Init Event ABI (Create Agent -> Add Agent To World).');
     }
   }
+  if (agentsWritePerGen) L.push('  resetPerGenerationSlotsWrittenByAgents();  // the events saw the last count');
   if (agents) {
     L.push('  // AGENTS STEP FIRST, then the cell step (Decision D-FIELD): agents SAMPLE the');
     L.push('  // field as of the previous cell step, then DEPOSIT into the cell READ buffers,');
@@ -824,7 +826,7 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
   }
   if (gridOn) {
     if (stops) L.push('  _stopFlag[0] = 0;');
-    if (perGen) L.push(`  resetPerGenerationIndicatorSlots();${eventsWritePerGen ? '     // not those an event writes' : ''}`);
+    if (perGen) L.push(`  resetPerGenerationIndicatorSlots();${eventsWritePerGen || agentsWritePerGen ? '     // not those an event or an agent writes' : ''}`);
     if (isAsync) {
       L.push('');
       L.push(`  // ASYNC (${scheme}) — the visit order, drawn from the SHARED rng stream`);

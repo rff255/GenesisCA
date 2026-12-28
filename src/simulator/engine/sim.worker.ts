@@ -13,7 +13,7 @@ import type { WebGPUEntryPoints } from '../../modeler/vpl/compiler/webgpu/compil
 import {
   createWebGPURuntime, destroyWebGPURuntime, isWebGPUAvailable, shaderHashOf,
   setupBuffersAndPipelines, uploadAttrs, uploadNeighborOffsets,
-  uploadModelAttrs, uploadActiveViewer, uploadIndicators, uploadIndicatorsAt, dispatchStep,
+  uploadModelAttrs, uploadActiveViewer, uploadIndicators, uploadIndicatorsAt, dispatchStep, dispatchStepForColors,
   dispatchOutputMapping, dispatchColorPassAndPresent, presentToCanvas, readbackAttrs, readbackColors,
   readbackBatched, unpackAttrsFromReadback, unpackAttrFromReadback, resetStopFlag, seedRngState,
   setupReductionPipelines, dispatchReductions, readbackReductions, setupDirectRender,
@@ -4570,22 +4570,27 @@ let indicatorSlotById: Map<string, number> = new Map();
 // A generation first MEASURES the computed indicators that rules read, so what a rule sees
 // does not depend on how many generations run between two drawn frames; then the periodic
 // events run, which may set model attributes and indicators; then agents; then cells.
-let ruleUse: RuleUse = { reads: [], eventReads: [], eventIndicators: [], eventWrites: [], sets: [] };
+let ruleUse: RuleUse = { reads: [], eventReads: [], eventIndicators: [], eventWrites: [], agentIndicators: [], agentWrites: [], cellWrites: [], initWrites: [], sets: [] };
 let ruleMeasures: RuleMeasure[] = [];
 const ruleSums = new RuleSums();
-/** Slots: measured for cells, agents and mappings; standalone ones that periodic events
- *  change; and of these the ones that start every generation at their default. */
+/** Slots: measured for cells, agents and mappings; standalone ones that periodic events or
+ *  agents change, before the cells' step. Those that count one generation start at their
+ *  default when the first who writes them begins: `eventPerGenSlots`, `agentPerGenSlots`,
+ *  and `standalonePerGenIdx` at the cells' step. Until then all see the generation before. */
 let ruleReadSlots: number[] = [];
-let eventWriteSlots: number[] = [];
+let earlyWriteSlots: number[] = [];
 let eventPerGenSlots: number[] = [];
+let agentPerGenSlots: number[] = [];
+/** Standalone ones that the cells' step changes. */
+let cellWriteSlots: number[] = [];
 /** `ruleMeasures` hold for the board as it stands. */
 let ruleValuesFresh = false;
 /** The same for `graphResults`. */
 let graphResultsFresh = false;
 /** `beginGeneration` ran for the generation that is computed now. */
 let generationBegun = false;
-/** On a WebGPU grid: the events of this generation worked with the card's indicators. */
-let eventIndicatorsPulled = false;
+/** On a WebGPU grid: the events and agents of this generation work with the card's indicators. */
+let indicatorsPulled = false;
 /** What Reset gives back to the model attributes: the values from outside (the model, a
  *  slider, a preset, the Overseer, a loaded board), without what rules changed. */
 let startModelAttrs: Record<string, unknown> = {};
@@ -4595,7 +4600,7 @@ function boardChanged(): void {
   ruleValuesFresh = false;
   graphResultsFresh = false;
   generationBegun = false;
-  eventIndicatorsPulled = false;
+  indicatorsPulled = false;
 }
 let linkedDefs: Array<{
   id: string;
@@ -5061,9 +5066,9 @@ function traceNbrRow(nbr: NeighborhoodDef, idx: number): ArrayLike<number> {
  *  that cell's row (see `traceNbrRow`). Absent — every engine call site — the
  *  args are byte-identical to before.
  *
- *  `visitOrder` false: for a function declared WITHOUT `order` and `_skipped`, which an
- *  asynchronous model gives to the step alone. With them, its `_generation` is the order. */
-function buildLoopArgs(useActiveList: boolean = true, traceNbrIdx?: number, visitOrder = true): unknown[] {
+ *  `visitOrder`: for the STEP, the one function that an asynchronous model declares with
+ *  `order` and `_skipped`. Any other would take the order for its `_generation`. */
+function buildLoopArgs(useActiveList: boolean = true, traceNbrIdx?: number, visitOrder = false): unknown[] {
   // 3D Grid CA: `depth` + `WH` follow W/H ONLY for a 3D grid (depth > 1),
   // matching the compiler's buildLoopParams (gated on is3dModel === dimension
   // 3d && gridDepth > 1, which is exactly depth > 1 here). 2D args byte-identical.
@@ -5316,6 +5321,139 @@ function applySubAttributeAsyncScrub(): void {
   }
 }
 
+/** The linked indicators that add up over the generations. Spatial ones never do: they are a
+ *  live snapshot of the board. */
+const addsUp = (def: { accumulationMode: string; xAxis?: string }): boolean =>
+  def.accumulationMode === 'accumulated' && !['rows', 'columns', 'layers'].includes(def.xAxis ?? '');
+
+/** After a generation, once: `linkedResults` holds its counts; add them to the sums. */
+function accumulateLinked(): void {
+  for (const def of linkedDefs) {
+    const cur = linkedResults[def.id];
+    if (!addsUp(def) || cur === undefined) continue;
+    if (typeof cur === 'number') linkedAccumulators[def.id] = ((linkedAccumulators[def.id] as number) || 0) + cur;
+    else {
+      const sum = { ...linkedAccumulators[def.id] as Record<string, number> | undefined };
+      for (const [k, v] of Object.entries(cur as Record<string, number>)) sum[k] = (sum[k] || 0) + v;
+      linkedAccumulators[def.id] = sum;
+    }
+  }
+  showLinkedSums();
+}
+
+/** The sums are what an accumulated indicator shows, not the counts of the board. */
+function showLinkedSums(): void {
+  for (const def of linkedDefs) {
+    if (!addsUp(def)) continue;
+    const sum = linkedAccumulators[def.id];
+    if (sum === undefined) delete linkedResults[def.id]; else linkedResults[def.id] = sum;
+  }
+}
+
+/** Once: only the card can run these cells, and there is none. */
+function reportCellsNeedCard(): void {
+  if (webgpuGridFailed && !nbrTableDroppedErrorPosted) {
+    nbrTableDroppedErrorPosted = true;
+    self.postMessage({
+      type: 'error',
+      message: 'This model runs on WebGPU only: a CPU-side buffer was dropped as a memory optimization for large 3D grids (its per-cell neighbour table and/or its sync attribute write buffer) and the WebGPU runtime failed to start. It cannot fall back to the JS/WASM step. Use a WebGPU-capable browser, or reduce the grid size and switch the compile target to WebAssembly.',
+    });
+  }
+}
+
+/** The one call of the compiled step; the loop over the cells is inside it. `everyCell`: also
+ *  those that "Skip Isolated Empty Cells" leaves out. */
+function callCellStep(callWasm: boolean, everyCell = false): void {
+  if (callWasm) {
+    // Attributes and colours live in the imported memory, at offsets that the module knows.
+    // "Skip Isolated Empty Cells": a sparse module's step is (total, activeCount)
+    // — activeCount >= 0 iterates the active-list region, -1 runs the full loop
+    // (mirrors the JS `if (_activeList)`). The list itself is already in wasm
+    // memory (ActiveSet.list is a view over layout.activeListOffset).
+    if (sieParamsPresent) (wasmStepFn as (t: number, c: number) => void)(total, activeSet && !everyCell ? activeSet.count : -1);
+    else (wasmStepFn as (t: number) => void)(total);
+  } else {
+    stepFn!(...buildLoopArgs(!everyCell, undefined, true));
+  }
+}
+
+/** WASM reads the cells at one fixed place: put them there if a JS step left them in the other buffer. */
+function cellsWhereWasmReads(): void {
+  if (updateMode === 'asynchronous' || readAttrs === attrsA) return;
+  for (const attr of cellAttrs) (attrsA[attr.id] as Uint8Array).set(readAttrs[attr.id] as Uint8Array);
+  readAttrs = attrsA;
+  writeAttrs = attrsB;
+}
+
+/** Before an asynchronous step: the visiting order and what lasts for one step. */
+function prepareAsyncStep(): void {
+  // Async mode: shuffle/populate order array before each step.
+  // C7 (P7): both schemes draw from the SHARED seeded stream (nextRandom), taken
+  // HERE - before the step function runs, JS or WASM, which goes on from there. Without this an ASYNCHRONOUS
+  // model could never reproduce, seed or no seed.
+  if (!orderArray) return;
+  if (asyncScheme === 'random-order') {
+    // Fisher-Yates shuffle ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â every cell updates exactly once in random order
+    for (let i = total - 1; i > 0; i--) {
+      const j = (nextRandom() * (i + 1)) | 0;
+      const tmp = orderArray[i]!; orderArray[i] = orderArray[j]!; orderArray[j] = tmp;
+    }
+  } else if (asyncScheme === 'random-independent') {
+    // N=total random picks with replacement
+    for (let i = 0; i < total; i++) {
+      orderArray[i] = (nextRandom() * total) | 0;
+    }
+  }
+  // 'cyclic': orderArray stays as shuffled at init ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â no per-step work
+
+  // Mark-Cell-Updated flag is per-step transient: every cell starts the
+  // generation eligible for update. JS step reads `_skipped[idx]` at the
+  // top of each iteration; WASM step reads via `i32.load8_u` at the same
+  // offset. Either way, clearing the byte view here lets the compiled code
+  // see a fresh 0 at the start of every step.
+  if (skippedArray) skippedArray.fill(0);
+
+  // Sub-attribute pre-scrub (async mode only): the cell loop uses a single
+  // buffer, so the JS/WASM emit can't insert a "w = match ? r : default"
+  // copy at the top of each cell. Instead, scrub non-matching cells to
+  // defaultValue once per step before the cell loop runs. Sync mode does
+  // this inline via the per-cell copy emit (see compile.ts / wasm/compile.ts).
+  applySubAttributeAsyncScrub();
+}
+
+/** Colours for a viewer that only the STEP colours (Set Color Viewer in the Generation Step, no
+ *  Output Mapping): the step runs, and everything but the colours is put back. No generation
+ *  passes, no event is due, and the next step makes what it would have made without this. */
+function paintByStep(): void {
+  if (!gridCellsEnabled) return;
+  if (nbrTableDropped || attrWriteAliased) { reportCellsNeedCard(); return; }
+  measureForRules();
+  const callWasm = useWasm && wasmStepFn !== null;
+  const isAsync = updateMode === 'asynchronous';
+  if (callWasm) cellsWhereWasmReads();
+  const counts = linkedResults, values = cachedIndicators.slice(), [random] = rngState, [stop] = stopFlag;
+  const order = isAsync ? orderArray?.slice() : null;
+  const cells = isAsync ? cellAttrs.map(a => (readAttrs[a.id] as Uint8Array).slice()) : null;
+  const orientations = isAsync ? orientationReadView?.slice() : null;
+  linkedResults = {};
+  glyphCodes?.fill(0);
+  glyphColors?.fill(0);
+  for (const i of standalonePerGenIdx) cachedIndicators[i] = standaloneDefaults[i]!;
+  if (isAsync) prepareAsyncStep();
+  colorsDirty = true;
+  callCellStep(callWasm, true);
+  linkedResults = counts;
+  cachedIndicators.set(values);
+  rngState[0] = random!;
+  stopFlag[0] = stop!;
+  if (order) orderArray!.set(order);
+  // A synchronous step wrote the buffer that the next one fills; a step that skips cells
+  // relies on both being alike in those.
+  cellAttrs.forEach((a, k) => ((isAsync ? readAttrs : writeAttrs)[a.id] as Uint8Array).set(cells ? cells[k]! : readAttrs[a.id] as Uint8Array));
+  if (orientations) orientationReadView!.set(orientations);
+  else if (orientationReadView && orientationWriteView) orientationWriteView.set(orientationReadView);
+}
+
 /** `deferIndicatorScan` — set by the step-batch loops: with no 'accumulated'
  *  linked indicator (and no incremental path), the O(total) indicator scan can
  *  run ONCE at the batch tail instead of per generation (per-gen values are
@@ -5344,13 +5482,7 @@ function runStep(deferIndicatorScan: boolean = false): void {
   // error — a dropped-resource model can't fall back to the CPU step (a grid too
   // large for the GPU is too large for JS/WASM anyway).
   if (nbrTableDropped || attrWriteAliased) {
-    if (webgpuGridFailed && !nbrTableDroppedErrorPosted) {
-      nbrTableDroppedErrorPosted = true;
-      self.postMessage({
-        type: 'error',
-        message: 'This model runs on WebGPU only: a CPU-side buffer was dropped as a memory optimization for large 3D grids (its per-cell neighbour table and/or its sync attribute write buffer) and the WebGPU runtime failed to start. It cannot fall back to the JS/WASM step. Use a WebGPU-capable browser, or reduce the grid size and switch the compile target to WebAssembly.',
-      });
-    }
+    reportCellsNeedCard();
     return;
   }
   // If the previous step ran on GPU, attrs on CPU are stale. Pull them back
@@ -5363,7 +5495,6 @@ function runStep(deferIndicatorScan: boolean = false): void {
     // may operate on stale data; documented limitation.
     gpuOwnsAttrs = false;
   }
-  const fn = (useWasm && wasmStepFn) ? wasmStepFn : stepFn!;
   const callWasm = useWasm && wasmStepFn !== null;
   const isSync = updateMode !== 'asynchronous';
 
@@ -5381,7 +5512,7 @@ function runStep(deferIndicatorScan: boolean = false): void {
   if (glyphColors) glyphColors.fill(0);
 
   // Reset per-generation standalone indicators to defaults (`beginGeneration` did it for
-  // those that periodic events change)
+  // those that periodic events or agents change)
   if (standalonePerGenIdx.length > 0) {
     for (const i of standalonePerGenIdx) cachedIndicators[i] = standaloneDefaults[i]!;
   }
@@ -5392,64 +5523,11 @@ function runStep(deferIndicatorScan: boolean = false): void {
   // Pre-step (WASM, sync mode): WASM uses baked-in attrReadOffset/attrWriteOffset
   // so it must always read from attrsA. JS-mode swap may have left readAttrs
   // pointing at attrsB ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â sync the latest data back into attrsA before running.
-  if (callWasm && isSync && readAttrs !== attrsA) {
-    for (const attr of cellAttrs) {
-      (attrsA[attr.id] as Uint8Array).set(readAttrs[attr.id] as Uint8Array);
-    }
-    readAttrs = attrsA;
-    writeAttrs = attrsB;
-  }
+  if (callWasm) cellsWhereWasmReads();
 
-  // Async mode: shuffle/populate order array before each step.
-  // C7 (P7): both schemes draw from the SHARED seeded stream (nextRandom), taken
-  // HERE - before the step function runs, JS or WASM, which goes on from there. Without this an ASYNCHRONOUS
-  // model could never reproduce, seed or no seed.
-  if (updateMode === 'asynchronous' && orderArray) {
-    if (asyncScheme === 'random-order') {
-      // Fisher-Yates shuffle ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â every cell updates exactly once in random order
-      for (let i = total - 1; i > 0; i--) {
-        const j = (nextRandom() * (i + 1)) | 0;
-        const tmp = orderArray[i]!; orderArray[i] = orderArray[j]!; orderArray[j] = tmp;
-      }
-    } else if (asyncScheme === 'random-independent') {
-      // N=total random picks with replacement
-      for (let i = 0; i < total; i++) {
-        orderArray[i] = (nextRandom() * total) | 0;
-      }
-    }
-    // 'cyclic': orderArray stays as shuffled at init ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â no per-step work
+  if (updateMode === 'asynchronous') prepareAsyncStep();
 
-    // Mark-Cell-Updated flag is per-step transient: every cell starts the
-    // generation eligible for update. JS step reads `_skipped[idx]` at the
-    // top of each iteration; WASM step reads via `i32.load8_u` at the same
-    // offset. Either way, clearing the byte view here lets the compiled code
-    // see a fresh 0 at the start of every step.
-    if (skippedArray) skippedArray.fill(0);
-
-    // Sub-attribute pre-scrub (async mode only): the cell loop uses a single
-    // buffer, so the JS/WASM emit can't insert a "w = match ? r : default"
-    // copy at the top of each cell. Instead, scrub non-matching cells to
-    // defaultValue once per step before the cell loop runs. Sync mode does
-    // this inline via the per-cell copy emit (see compile.ts / wasm/compile.ts).
-    applySubAttributeAsyncScrub();
-  }
-
-  // ONE call per step ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the loop is inside the compiled function.
-  // WASM step has a different signature (just `total`) since attrs/colors
-  // live in the imported memory and offsets are baked into the module.
-  if (callWasm) {
-    // "Skip Isolated Empty Cells": a sparse module's step is (total, activeCount)
-    // — activeCount >= 0 iterates the active-list region, -1 runs the full loop
-    // (mirrors the JS `if (_activeList)`). The list itself is already in wasm
-    // memory (ActiveSet.list is a view over layout.activeListOffset).
-    if (sieParamsPresent) {
-      (fn as (t: number, c: number) => void)(total, activeSet ? activeSet.count : -1);
-    } else {
-      (fn as (t: number) => void)(total);
-    }
-  } else {
-    fn(...buildLoopArgs());
-  }
+  callCellStep(callWasm);
 
   // "Skip Isolated Empty Cells": update the active set from this step's
   // empty<->non-empty transitions BEFORE the buffer swap — readAttrs is the
@@ -5554,32 +5632,8 @@ function runStep(deferIndicatorScan: boolean = false): void {
     else computeLinkedIndicatorsFromBuffer();
   }
 
-  // Handle linked indicator accumulation (skip when no linked indicators).
   // Runs AFTER the compute above so it accumulates the new generation's values.
-  for (let _li = 0; _li < (deferScan ? 0 : linkedDefs.length); _li++) {
-    const def = linkedDefs[_li]!;
-    // Spatial indicators are always a live per-step snapshot ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â never
-    // accumulated (their value is Record<key, number[]>, which the accumulate
-    // branch can't sum). They're also written AFTER this loop (see
-    // computeSpatialIndicators below), so they aren't in linkedResults yet; the
-    // guard is belt-and-suspenders against future reordering.
-    if (def.xAxis === 'rows' || def.xAxis === 'columns' || def.xAxis === 'layers') continue;
-    if (!(def.id in linkedResults)) continue;
-    if (def.accumulationMode === 'accumulated') {
-      const cur = linkedResults[def.id]!;
-      if (typeof cur === 'number') {
-        linkedAccumulators[def.id] = ((linkedAccumulators[def.id] as number) || 0) + cur;
-        linkedResults[def.id] = linkedAccumulators[def.id] as number;
-      } else {
-        const prev = (linkedAccumulators[def.id] as Record<string, number>) || {};
-        for (const [k, v] of Object.entries(cur)) {
-          prev[k] = (prev[k] || 0) + v;
-        }
-        linkedAccumulators[def.id] = prev;
-        linkedResults[def.id] = { ...prev };
-      }
-    }
-  }
+  if (!deferScan) accumulateLinked();
   // Spatial indicators (chromatogram): recompute the live per-position histogram
   // from the post-step buffer. readAttrs now holds the just-computed generation
   // on JS (ref-swap above) AND on WASM (wÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢r bulk copy above) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the same buffer
@@ -5611,7 +5665,7 @@ function runStep(deferIndicatorScan: boolean = false): void {
 function runStepWebGPU(): void {
   if (!webgpuRuntime || !webgpuRuntime.stepReady) return;
   beginGeneration();
-  uploadIndicatorSlots([...ruleReadSlots, ...(eventIndicatorsPulled ? eventWriteSlots : eventPerGenSlots)]);
+  giveIndicatorsToCard();
   if (standalonePerGenIdx.length > 0) {
     for (const i of standalonePerGenIdx) cachedIndicators[i] = standaloneDefaults[i]!;
   }
@@ -5678,10 +5732,9 @@ function runColorPassWebGPU(opts: { skipReductions?: boolean } = {}): boolean {
 
 /** Refresh the GPU colors buffer after a user interaction (paint, image
  *  import, writeRegion, clearRegion). When the active viewer has a dedicated
- *  Output Mapping pipeline, dispatch it. Otherwise, run one Step ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â models that
- *  emit colors via SetColorViewer-in-step (e.g. MNCA's "Case Colored") rely on
- *  the step to update colors. Generation advances by 1 in the fallback case,
- *  which is the documented behaviour for these models on user interaction.
+ *  Output Mapping pipeline, dispatch it. Otherwise the step colours the board
+ *  (Set Color Viewer in the Generation Step, e.g. MNCA's "Case Colored"): it is
+ *  dispatched for its colours alone, and no generation passes.
  *
  *  CRITICAL ordering: for no-OM viewers we MUST dispatch the step BEFORE the
  *  present pass ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â otherwise the present blits the stale colors that were
@@ -5704,8 +5757,11 @@ function refreshColorsAfterInputWebGPU(): void {
   }
   // No OM pipeline ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ step shader populates colors via SetColorViewer-in-step.
   // Dispatch step FIRST so colorsBuf is fresh, THEN present so the canvas
-  // texture picks it up.
-  runStepWebGPU();
+  // texture picks it up. Everything but the colours is put back (see `paintByStep`).
+  measureForRules();
+  uploadIndicatorSlots(ruleReadSlots);
+  if (rt.layout.hasGlyphs) clearGlyphBuffersWebGPU(rt);
+  dispatchStepForColors(rt);
   presentToCanvas(rt);
   presentVoxelsIfActive();   // L1 (3D): the no-OM branch writes colours too.
 }
@@ -5713,8 +5769,8 @@ function refreshColorsAfterInputWebGPU(): void {
 /** JS / WASM analogue of refreshColorsAfterInputWebGPU. Same intent: after any
  *  CPU-side mutation (paint, paste, clear, reset, image import),
  *  refresh the CPU `colors` mirror so the next sendColors ships up-to-date
- *  pixels. Prefer the active viewer's Output Mapping (no generation advance);
- *  fall back to one Step (advances gen by 1; required for viewers like MNCA
+ *  pixels. Prefer the active viewer's Output Mapping; else the step paints
+ *  (`paintByStep`, no generation passes; required for viewers like MNCA
  *  that emit colors via SetColorViewer-in-step); fall back to the bool-attr
  *  default coloring. ALL JS/WASM mutation handlers should call this ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â without
  *  it, no-OM viewers display pre-mutation colors after Ctrl+V / Ctrl+X. */
@@ -5728,7 +5784,7 @@ function refreshColorsAfterInputJS(): void {
   if (outputMappingFns.some(f => f.mappingId === activeViewer)) {
     runColorPass();
   } else if (stepFn) {
-    runStep();
+    paintByStep();
   } else {
     writeDefaultColors();
   }
@@ -6049,30 +6105,10 @@ async function finalizeStepWebGPU(opts: { needAttrs?: boolean; needColors?: bool
     const view = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
     const decoded = decodeReductions(gpuPlan, view);
     for (const id of Object.keys(decoded)) {
-      // Apply per-indicator accumulation mode. Per-generation (the default
-      // for linked indicators) takes the new value as-is; accumulated keeps
-      // a running sum on the CPU side.
-      const def = linkedDefs.find(d => d.id === id);
-      if (!def?.watched) continue;   // counted for rules only
-      const v = decoded[id]!;
-      if (def && def.accumulationMode === 'accumulated') {
-        if (typeof v === 'number') {
-          const prev = (linkedAccumulators[id] as number | undefined) ?? 0;
-          const next = prev + v;
-          linkedAccumulators[id] = next;
-          linkedResults[id] = next;
-        } else {
-          const prev = (linkedAccumulators[id] as Record<string, number> | undefined) ?? {};
-          const next: Record<string, number> = { ...prev };
-          for (const k of Object.keys(v)) next[k] = (next[k] ?? 0) + (v[k] ?? 0);
-          linkedAccumulators[id] = next;
-          linkedResults[id] = next;
-        }
-      } else {
-        linkedResults[id] = v;
-      }
+      if (linkedDefs.find(d => d.id === id)?.watched) linkedResults[id] = decoded[id]!;   // else counted for rules only
     }
   }
+  showLinkedSums();   // `accumulateOnCard` makes them, after each generation
 }
 
 
@@ -6302,7 +6338,7 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
 
 /** Must the Init Events run on the CPU although the card has the cells? See `runInit`. */
 function cpuMustInit(): boolean {
-  return gridInitFn !== null || ruleMeasures.some(m => m.attrId && !m.eventsOnly);
+  return gridInitFn !== null || ruleUse.initWrites.length > 0 || ruleMeasures.some(m => m.attrId && !m.eventsOnly);
 }
 
 /** Run the per-cell Init function for the entire grid (one cell per
@@ -6472,7 +6508,7 @@ function runGridPeriodicEvents(): boolean {
   // test rather than by index against `gridPeriodicFns`, so a root that failed
   // to eval on either side cannot shift the pairing. GPU freshness is the
   // caller's (the WebGPU-grid branch reads back before calling this).
-  const eventArgs = (): unknown[] => buildLoopArgs(true, undefined, false);
+  const eventArgs = (): unknown[] => buildLoopArgs();
   traceDuePeriodicRoots('cell', eventArgs);
   for (const p of gridPeriodicFns) {
     if (generation % p.period !== p.phase) continue;
@@ -6594,10 +6630,10 @@ function generationCanAdvance(): boolean {
  *  The WebGPU-grid branch wraps this in the readbacks and uploads that the events need. */
 function runPeriodicEvents(): number {
   beginGeneration();
-  if (!generationCanAdvance()) return 0;
   const before = ruleUse.sets.map(key => cachedModelAttrs[key]);
   const ranGrid = runGridPeriodicEvents();
   const ranAgent = runAgentPeriodicEvents();
+  for (const i of agentPerGenSlots) cachedIndicators[i] = standaloneDefaults[i]!;   // the events saw the last count
   if (ruleUse.sets.some((key, i) => cachedModelAttrs[key] !== before[i])) shareModelAttrs();
   return (ranGrid || ranAgent) ? drainPeriodicStop() : 0;
 }
@@ -6798,9 +6834,7 @@ function initIndicators(defs: IndicatorDef[]): void {
     }
   }
   // Sparse incremental / batch-deferred indicator plumbing (defs changed).
-  linkedHasAccumulated = linkedDefs.some(d =>
-    d.accumulationMode === 'accumulated'
-    && !(d.xAxis === 'rows' || d.xAxis === 'columns' || d.xAxis === 'layers'));
+  linkedHasAccumulated = linkedDefs.some(addsUp);
   recomputeSieIncremental();
 }
 
@@ -6864,10 +6898,12 @@ function setupRuleUse(defs: IndicatorDef[]): void {
   const slotsOf = (ids: string[], keep: (d: IndicatorDef) => boolean = () => true): number[] =>
     defs.flatMap((d, i) => (ids.includes(d.id) && keep(d) ? [i] : []));
   ruleReadSlots = slotsOf(ruleUse.reads);
-  eventWriteSlots = slotsOf(ruleUse.eventWrites);
+  earlyWriteSlots = slotsOf([...ruleUse.eventWrites, ...ruleUse.agentWrites]);
+  cellWriteSlots = slotsOf(ruleUse.cellWrites);
   const perGeneration = (d: IndicatorDef): boolean => d.kind === 'standalone' && d.accumulationMode === 'per-generation';
   eventPerGenSlots = slotsOf(ruleUse.eventWrites, perGeneration);
-  standalonePerGenIdx = defs.flatMap((d, i) => (perGeneration(d) && !eventPerGenSlots.includes(i) ? [i] : []));
+  agentPerGenSlots = slotsOf(ruleUse.agentWrites, perGeneration).filter(i => !eventPerGenSlots.includes(i));
+  standalonePerGenIdx = defs.flatMap((d, i) => (perGeneration(d) && !earlyWriteSlots.includes(i) ? [i] : []));
   boardChanged();
 }
 
@@ -6923,26 +6959,43 @@ async function measureForRulesOnGpu(): Promise<void> {
   if (ruleValuesFresh || ruleMeasures.length === 0) return;
   const due = ruleMeasuresDue().filter(m => m.attrId);
   if (!rt || !gpuOwnsAttrs || due.length === 0) { measureForRules(); return; }
-  const plan = rt.reductionPlan;
-  const byCard = plan ? gpuHandledIds(plan) : new Set<string>();
-  let counted: Record<string, number | Record<string, number>> = {};
-  if (plan && due.some(m => byCard.has(m.of))) {
-    dispatchReductions(rt);
-    const raw = await readbackReductions(rt);
-    if (raw) counted = decodeReductions(plan, raw);
-  }
-  const wanted = new Set(due.filter(m => !(m.of in counted)).flatMap(m =>
-    [m.attrId!, ...(subInfoOf(cellAttrs.find(a => a.id === m.attrId))?.owners ?? []).map(o => o.parent.id)]));
-  const attrs = rt.layout.attrs.filter(a => wanted.has(a.id));
-  if (attrs.length > 0) {
-    const parts = await readbackBatched(rt, attrs.map(a => ({ src: rt.attrsReadBuf!, srcOffset: a.byteOffset, size: a.count * 4 })));
-    attrs.forEach((a, k) => unpackAttrFromReadback(rt.layout, a.id, parts[k]!, readAttrs));
-  }
+  const counted = await countOnCard(rt, id => due.some(m => m.of === id));
+  await pullAttrs(rt, due.filter(m => !(m.of in counted)).map(m => m.attrId!));
   measureForRules(counted);
 }
 
-/** The start of a generation, before its periodic events. Once per generation, also for a
- *  step that is run only to colour the board. */
+/** The totals and counts that the card can make itself, if one of them is `wanted`. */
+async function countOnCard(rt: WebGPURuntime, wanted: (id: string) => boolean): Promise<Record<string, number | Record<string, number>>> {
+  const plan = rt.reductionPlan;
+  if (!plan || ![...gpuHandledIds(plan)].some(wanted)) return {};
+  dispatchReductions(rt);
+  const raw = await readbackReductions(rt);
+  return raw ? decodeReductions(plan, raw) : {};
+}
+
+/** Read these attributes, and those that say which cells have them, into `readAttrs`. */
+async function pullAttrs(rt: WebGPURuntime, ids: string[]): Promise<void> {
+  const wanted = new Set(ids.flatMap(id => [id, ...(subInfoOf(cellAttrs.find(a => a.id === id))?.owners ?? []).map(o => o.parent.id)]));
+  const attrs = rt.layout.attrs.filter(a => wanted.has(a.id));
+  if (attrs.length === 0) return;
+  const parts = await readbackBatched(rt, attrs.map(a => ({ src: rt.attrsReadBuf!, srcOffset: a.byteOffset, size: a.count * 4 })));
+  attrs.forEach((a, k) => unpackAttrFromReadback(rt.layout, a.id, parts[k]!, readAttrs));
+}
+
+/** After a generation on the card: its counts, added to the indicators that sum them up. A
+ *  round trip per generation, only for a model that shows such an indicator. */
+async function accumulateOnCard(): Promise<void> {
+  const rt = webgpuRuntime, defs = linkedDefs.filter(d => d.watched && addsUp(d));
+  if (!rt || defs.length === 0) return;
+  const counted = await countOnCard(rt, id => defs.some(d => d.id === id));
+  const others = defs.filter(d => !(d.id in counted));
+  await pullAttrs(rt, others.flatMap(d => (d.attrId ? [d.attrId] : [])));
+  computeLinkedIndicatorsFromBuffer(others);
+  for (const d of defs) if (d.id in counted) linkedResults[d.id] = counted[d.id]!;
+  accumulateLinked();
+}
+
+/** The start of a generation, before its periodic events. Once per generation. */
 function beginGeneration(): void {
   if (generationBegun) return;
   generationBegun = true;
@@ -6950,14 +7003,22 @@ function beginGeneration(): void {
   for (const i of eventPerGenSlots) cachedIndicators[i] = standaloneDefaults[i]!;
 }
 
-/** On a WebGPU grid the card holds the standalone indicators. Events run on the CPU, so
- *  they get its values first; `runStepWebGPU` gives back what they changed. */
-async function pullIndicatorsForEvents(): Promise<void> {
+/** On a WebGPU grid the card holds the standalone indicators that cells change. Events and
+ *  agents run beside it, so they get those values first; `giveIndicatorsToCard` gives back
+ *  what they changed. Costs a round trip, so only where both sides use one. */
+async function pullIndicators(): Promise<void> {
   const rt = webgpuRuntime;
-  if (ruleUse.eventIndicators.length === 0 || !rt?.indicatorsBuf || !periodicEventsDue()) return;
+  const used = [...(periodicEventsDue() ? ruleUse.eventIndicators : []), ...(agentStore && simulateAgents ? ruleUse.agentIndicators : [])];
+  if (!rt?.indicatorsBuf || !used.some(id => ruleUse.cellWrites.includes(id))) return;
   const [bytes] = await readbackBatched(rt, [{ src: rt.indicatorsBuf, srcOffset: 0, size: rt.layout.indicatorsBytes }]);
   decodeStandaloneIndicators(rt, bytes!);
-  eventIndicatorsPulled = true;
+  indicatorsPulled = true;
+}
+
+/** Before the cells' step on the card: what was measured, and what events and agents wrote.
+ *  A number that cells change too is the CPU's only if it was pulled in this generation. */
+function giveIndicatorsToCard(): void {
+  uploadIndicatorSlots([...ruleReadSlots, ...eventPerGenSlots, ...agentPerGenSlots, ...earlyWriteSlots.filter(i => indicatorsPulled || !cellWriteSlots.includes(i))]);
 }
 
 function uploadIndicatorSlots(slots: number[]): void {
@@ -6973,8 +7034,8 @@ function uploadIndicatorSlots(slots: number[]): void {
  *  code, so we replicate the aggregation here, reading directly from the
  *  shared typed-array buffers. Mirrors `buildLinkedIndicatorCode` in
  *  `compiler/compile.ts` ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â keep the two in sync when that logic changes. */
-function computeLinkedIndicatorsFromBuffer(): void {
-  for (const def of linkedDefs) {
+function computeLinkedIndicatorsFromBuffer(defs = linkedDefs): void {
+  for (const def of defs) {
     if (!def.watched) continue;
     const arr = readAttrs[def.attrId ?? ''];
     if (!arr || !def.attrType || !def.aggregation) continue;
@@ -8014,10 +8075,10 @@ function foretellEvents(): Record<string, unknown> | 'unknown' | null {
   const traced = (['cell', 'agent'] as const).flatMap(side => (side === 'cell' ? gridCellsEnabled : !!s)
     ? [...traceFns.values()].filter(e => e.side === side && e.kind === 'global' && isDue(e)) : []);
   if (traced.length !== due.length || gridPeriodicDue(true) || traced.some(e => e.usesRng)) return 'unknown';
-  if (useWebGPU && ruleUse.eventIndicators.length > 0 && !eventIndicatorsPulled) return 'unknown';   // the card has them
+  if (useWebGPU && !indicatorsPulled && ruleUse.eventIndicators.some(id => ruleUse.cellWrites.includes(id))) return 'unknown';   // the card has them
   let attrs: Record<string, unknown> = cachedModelAttrs;
   for (const e of traced) {
-    const args = e.side === 'cell' ? buildLoopArgs(true, undefined, false) : buildAgentInitArgs(s!, agentBehaviourCreate, agentBehaviourAddToWorld, s!.highWater);
+    const args = e.side === 'cell' ? buildLoopArgs() : buildAgentInitArgs(s!, agentBehaviourCreate, agentBehaviourAddToWorld, s!.highWater);
     const r = runTrace({ fn: e.fn, args: args.map(a => (a === cachedModelAttrs ? attrs : a)), paramNames: e.paramNames, generation, maxEvents: TRACE_MAX_EVENTS });
     if (r.error !== undefined || r.asks || r.writes.some(w => w.param !== '_stopFlag')) return 'unknown';
     attrs = r.modelAttrs ?? attrs;
@@ -8037,7 +8098,7 @@ function foretellEvents(): Record<string, unknown> | 'unknown' | null {
  *  to a reader. */
 function traceCellRoots(idx: number): string | null {
   const target: TraceTarget = { kind: 'cell', idx };
-  const hit = traceRootSync(TRACE_ROOT_STEP, buildLoopArgs(true, idx), idx, target);
+  const hit = traceRootSync(TRACE_ROOT_STEP, buildLoopArgs(true, idx, true), idx, target);
   if (hit !== null) traceLastHitRoot = TRACE_ROOT_STEP;
   // The output mapping is traced for the ACTIVE viewer only — the others are not
   // on screen, and each is a whole extra evaluation. Its records are NOT
@@ -8670,6 +8731,15 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       // because they answer different questions.
       const traceable = msg.reqId === undefined;
 
+      // Nothing may run if the counter stands still: with every layer frozen the events of
+      // this generation would come again and again, and while the cells wait for the only
+      // engine they can run on, the agents would go on without them.
+      if (!generationCanAdvance()) {
+        if (nbrTableDropped || attrWriteAliased) reportCellsNeedCard();
+        sendColors();
+        break;
+      }
+
       if (webgpuActive) {
         // Async WebGPU path: dispatch N steps + finalize each (we need stop-flag
         // readback per-step to honour the same first-stop-wins semantics as JS).
@@ -8713,7 +8783,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
             }
             sinceDrain++;
             await measureForRulesOnGpu();
-            await pullIndicatorsForEvents();
+            await pullIndicators();
             // RULE TRACE — the EVERY-GENERATION hook, at the very top of the
             // generation: before the periodic events, before the agent step,
             // before the cell dispatch. A breakpoint hit therefore pauses with
@@ -8800,9 +8870,12 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
             // finalizeStepWebGPU overwrites the shared flag from the GPU control
             // buffer), SURFACE after generation++.
             const preCellStopIdx = periodicStopIdx || ((agentStore && simulateAgents) ? drainAgentStop() : 0);
-            if (simulateCells && gridCellsEnabled) runStepWebGPU();      // Layers panel / agents-only: freeze the cell step
+            if (simulateCells && gridCellsEnabled) {      // Layers panel / agents-only: freeze the cell step
+              runStepWebGPU();
+              if (linkedHasAccumulated) await accumulateOnCard();
+            }
             // agents-only / frozen grid: the agent step IS the generation.
-            else if (agentStore && simulateAgents) advanceGeneration();
+            else if (agentStore && simulateAgents) { giveIndicatorsToCard(); advanceGeneration(); }
             if (preCellStopIdx !== 0) { stoppedByEvent = stopMessages[preCellStopIdx - 1] ?? `Stop event #${preCellStopIdx - 1}`; stopFlag[0] = 0; break; }
             const isLast = i === msg.count - 1;
             const shouldCheck = stopMessages.length > 0 && (k === 1 || isLast || (i % k) === (k - 1));
@@ -9217,6 +9290,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
             idxs.push(cellIndexOf(lyr, c.row, c.col));
           }
           patchWebGPUCells(idxs);
+          syncIndicatorsCpuToGpu();   // the brush may have written one
           uploadActiveViewer(webgpuRuntime, viewerIdMap[activeViewer] ?? -1);
           // gpuOwnsAttrs stays as-is ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â we only patched a few cells; the rest of
           // the CPU mirror is still stale w.r.t. the evolved GPU state.
@@ -10187,8 +10261,21 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
     }
 
     case 'updateIndicators': {
+      const old = { defs: indicatorsList, values: cachedIndicators.slice(), sums: linkedAccumulators, shown: linkedResults };
       indicatorsList = msg.indicators;
       initIndicators(msg.indicators);
+      linkedResults = {};
+      // Only an indicator that now counts something else starts again.
+      const meaning = (def: IndicatorDef, all: IndicatorDef[]): string =>
+        JSON.stringify([def, all.find(d => d.id === def.counts?.of)].map(d => d && { ...d, watched: 0, trackedValues: 0 }));
+      msg.indicators.forEach((def, i) => {
+        const k = old.defs.findIndex(d => d.id === def.id);
+        if (k < 0 || meaning(old.defs[k]!, old.defs) !== meaning(def, msg.indicators)) { ruleSums.forget(def.id); return; }
+        cachedIndicators[i] = old.values[k]!;
+        if (old.sums[def.id] !== undefined) linkedAccumulators[def.id] = old.sums[def.id]!;
+        if (old.shown[def.id] !== undefined) linkedResults[def.id] = old.shown[def.id]!;
+      });
+      syncIndicatorsCpuToGpu();
       // O5 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â refresh the GPU reduction plan whenever watched/linked status
       // changes. Cheap (no buffer reallocation when the plan is unchanged at
       // setupReductionPipelines's level ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â though the function does rebuild
@@ -10274,6 +10361,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
             uploadAttrs(webgpuRuntime, readAttrs);
             gpuOwnsAttrs = false;
           }
+          syncIndicatorsCpuToGpu();   // the brush may have written one
           uploadActiveViewer(webgpuRuntime, viewerIdMap[activeViewer] ?? -1);
           refreshColorsAfterInputWebGPU();
           finalizeStepWebGPU({ needColors: true }).then(() => sendColors())
@@ -10464,6 +10552,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       activeViewer = msg.activeViewer; syncActiveViewerToMemory();
       if (agentStore) {
         runAgentInputMapping(msg.mappingId, msg.ids, msg.values);
+        syncIndicatorsCpuToGpu();   // the brush may have written one
         runAgentColorPass();
       }
       sendColors();
@@ -10477,6 +10566,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       activeViewer = msg.activeViewer; syncActiveViewerToMemory();
       if (agentStore) {
         runAgentSpawnerBrush(msg.mappingId, msg.points, msg.radius, msg.values);
+        syncIndicatorsCpuToGpu();   // the brush may have written one
         runAgentColorPass();
       }
       sendColors();

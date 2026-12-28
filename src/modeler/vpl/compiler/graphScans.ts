@@ -55,11 +55,18 @@ export interface RuleUse {
   /** Standalone indicators the periodic events read or change, and those they change. */
   eventIndicators: string[];
   eventWrites: string[];
+  /** The same for the agents' step (behaviour, Agent Periodic Step, Division Event); what the
+   *  cells' step and Output Mappings change; and what the Init Event of the cells changes. */
+  agentIndicators: string[];
+  agentWrites: string[];
+  cellWrites: string[];
+  initWrites: string[];
   /** Model attributes the periodic events set, a state machine's own tag included. */
   sets: string[];
 }
 
 const INDICATOR_WRITES: ReadonlySet<string> = new Set(['setIndicator', 'updateIndicator']);
+const AGENT_STEP_ROOTS: ReadonlySet<string> = new Set(['behaviourStep', 'periodicStep', 'divisionEvent']);
 
 export function ruleUse(model: CAModel): RuleUse {
   const m = stateMachineView(model);
@@ -67,6 +74,7 @@ export function ruleUse(model: CAModel): RuleUse {
   const wholeAttributes = new Set(m.attributes.filter(a => a.isModelAttribute).map(a => a.id));
   const reads = new Set<string>(), eventReads = new Set<string>();
   const eventIndicators = new Set<string>(), eventWrites = new Set<string>(), sets = new Set<string>();
+  const agentIndicators = new Set<string>(), agentWrites = new Set<string>(), cellWrites = new Set<string>(), initWrites = new Set<string>();
   for (const [nodes, edges] of [[m.graphNodes, m.graphEdges], [m.agentGraphNodes, m.agentGraphEdges]] as const) {
     if (!nodes?.length) continue;
     const flat = expandMacros(nodes, edges ?? [], m);
@@ -86,7 +94,19 @@ export function ruleUse(model: CAModel): RuleUse {
       const id = String(n.data?.config?.indicatorId ?? '');
       if (n.data?.nodeType === 'getIndicator' && computed.has(id)) reads.add(id);
     }
+    const inSteps = (roots: (type: string) => boolean): GraphNode[] => nodesRunBy(flat.nodes.filter(n => roots(n.data?.nodeType)), flat.nodes, flat.edges);
+    for (const n of inSteps(type => AGENT_STEP_ROOTS.has(type))) {
+      const id = String(n.data?.config?.indicatorId ?? ''), writes = INDICATOR_WRITES.has(n.data?.nodeType);
+      if (writes || (n.data?.nodeType === 'getIndicator' && !computed.has(id))) agentIndicators.add(id);
+      if (writes) agentWrites.add(id);
+    }
+    for (const [writes, roots] of [[cellWrites, ['step', 'outputMapping']], [initWrites, ['initEvent']]] as const) {
+      for (const n of inSteps(type => (roots as readonly string[]).includes(type))) if (INDICATOR_WRITES.has(n.data?.nodeType)) writes.add(String(n.data.config?.indicatorId ?? ''));
+    }
   }
   for (const id of reads) eventReads.delete(id);
-  return { reads: [...reads], eventReads: [...eventReads], eventIndicators: [...eventIndicators], eventWrites: [...eventWrites], sets: [...sets] };
+  return {
+    reads: [...reads], eventReads: [...eventReads], eventIndicators: [...eventIndicators], eventWrites: [...eventWrites],
+    agentIndicators: [...agentIndicators], agentWrites: [...agentWrites], cellWrites: [...cellWrites], initWrites: [...initWrites], sets: [...sets],
+  };
 }

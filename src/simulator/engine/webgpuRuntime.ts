@@ -1889,6 +1889,25 @@ export function dispatchStep(rt: WebGPURuntime): void {
   rt.bindGroup = rt.bindGroup === rt.bindGroupAB ? rt.bindGroupBA : rt.bindGroupAB;
 }
 
+/** The step for its colours alone: it writes the cells nobody reads (no swap), and random
+ *  numbers, indicators and the stop flag are put back. */
+export function dispatchStepForColors(rt: WebGPURuntime): void {
+  if (!rt.stepReady || !rt.stepPipeline || !rt.bindGroup) return;
+  const enc = rt.device.createCommandEncoder({ label: 'step-colors-enc' });
+  const kept = [rt.rngStateBuf, rt.indicatorsBuf, rt.controlBuf].filter(b => b !== null).map(buf => ({
+    buf, copy: rt.device.createBuffer({ label: 'step-colors-kept', size: buf.size, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }),
+  }));
+  for (const { buf, copy } of kept) enc.copyBufferToBuffer(buf, 0, copy, 0, buf.size);
+  const pass = enc.beginComputePass({ label: 'step-colors-pass' });
+  pass.setPipeline(rt.stepPipeline);
+  pass.setBindGroup(0, rt.bindGroup);
+  dispatchCells(pass, rt.layout.total, WORKGROUP_SIZE);
+  pass.end();
+  for (const { buf, copy } of kept) enc.copyBufferToBuffer(copy, 0, buf, 0, buf.size);
+  rt.device.queue.submit([enc.finish()]);
+  for (const { copy } of kept) copy.destroy();
+}
+
 /** Variegated Cells: Init Event dispatch. Per-cell entry point that runs ONCE
  *  on Reset (mirrors the JS / WASM `runInit` semantics). Uses the same bind
  *  group as the step shader (orientation + facePatternLookup + interaction
