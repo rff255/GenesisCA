@@ -148,6 +148,11 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `bench-spatial-index.mjs` | SPATIAL INDEX BENCHMARK — C11 / proposal P11 item 2 ("adaptive spatial index"). |
 | `probe-graph-layout.mjs` | PROBE / GATE — does a grown bond-graph lay out readably, or collapse into a |
 
+⚠ **Timing the worker: a batch is not done when `post()` returns.** A `step` with count > 1 runs in chunks and
+later messages wait for it. A timer around `post()` reads 0 ms, and the work lands in whatever is timed next. Wait for
+the `stepped` with your `reqId` and check that `generation` went up by the count, as `ask` and `timeSteps` of
+`bench-lattice.mjs` do.
+
 ## Parts the harnesses share
 
 | script | what it is |

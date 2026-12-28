@@ -19,9 +19,9 @@
 //   step        the compiled step fn + the sync w->r bulk copy + indicator work
 //               (measured as a whole: a `step` message with count=N,
 //               skipColorPass, no colour ship)
-//   colorPass   `colorPass` message: the Output Mapping loop over all cells
+//   colorPass   `colorPass` message: the Output Mapping loop over all cells,
+//               and the colours copy that its answer carries
 //   colorsShip  the `sendColors` Uint8ClampedArray copy of the colours buffer
-//   getState    a full state serialize (the save path / the 3D readback proxy)
 //
 // Run from the repo root (large 3D rows want a bigger heap):
 //   node --max-old-space-size=8192 scripts/bench-lattice.mjs
@@ -56,7 +56,7 @@ globalThis.self = {
   _h: null,
   get onmessage() { return this._h; },
   set onmessage(fn) { this._h = fn; },
-  postMessage(m) { globalThis.__gcaOut.push(m); },
+  postMessage(m) { globalThis.__gcaOut.push(m); globalThis.__gcaHear?.(m); },
 };
 globalThis.__gcaPost = (m) => { globalThis.self._h({ data: m }); };
 if (typeof globalThis.navigator === 'undefined') globalThis.navigator = {};
@@ -172,11 +172,65 @@ function buildInit(model, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Timing helpers. The worker is synchronous for JS/WASM grids: a `step`
-//    message returns after the whole batch, and pushes exactly one `stepped`.
+// 3. Timing helpers.
+//
+//    ⚠ A BATCH IS NOT DONE WHEN `post()` RETURNS. With count > 1 the worker runs
+//    it in chunks and keeps every later message for afterwards, so a timer around
+//    `post()` measures nothing, and the steps end up in whatever is timed next.
+//    `ask()` waits for the answer; `timeSteps()` checks that the generations ran.
 // ---------------------------------------------------------------------------
 function drain() { outbox.length = 0; }
-function lastOf(type) { for (let i = outbox.length - 1; i >= 0; i--) if (outbox[i].type === type) return outbox[i]; return null; }
+
+/** Post a message that ends in a `stepped`, and give that answer with the time until it was
+ *  sent. Goes on only after the worker has also put its batch away. */
+let lastReqId = 0;
+function ask(msg) {
+  drain();
+  const reqId = msg.type === 'step' ? ++lastReqId : undefined;
+  return new Promise((done, fail) => {
+    const end = (settle, value) => { clearTimeout(timer); globalThis.__gcaHear = undefined; setImmediate(settle, value); };
+    const timer = setTimeout(() => end(fail, new Error(`no answer to '${msg.type}' in 10 minutes`)), 600_000);
+    const t0 = performance.now();
+    globalThis.__gcaHear = answer => {
+      if (answer.type === 'error') end(fail, new Error('worker: ' + answer.message));
+      else if (answer.type === 'stepped' && answer.reqId === (reqId ?? answer.reqId)) end(done, { ms: performance.now() - t0, answer });
+    };
+    try { post(reqId === undefined ? msg : { ...msg, reqId }); } catch (e) { end(fail, e); }
+  });
+}
+
+/** One batch, no colour pass. */
+const step = (count, activeViewer) => ask({ type: 'step', count, activeViewer, skipColorPass: true });
+
+/** Milliseconds per generation over batches of `count`, after a batch of `warm`. */
+async function timeSteps(count, activeViewer, { warm = 3, budgetMs = 3500, minReps = 2, maxReps = 40 } = {}) {
+  let last = (await step(warm, activeViewer)).answer, ms = 0, gens = 0;
+  for (let reps = 0; reps < maxReps && (reps < minReps || ms < budgetMs); reps++) {
+    const { ms: took, answer } = await step(count, activeViewer);
+    const ran = answer.generation - last.generation;
+    // A Stop Event ends a batch early. Nothing else may.
+    if (ran < 1 || (ran !== count && !answer.stopped)) throw new Error(`asked for ${count} generations, ${ran} ran`);
+    ms += took; gens += ran; last = answer;
+  }
+  return { ms: ms / gens, answer: last };
+}
+
+/** Set the worker up. A WASM module is there only some time after `init`; until then the
+ *  steps run on JS and nothing but `useWasmStatus` says so. */
+async function start(r) {
+  drain();
+  const t0 = performance.now();
+  post(r.initMsg);
+  const initMs = performance.now() - t0;
+  for (let t = 0; ; t++) {
+    await tick();
+    const err = outbox.find(o => o.type === 'error');
+    if (err) throw new Error('worker: ' + err.message);
+    if (!r.initMsg.useWasm || outbox.some(o => o.type === 'useWasmStatus' && o.ready)) return initMs;
+    if (t > 1000) throw new Error('the WASM step never got ready');
+    post({ type: 'setUseWasm', enabled: true });
+  }
+}
 /** CRITICAL: `tryInstantiateWasmModule` resolves a PROMISE — right after a
  *  synchronous `init` post, `wasmStepFn` is still null and a step would silently
  *  run the JS fallback. The real app always has an event-loop gap between init
@@ -256,13 +310,8 @@ for (const sc of scenarios) {
       const total = W * H * D;
 
       // --- one-time init (allocation + neighbour tables + eval/instantiate) ---
-      drain();
-      const t0 = performance.now();
-      post(r.initMsg);
-      const initMs = performance.now() - t0;
-      await tick();   // let the WASM module instantiate (async)
-      const err = outbox.find(o => o.type === 'error');
-      if (err) { console.log(`  ${W}x${H}x${D} ${target}: worker error — ${err.message}`); continue; }
+      let initMs;
+      try { initMs = await start(r); } catch (e) { console.log(`  ${W}x${H}x${D} ${target}: ${e.message}`); continue; }
 
       // Neighbour table reservation (the memory finding).
       const eff = effectiveNeighborhoods(r.dimsModel);
@@ -276,26 +325,14 @@ for (const sc of scenarios) {
         r.dimsModel.properties.boundaryTreatment,
       );
 
-      // --- warm ---
-      drain(); post({ type: 'step', count: 3, activeViewer: r.initMsg.activeViewer, skipColorPass: true });
-
       // --- step batch (no colour pass, no colours ship measured separately) ---
       const N = total > 4e6 ? 2 : total > 1e6 ? 5 : total > 2e5 ? 20 : 50;
-      const stepT = timeIt(() => {
-        drain();
-        post({ type: 'step', count: N, activeViewer: r.initMsg.activeViewer, skipColorPass: true });
-      }, { budgetMs: 3500, minReps: 2, maxReps: 40 });
-      const stepPerGen = stepT.ms / N;
+      const { ms: stepPerGen } = await timeSteps(N, r.initMsg.activeViewer);
 
-      // --- colour pass alone. The JS/WASM `colorPass` handler runs its body in
-      //     an async IIFE, so a synchronous timer around `post()` measures
-      //     NOTHING — post K of them, then drain the microtask queue with one
-      //     macrotask tick and divide. ---
+      // --- colour pass alone ---
       const K = total > 2e6 ? 3 : 20;
-      const cp0 = performance.now();
-      for (let i = 0; i < K; i++) { drain(); post({ type: 'colorPass', activeViewer: r.initMsg.activeViewer }); }
-      await tick();
-      const cpT = { ms: (performance.now() - cp0) / K };
+      const cpT = { ms: 0 };
+      for (let i = 0; i < K; i++) cpT.ms += (await ask({ type: 'colorPass', activeViewer: r.initMsg.activeViewer })).ms / K;
 
       // --- the per-FRAME colours ship: `sendColors` does
       //     `new Uint8ClampedArray(colors)` (a total*4-byte copy) then a
@@ -356,10 +393,9 @@ try {
     const line = [];
     for (const noInd of order) {
       const r = buildInit(mm, { W: 1024, H: 1024, D: 1, useWasm: true, noIndicators: noInd });
-      drain(); post(r.initMsg); await tick();
-      for (let i = 0; i < 3; i++) { drain(); post({ type: 'step', count: 10, activeViewer: r.initMsg.activeViewer, skipColorPass: true }); }
+      await start(r);
       // 1 gen per batch so the per-gen scan is NOT amortized by the batch tail.
-      const t = timeIt(() => { drain(); post({ type: 'step', count: 1, activeViewer: r.initMsg.activeViewer, skipColorPass: true }); }, { budgetMs: 2500, minReps: 5, maxReps: 60 });
+      const t = await timeSteps(1, r.initMsg.activeViewer, { warm: 30, budgetMs: 2500, minReps: 5, maxReps: 60 });
       line.push(`${noInd ? 'OFF' : 'ON '} ${fmt(t.ms)} ms/gen`);
     }
     console.log('    ' + line.join('   |   ') + `   (order: ${order.map(x => x ? 'OFF' : 'ON').join(' then ')})`);
@@ -370,11 +406,10 @@ console.log('\n=== FOCUSED: batch size (deferred indicator scan) — Extended Wi
 try {
   const mm = loadModel('Extended Wireworld'); delete mm.simulationState;
   const r = buildInit(mm, { W: 1024, H: 1024, D: 1, useWasm: true });
-  drain(); post(r.initMsg); await tick();
-  drain(); post({ type: 'step', count: 3, activeViewer: r.initMsg.activeViewer, skipColorPass: true });
+  await start(r);
   for (const N of [1, 5, 20]) {
-    const t = timeIt(() => { drain(); post({ type: 'step', count: N, activeViewer: r.initMsg.activeViewer, skipColorPass: true }); }, { budgetMs: 2500, minReps: 2, maxReps: 40 });
-    console.log(`    gens/frame ${pad(N, 3)}: ${fmt(t.ms / N)} ms/gen  (batch ${fmt(t.ms)} ms)`);
+    const t = await timeSteps(N, r.initMsg.activeViewer, { budgetMs: 2500 });
+    console.log(`    gens/frame ${pad(N, 3)}: ${fmt(t.ms)} ms/gen  (batch ${fmt(t.ms * N)} ms)`);
   }
 } catch (e) { console.log('    skipped: ' + e.message); }
 
@@ -414,15 +449,13 @@ try {
   for (const on of [false, true]) {
     const sie = { ...(mm.properties.skipIsolatedEmpty ?? {}), enabled: on };
     const r = buildInit(mm, { W: 128, H: 128, D: 128, useWasm: true, sie });
-    drain();
-    const t0 = performance.now(); post(r.initMsg); const initMs = performance.now() - t0; await tick();
-    drain(); post({ type: 'reset', activeViewer: r.initMsg.activeViewer });
-    drain(); post({ type: 'step', count: 2, activeViewer: r.initMsg.activeViewer, skipColorPass: true });
-    const t = timeIt(() => { drain(); post({ type: 'step', count: 5, activeViewer: r.initMsg.activeViewer, skipColorPass: true }); }, { budgetMs: 4000, minReps: 2, maxReps: 20 });
-    const last = lastOf('stepped');
-    console.log(`    SIE ${on ? 'ON ' : 'OFF'}: ${fmt(t.ms / 5)} ms/gen   init ${fmt(initMs)} ms   active=${last?.sieActive ?? 'n/a'}`);
+    const initMs = await start(r);
+    await ask({ type: 'reset', activeViewer: r.initMsg.activeViewer });
+    const t = await timeSteps(5, r.initMsg.activeViewer, { warm: 2, budgetMs: 4000, maxReps: 20 });
+    console.log(`    SIE ${on ? 'ON ' : 'OFF'}: ${fmt(t.ms)} ms/gen   init ${fmt(initMs)} ms   active=${t.answer.sieActive ?? 'n/a'}`);
   }
 } catch (e) { console.log('    skipped: ' + e.message); }
 
 rmSync(entryPath, { force: true });
 rmSync(dir, { recursive: true, force: true });
+process.exit();   // the worker's own channel would keep Node running
