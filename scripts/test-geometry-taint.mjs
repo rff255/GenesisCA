@@ -68,6 +68,7 @@ const AUDIT = {
   'Morphogenesis - 3D Tissue':          { presentational: false, via: ['engine-config', 'condition'], note: 'auto-bond + tension partition + (radius, density) → Divide Agent' },
   'Morphogenesis - Differential Tissue':{ presentational: false, via: ['engine-config', 'condition'], note: 'auto-bond + tension partition + (radius, density) → Divide Agent' },
   'Morphogenesis - Growing Tissue':     { presentational: false, via: ['engine-config', 'condition'], note: 'auto-bond + tension partition + radius → Divide Agent' },
+  'Organism':                           { presentational: false, via: ['engine-config', 'condition', 'dataflow'], note: 'tension partition + Radius → Kill Agent + Get Nearby Agents → Pick Random Agent → Form Bond' },
   'Particle Life':                      { presentational: true,  via: [],                        note: 'proximity + offsets + species table → Apply Force / Set Velocity only' },
   'Particle Life 3D':                   { presentational: true,  via: [],                        note: 'same as Particle Life, in 3D' },
   'SDCA - Couplers and Decouplers':     { presentational: false, via: ['dataflow'],              note: 'the COUPLERS half: Get Nearby Agents → For Each → Form Bond.targetAgent' },
