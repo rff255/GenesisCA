@@ -72,6 +72,9 @@ ok(!nodeSatisfiesCapabilities('secreteToField', AGENT_PRESETS.boids), 'Boids hid
   ok(!bodyOff.growth && !bodyOff.division && bodyOff.collision === 'off', 'body off drops growth/division/collision');
   const staticMotion = applyCapabilityEdit(morph, 'motion', 'static');
   ok(staticMotion.bonds !== 'physics' && !staticMotion.autoBond, 'static motion demotes physics bonds + autoBond');
+  // Birth has no row in the panel, so it must not undo the choice; the closure alone would.
+  ok(staticMotion.motion === 'static', 'choosing Static on a profile with Birth stays Static');
+  ok(computeCapabilityClosure({ ...staticMotion, populationBirth: true }).motion === 'velocity', 'control: with Birth kept on, Static becomes Velocity');
   const closed = computeCapabilityClosure({ ...AGENT_PRESETS.particle, division: true });
   ok(closed.body, 'enabling division closes Body on');
 }

@@ -1473,8 +1473,8 @@ const AGENT_BRUSH_MODE_TITLE: Record<typeof AGENT_BRUSH_MODES[number], string> =
   move: 'Move — size 0: drag one agent; sized: rigid-drag a footprint of agents (RMB cancels)',
   edit: 'Edit — overwrite agent properties; size 0: click an agent, adjust, Apply; sized: stamp onto all in the footprint',
   paint: 'Paint — run one of your Agent Input Mapping graphs on the agents you touch',
-  push: 'Push — hold to shove agents AWAY from the cursor; strongest at the centre, zero at the rim',
-  pull: 'Pull — hold to gather agents TOWARD the cursor; strongest at the centre, zero at the rim',
+  push: 'Push — hold to shove agents AWAY from the cursor; strongest at the center, zero at the rim',
+  pull: 'Pull — hold to gather agents TOWARD the cursor; strongest at the center, zero at the rim',
   glue: 'Glue — click two agents to bond them',
   cut: 'Cut — click two bonded agents to unbond them',
 };
@@ -2236,7 +2236,7 @@ const HoverCoordsChip = memo(function HoverCoordsChip() {
   return (
     <>
       {cell}
-      <span title="World coordinates of the hovered cell's centre, from the model's georeference (Properties → Structure)">
+      <span title="World coordinates of the hovered cell's center, from the model's georeference (Properties → Structure)">
         {'⌖'} {info.wx}, {info.wy}
       </span>
     </>
@@ -2380,7 +2380,7 @@ const DiagnosticsPopover = memo(function DiagnosticsPopover({ diag, demotions, g
           worth naming, so this row exists to name it. */}
       {spatialIndex && (
         <DiagPath
-          label="Agent neighbour index"
+          label="Agent neighbor index"
           applicable={spatialIndex.applicable}
           engaged={spatialIndex.built}
           detail={spatialIndex.built
@@ -2391,7 +2391,7 @@ const DiagnosticsPopover = memo(function DiagnosticsPopover({ diag, demotions, g
               ? 'this model has no agent layer'
               : spatialIndex.built
                 ? undefined
-                : `every neighbour query is running all-pairs — ${spatialIndex.reason ?? 'the hash could not be built'}. The bin edge is the LARGEST of interaction range x 2 x radius, Neighbour Query Radius and the charge cutoff; lowering whichever dominates lets the hash build.`
+                : `every neighbor query is running all-pairs — ${spatialIndex.reason ?? 'the hash could not be built'}. The bin edge is the LARGEST of interaction range x 2 x radius, Neighbor Query Radius and the charge cutoff; lowering whichever dominates lets the hash build.`
           }
         />
       )}
@@ -2406,7 +2406,7 @@ const DiagnosticsPopover = memo(function DiagnosticsPopover({ diag, demotions, g
           : dr === 'grid' ? 'grid → canvas'
           : undefined
         }
-        why={dr === 'off' ? 'frames are drawn on the main thread from a colours readback' : undefined}
+        why={dr === 'off' ? 'frames are drawn on the main thread from a colors readback' : undefined}
       />
       <div className={styles.diagFoot}>
         Speed paths are eligibility, not correctness — a model that misses one computes
@@ -8950,7 +8950,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     if (dimsModel.topologyMode?.agents) refreshShowCode(dimsModel, result, agentResult);
     // Surface the AGENT graph's compile error too (it was console.warn-only —
     // "agents never move and nothing says why" was the observable symptom, e.g.
-    // "No Behaviour Step node in the agent graph.").
+    // "No Behavior Step node in the agent graph.").
     if (agentResult.error) {
       appendRuleCompile(`[agents] ${agentResult.error}`);
     }
@@ -14527,7 +14527,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  cancels Save As the bytes are GONE. Say so rather than resetting silently. */
   const saveRecording = async (blob: Blob, filename: string): Promise<void> => {
     if (await saveBlobFile(blob, filename) === 'cancelled') {
-      showAgentNotice('Recording discarded — save was cancelled');
+      showAgentNotice('Recording discarded — save was canceled');
     }
   };
 
@@ -16593,7 +16593,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               <hr className={styles.divider} />
               <div className={styles.sectionTitle}>Backdrop</div>
               <label className={styles.fieldRow} style={{ gap: 6, cursor: 'pointer' }}
-                title="Draw the model's backdrop map under the cells. Fully opaque cells hide it — give the Output Mapping colours some alpha, or hide the CA Grid layer.">
+                title="Draw the model's backdrop map under the cells. Fully opaque cells hide it — give the Output Mapping colors some alpha, or hide the CA Grid layer.">
                 <input type="checkbox" checked={showBackdrop} onChange={e => setShowBackdrop(e.target.checked)} />
                 <span className={styles.statLabel} style={{ flex: 1 }}>Show map</span>
               </label>
@@ -16734,8 +16734,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                 Reset to Default
               </button>
               {modelAttrs.map(a => (
-                <div key={a.id} className={styles.fieldRow}>
-                  <span className={styles.statLabel} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.description || a.name}>{a.name}{setByRules.has(a.id) && (
+                <div key={a.id} className={styles.fieldRow} style={a.type === 'lookupTable' ? { flexWrap: 'wrap' } : undefined}>
+                  <span className={styles.statLabel} style={{ flex: a.type === 'lookupTable' ? '1 0 100%' : 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.description || a.name}>{a.name}{setByRules.has(a.id) && (
                     <span title={a.diagram
                       ? 'A diagram also changes this. Your change wins until the next arrow.'
                       : 'A rule also changes this. Your change wins until the rule sets it again.'}> ◉</span>
@@ -16835,9 +16835,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                     })()
                   ) : a.type === 'lookupTable' ? (
                     // Lookup Tables are too wide for the single-row layout. The
-                    // matrix editor renders below the label and dispatches an
+                    // matrix editor has its own line below the name and dispatches an
                     // updateLookupTable worker message (live-tuned during sim).
-                    <div style={{ flex: 2, minWidth: 0 }}>
+                    <div style={{ flex: '1 0 100%', minWidth: 0 }}>
                       {(() => {
                         const multi = isMultiAxisTable(a);
                         const rowLabels = multi ? [] : resolveKeyLabels(a.rowKeySource, model);
@@ -17232,7 +17232,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                       {captureSegment(
                         [
                           { label: 'Off', value: 'off' as CaptureOverlayMode, title: 'Capture the scene alone \u2014 no rings, no cursor.' },
-                          { label: 'Highlights', value: 'highlights' as CaptureOverlayMode, title: 'Add the coloured hover / selection / inspect rings.' },
+                          { label: 'Highlights', value: 'highlights' as CaptureOverlayMode, title: 'Add the colored hover / selection / inspect rings.' },
                           { label: 'All', value: 'all' as CaptureOverlayMode, title: 'Add the rings plus the negative brush-cursor silhouette.' },
                         ],
                         captureOverlays,
@@ -17252,8 +17252,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                       <span>Record format</span>
                       {captureSegment(
                         [
-                          { label: 'WebM', value: 'webm' as RecordFormat, disabled: !webmAvailable, title: 'WebM (VP9): full colour, any size, encoded as the run goes so only the compressed bytes are held.' },
-                          { label: 'GIF', value: 'gif' as RecordFormat, title: 'GIF: 256 colours, max 512 px, and every frame is kept in memory \u2014 short clips only.' },
+                          { label: 'WebM', value: 'webm' as RecordFormat, disabled: !webmAvailable, title: 'WebM (VP9): full color, any size, encoded as the run goes so only the compressed bytes are held.' },
+                          { label: 'GIF', value: 'gif' as RecordFormat, title: 'GIF: 256 colors, max 512 px, and every frame is kept in memory \u2014 short clips only.' },
                         ],
                         effWebm ? 'webm' : 'gif',
                         setRecordFormat,
@@ -17269,7 +17269,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                     <div
                       className={styles.captureRow}
                       title={effWebm
-                        ? 'Long edge of a recorded frame. Widths are snapped a few pixels to keep full-resolution colour. Screenshots always keep full display resolution.'
+                        ? 'Long edge of a recorded frame. Widths are snapped a few pixels to keep full-resolution color. Screenshots always keep full display resolution.'
                         : 'Long edge of a recorded frame. A GIF holds every frame in memory until you stop, so large sizes cost a lot \u2014 capped at 1024 px. Screenshots always keep full display resolution.'}
                     >
                       <span>Resolution</span>
@@ -17927,7 +17927,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
                 {/* Auto-orbit — speed spans negative→positive so the camera can
                     spin either way (req 3); 0 = stopped. */}
-                <label style={row} title="Slowly spin the camera around the volume (drag left of centre to reverse)">
+                <label style={row} title="Slowly spin the camera around the volume (drag left of center to reverse)">
                   <input type="checkbox" checked={orbit3d.on} onChange={e => setOrbit3d(o => ({ ...o, on: e.target.checked }))} />
                   Auto-orbit
                   {orbit3d.on && (
@@ -17941,7 +17941,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                     the chosen rate; 0 = stopped. It stops at the distance limit rather
                     than zooming forever. Pair it with auto-orbit for an unattended
                     "start close, orbit and slowly pull out as the model grows" recording. */}
-                <label style={row} title="Slowly dolly the camera out (right of centre) or in (left of centre); stops at the zoom limit">
+                <label style={row} title="Slowly dolly the camera out (right of center) or in (left of center); stops at the zoom limit">
                   <input type="checkbox" checked={zoom3d.on} onChange={e => setZoom3d(z => ({ ...z, on: e.target.checked }))} />
                   Auto-zoom
                   {zoom3d.on && (
@@ -18052,7 +18052,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                   </>)}
                 </>)}
                 {/* Background colour */}
-                <label style={row} title="Fill the 3D canvas with a solid colour (off = transparent)">
+                <label style={row} title="Fill the 3D canvas with a solid color (off = transparent)">
                   <input type="checkbox" checked={bg3d.enabled} onChange={e => setBg3d(b => ({ ...b, enabled: e.target.checked }))} />
                   Background
                   <input type="color" value={bg3d.color}
@@ -18266,7 +18266,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               {!is3D && (
               <div>
                 <div style={{ fontSize: '0.6rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>Background</div>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.66rem' }} title="Fill the environment behind the agents with this colour when the CA Grid layer is hidden.">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.66rem' }} title="Fill the environment behind the agents with this color when the CA Grid layer is hidden.">
                   <input type="checkbox" checked={bg2d.enabled} onChange={e => setBg2d(b => ({ ...b, enabled: e.target.checked }))} />
                   <input type="color" value={bg2d.color} disabled={!bg2d.enabled}
                     onChange={e => setBg2d(b => ({ ...b, color: e.target.value }))}
@@ -18303,7 +18303,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               <div>
                 <div style={{ fontSize: '0.6rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>Vision</div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.66rem' }}
-                  title="Show the FOV sensing cones (Get Agents In View / Sense Hemifield) as translucent wedges. Inspected = the inspected/edited/hovered agent; All = every agent (capped at 1500). Heading uses the agent's velocity; a zero heading or a half-angle of 180 or more draws the full sensing circle. Facing/wired heading sources are approximated by the velocity heading; a wired Radius input falls back to the Neighbour Query Radius.">
+                  title="Show the FOV sensing cones (Get Agents In View / Sense Hemifield) as translucent wedges. Inspected = the inspected/edited/hovered agent; All = every agent (capped at 1500). Heading uses the agent's velocity; a zero heading or a half-angle of 180 or more draws the full sensing circle. Facing/wired heading sources are approximated by the velocity heading; a wired Radius input falls back to the Neighbor Query Radius.">
                   <span style={{ color: 'var(--color-text-muted)', flex: '0 0 auto' }}>Show vision</span>
                   <select value={showVision} onChange={e => setShowVision(e.target.value as 'off' | 'inspected' | 'all')}
                     style={{ flex: 1, minWidth: 0, fontSize: '0.64rem' }}>
@@ -18328,8 +18328,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                 <div style={{ fontSize: '0.6rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>Glow</div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.66rem' }}
                   title={is3D
-                    ? "Bloom the agents — a soft light spill around and over the spheres, built from the agent layer only (the CA grid never blooms). It picks up the sphere shading, so highlights and lit edges bleed the way a bright object does. While it is on, the 3D view renders through the main renderer rather than the worker's fast path, so a very large population may run slower."
-                    : "Give each agent a solid core with a soft halo around it. The core is opaque, so it is never washed out by neighbouring halos — clusters can glow bright while a lone agent still reads as a crisp dot. Works on every 2D agent model: the WebGPU direct-render path draws it in the shader, and bonded / sprite / metaball models get the same effect from the CPU overlay."}>
+                    ? "Bloom the agents — a soft light spill around and over the spheres, built from the agent layer only (the CA grid never blooms). It picks up the sphere shading, so highlights and lit edges bleed the way a bright object does."
+                    : "Give each agent a solid core with a soft halo around it. The core is opaque, so it is never washed out by neighboring halos — clusters can glow bright while a lone agent still reads as a crisp dot. Works on every 2D agent model: the WebGPU direct-render path draws it in the shader, and bonded / sprite / metaball models get the same effect from the CPU overlay."}>
                   <input type="checkbox" checked={agentGlow.on}
                     onChange={e => setAgentGlow(g => ({ ...g, on: e.target.checked }))} />
                   <span style={{ color: 'var(--color-text-muted)' }}>Glow agents</span>
@@ -18347,7 +18347,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                     <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.66rem' }}
                       title={is3D
                         ? "Core protection — how much of each agent's OWN body is held back from the bloom. 0 (the default) lets the bodies bloom too, which is what makes a sphere read as emissive; 1 leaves every body pixel exactly as it renders unlit by the glow, so only the surrounding spill is added. Raise it when bright clusters start losing their shape."
-                        : "Core size — how far the SOLID, opaque agent colour reaches. 0 = the core is the agent's own disc (halo entirely outside it); 1 = the whole glow radius is solid; below 0 the solid body SHRINKS inside the disc, and at -1 it is gone entirely so the agent is pure glow. The core is never added out by an overlapping halo nor faded out by a low intensity, so raise it when isolated agents need to stay visible while clusters glow — and drop it below 0 for a light-source look. Sprite agents and fused metaball blobs keep their full body."}>
+                        : "Core size — how far the SOLID, opaque agent color reaches. 0 = the core is the agent's own disc (halo entirely outside it); 1 = the whole glow radius is solid; below 0 the solid body SHRINKS inside the disc, and at -1 it is gone entirely so the agent is pure glow. The core is never added out by an overlapping halo nor faded out by a low intensity, so raise it when isolated agents need to stay visible while clusters glow — and drop it below 0 for a light-source look. Sprite agents and fused metaball blobs keep their full body."}>
                       <span style={{ fontSize: '0.6rem', color: 'var(--color-text-muted)', width: 48, flex: '0 0 auto' }}>Core</span>
                       {/* 2D spans -1..1 (below 0 dissolves the solid body); in 3D
                           Core is the bloom's body MASK, which has no meaningful
@@ -18359,7 +18359,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                     <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.66rem' }}
                       title={is3D
                         ? "Glow intensity — how much light the bloom adds. The scene can only get brighter, never darker."
-                        : "Glow intensity — brightness of the halo. Past 1 it widens the band that reaches full colour. The solid core is unaffected."}>
+                        : "Glow intensity — brightness of the halo. Past 1 it widens the band that reaches full color. The solid core is unaffected."}>
                       <span style={{ fontSize: '0.6rem', color: 'var(--color-text-muted)', width: 48, flex: '0 0 auto' }}>Intensity</span>
                       <input type="range" min={0} max={3} step={0.05} value={agentGlow.intensity} style={{ flex: 1, minWidth: 0 }}
                         onChange={e => setAgentGlow(g => ({ ...g, intensity: Number(e.target.value) }))} />
@@ -18563,7 +18563,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             <button
               className={styles.controlButton}
               onClick={() => imageInputRef.current?.click()}
-              title="Map an image onto the grid (the dialog offers a colour mapping or the manual brush)"
+              title="Map an image onto the grid (the dialog offers a color mapping or the manual brush)"
             >
               Open Image
             </button>
@@ -18746,7 +18746,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                         title={agentPaintIsSpawner
                           ? 'The graph receives the brush position + radius and creates the agents itself — the brush shape is not used.'
                           : activeAgentInputParams.legacy
-                            ? 'The colour arrives on the graph’s R / G / B outputs, once per agent the footprint covers.'
+                            ? 'The color arrives on the graph’s R / G / B outputs, once per agent the footprint covers.'
                             : 'These values arrive on the graph’s outputs, once per agent the footprint covers.'}
                       >
                         {agentPaintIsSpawner
@@ -18839,7 +18839,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                       retunes BOTH: horizontal → Radius, vertical → Intensity. */}
                   {NUDGE_BRUSH_MODES.has(agentBrushMode) && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                      <label className={styles.brushFieldRow} title={`World units per second at the centre of the disc (0 – ${NUDGE_INTENSITY_DRAG_MAX}) — the displacement falls off linearly to zero at the rim. Ctrl+LMB-drag on the canvas: drag up to strengthen, by a fixed PROPORTION per pixel (×e per ${NUDGE_INTENSITY_EFOLD_PX} px), so the whole range is reachable at any magnitude.`}>
+                      <label className={styles.brushFieldRow} title={`World units per second at the center of the disc (0 – ${NUDGE_INTENSITY_DRAG_MAX}) — the displacement falls off linearly to zero at the rim. Ctrl+LMB-drag on the canvas: drag up to strengthen, by a fixed PROPORTION per pixel (×e per ${NUDGE_INTENSITY_EFOLD_PX} px), so the whole range is reachable at any magnitude.`}>
                         <span className={styles.brushFieldLabel}>Intensity</span>
                         <NumberField className={styles.brushInput} value={agentNudgeIntensity} onNumber={v => setAgentNudgeIntensity(clampNudgeIntensity(v))} min={0} max={NUDGE_INTENSITY_DRAG_MAX} step={1} />
                       </label>
@@ -18849,7 +18849,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                         className={styles.brushHint}
                         title={`Ctrl+LMB-drag on the canvas: ↔ radius, ↕ intensity (×e per ${NUDGE_INTENSITY_EFOLD_PX} px). The cursor arrows grow with the intensity.`}
                       >
-                        Hold to {agentBrushMode === 'push' ? 'shove agents away from' : 'gather agents toward'} the cursor — strongest at the centre, zero at the rim.
+                        Hold to {agentBrushMode === 'push' ? 'shove agents away from' : 'gather agents toward'} the cursor — strongest at the center, zero at the rim.
                       </div>
                     </div>
                   )}

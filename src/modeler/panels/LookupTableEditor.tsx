@@ -360,7 +360,7 @@ export function LookupTableEditor({
   // is unchanged.
   const renderCell = (row: string, col: string, ri: number, ci: number) => {
     const v = get(row, col, ri, ci);
-    const cellStyle = { width: cellSize - 6, height: inputHeight, padding: '0 4px', fontSize: compact ? '0.62rem' : '0.66rem' } as const;
+    const cellStyle = { width: compact ? '100%' : cellSize - 6, minWidth: compact ? (valueType === 'tag' ? 50 : 38) : undefined, height: inputHeight, padding: '0 4px', fontSize: compact ? '0.62rem' : '0.66rem' } as const;
     if (valueType === 'bool') {
       // A checkbox is more convenient than a true/false dropdown for on/off tables.
       return (
@@ -379,7 +379,7 @@ export function LookupTableEditor({
       );
     }
     return (
-      <NumberField className={styles.numberInput} value={v} integer={valueType === 'integer'}
+      <NumberField className={styles.numberInput} value={v} integer={valueType === 'integer'} noSpinner={compact}
         onNumber={n => set(row, col, ri, ci, String(n))} style={cellStyle} />
     );
   };
@@ -446,8 +446,10 @@ export function LookupTableEditor({
   const sliderValue = selArr.length > 0
     ? get(mRowLabels[selArr[selArr.length - 1]!.ri]!, mColLabels[selArr[selArr.length - 1]!.ci]!, selArr[selArr.length - 1]!.ri, selArr[selArr.length - 1]!.ci)
     : allSliderVal;
+  // In the narrow panel of the Simulator, names above the columns would be wider than the cells.
+  const uprightCols = compact && matrixMode && mColLabels.some(c => (multi ? c : dispCol(c)).length > 3);
   const sliderRow = matrixMode && (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: '0.66rem' }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 6, fontSize: '0.66rem' }}>
       <span style={{ color: '#7a8a9a', minWidth: 64, textAlign: 'right' }}>
         {selArr.length === 0 ? 'All cells' : selArr.length === 1 ? `${dispRow(mRowLabels[selArr[0]!.ri]!)} → ${dispCol(mColLabels[selArr[0]!.ci]!)}` : `${selArr.length} selected`}
       </span>
@@ -589,13 +591,19 @@ export function LookupTableEditor({
       {randomizeBlock}
       {quickActions}
       <div style={{ overflowX: 'auto' }}>
-        <table style={{ borderCollapse: 'collapse', fontSize: compact ? '0.6rem' : '0.66rem' }}>
+        <table style={{
+          // As wide as the cells and the row names need, and never wider than the panel:
+          // the cells get smaller first, and only then the table scrolls.
+          width: compact ? `min(100%, ${mColLabels.length * (matrixMode ? 24 : cellSize) + 60}px)` : undefined,
+          borderCollapse: 'collapse', fontSize: compact ? '0.6rem' : '0.66rem' }}>
           <thead>
             <tr>
               <th style={{ width: cellSize / 2 }} />
               {mColLabels.map(col => (
-                <th key={col} style={{ width: cellSize, padding: '2px 0', textAlign: 'center', color: '#6080a0', fontWeight: 600 }}>
-                  {multi ? col : dispCol(col)}
+                <th key={col} style={{ width: matrixMode || compact ? undefined : cellSize, padding: '2px 0', textAlign: 'center', verticalAlign: 'bottom', color: '#6080a0', fontWeight: 600 }}>
+                  {uprightCols
+                    ? <span style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', lineHeight: 1.1 }}>{multi ? col : dispCol(col)}</span>
+                    : multi ? col : dispCol(col)}
                 </th>
               ))}
             </tr>
@@ -612,6 +620,8 @@ export function LookupTableEditor({
                     const v = get(row, col, ri, ci);
                     const sel = selected.has(cellKeyOf(ri, ci));
                     const px = compact ? 22 : 30;
+                    // In the narrow panel of the Simulator the cells get smaller before one is cut off.
+                    const size = compact ? { width: '100%', minWidth: 14 } : { width: px };
                     return (
                       <td key={col} style={{ padding: 1 }}>
                         <div
@@ -620,7 +630,7 @@ export function LookupTableEditor({
                           onPointerMove={onCellPointerMove}
                           onPointerUp={e => onCellPointerUp(e, ri, ci)}
                           style={{
-                            width: px, height: px, background: divergingColor(v),
+                            ...size, height: px, background: divergingColor(v),
                             cursor: 'ew-resize', borderRadius: 2, touchAction: 'none',
                             boxShadow: sel ? 'inset 0 0 0 2px #cfd6df' : undefined,
                           }}

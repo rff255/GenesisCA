@@ -61,14 +61,20 @@ export function AgentCapabilitiesSection({
   // never go stale against the real dependency rules.
   const drivers = capabilityClosureDrivers(profile);
   const requiredBy = (key: keyof AgentCapabilities) => {
-    const d = drivers[key];
-    if (!d || d.length === 0) return null;
+    // Never name a capability that has no row here: nobody could switch it off.
+    const d = (drivers[key] ?? []).filter(k => !HIDDEN_CAP_ROWS_V1.has(k));
+    if (d.length === 0) return null;
     return (
       <span
         style={{ color: 'var(--color-accent)', fontSize: 'var(--font-3xs)' }}
         title={`Turned on automatically because ${d.map(capabilityRowLabel).join(' / ')} require${d.length === 1 ? 's' : ''} it. Turning ${d.length === 1 ? 'that' : 'those'} off releases it.`}
       > (required by {d.map(capabilityRowLabel).join(', ')})</span>
     );
+  };
+  /** For a row with a select: under it, so that the name keeps its room. */
+  const requiredByLine = (key: keyof AgentCapabilities) => {
+    const text = requiredBy(key);
+    return text && <div style={{ lineHeight: 1.3 }}>{text}</div>;
   };
   const rowTitle = (row: { description: string; requires?: string }) =>
     row.description + (row.requires ? ` Requires ${row.requires}.` : '');
@@ -86,7 +92,7 @@ export function AgentCapabilitiesSection({
     opacity: key === 'custom' && activePreset !== 'custom' ? 0.4 : 1,
   });
 
-  const selStyle: CSSProperties = { flex: '0 0 auto', maxWidth: 150 };
+  const selStyle: CSSProperties = { flex: '0 0 auto', maxWidth: 176 };
   const softOn = profile.collision === 'soft';
   const adhesionOn = usesBondingPhysics(cb);
   const chargeOn = profile.charge === 'on';
@@ -144,15 +150,13 @@ export function AgentCapabilitiesSection({
             return (
               <div key={k}>
                 <FieldRow label={row.label} title={rowTitle(row)}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    {requiredBy(k)}
-                    <select className={styles.selectInput} style={selStyle} value={profile.collision} onChange={e => edit('collision', e.target.value as CollisionMode)}>
-                      <option value="off">Off</option>
-                      <option value="soft">Soft-sphere (force)</option>
-                      <option value="positional">Positional (hard)</option>
-                    </select>
-                  </span>
+                  <select className={styles.selectInput} style={selStyle} value={profile.collision} onChange={e => edit('collision', e.target.value as CollisionMode)}>
+                    <option value="off">Off</option>
+                    <option value="soft">Soft-sphere (force)</option>
+                    <option value="positional">Positional (hard)</option>
+                  </select>
                 </FieldRow>
+                {requiredByLine(k)}
                 {softOn && (
                   <SubBlock>
                     <FieldRow label="Repulsion μ" title="Volume-exclusion stiffness of the soft-sphere force.">{NF('repulsionStiffness', { min: 0, step: 0.1 })}</FieldRow>
@@ -194,25 +198,23 @@ export function AgentCapabilitiesSection({
             return (
               <div key={k}>
                 <FieldRow label={row.label} title={rowTitle(row)}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    {requiredBy(k)}
-                    <select className={styles.selectInput} style={selStyle} value={profile.bonds} onChange={e => {
-                      const v = e.target.value as BondsMode;
-                      const next = applyCapabilityEdit(profile, 'bonds', v);
-                      // Below Physics the engine cannot auto-bond (auto-bond forms
-                      // SPRING bonds), so clear the config flag with the profile's —
-                      // it also lets `resolveMaxBonds` actually drop the store. Turning
-                      // bonds ON with a 0 ceiling would allocate no store (nothing
-                      // could ever bond), so bump it to the engine default then.
-                      const bump = v !== 'off' && (cb?.maxBonds ?? 0) <= 0 ? { maxBonds: CENTER_BASED_DEFAULTS.maxBonds } : {};
-                      updateCenterBased(v === 'physics' ? { agentCapabilities: next, ...bump } : { agentCapabilities: next, autoBond: false, ...bump });
-                    }}>
-                      <option value="off">Off</option>
-                      <option value="data">Data (edges)</option>
-                      <option value="physics">Physics (springs)</option>
-                    </select>
-                  </span>
+                  <select className={styles.selectInput} style={selStyle} value={profile.bonds} onChange={e => {
+                    const v = e.target.value as BondsMode;
+                    const next = applyCapabilityEdit(profile, 'bonds', v);
+                    // Below Physics the engine cannot auto-bond (auto-bond forms
+                    // SPRING bonds), so clear the config flag with the profile's —
+                    // it also lets `resolveMaxBonds` actually drop the store. Turning
+                    // bonds ON with a 0 ceiling would allocate no store (nothing
+                    // could ever bond), so bump it to the engine default then.
+                    const bump = v !== 'off' && (cb?.maxBonds ?? 0) <= 0 ? { maxBonds: CENTER_BASED_DEFAULTS.maxBonds } : {};
+                    updateCenterBased(v === 'physics' ? { agentCapabilities: next, ...bump } : { agentCapabilities: next, autoBond: false, ...bump });
+                  }}>
+                    <option value="off">Off</option>
+                    <option value="data">Data (edges)</option>
+                    <option value="physics">Physics (springs)</option>
+                  </select>
                 </FieldRow>
+                {requiredByLine(k)}
                 {profile.bonds === 'data' && <Hint>Edges only — no spring force. Form / Break Bond, For Each Bond and the bond attributes all work.</Hint>}
                 {profile.bonds === 'physics' && (
                   <SubBlock>
@@ -254,7 +256,7 @@ export function AgentCapabilitiesSection({
                         and sums EVERY pair through a deterministic Barnes–Hut
                         octree. A different LAW, not a speed-up — the trajectory
                         differs, and the file records the choice. */}
-                    <FieldRow label="Charge range" title="How far the charge reaches. Cutoff = a finite-range pair force evaluated in the neighbour stencil. Global = every pair interacts, summed with a Barnes–Hut tree (still fully deterministic on the CPU engines).">
+                    <FieldRow label="Charge range" title="How far the charge reaches. Cutoff = a finite-range pair force evaluated in the neighbor stencil. Global = every pair interacts, summed with a Barnes–Hut tree (still fully deterministic on the CPU engines).">
                       <select className={styles.selectInput} style={selStyle} value={range} onChange={e => updateCenterBased({ chargeRange: e.target.value === 'global' ? 'global' : 'cutoff' })}>
                         <option value="cutoff">Cutoff (hash)</option>
                         <option value="global">Global (Barnes–Hut)</option>
@@ -265,17 +267,17 @@ export function AgentCapabilitiesSection({
                     </FieldRow>
                     {range === 'cutoff' ? (
                       <>
-                        <FieldRow label="Charge cutoff" title={`Cutoff distance in world units; also widens the spatial-hash bin edge so the neighbour stencil covers it. Defaults to ${CHARGE_MAX_DIST_REST_MULTIPLE}× the bond rest length (${(CHARGE_MAX_DIST_REST_MULTIPLE * num('bondRestLength')).toFixed(1)}) — clear the field to restore it. A much larger cutoff inflates the layout and costs more per step (in 3D the stencil is a VOLUME, so keep it tight); if a growing graph outruns it, Global is the answer, not a bigger number.`}>
+                        <FieldRow label="Charge cutoff" title={`Cutoff distance in world units; also widens the spatial-hash bin edge so the neighbor stencil covers it. Defaults to ${CHARGE_MAX_DIST_REST_MULTIPLE}× the bond rest length (${(CHARGE_MAX_DIST_REST_MULTIPLE * num('bondRestLength')).toFixed(1)}) — clear the field to restore it. A much larger cutoff inflates the layout and costs more per step (in 3D the stencil is a VOLUME, so keep it tight); if a growing graph outruns it, Global is the answer, not a bigger number.`}>
                           <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={chargeMaxDistOf(cb)} onNumber={n => updateCenterBased({ chargeMaxDist: n })} onClear={() => updateCenterBased({ chargeMaxDist: undefined })} min={0} step={1} />
                         </FieldRow>
                         <Hint>Finite reach. A graph that outgrows the cutoff needs Global, not a bigger number.</Hint>
                       </>
                     ) : (
                       <>
-                        <FieldRow label="Accuracy θ" title="Barnes–Hut opening angle. A group of agents is collapsed to one centre-of-mass body when extent² < θ²·d². Smaller = more exact and slower. Approximate is not random — the CPU engines stay bit-reproducible, so a fixed seed replays exactly; θ is part of the force law your file records.">
+                        <FieldRow label="Accuracy θ" title="Barnes–Hut opening angle. A group of agents is collapsed to one center-of-mass body when extent² < θ²·d². Smaller = more exact and slower. Approximate is not random — the CPU engines stay bit-reproducible, so a fixed seed replays exactly; θ is part of the force law your file records.">
                           <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={chargeThetaOf(cb)} onNumber={n => updateCenterBased({ chargeTheta: n })} onClear={() => updateCenterBased({ chargeTheta: undefined })} min={MIN_CHARGE_THETA} max={MAX_CHARGE_THETA} step={0.1} />
                         </FieldRow>
-                        <Hint>Every pair interacts (distant groups by centre of mass). GPU residency is off while Global is on — the tree is rebuilt on the CPU each generation.</Hint>
+                        <Hint>Every pair interacts (distant groups by center of mass). GPU residency is off while Global is on — the tree is rebuilt on the CPU each generation.</Hint>
                       </>
                     )}
                   </SubBlock>
@@ -303,7 +305,7 @@ export function AgentCapabilitiesSection({
                 <CheckRow checked={!!profile.sensing} onChange={on => edit('sensing', on)} label={label} title={rowTitle(row)} />
                 {profile.sensing && (
                   <SubBlock>
-                    <FieldRow label="Neighbour query radius" title="The largest Get Nearby Agents / Get Agents In View radius the spatial-hash bin is sized to cover. A query above it silently under-counts.">
+                    <FieldRow label="Neighbor query radius" title="The largest Get Nearby Agents / Get Agents In View radius the spatial-hash bin is sized to cover. A query above it silently under-counts.">
                       {NF('neighbourQueryRadius', { min: 1, step: 0.5 })}
                     </FieldRow>
                   </SubBlock>

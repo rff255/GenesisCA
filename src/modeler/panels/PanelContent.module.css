@@ -577,6 +577,7 @@
 
 .shapeToolRow {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
 }
@@ -640,12 +641,17 @@
   outline-offset: -1px;
 }
 
-/* Thin separator between the mode buttons and the symmetry toggles. */
-.shapeToolDivider {
-  width: 1px;
-  align-self: stretch;
-  background: var(--color-widget-border);
-  margin: 0 2px;
+/* The mirrors. Stays together: in a narrow panel the whole group goes to the next line. */
+.shapeToolGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.shapeToolGroupLabel {
+  font-size: 0.64rem;
+  color: var(--color-text-tertiary);
 }
 
 /* --- Color labels for mappings --- */

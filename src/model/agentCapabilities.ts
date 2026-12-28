@@ -55,7 +55,7 @@ const CAP_REQS: Record<AgentCapKey, CapReq> = {
   fieldCoupling: { label: 'Field coupling', satisfied: p => p.fieldCoupling, widen: p => { p.fieldCoupling = true; } },
   collision: { label: 'Collision', satisfied: p => p.collision !== 'off', widen: p => { if (p.collision === 'off') p.collision = 'soft'; } },
   sensingOrCollision: { label: 'Collision or Sensing', satisfied: p => p.sensing || p.collision !== 'off', widen: p => { p.sensing = true; } },
-  // Disjunctive, like sensingOrCollision: the Neighbour Census reads EITHER the
+  // Disjunctive, like sensingOrCollision: the Neighbor Census reads EITHER the
   // bonded 1-ring OR a proximity set, chosen by a per-node `source` config the
   // type-keyed table cannot see. The config-specific mismatch (a bonded census in
   // a bonds-off model) is badged by `detectMissingConfig` instead.
@@ -72,7 +72,7 @@ export function capReqLabel(key: AgentCapKey): string { return CAP_REQS[key].lab
 // Node → capability requirement. The single source consumed by BOTH the palette
 // gate (`isNodeAvailable` / the amber badge) AND the migration usage-widening.
 // A node NOT listed here is a CORE agent node (always available when Agents is
-// on — e.g. Behaviour Step, Get Self Position, Get Agent Attribute-by-id,
+// on — e.g. Behavior Step, Get Self Position, Get Agent Attribute-by-id,
 // the array-tier plumbing) OR a universal node. Only nodes that should VANISH
 // when their capability is off are listed.
 //
@@ -198,6 +198,8 @@ export function applyCapabilityEdit<K extends keyof AgentCapabilities>(
     p.autoBond = false;
     if (p.collision === 'soft') p.collision = 'off';
     p.charge = 'off';   // charge is a force — it cannot survive dropping below Motion=Force
+    // Birth has no row (HIDDEN_CAP_ROWS_V1): kept on, it would turn Static into Velocity with nothing to switch off.
+    if (value === 'static') p.populationBirth = false;
   }
   if (key === 'bonds' && value !== 'physics') p.autoBond = false;
   return computeCapabilityClosure(p);
@@ -519,31 +521,28 @@ export interface CapabilityRowMeta {
 
 export const AGENT_CAPABILITY_ROWS: CapabilityRowMeta[] = [
   { key: 'body', label: 'Body / Extent', description: 'A radius surface, rendered as a disc/sphere. Unlocks Get / Set Agent Radius.' },
-  { key: 'collision', label: 'Collision', description: 'Volume exclusion. Soft-sphere = a springy repulsion force (transient overlap; tune Repulsion Stiffness; needs Motion=Force). Positional = a rigid no-overlap constraint (billiard-ball; works under any Motion). Unlocks Neighbour Density.', requires: 'Body' },
+  { key: 'collision', label: 'Collision', description: 'Volume exclusion. Soft-sphere = a springy repulsion force (transient overlap; tune Repulsion Stiffness; needs Motion=Force). Positional = a rigid no-overlap constraint (billiard-ball; works under any Motion). Unlocks Neighbor Density.', requires: 'Body' },
   { key: 'charge', label: 'Charge (long-range)', description: 'A repulsive 1/(1+d²) pair force with a finite cutoff — the only force with reach beyond contact distance, so it is what holds a grown bond graph OPEN instead of letting it collapse into a jammed blob. Tune Charge Strength (negative = repulsive) + Cutoff.', requires: 'Motion = Force' },
   { key: 'bonds', label: 'Bonds', description: 'Connectivity edges (Data — no forces) or spring physics (Physics — needs Motion=Force). Unlocks Form/Break Bond, For Each Bond, Get Bonded Agents.' },
   { key: 'autoBond', label: 'Auto-bond', description: 'Engine forms/breaks bonds by proximity (hysteresis).', requires: 'Bonds = Physics' },
   { key: 'growth', label: 'Growth', description: 'Radius ramps toward a target radius each step. Unlocks Set Target Radius.', requires: 'Body' },
   { key: 'division', label: 'Division', description: 'Structural-phase split along the tension (or spread) axis. Unlocks Divide Agent + the Division Event root.', requires: 'Body' },
   { key: 'lifespan', label: 'Lifespan', description: 'Per-agent age auto-increments. Unlocks Get Age.' },
-  { key: 'populationBirth', label: 'Population — Birth', description: 'Spawn agents mid-step (eggs / projectiles / offspring). Unlocks Spawn Agent + the Spawn Event root.', requires: 'Motion' },
+  { key: 'populationBirth', label: 'Population — Birth', description: 'Creating agents while the model runs (eggs, projectiles, offspring). It unlocks nothing: Create Agent and Add Agent To World work in every agent model.' },
   { key: 'populationDeath', label: 'Population — Death', description: 'Kill agents mid-step. Unlocks Kill Agent.' },
-  { key: 'sensing', label: 'Sensing', description: 'The spatial hash + neighbour queries. Unlocks Get Nearby Agents + Get Agents In View (directional vision cone).' },
+  { key: 'sensing', label: 'Sensing', description: 'The spatial hash + neighbor queries. Unlocks Get Nearby Agents + Get Agents In View (directional vision cone).' },
   { key: 'orientation', label: 'Orientation / Facing', description: 'A stored per-agent facing (heading source for FOV + sprite rotation).' },
   { key: 'fieldCoupling', label: 'Field Coupling', description: 'The agent ⇄ cell-grid morphogen bridge. Unlocks Sample Field, Field Gradient, Read / Affect Cells Under, Secrete To Field.', requires: 'a cell attribute with Agent access' },
 ];
 
-/** Capability rows HIDDEN from the Properties panel in v1 because the nodes /
- *  engine effect they gate are not yet implemented (STEP 5 — Population birth's
- *  Spawn Agent + Spawn Event nodes, and directional Orientation's FOV heading).
+/** Capability rows HIDDEN from the Properties panel because they gate nothing:
+ *  Population birth, as every agent model may use Create Agent + Add Agent To World.
  *  Exposing a toggle that unlocks nothing is exactly the "unfinished feature
  *  exposed" the honest-core contract forbids. The rows/schema/presets stay intact
  *  (so a preset that sets these matches + the footprint counts them); only the
- *  Properties render is filtered. Remove a key here when its feature lands. NB:
- *  `populationBirth` is unrelated to the ALWAYS-available init-time spawning
- *  (Create Agent / Add To World in the Agent Init Event) — that is a core path. */
+ *  Properties render is filtered. */
 export const HIDDEN_CAP_ROWS_V1: ReadonlySet<keyof AgentCapabilities> = new Set([
-  'populationBirth', // Spawn Agent / Spawn Event nodes are not registered yet.
+  'populationBirth',
   // 'orientation' un-hidden: it now gates the FOV `facing` heading source (Get
   // Agents In View / Sense Hemifield read a stored vector facing attribute).
 ]);

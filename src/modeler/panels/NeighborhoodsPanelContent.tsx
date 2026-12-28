@@ -474,27 +474,29 @@ export function NeighborhoodsPanelContent({ mode = 'list' }: PanelContentProps =
                   {m[0]!.toUpperCase() + m.slice(1)}
                 </button>
               ))}
-              <span className={styles.shapeToolDivider} />
-              <button
-                className={`${styles.shapeToolButton} ${sym.h ? styles.shapeToolButtonActive : ''}`}
-                onClick={() => setSym(s => ({ ...s, h: !s.h }))}
-                title="Horizontal symmetry — every edit mirrors left ↔ right"
-              >↔ H</button>
-              <button
-                className={`${styles.shapeToolButton} ${sym.v ? styles.shapeToolButtonActive : ''}`}
-                onClick={() => setSym(s => ({ ...s, v: !s.v }))}
-                title="Vertical symmetry — every edit mirrors top ↔ bottom"
-              >↕ V</button>
-              <button
-                className={`${styles.shapeToolButton} ${sym.d ? styles.shapeToolButtonActive : ''}`}
-                onClick={() => setSym(s => ({ ...s, d: !s.d }))}
-                title="Diagonal symmetry — every edit mirrors across the main diagonal (↘)"
-              >⤡ D</button>
-              <button
-                className={`${styles.shapeToolButton} ${sym.d2 ? styles.shapeToolButtonActive : ''}`}
-                onClick={() => setSym(s => ({ ...s, d2: !s.d2 }))}
-                title="Anti-diagonal symmetry — every edit mirrors across the anti-diagonal (↗); combining mirrors gives full 8-fold symmetry"
-              >⤢ D2</button>
+              <div className={styles.shapeToolGroup}>
+                <span className={styles.shapeToolGroupLabel}>Mirror</span>
+                <button
+                  className={`${styles.shapeToolButton} ${sym.h ? styles.shapeToolButtonActive : ''}`}
+                  onClick={() => setSym(s => ({ ...s, h: !s.h }))}
+                  title="Horizontal symmetry — every edit mirrors left ↔ right"
+                >↔ H</button>
+                <button
+                  className={`${styles.shapeToolButton} ${sym.v ? styles.shapeToolButtonActive : ''}`}
+                  onClick={() => setSym(s => ({ ...s, v: !s.v }))}
+                  title="Vertical symmetry — every edit mirrors top ↔ bottom"
+                >↕ V</button>
+                <button
+                  className={`${styles.shapeToolButton} ${sym.d ? styles.shapeToolButtonActive : ''}`}
+                  onClick={() => setSym(s => ({ ...s, d: !s.d }))}
+                  title="Diagonal symmetry — every edit mirrors across the main diagonal (↘)"
+                >⤡ D</button>
+                <button
+                  className={`${styles.shapeToolButton} ${sym.d2 ? styles.shapeToolButtonActive : ''}`}
+                  onClick={() => setSym(s => ({ ...s, d2: !s.d2 }))}
+                  title="Anti-diagonal symmetry — every edit mirrors across the anti-diagonal (↗); combining mirrors gives full 8-fold symmetry"
+                >⤢ D2</button>
+              </div>
             </div>
             <div className={styles.shapeToolHint}>{shapeHint(tool, staged.length, paintMode)}</div>
 
