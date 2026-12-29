@@ -149,17 +149,23 @@ async function numbers(M, only) {
   return bad;
 }
 async function step(M) {
+  const REPELS = 'repulsionStiffness although ', BONDS = 'bondStiffness although ';
   const bad = [], at = (rule, choices, cfg = {}) => ['', rule, choices, { timeStep: 0.5, ...cfg }];
   for (const [name, m, want] of [
-    ['nothing is on', at(rules(push), {}), ['repulsionStiffness', 'bondStiffness']],
-    ['soft collision is on', at(rules(push), { collision: 'soft' }), ['bondStiffness']],
+    ['nothing is on', at(rules(push), {}), [REPELS + 'Collision is off', BONDS + 'Springs are off']],
+    ['soft collision is on', at(rules(push), { collision: 'soft' }), [BONDS + 'Springs are off']],
+    ['hard collision', at(rules(push), { collision: 'positional' }), [REPELS + 'Hard collision does not use it', BONDS + 'Springs are off']],
+    ['springs that wait for bonds', at(rules(push), { collision: 'soft', springs: true, bonds: false }), [BONDS + 'Bonds are set by hand to None']],
+    ['springs without room for a bond', at(rules(push), { collision: 'soft', springs: true, bonds: true }, { maxBonds: 0 }), [BONDS + 'Max bonds / agent is 0']],
+    ['all of it on', at(rules(push), { collision: 'soft', springs: true }), []],
+    ['static by hand: no time step either', at(rules(push), { collision: 'positional', springs: true, motion: 'static' }), []],
     ['a step that is small enough', at(rules(push), {}, { timeStep: 0.05 }), []],
     ['without forces there is no time step', at(rules(steer), {}), []],
-    ['division weighs the bonds, so it is shown', at(rules(tie, push, split), {}), ['repulsionStiffness']],
+    ['division weighs the bonds, so it is shown', at(rules(tie, push, split), {}), [REPELS + 'Collision is off']],
   ]) {
-    const got = M.hiddenStiffness(make(m)), was = await run(M, make(m));
+    const idle = M.hiddenStiffness(make(m)), got = idle.map(x => `${x.number} although ${x.although}`), was = await run(M, make(m));
     if (got.join() !== want.join()) bad.push(`${name}: names ${got.join() || 'nothing'}, not ${want.join() || 'nothing'}`);
-    for (const k of got) if ((await run(M, make(m, { [k]: 0 }))) === was) bad.push(`${name}: without ${k} the run is the same`);
+    for (const { number: k } of idle) if ((await run(M, make(m, { [k]: 0 }))) === was) bad.push(`${name}: without ${k} the run is the same`);
   }
   const charge = make(['', rules(), { charge: true }, { chargeMaxDist: undefined, bondRestLength: 1.5 }]);
   if (M.chargeMaxDistOf(charge.centerBased) !== 12) bad.push('the cutoff that is shown does not follow the rest length');
@@ -210,7 +216,9 @@ const CONTROLS = [
   ['numbers', ['soft collision'], [EFFECTS, "cbNum(cfg, 'interactionRange') < 1", 'true'], /soft collision: interactionRange is shown, and does nothing/],
   ['numbers', ['charge of all'], [EFFECTS, "'chargeStrength', 'chargeMaxDist'", "'chargeStrength'"], /chargeMaxDist counts/],
   ['numbers', ['springs by distance, static by hand'], [EFFECTS, 'add(springs && !!autoBond', 'add(springs && force && !!autoBond'], /formDistance counts/],
-  ['step', null, [EFFECTS, '!used.has(k) && cbNum(cfg, k) > 0', "!used.has(k) && k !== 'bondStiffness'"], /soft collision is on: names nothing/],
+  ['step', null, [EFFECTS, '!used.has(number) && cbNum(cfg, number) > 0', "!used.has(number) && number !== 'bondStiffness'"], /soft collision is on: names nothing/],
+  ['step', null, [EFFECTS, "choices?.collision === 'positional' ?", 'false ?'], /hard collision: names repulsionStiffness although Collision is off/],
+  ['step', null, [EFFECTS, '!choices?.springs ?', 'true ?'], /springs that wait for bonds: names bondStiffness although Springs are off/],
   ['lost', null, [EFFECTS, "...(motion.value === 'static' ? velocity : [])", ''], /static, with all of it/],
   ['uses', null, [EFFECTS, "by('killAgent')", "by('kill')"], /death: nothing/],
 ];

@@ -211,7 +211,7 @@ export async function startApp(url, { card = false } = {}) {
     async key(name) {
       const parts = name.split('+'), key = parts.pop();
       const modifiers = parts.reduce((n, p) => n | { Alt: 1, Ctrl: 2, Shift: 8 }[p], 0);
-      const code = { Enter: 13, Escape: 27, Delete: 46, Tab: 9, ' ': 32, Backspace: 8, End: 35, ']': 221, '[': 219 }[key] ?? key.toUpperCase().charCodeAt(0);
+      const code = { Enter: 13, Escape: 27, Delete: 46, Tab: 9, ' ': 32, Backspace: 8, End: 35, ArrowUp: 38, ArrowDown: 40, ']': 221, '[': 219 }[key] ?? key.toUpperCase().charCodeAt(0);
       const text = key === 'Enter' ? '\r' : key.length === 1 && !modifiers ? key : undefined;
       const base = { key, code: key.length === 1 && /[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : key === ' ' ? 'Space' : key, windowsVirtualKeyCode: code, modifiers };
       await b.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', text, ...base });

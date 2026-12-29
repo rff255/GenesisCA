@@ -17,7 +17,7 @@ interface Props {
   /** Apply whatever is being held back (also bound to Ctrl+Enter). */
   onApply: () => void;
   /** What a rebuild would put on the board: a fresh seed and the saved board are very
-   *  different outcomes. */
+   *  different outcomes. Ends its sentence. */
   rebuildOutcome: string;
   /** RULE TRACE (P3) — what is being traced, already worded by the simulator
    *  (`Tracing cell (12, 34)`, `Tracing agent #7`, both joined with ` · `).
@@ -173,7 +173,7 @@ export function LiveViewportBar({
   const canApply = ruleStatus === 'pending' || ruleStatus === 'rebuild';
   const showActions = canApply && !promptDismissed;
   const rebuilds = canApply && rebuildCauses.length > 0;
-  const outcome = `Applying it rebuilds the world: the board goes back to ${rebuildOutcome}.`;
+  const outcome = `Applying it rebuilds the world: the board goes back to ${rebuildOutcome}`;
   const chipTitle = [chip.hint, ...(rebuilds ? [rebuildCauses.map(text => `• ${text}`).join('\n'), outcome] : ruleMessage ? [ruleMessage] : [])].join('\n\n');
 
   return (
@@ -199,7 +199,7 @@ export function LiveViewportBar({
             className={`${styles.btn} ${styles.btnPrimary}`}
             onClick={onApply}
             title={rebuilds
-              ? `Rebuild the world now — the board goes back to ${rebuildOutcome}. (Ctrl+Enter)`
+              ? `Rebuild the world now — the board goes back to ${rebuildOutcome} (Ctrl+Enter)`
               : 'Apply the pending edits to the running simulation. (Ctrl+Enter)'}
           >Apply</button>
           {/* Later ONLY exists for the rebuild prompt: a pending on-demand queue

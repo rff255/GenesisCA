@@ -24,7 +24,10 @@ const FAULTS = [
   [SIM, 'if (msg.refused) setCompileError(text);', '', ['a board with other room']],
   [SIM, "else if (!msg.refused) showAgentNotice(text, 'warning', 8000);", '', ['a file and a preset', 'the saved board in Live', 'the exported page']],
   [SIM, 'versionChanged || causes.length > 0', 'causes.length > 0', ['the same file twice']],
-  [SIM, 'rebuildOutcome={!savedBoard ?', 'rebuildOutcome={savedBoard ?', ['the saved board in Live']],
+  [SIM, 'boardNow && boardFitsModel(boardNow, model) ?', 'boardNow && !boardFitsModel(boardNow, model) ?', ['the saved board in Live', 'another size in Live']],
+  [SIM, '        setSimulationState(board);', '', ['another size or boundary', 'another size in Live']],
+  [SIM, 'if (leaves) {', 'if (!aside && leaves) {', ['another size or boundary']],
+  [SIM, 'onlyBoardDiffers(prev, model)', 'false', ['another size in Live']],
 ];
 
 // --- the models --------------------------------------------------------------------
@@ -221,11 +224,13 @@ async function run(fault, only) {
     const { file: board0 } = await bonded();
     await app.load(file(['push'], {}, { simulationState: board0, presets: [{ id: 'p', name: 'Tied', state: board0 }] })); await app.sleep(800);
     const [opened, now] = [await says(LEFT_OUT), await board()];
-    await app.load(file(['push'])); await app.sleep(300);
-    await app.drop('board.gcastate', JSON.stringify({ ...board0, schemaVersion: 2 })); await app.sleep(1500);
-    if (await app.has('Load state')) await button('Load state');
+    // Each time without what was said before.
+    const silent = () => app.until(t => !document.body.innerText.includes(t), LEFT_OUT);
+    await app.load(file(['push'])); await silent();
+    await app.drop('board.gcastate', JSON.stringify({ ...board0, schemaVersion: 2 })); await app.sleep(600);
+    await button('Replace'); await app.sleep(1500);
     const [dropped, then] = [await says(LEFT_OUT), await board()];
-    await app.load(file(['push'], {}, { presets: [{ id: 'p', name: 'Tied', state: board0 }] })); await app.sleep(9000);
+    await app.load(file(['push'], {}, { presets: [{ id: 'p', name: 'Tied', state: board0 }] })); await silent(); await app.sleep(500);
     const before = await says(LEFT_OUT);
     await app.eval(() => { const s = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Load' && !b.closest('nav')); if (!s) throw new Error('no preset to load'); s.click(); });
     await app.sleep(1200);
@@ -257,7 +262,7 @@ async function run(fault, only) {
     const back = await board();
     await edit('m => ({ ...m, properties: { ...m.properties, gridWidth: 50 } })');
     const size = await asks();
-    return wrong([[/removed from the model, as its size or boundary is another one\.$/.test(size), `another size: "${size}"`], [start.bonds === 24, `at first ${JSON.stringify(start)}`], [/^Agents have no bonds any more, as no rule needs them\..*goes back to the saved board/.test(off), `off: "${off}"`],
+    return wrong([[/a fresh seed from the Init Events\. The saved board does not fit and leaves the model\. It comes back with the size 60 × 45\.$/.test(size), `another size: "${size}"`], [start.bonds === 24, `at first ${JSON.stringify(start)}`], [/^Agents have no bonds any more, as no rule needs them\..*goes back to the saved board/.test(off), `off: "${off}"`],
       [told && without.bonds === 0 && without.agents === 24, `without: ${told} ${JSON.stringify(without)}`], [/^Agents can have bonds now, up to 4, because of Form Bond\./.test(on), `on: "${on}"`], [back.bonds === 24 && back.partners === was.partners, `back: ${JSON.stringify(back)}`]]);
   });
   await check('the saved board in the background', async () => {
@@ -271,6 +276,54 @@ async function run(fault, only) {
     const red = await banner();
     return wrong([[said.includes('Agents have no bonds any more') && said.includes(LEFT_OUT) && now.bonds === 0 && now.agents === 24, `it says "${said}", ${JSON.stringify(now)}`],
       [/are not loaded\. The board needs room for 24 agents, and the model has room for 10/.test(small) && /room for 24 agents/.test(red), `too small: "${small}", "${red}"`]]);
+  });
+  /** The number field of Properties, Setup, with the keys that a person presses. */
+  const width = async (...keys) => {
+    await app.eval(() => { const f = document.querySelector('[title*="along X"] input, [title*="along X"] ~ input'); if (!f) throw new Error('no field for the width'); f.focus(); f.select(); });
+    for (const key of keys) { await app.key(key); await app.sleep(350); }
+    await app.eval(() => document.activeElement?.blur());
+  };
+  const GONE = /The saved board does not fit any more and is not in the model now\. It comes back with /;
+  const holds = () => app.eval(() => !!window.__edited().simulationState);
+  await check('another size or boundary', async () => {
+    const { was, file: board0 } = await bonded();
+    await app.load(file(['push', 'tie'], {}, { simulationState: { ...board0, boundaryTreatment: 'torus' } })); await panel(app, 'Properties'); await button('Setup'); await app.sleep(1300);
+    const [quiet, first] = [await notice(), await holds()];
+    await width('6', '1'); await app.sleep(1300);
+    const [gone, without] = [await notice(), await holds()];
+    await width('6', '0'); await app.sleep(1500);
+    const [back, now, there] = [await notice(), await board(), await holds()];
+    await app.eval(() => document.querySelector('[data-rebuild-notice] [aria-label=Close]')?.click());
+    // From 60 to 60 again, through 6 and through 61: nothing to say, and nothing lost.
+    await width('6', '0'); await width('ArrowUp', 'ArrowDown'); await app.sleep(1500);
+    const [passed, kept, same, end] = [await notice(), await holds(), await board(), await app.eval(() => `${window.__edited().properties.gridWidth} ${document.querySelector('[title*="along X"] input').value}`)];
+    await edit("m => ({ ...m, properties: { ...m.properties, boundaryTreatment: 'constant' } })"); await app.sleep(1300);
+    const edge = await notice();
+    // A board saved meanwhile takes the place of the one that waits.
+    await app.eval(() => new Promise(resolve => window.dispatchEvent(new CustomEvent('genesis-capture-sim-state', { detail: { resolve, include: { grid: false, controls: false } } }))));
+    await edit("m => ({ ...m, properties: { ...m.properties, boundaryTreatment: 'torus' } })"); await app.sleep(1300);
+    const cleared = await holds();
+    const whole = b => b.bonds === 24 && b.partners === was.partners;
+    return wrong([[quiet === '' && first, `at first: "${quiet}" ${first}`], [GONE.test(gone) && /the size 60 × 45\./.test(gone) && !without, `61: "${gone}" ${without}`],
+      [/The saved board is back in the model\./.test(back) && there && whole(now), `60 again: "${back}" ${there} ${JSON.stringify(now)}`], [passed === '' && kept && whole(same), `through other sizes, now ${end}: "${passed}" ${kept} ${JSON.stringify(same)}`],
+      [GONE.test(edge) && /the boundary Torus\./.test(edge), `the boundary: "${edge}"`], [!cleared, 'a board that was given up came back']]);
+  });
+  await check('another size in Live', async () => {
+    const { was, file: board0 } = await bonded(), size = n => edit('(m, n) => ({ ...m, properties: { ...m.properties, gridWidth: n } })', n);
+    await app.load(file(['push', 'tie'], {}, { simulationState: board0 })); await app.mode('Live'); await app.sleep(700);
+    await app.click('Auto', { root: 'css:[data-live-bar]' }); await app.click('css:[role=menuitemradio][title^="Edits are held"]');
+    await size(50); await button('Apply'); await app.sleep(1500);
+    const [without, chip1, told] = [await holds(), await chip(), await says('is not in the model now')];
+    await size(60);
+    const asked = await asks();
+    await button('Apply'); await app.sleep(1500);
+    const [there, chip2, back] = [await holds(), await chip(), await board()];
+    // The board that came back is not one that was just opened: its size does not win.
+    await size(70); await button('Apply'); await app.sleep(1500); await board();
+    const wide = await app.eval(() => window.__board.width);
+    await app.click('On demand', { root: 'css:[data-live-bar]' }); await app.click('css:[role=menuitemradio][title^="Every graph edit"]');
+    return wrong([[!without && /Synced/.test(chip1) && !told, `50: ${without}, "${chip1.slice(0, 20)}", told again ${told}`], [/goes back to the saved board\./.test(asked), `back to 60: "${asked}"`],
+      [there && /Synced/.test(chip2) && back.bonds === 24 && back.partners === was.partners, `applied: ${there}, "${chip2.slice(0, 20)}", ${JSON.stringify(back)}`], [wide === 70, `then 70: ${wide}`]]);
   });
   await check('a board with other room', async () => {
     const { was, file: board0 } = await bonded();

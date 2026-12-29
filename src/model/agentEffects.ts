@@ -81,9 +81,14 @@ export function numbersInUse(model: CAModel): ReadonlySet<AgentNumber> {
 export const countsInRange = (model: CAModel): boolean => runningNodes(model).some(({ type, config, from }) =>
   type === 'neighbourDensity' && !from(DENSITY_RADIUS_HANDLE) && !densityRadiusInlineActive(config));
 
-/** The stiffness that lowers the time step although nothing on the screen uses it. */
-export function hiddenStiffness(model: CAModel): ('repulsionStiffness' | 'bondStiffness')[] {
-  const cfg = settingsOf(model), used = numbersInUse(model);
+/** The stiffness that lowers the time step although no force uses it, and what the rows of the
+ *  panel say about that. With a Motion other than Force there is no time step. */
+export function hiddenStiffness(model: CAModel): { number: 'repulsionStiffness' | 'bondStiffness'; although: string }[] {
+  const cfg = settingsOf(model), used = numbersInUse(model), choices = model.centerBased?.choices;
   if (!used.has('timeStep') || !effectiveAgentDt(cfg).clamped) return [];
-  return (['repulsionStiffness', 'bondStiffness'] as const).filter(k => !used.has(k) && cbNum(cfg, k) > 0);
+  const idle = [
+    { number: 'repulsionStiffness', although: choices?.collision === 'positional' ? 'Hard collision does not use it' : 'Collision is off' },
+    { number: 'bondStiffness', although: !choices?.springs ? 'Springs are off' : agentSettings(model).bonds.value === 'off' ? 'Bonds are set by hand to None' : 'Max bonds / agent is 0' },
+  ] as const;
+  return idle.filter(({ number }) => !used.has(number) && cbNum(cfg, number) > 0);
 }

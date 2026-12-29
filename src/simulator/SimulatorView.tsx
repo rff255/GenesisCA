@@ -1734,16 +1734,35 @@ export type ResetMode = 'reseed' | 'restore';
  *  to restore one would be an enabled control that does nothing. */
 function embeddedBoardOf(model: CAModel): SimulationState | null {
   const s = model.simulationState;
-  if (!s) return null;
-  return (s.width != null && s.height != null && s.attributes != null && s.colors != null) ? s : null;
+  return s && isBoard(s) ? s : null;
 }
+const isBoard = (s: SimulationState): boolean => s.width != null && s.height != null && s.attributes != null && s.colors != null;
 
 /** Does a snapshot come back when the world is built again with this size? It is laid out for one
- *  W × H × D and one boundary. One from before the boundary was tracked fits every boundary. */
+ *  W × H × D and one boundary. One from before the boundary was tracked fits every boundary, and
+ *  one with only the settings of the simulator fits every world. */
 function boardFits(s: SimulationState, model: CAModel, w: number, h: number, d: number): boolean {
-  const depth = s.gridDepth ?? s.depth ?? 1;
-  return depth === d && ((s.width == null && s.height == null) || (s.width === w && s.height === h))
+  if (!isBoard(s)) return true;
+  return s.width === w && s.height === h && (s.gridDepth ?? s.depth ?? 1) === d
     && (!s.boundaryTreatment || s.boundaryTreatment === model.properties.boundaryTreatment);
+}
+const depthOf = ({ properties: p }: CAModel): number => (p.dimension === '3d' ? Math.max(1, p.gridDepth ?? 1) : 1);
+const boardFitsModel = (s: SimulationState, model: CAModel): boolean =>
+  boardFits(s, model, model.properties.gridWidth, model.properties.gridHeight, depthOf(model));
+/** What a board that does not fit is waiting for: "It comes back with the size 200 × 200." */
+function boardWaitsFor(s: SimulationState, { properties: p, topologyMode }: CAModel, w: number, h: number, d: number): string {
+  const depth = s.gridDepth ?? s.depth ?? 1, size = s.width !== w || s.height !== h || depth !== d;
+  const edge = s.boundaryTreatment && s.boundaryTreatment !== p.boundaryTreatment;
+  return `It comes back with ${[
+    ...(size ? [`the size ${s.width} × ${s.height}${depth > 1 || d > 1 ? ` × ${depth}` : ''}`] : []),
+    ...(edge ? [`the boundary ${s.boundaryTreatment === 'torus' ? 'Torus' : topologyMode?.gridCells !== false ? 'Constant' : 'Walls'}`] : []),
+  ].join(' and ')}.`;
+}
+/** Is the board all that is different? */
+function onlyBoardDiffers(a: CAModel, b: CAModel): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof CAModel>;
+  keys.delete('simulationState');
+  return a.simulationState !== b.simulationState && [...keys].every(k => a[k] === b[k]);
 }
 
 // Parameterized Input Mappings — per-PARAMETER brush values, keyed by mapping id
@@ -8664,6 +8683,45 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const gridKey = (w: number, h: number, d: number): string => `${modelVersion} ${w} ${h} ${d}`;
 
   // Reusable worker initializer (used by structural effect and dimension/image apply)
+  /** A rebuild that nobody was asked about, from the model before the first one of them. */
+  const noticeOwed = useRef<{ since: typeof model; engines: string; restarted: boolean } | null>(null);
+  const noticeOwedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The saved board while it does not fit the size or the boundary. It is not in the model
+   *  then, so it is not saved, and Reset does not bring its size back. A size is typed digit by
+   *  digit, and each digit builds the world, so the board returns with the size it fits. */
+  const boardAside = useRef<{ board: SimulationState; waitsFor: string; told: boolean } | null>(null);
+  /** The board whose leaving was told, until its return is. */
+  const boardMissed = useRef<SimulationState | null>(null);
+  /** In Live the question before a rebuild has said it. */
+  const rebuildAsked = useRef(false);
+  /** Says it once the edits have stopped. What was changed back by then is not worth a word. */
+  const sayRebuildSoon = useCallback(() => {
+    if (noticeOwedTimer.current) clearTimeout(noticeOwedTimer.current);
+    noticeOwedTimer.current = setTimeout(() => {
+      const owed = noticeOwed.current, now = appliedModelRef.current, aside = boardAside.current, missed = boardMissed.current;
+      noticeOwed.current = null;
+      const causes = owed && now ? rebuildCauses(owed.since, now, owed.engines).filter(cause => cause.follows) : [];
+      const texts = causes.map(cause => cause.text), restarted = causes.length > 0 && !!owed?.restarted, leaves = !!aside && !aside.told;
+      if (leaves) {
+        aside.told = true;
+        boardMissed.current = aside.board;
+        texts.push(`The saved board does not fit any more and is not in the model now. ${aside.waitsFor}`);
+      } else if (!aside && missed) {
+        boardMissed.current = null;
+        if (now?.simulationState === missed) texts.push('The saved board is back in the model.');
+      }
+      if (texts.length === 0) return;
+      if (activeTabRef.current || liveRef.current) showAgentNotice([...texts, ...(restarted ? ['The simulation started again.'] : [])].join(' '), leaves ? 'warning' : 'info', 8000);
+      else addRebuildNotice({ causes: texts, restarted, setting: causes.find(cause => cause.setting)?.setting });
+    }, REBUILD_NOTICE_MS);
+  }, [showAgentNotice]);
+  useEffect(() => () => { if (noticeOwedTimer.current) clearTimeout(noticeOwedTimer.current); }, []);
+  /** Takes the board out of the model until it fits again. */
+  const putBoardAside = useCallback((board: SimulationState, waitsFor: string) => {
+    boardAside.current = { board, waitsFor, told: rebuildAsked.current };
+    setSimulationState(undefined);
+    sayRebuildSoon();
+  }, [setSimulationState, sayRebuildSoon]);
   const initWorkerWithDimensions = useCallback((w: number, h: number, dOverride?: number, busyLabel?: string) => {
     // Announce the reinit. The heavy work (grid allocation, neighbour tables,
     // WASM/WebGPU bring-up — seconds on a large 3D grid) happens IN THE WORKER,
@@ -9242,7 +9300,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // only when the embedded snapshot still matches the current model's
     // structural settings. A grid resize OR a boundary-treatment change
     // invalidates the snapshot (cells were laid out for the old shape), so
-    // we drop it rather than re-applying it. Otherwise the auto-restore
+    // we put it aside rather than re-applying it. Otherwise the auto-restore
     // would re-trigger applySimulationState's "adapt model to state" branch
     // and silently revert the user's just-made boundary toggle to whatever
     // was active when the snapshot was saved.
@@ -9252,13 +9310,24 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // dispatching updateProperties). Overwriting with `model.simulationState`
     // here would drop the preset's modelAttrs, requiring a second click to
     // restore them.
-    if (model.simulationState && !pendingSimStateRestore.current) {
-      const s = model.simulationState;
-      if (boardFits(s, model, w, h, d3)) {
-        pendingSimStateRestore.current = model.simulationState;
-      } else {
-        pendingSimStateRestore.current = null;
-        setSimulationState(undefined);
+    // The model's own board that still waits for the last worker is judged again.
+    if (pendingSimStateRestore.current === model.simulationState) pendingSimStateRestore.current = null;
+    if (model.simulationState) {
+      boardAside.current = null;
+      if (!pendingSimStateRestore.current) {
+        if (boardFits(model.simulationState, model, w, h, d3)) pendingSimStateRestore.current = model.simulationState;
+        else putBoardAside(model.simulationState, boardWaitsFor(model.simulationState, model, w, h, d3));
+      }
+    } else if (boardAside.current) {
+      const { board } = boardAside.current;
+      if (boardFits(board, model, w, h, d3)) {
+        boardAside.current = null;
+        pendingSimStateRestore.current ??= board;
+        setSimulationState(board);
+        sayRebuildSoon();
+      } else if (!boardAside.current.told) {
+        boardAside.current.waitsFor = boardWaitsFor(board, model, w, h, d3);
+        sayRebuildSoon();
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9299,6 +9368,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         // Nothing to capture — clear any stale embedded state from the model
         // and tell the caller "use no state" (null, distinct from undefined
         // which means "use whatever's already on the model").
+        boardAside.current = null;
         setSimulationState(undefined);
         resolve?.(null);
         return;
@@ -9678,24 +9748,6 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  new model, and a stale deferral would otherwise fire a rebuild against a
    *  model the user has since replaced. */
   const appliedGpuRef = useRef(gpu);
-  /** A rebuild that nobody was asked about, from the model before the first one of them. */
-  const noticeOwed = useRef<{ since: typeof model; engines: string; restarted: boolean } | null>(null);
-  const noticeOwedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** Says it once the edits have stopped. What was changed back by then is not worth a word. */
-  const sayRebuildSoon = useCallback(() => {
-    if (noticeOwedTimer.current) clearTimeout(noticeOwedTimer.current);
-    noticeOwedTimer.current = setTimeout(() => {
-      const owed = noticeOwed.current, now = appliedModelRef.current;
-      noticeOwed.current = null;
-      if (!owed || !now) return;
-      const causes = rebuildCauses(owed.since, now, owed.engines).filter(cause => cause.follows);
-      if (causes.length === 0) return;
-      const texts = causes.map(cause => cause.text);
-      if (activeTabRef.current) showAgentNotice([...texts, ...(owed.restarted ? ['The simulation started again.'] : [])].join(' '), 'info', 8000);
-      else addRebuildNotice({ causes: texts, restarted: owed.restarted, setting: causes.find(cause => cause.setting)?.setting });
-    }, REBUILD_NOTICE_MS);
-  }, [showAgentNotice]);
-  useEffect(() => () => { if (noticeOwedTimer.current) clearTimeout(noticeOwedTimer.current); }, []);
   const appliedModelVersionRef = useRef(modelVersion);
   useEffect(() => {
     const prev = prevModelRef.current;
@@ -9719,6 +9771,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     appliedModelVersionRef.current = modelVersion;
     const forceApply = liveApplyForceRef.current || versionChanged || gpuFlipped;
     liveApplyForceRef.current = false;
+
+    // The board is not part of the rules: a saved one, or one put aside, changes nothing that
+    // runs. In Live it would else wait for an Apply, and then count as one that was just loaded.
+    if (applied && prev && workerRef.current && !forceApply && onlyBoardDiffers(prev, model)) {
+      appliedModelRef.current = applied === prev ? model : { ...applied, simulationState: model.simulationState };
+      return;
+    }
 
     // `rebuildCauses` decides whether the worker can go on, and says why it cannot. A model that
     // was just opened starts a new world, also when it needs the same memory as the last one.
@@ -9751,7 +9810,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     if (liveRef.current) setRuleState(s => (s.status === 'ok' ? s : { status: 'ok', message: '' }));
 
     // In the background nobody was asked, so it is said afterwards.
-    if (versionChanged) { noticeOwed.current = null; setRebuildNotice(null); }
+    if (versionChanged) { noticeOwed.current = null; boardAside.current = null; boardMissed.current = null; setRebuildNotice(null); }
     else if (applied && !liveRef.current && !gpuFlipped && causes.some(cause => cause.follows)) {
       noticeOwed.current ??= { since: applied, engines: workerEngines.current, restarted: false };
     }
@@ -9820,7 +9879,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // any Live prompt — this is the rebuild the prompt was asking for).
       appliedModelRef.current = model;
       if (liveRef.current) setRuleState({ status: 'ok', message: '' });
+      rebuildAsked.current = liveRef.current && !versionChanged && !gpuFlipped;
       initWorkerWithDimensions(snapW, snapH);
+      rebuildAsked.current = false;
     } else {
       // Graph or indicator watch change only → soft recompile (preserves grid)
       // The Resize button updates `gridWidth.current` / `gridHeight.current` but
@@ -14019,6 +14080,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  when there IS a board (with none there is exactly one meaningful action). */
   const savedBoard = embeddedBoardOf(model);
   const resetRestoresBoard = model.properties.resetRestoresBoard === true;
+  // Not `resetDefaultMode`: a rebuild brings the saved board back whenever it fits.
+  const boardNow = savedBoard ?? boardAside.current?.board;
+  const rebuildOutcome = boardNow && boardFitsModel(boardNow, model) ? 'the saved board.'
+    : `a fresh seed from the Init Events.${savedBoard ? ` The saved board does not fit and leaves the model. ${boardWaitsFor(savedBoard, model, model.properties.gridWidth, model.properties.gridHeight, depthOf(model))}` : ''}`;
   const resetDefaultMode: ResetMode = savedBoard && resetRestoresBoard ? 'restore' : 'reseed';
 
   const handleReset = (mode: ResetMode = resetDefaultMode) => {
@@ -15126,7 +15191,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // the user explicitly opened — there the saved dims are what the user wants).
     // The embedded auto-restore (pendingSimStateRestore, fired after a structural
     // reinit) passes false: the model is the source of truth there, so a snapshot
-    // whose dims no longer match was invalidated by a user edit and must be DROPPED,
+    // whose dims no longer match was invalidated by a user edit and must be put ASIDE,
     // never used to revert the edit. (Reverting was the dimension-reset loop.)
     const adaptDims = opts?.adaptDims ?? false;
 
@@ -15167,11 +15232,11 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     if (boundaryChanged || dimsChanged) {
       if (!adaptDims) {
         // Embedded auto-restore of a snapshot that no longer matches the model's
-        // grid → the user edited the dimensions / boundary after load. Drop the
-        // stale snapshot (the model wins) instead of reverting the edit. Clearing
+        // grid → the user edited the dimensions / boundary after load. Put the
+        // stale snapshot aside (the model wins) instead of reverting the edit. Clearing
         // it from the model stops it re-arming on every subsequent structural edit.
         pendingSimStateRestore.current = null;
-        if (model.simulationState) setSimulationState(undefined);
+        if (model.simulationState) putBoardAside(model.simulationState, boardWaitsFor(model.simulationState, model, gridWidth.current, gridHeight.current, gridDepth.current));
         return;
       }
       pendingSimStateRestore.current = state;
@@ -16757,10 +16822,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             ruleMessage={unfinished ? unfinished.error : ruleState.message}
             rebuildCauses={(!unfinished && ruleState.causes) || NO_CAUSES}
             onApply={applyLiveChanges}
-            // Not `resetDefaultMode`: a rebuild brings the saved board back whenever it fits.
-            rebuildOutcome={!savedBoard ? 'a fresh seed from the Init Events'
-              : boardFits(savedBoard, model, model.properties.gridWidth, model.properties.gridHeight, is3D ? Math.max(1, model.properties.gridDepth ?? 1) : 1) ? 'the saved board'
-              : 'a fresh seed from the Init Events. The saved board is removed from the model, as its size or boundary is another one'}
+            rebuildOutcome={rebuildOutcome}
             traceLabel={traceChipLabel}
             tracePaused={tracePaused}
             traceLost={traceLost}

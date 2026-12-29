@@ -145,8 +145,8 @@ export function PropertiesAgentsTab() {
             {row('timeStep', 'Time step', `How much a force changes in one step. More than ${short(step.bound)} is not stable with the stiffness of this model, so that is the most that is used.`, { min: 0.001, step: 0.05 })}
             {used.has('timeStep') && step.clamped && (
               <Hint>
-                {short(step.dt)} is used, the most that is stable with {stiff.map(k => `${STIFF[k].name} ${short(cbNum(cfg, k))}`).join(' and ')}.
-                {hidden.map(k => <span key={k}> {STIFF[k].name} counts although {STIFF[k].of} off. <LinkButton onClick={() => updateCenterBased({ [k]: 0 })} title={`Set ${STIFF[k].name} to 0`}>Leave it out</LinkButton></span>)}
+                {short(step.dt)} is used, the most that is stable with {stiff.map(k => `${STIFF[k]} ${short(cbNum(cfg, k))}`).join(' and ')}.
+                {hidden.map(({ number, although }) => <span key={number}> {STIFF[number]} counts although {although}. <LinkButton onClick={() => updateCenterBased({ [number]: 0 })} title={`Set ${STIFF[number]} to 0`}>Leave it out</LinkButton></span>)}
               </Hint>
             )}
             {row('drag', 'Drag', 'How hard it is to push an agent: a force changes its velocity by force × time step / drag.', { min: 0.01, step: 0.1 })}
@@ -192,7 +192,7 @@ export function PropertiesAgentsTab() {
 
 const short = (n: number): string => String(Number(n.toPrecision(3)));
 const START = { repulsionStiffness: CENTER_BASED_DEFAULTS.repulsionStiffness, adhesionStiffness: 0.4, bondStiffness: CENTER_BASED_DEFAULTS.bondStiffness, chargeStrength: CENTER_BASED_DEFAULTS.chargeStrength };
-const STIFF = { repulsionStiffness: { name: 'Repulsion', of: 'Collision is' }, bondStiffness: { name: 'Bond stiffness', of: 'Springs are' } };
+const STIFF = { repulsionStiffness: 'Repulsion', bondStiffness: 'Bond stiffness' };
 
 /** Only what is chosen: automatic and off are not there. */
 function without(choices: AgentChoices): AgentChoices {

@@ -740,10 +740,18 @@ Apply Force"), and not when the user just chose it (a menu, a size, a new attrib
 
 - **In Live** a card below the bar lists up to four causes, all of them are in the tooltip, and the last line
   says what Applying it brings back: the saved board if it still fits (`boardFits`, the same test that arms it),
-  else a fresh seed, and that a saved board of another size goes from the model.
+  else a fresh seed, and that a board which does not fit leaves the model, and what brings it back.
 - **In the background** nothing asks. A second after the last edit the causes that `follow` are told, compared
   with the model before the first of these edits: over the graph in the Modeler, as a toast in the Simulator.
   Nothing on loading a model, nor when the graphics card changes. Undo and redo are edits like any other.
+- **A saved board that does not fit the size or the boundary is put ASIDE** (`boardAside`), not deleted: a size is
+  typed digit by digit and each digit builds the world, and undo does not cover sizes. It is out of the model
+  meanwhile, so nothing else has to know: it is not saved, and Reset does not bring its size back. Every start of a
+  worker judges it again and gives it back when it fits. It is given up with another model, another saved board, or a
+  save without a board. Its leaving and its return are told once the edits have settled, also when the user chose the
+  size, as they did not choose that.
+- **An edit of the board alone** (`onlyBoardDiffers`) moves the baseline and does nothing else. Else On demand would
+  let it wait, and the next rebuild would take it for a board that was just loaded, whose size wins.
 - **A board that does not fit the bonds** arrives as `boardNote` from the worker and is told once per board.
 
 Tests: `causes` in [verify-agent-settings.mjs](scripts/verify-agent-settings.mjs);
