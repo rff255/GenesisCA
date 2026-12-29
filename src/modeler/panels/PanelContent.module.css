@@ -766,7 +766,10 @@
   cursor: pointer;
   user-select: none;
 }
-.cardDisabled .cardHead { cursor: not-allowed; }
+.cardDisabled .cardHead,
+.cardLocked .cardHead { cursor: not-allowed; }
+/* On, and it must stay on: the card is in use, so only its switch looks locked. */
+.cardLocked .switch { opacity: 0.55; }
 .cardTitle {
   flex: 1;
   min-width: 0;

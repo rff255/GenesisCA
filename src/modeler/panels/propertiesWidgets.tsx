@@ -259,7 +259,9 @@ export function CheckRow({ checked, onChange, label, title, disabled }: {
 
 // --- Cards --------------------------------------------------------------------
 /** A layer / extension / master toggle with its own config body. The header
- *  toggles; `unlocks` names what the switch turns on elsewhere in the app. */
+ *  toggles; `unlocks` names what the switch turns on elsewhere in the app.
+ *  `disabled` while ON means locked on (the last layer): only the switch fades,
+ *  as everything the card describes is in use. */
 export function ToggleCard({ title, on, onChange, line, unlocks, disabled, disabledReason, children }: {
   title: string;
   on: boolean;
@@ -276,7 +278,7 @@ export function ToggleCard({ title, on, onChange, line, unlocks, disabled, disab
   const toggle = () => { if (!disabled) onChange(!on); };
   return (
     <div
-      className={`${styles.card} ${on ? styles.cardOn : ''} ${disabled ? styles.cardDisabled : ''}`}
+      className={`${styles.card} ${on ? styles.cardOn : ''} ${disabled ? (on ? styles.cardLocked : styles.cardDisabled) : ''}`}
       title={disabled ? disabledReason : undefined}
     >
       <div className={styles.cardHead} onClick={toggle}>
