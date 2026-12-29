@@ -99,6 +99,16 @@
 // outright.
 //
 // ---------------------------------------------------------------------------
+// WHAT THE SCREENS SAY (`says`)
+// ---------------------------------------------------------------------------
+// "The layout is only for the eye" needs a second thing that the simulation computes. In a
+// flock there is none: the movement IS the model, and the sentence would be wrong. So a
+// clean model says it only when, in the same walk, its rules also write something else than
+// geometry (`writesState`) while it runs. What happens before anything moves (Agent Init
+// Event) or under the hand of the user (Agent Input Mapping) does not count: a flock may
+// give its birds a species at the start.
+//
+// ---------------------------------------------------------------------------
 // THE CELL GRAPH
 // ---------------------------------------------------------------------------
 // A lattice cell's position is FIXED — `Get Cell Position` is an index into an
@@ -162,6 +172,10 @@ export interface GeometryTaintResult {
   /** True ⇒ geometry never feeds a model decision ⇒ the force / motion / layout
    *  block is presentation. Always false when `applicable` is false. */
   presentational: boolean;
+  /** What to tell about the layout: it is only for the eye, it is part of the rule, or nothing,
+   *  when the agents do nothing but move. The ONE answer for the Pipeline tab, Diagnostics and
+   *  its text. */
+  says?: 'eye' | 'rule';
   /** The most explanatory reason it is NOT presentational (undefined when it is). */
   witness?: TaintPath;
   /** Every reason found, in a deterministic order (the UI shows the first; the
@@ -245,6 +259,14 @@ const GEOMETRY_ONLY_INPUT_PORTS: Record<string, Set<string>> = {
  *  position, so the cell state that results is geometry-dependent whatever the
  *  deposited value is. */
 const FIELD_DEPOSITS = new Set(['affectCellsUnder', 'secreteToField']);
+
+/** Does this flow node write something else than geometry? As for the taint, a node that no table
+ *  names does. */
+const writesState = (nodeType: string): boolean =>
+  !CONTROL_FLOW.has(nodeType) && !VARIABLE_WRITES.has(nodeType) && !GEOMETRY_ONLY_SINKS.has(nodeType);
+
+/** Roots that do not run by themselves in a generation. */
+const NOT_WHILE_IT_RUNS = new Set(['agentInit', 'agentInputMapping']);
 
 /** Human sink descriptions for the witness. */
 const SINK_KIND: Record<string, string> = {
@@ -679,7 +701,7 @@ export function analyzeGeometryTaint(model: CAModel): GeometryTaintResult {
             grew = true;
           }
         }
-      } else if (!CONTROL_FLOW.has(t)) {
+      } else if (writesState(t)) {
         // THE CONSERVATIVE DEFAULT: any other flow node writes model state.
         if (hits.length > 0) { if (recordSink(node, { fromKey: hits[0]!.fromKey, port: hits[0]!.port })) grew = true; }
         else if (g.tainted) { if (recordSink(node, { gate: g })) grew = true; }
@@ -704,10 +726,12 @@ export function analyzeGeometryTaint(model: CAModel): GeometryTaintResult {
 
   // Iterate value taint ⇄ flow walk until neither grows (both are monotone, so
   // this terminates; the bound is belt-and-braces for a pathological graph).
+  let running = new Map<string, boolean>();
   for (let pass = 0; pass < 16; pass++) {
     let grew = propagateValues();
-    const visited = new Map<string, boolean>();
-    for (const r of roots) if (walkFlow(r.id, { tainted: false }, visited)) grew = true;
+    running = new Map();
+    const other = new Map<string, boolean>();
+    for (const r of roots) if (walkFlow(r.id, { tainted: false }, NOT_WHILE_IT_RUNS.has(r.data?.nodeType ?? '') ? other : running)) grew = true;
     if (!grew) break;
   }
 
@@ -720,9 +744,12 @@ export function analyzeGeometryTaint(model: CAModel): GeometryTaintResult {
   };
   witnesses.sort((a, b) => VIA_RANK[a.via] - VIA_RANK[b.via] || a.summary.localeCompare(b.summary));
 
+  const presentational = witnesses.length === 0;
+  const computes = [...running.keys()].some(id => writesState(byId.get(id)?.data?.nodeType ?? ''));
   return {
     applicable: true,
-    presentational: witnesses.length === 0,
+    presentational,
+    says: !presentational ? 'rule' : computes ? 'eye' : undefined,
     witness: witnesses[0],
     witnesses,
   };

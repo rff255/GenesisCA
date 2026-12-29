@@ -84,11 +84,12 @@ function compatibilityToText(model: CAModel): string {
     if (layer.contractViolation) out.push(`  ⚠ Contract: ${layer.contractViolation.text}`);
   }
   const taint = analyzeGeometryTaint(model);
-  if (taint.applicable) {
+  if (taint.says) {
+    const eye = taint.says === 'eye';
     out.push('');
-    out.push(`${taint.presentational ? 'Layout is presentation' : 'Layout is part of your rule'} — `
-      + (taint.presentational ? PRESENTATION_ONLY_EXPLAINER : GEOMETRY_PROMOTED_EXPLAINER));
-    if (!taint.presentational && taint.witness) out.push(`  e.g. ${taint.witness.summary}`);
+    out.push(`${eye ? 'Layout is presentation' : 'Layout is part of your rule'} — `
+      + (eye ? PRESENTATION_ONLY_EXPLAINER : GEOMETRY_PROMOTED_EXPLAINER));
+    if (!eye && taint.witness) out.push(`  e.g. ${taint.witness.summary}`);
   }
   out.push('');
   out.push(COMPAT_LEGEND);
@@ -169,8 +170,8 @@ function GeometryTaintNote({ model }: { model: CAModel }) {
   // The analyzer flattens the agent graph (macros + reroutes), so memoise it on
   // the model exactly like the gates above.
   const taint = useMemo(() => analyzeGeometryTaint(model), [model]);
-  if (!taint.applicable) return null;
-  const good = taint.presentational;
+  if (!taint.says) return null; // no agents, or agents that only move
+  const good = taint.says === 'eye';
   return (
     <div style={{
       marginTop: 4, marginBottom: 8, fontSize: '0.62rem', borderRadius: 5, padding: '5px 8px',

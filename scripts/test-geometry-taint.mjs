@@ -128,6 +128,8 @@ async function runSuite(M, { quiet = false, showWitness = false } = {}) {
     seen.add(name);
     ok(r.applicable === true, `${name}: an agent model must report applicable=true`);
     eq(r.presentational, expect.presentational, `${name}: verdict (audit: ${expect.note})`);
+    // Only the graph automaton computes something else that its movement does not touch; the flocks only move.
+    eq(r.says, expect.presentational ? (name === 'Growing Graphs' ? 'eye' : undefined) : 'rule', `${name}: what the screens say`);
     if (expect.presentational) {
       eq(r.witnesses.length, 0, `${name}: a presentational model must carry no witness`);
       ok(r.witness === undefined, `${name}: a presentational model must have witness undefined`);
@@ -338,11 +340,37 @@ async function runSuite(M, { quiet = false, showWitness = false } = {}) {
     eq(r.presentational, false, 'an inapplicable model must not claim to be presentational');
   }
 
+  // 2m. WHAT THE SCREENS SAY. A clean model says "only for the eye" when its rules also compute something
+  //     while it runs, wherever that stands. A flock does nothing but move, so nothing is said.
+  const flock = (more = [], wires = [], extra = {}) => makeModel(M,
+    [node('r', 'behaviourStep'), node('p', 'getSelfPosition'), node('f', 'applyForce'), ...more], [fEdge('r', 'do', 'f', 'do'), vEdge('p', 'x', 'f', 'fx'), ...wires], extra);
+  const COUNTS = node('s', 'updateAttribute', { attributeId: 'a', operation: 'increment' }), says = m => M.analyzeGeometryTaint(m).says;
+  const inMacro = inner => flock([node('m', 'macro', { macroDefId: 'd' })], [fEdge('f', 'next', 'm', 'do')], { macroDefs: [{
+    id: 'd', name: 'D', nodes: [node('i', 'macroInput', { macroDefId: 'd' }), inner, node('o', 'macroOutput', { macroDefId: 'd' })], edges: [fEdge('i', 'do', inner.id, 'do'), fEdge(inner.id, 'next', 'o', 'next')],
+    exposedInputs: [{ portId: 'do', label: 'DO', dataType: 'any', category: 'flow', internalNodeId: 'i', internalPortId: 'do' }], exposedOutputs: [{ portId: 'next', label: 'NEXT', dataType: 'any', category: 'flow', internalNodeId: 'o', internalPortId: 'next' }],
+  }] });
+  for (const [what, m, want] of [
+    ['a flock', flock(), undefined],
+    ['a flock that looks at a picture', flock([node('l', 'agentOutputMapping'), node('k', 'setCellLooks')], [fEdge('l', 'do', 'k', 'do')]), undefined],
+    ['a flock with a variable', flock([node('sv', 'setVariable', { variableId: 'v', _port_value: '1' })], [fEdge('f', 'next', 'sv', 'do')]), undefined],
+    ['a flock with an attribute from the start', flock([node('i', 'agentInit'), COUNTS], [fEdge('i', 'do', 's', 'do')]), undefined],
+    ['a flock with a node that nothing runs', flock([COUNTS]), undefined],
+    ['a flock that counts', flock([COUNTS], [fEdge('f', 'next', 's', 'do')]), 'eye'],
+    ['the same node at the start and in a generation', flock([node('i', 'agentInit'), COUNTS], [fEdge('i', 'do', 's', 'do'), fEdge('f', 'next', 's', 'do')]), 'eye'],
+    ['a flock that counts now and then', flock([node('e', 'periodicStep'), COUNTS], [fEdge('e', 'do', 's', 'do')]), 'eye'],
+    ['a flock with births', flock([node('c', 'createAgent')], [fEdge('f', 'next', 'c', 'do')]), 'eye'],
+    ['a flock that counts in a macro', inMacro(COUNTS), 'eye'],
+    ['a flock with a push in a macro', inMacro(node('s', 'setVelocity', { _port_vx: '1' })), undefined],
+    ['a place in an attribute', flock([node('s', 'setAttribute', { attributeId: 'a' })], [fEdge('f', 'next', 's', 'do'), vEdge('p', 'x', 's', 'value')]), 'rule'],
+    ['only cells', { ...M.EMPTY_MODEL }, undefined],
+  ]) {
+    eq(says(m), want, `${what}: what the screens say`);
+    eq(M.describeGenerationPipeline(m).some(ph => ph.presentation), want === 'eye', `${what}: the mark in the Pipeline tab`);
+  }
+
   // === 3. THE PIPELINE INTEGRATION ========================================
   {
-    const presentational = makeModel(M, [
-      node('r', 'behaviourStep'), node('p', 'getSelfPosition'), node('f', 'applyForce'),
-    ], [fEdge('r', 'do', 'f', 'do'), vEdge('p', 'x', 'f', 'fx')]);
+    const presentational = flock([COUNTS], [fEdge('f', 'next', 's', 'do')]);
     const tainted = makeModel(M, [
       node('r', 'behaviourStep'), node('p', 'getSelfPosition'), node('s', 'setAttribute', { attributeId: 'a' }),
     ], [fEdge('r', 'do', 's', 'do'), vEdge('p', 'x', 's', 'value')]);
@@ -397,8 +425,8 @@ async function runSuite(M, { quiet = false, showWitness = false } = {}) {
 const MUTATIONS = [
   ['drop the attribute-write sink (make every unknown flow node clean)',
     src => src.replace(
-      `      } else if (!CONTROL_FLOW.has(t)) {`,
-      `      } else if (false && !CONTROL_FLOW.has(t)) {`)],
+      `      } else if (writesState(t)) {`,
+      `      } else if (false && writesState(t)) {`)],
   ['treat Apply Force as a tainting sink (break the closed-loop rule)',
     src => src.replace(
       `  'applyForce', 'applyForceToAgent', 'applyForceToAgents',\n`, ``)],
@@ -410,6 +438,10 @@ const MUTATIONS = [
     src => src.replace(
       `  const autoBondActive = usesEngineSprings(cfg) && !!cfg?.autoBond && resolveMaxBonds(cfg) > 0;`,
       `  const autoBondActive = false;`)],
+  ['say it for a flock too',
+    src => src.replace("computes ? 'eye' : undefined", "'eye'")],
+  ['count what is done at the start',
+    src => src.replace("new Set(['agentInit', 'agentInputMapping'])", 'new Set([])')],
   ['make branch conditions never taint',
     src => src.replace(
       `      const branchGate: Gate = gateHits.length > 0`,

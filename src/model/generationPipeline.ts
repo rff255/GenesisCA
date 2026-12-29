@@ -217,7 +217,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
     const low = lowNumbers(model), lost = withoutEffect(model), charge = usesCharge(cfg), global = usesGlobalCharge(cfg);
     const sync = cfg?.agentUpdateMode === 'sync', N = (k: Parameters<typeof cbNum>[1]): string => num(cbNum(cfg, k));
     const count = countedInRange(model);
-    const presentation = ((t): boolean => t.applicable && t.presentational)(analyzeGeometryTaint(model));
+    const presentation = analyzeGeometryTaint(model).says === 'eye';
     const from = out.length;
 
     /** `off`: why the model does not have it. `idle`: why it does nothing. */
