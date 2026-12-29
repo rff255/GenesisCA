@@ -12,6 +12,7 @@
 //   models  -- the included agent models, against a table written by hand
 //   memory  -- fields that the agents do not have, and nodes that no event runs, on all three engines
 //   causes  -- each edit that needs the world built again, in words; and what goes on without it
+//   engines -- which engines can run the rules is found out once per model, and always for that model
 //   Z       -- NEGATIVE CONTROLS, always run.
 //
 // Run from the repo root:  node scripts/verify-agent-settings.mjs
@@ -33,9 +34,21 @@ export { serializeModel } from './src/model/fileOperations.ts';
 export { buildArchetypeModel } from './src/model/archetypes.ts';
 export { compileAll } from './src/dev/compileHarness.ts';
 export { bondReqSlotsForModel } from './src/modeler/vpl/compiler/bondRequestQueue.ts';
-export { rebuildCauses } from './src/simulator/rebuildCauses.ts';`;
+export { rebuildCauses } from './src/simulator/rebuildCauses.ts';
+export { agentGates, resolveEngines } from './src/model/engineResolution.ts';
+export { diagnoseTargets } from './src/model/targetDiagnosis.ts';
+export { ruleErrorOf, withPipelineModel } from './src/simulator/runningModel.ts';
+export { setGpuAvailable } from './src/model/gpuAvailability.ts';
+export { isAgentGraphWasmSupported } from './src/modeler/vpl/compiler/agentWasm/compile.ts';
+export { isAgentGraphWebGPUSupported } from './src/modeler/vpl/compiler/agentWebgpu/compile.ts';`;
+/** Always there: how often the two were asked, by whomever. */
+const COUNTED = [['agentWasm', 'isAgentGraphWasmSupported'], ['agentWebgpu', 'isAgentGraphWebGPUSupported']].map(([dir, name]) => {
+  const from = `export function ${name}(model: CAModel | undefined | null): boolean {`;
+  return { file: `compiler/${dir}/compile.ts`, from, to: `${from} (globalThis as any).__asked = ((globalThis as any).__asked ?? 0) + 1;` };
+});
 let bundles = 0;
-async function load(edits = []) {
+async function load(changes = []) {
+  const edits = [...COUNTED, ...changes];
   const outfile = join(dir, `bundle${bundles++}.mjs`), applied = new Set();
   await build({
     stdin: { contents: ENTRY, resolveDir: ROOT, loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'error', absWorkingDir: ROOT, jsx: 'automatic',
@@ -254,6 +267,34 @@ const sections = {
       [['The cells run on WebAssembly now, no longer on Debug / Reference (JS).'], ['The cells run on Debug / Reference (JS) now, no longer on WebGPU. *']]);
     is('what a run goes on with', [of({ attributes: [{ ...plain.attributes[0], name: 'warmth', description: 'x', max: 3 }] }), of({ centerBased: { ...plain.centerBased, momentum: 0.2, drag: 3 } }), of({ indicators: [{ ...plain.indicators[0], name: 'x' }] }), then(under('killAgent')), { ...plain }].map(b => why(plain, b)), [[], [], [], [], []]);
   },
+  engines(M, is) {
+    const asked = go => { globalThis.__asked = 0; go(); return globalThis.__asked; };
+    const answer = g => [g.wasm, g.webgpu].join(), raw = m => [M.isAgentGraphWasmSupported(m), M.isAgentGraphWebGPUSupported(m)].join();
+    const included = name => loaded(M, JSON.parse(readFileSync(join(ROOT, 'public', 'models', `${name}.gcaproj`), 'utf8')));
+    const engine = (m, e) => ({ ...m, properties: { ...m.properties, engine: e }, centerBased: { ...m.centerBased, agentTarget: e } });
+    // Everybody who asks after an edit: the panels, the simulator, the error of the rules, the worker.
+    const everybody = m => {
+      const settled = M.withAgentSettings(m), runs = M.withPipelineModel(m);
+      M.resolveEngines(m); M.diagnoseTargets(m); M.diagnoseTargets(settled); M.ruleErrorOf(m); M.resolveEngines(runs); M.agentGates(runs);
+    };
+    // Lists that only compiling can count; a graph; 3D. Auto writes the engine into the model for the worker.
+    const models = ['Organism', 'Growing Graphs', 'Morphogenesis - 3D Tissue'].map(included);
+    is('once after each edit, whoever asks', models.flatMap(m => ['auto', 'wasm'].map(e => { const edited = engine(m, e); return asked(() => everybody(edited)); })), Array(6).fill(2));
+    is('the same answer as the compilers get', models.flatMap(m => ['auto', 'js', 'wasm', 'webgpu'].map(e => { const edited = engine(m, e), runs = M.withPipelineModel(edited); return [edited, M.withAgentSettings(edited), runs].every(x => answer(M.agentGates(x)) === raw(runs)); })), Array(12).fill(true));
+    is('without a graphics card', models.map(m => { const edited = engine(m, 'webgpu'); try { M.setGpuAvailable(false); return answer(M.agentGates(M.withPipelineModel(edited))) === raw(edited); } finally { M.setGpuAvailable(true); } }), Array(3).fill(true));
+    // An edit that takes the rules off both engines, in each place where rules are; back; loaded again.
+    const lists = (g, from, port, n) => { let at = [from, port]; for (let k = 0; k < n; k++) { const each = g.node('forEachInArray', {}, { array: [g.node('getNearbyAgents', { _port_radius: `${3 + k}` }), 'agents'] }); g.wire('flow', at, each, 'do'); at = [each, 'next']; } };
+    const inMacro = n => { const g = graph('m'), start = g.node('macroInput'); lists(g, start, 'do', n); return [{ id: 'm', name: 'm', nodes: g.nodes, edges: g.edges, exposedInputs: [{ portId: 'do', label: 'do', kind: 'flow', category: 'flow', dataType: 'any', internalNodeId: start, internalPortId: 'do' }], exposedOutputs: [] }]; };
+    const inDiagram = n => { const d = machine({ inputs: [{ name: 'x', kind: 'attribute', attributeId: 'n' }], defs: { while: 4 } }), g = graph('d'); lists(g, g.node('macroInput'), 'do', n); return { ...d, macroDefs: [{ ...d.macroDefs[0], nodes: g.nodes, edges: g.edges }] }; };
+    const rules = n => auto(g => lists(g, g.node(STEP), 'do', n));
+    const macro = auto(g => use(g, [g.node(STEP), 'do'], 'm'), {}, {}, { macroDefs: inMacro(1) }), diagram = auto(RUN(STEP), {}, {}, inDiagram(1));
+    is('the rules of these have no error', [macro, diagram].map(m => M.ruleErrorOf(m)), ['', '']);
+    const places = { rules: [rules(1), m => ({ ...m, agentGraphNodes: rules(8).agentGraphNodes, agentGraphEdges: rules(8).agentGraphEdges })], macro: [macro, m => ({ ...m, macroDefs: inMacro(8) })], diagram: [diagram, m => ({ ...m, macroDefs: inDiagram(8).macroDefs })] };
+    is('after an edit, an undo and a load', Object.entries(places).map(([place, [before, edit]]) => {
+      const after = edit(before), said = m => { everybody(m); return answer(M.agentGates(M.withPipelineModel(m))); };
+      return `${place} ${[before, after, before, loaded(M, after), after].map(said).join(' ')}`;
+    }), Object.keys(places).map(p => `${p} true,true false,false true,true false,false false,false`));
+  },
 };
 
 const SETTINGS = 'model/agentSettings.ts';
@@ -284,6 +325,9 @@ const CONTROLS = [
   breaks('causes', 'the lists', 'attributes of bonds are missing', 'simulator/rebuildCauses.ts', '!attrsStructurallyEqual(a.bondAttributes ?? [], b.bondAttributes ?? [])', 'false'),
   breaks('causes', 'another engine', 'engines are missing', 'simulator/rebuildCauses.ts', 'let needed = startedEngines !== enginesKey(model);', 'let needed = false;'),
   breaks('causes', 'what a run goes on with', 'any edit counts', 'simulator/rebuildCauses.ts', 'if (a.type !== b.type) return false;', 'if (a.type !== b.type || a.name !== b.name) return false;'),
+  breaks('engines', 'once after', 'the model for the worker is asked again', 'model/engineResolution.ts', 'if (r.agents) gates.set(out, agentGates(model));', ''),
+  breaks('engines', 'once after', 'Diagnostics asks about a copy', 'model/targetDiagnosis.ts', 'agentGates(saved)', 'agentGates(model)'),
+  breaks('engines', 'after an edit', 'the answer belongs to the graph, not to the model', 'model/engineResolution.ts', 'const settled = withAgentSettings(model);\n  let known = gates.get(settled);', 'const settled = withAgentSettings(model);\n  const key = settled.agentGraphNodes as unknown as CAModel;\n  let known = gates.get(key);\n  if (!known) gates.set(key, known = { wasm: isAgentGraphWasmSupported(settled), webgpu: isAgentGraphWebGPUSupported(settled) });'),
   breaks('memory', 'fields only', 'fields for loose nodes', 'model/ruleScan.ts', 'all: nodesRunBy(nodes.filter(r => starts(r.data?.nodeType) === when), nodes, edges)', "all: when === 'often' ? [...nodes, { id: 'z', data: { nodeType: 'getAge' } }] : []"),
 ];
 

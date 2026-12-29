@@ -33,14 +33,14 @@ import type { CAModel, EngineChoice, EngineId, GraphNode, ReproducibilityContrac
 import type { NodeConfig } from '../modeler/vpl/types';
 import { settingsOf } from './agentSettings';
 import { resolveMaxBonds } from './centerBased';
-import { resolveEngines, gridWebgpuBlockers, NO_GPU, noGpuForGrid } from './engineResolution';
+import { agentGates, resolveEngines, gridWebgpuBlockers, NO_GPU, noGpuForGrid } from './engineResolution';
 import { gpuHere } from './gpuAvailability';
 import { contractViolationFor, reproducibilityOf } from './reproducibility';
 import { cellFieldAttrsOf } from './attributeScope';
 import { residencyModelBlockers, type ResidencyGraphFacts } from './agentResidency';
 import { detectWasmIncompatibilities } from '../modeler/vpl/nodes/nodeValidation';
-import { isAgentGraphWasmSupported, compileAgentGraphWasmForModel, AGENT_WASM_SUPPORTED_TYPES } from '../modeler/vpl/compiler/agentWasm/compile';
-import { isAgentGraphWebGPUSupported, compileAgentGraphWebGPUForModel, AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS } from '../modeler/vpl/compiler/agentWebgpu/compile';
+import { compileAgentGraphWasmForModel, AGENT_WASM_SUPPORTED_TYPES } from '../modeler/vpl/compiler/agentWasm/compile';
+import { compileAgentGraphWebGPUForModel, AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS } from '../modeler/vpl/compiler/agentWebgpu/compile';
 import { AGENT_NEARBY_SCRATCH_SLOTS } from '../simulator/engine/agentEngine';
 import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 import { engineIndicators, ruleUse } from '../modeler/vpl/compiler/graphScans';
@@ -207,9 +207,9 @@ function dedupe(reasons: Reason[]): Reason[] {
 // CA-grid layer
 // ---------------------------------------------------------------------------
 
-function diagnoseGrid(model: CAModel): LayerDiagnosis {
+function diagnoseGrid(model: CAModel, saved: CAModel): LayerDiagnosis {
   // C4 — `resolveEngines` is the single source for selected/requested/resolved.
-  const res = resolveEngines(model).grid;
+  const res = resolveEngines(saved).grid;
 
   // --- JS: the reference. Full coverage by construction. -------------------
   const js: EngineVerdict = {
@@ -365,11 +365,10 @@ function webgpuAgentFundamentals(model: CAModel): Reason[] {
 function diagnoseAgents(model: CAModel, saved: CAModel): LayerDiagnosis {
   const cfg = settingsOf(model);
   // C4 — selected / requested / resolved all come from the one resolver.
-  const res = resolveEngines(model).agents!;
+  const res = resolveEngines(saved).agents!;
 
   // THE GATES — authoritative for every verdict below.
-  const wasmSupported = isAgentGraphWasmSupported(model);
-  const webgpuSupported = isAgentGraphWebGPUSupported(model);
+  const { wasm: wasmSupported, webgpu: webgpuSupported } = agentGates(saved);
 
 
   // C7: an agent graph with NO behaviour root yet — the state EVERY freshly
@@ -529,13 +528,13 @@ function residencyFactsFromModel(model: CAModel): ResidencyGraphFacts {
 // ---------------------------------------------------------------------------
 
 /** Per-layer × per-engine compatibility verdicts for a model, computed from the
- *  REAL gates. Pure — safe to call from a `useMemo` (it flattens the agent graph
- *  twice via the two agent gates, so memoise on `model`). */
+ *  REAL gates. Pure — safe to call from a `useMemo`, on `model`. The gates are asked about
+ *  the model itself, so that they share the answer of `agentGates`. */
 export function diagnoseTargets(model: CAModel): TargetDiagnosis {
   const saved = model;
   model = stateMachineView(model);
   const layers: LayerDiagnosis[] = [];
-  if (model.topologyMode?.gridCells !== false) layers.push(diagnoseGrid(model));
+  if (model.topologyMode?.gridCells !== false) layers.push(diagnoseGrid(model, saved));
   if (model.topologyMode?.agents) layers.push(diagnoseAgents(model, saved));
   return { layers, contract: reproducibilityOf(model) };
 }

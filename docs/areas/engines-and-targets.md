@@ -179,6 +179,11 @@ The gates answer for the RULE; whether this browser has a graphics card is a sec
 - ⚠ A component that keeps an answer of `resolveEngines` / `diagnoseTargets` must depend on `useGpuHere()` as well as on the model.
 - ⚠ In Node the answer is always `'all'`, so harnesses see the choice for a computer with a card. Pass another one, or use `setGpuAvailable` / `setGridFitsGpu`.
 
+### The two gates of the agents are asked once per model: `agentGates(model)`
+For rules with many lists only compiling them tells, about 0.1 s in *Organism*, and the panels, the simulator, the error of the rules and the worker all ask after each edit. `agentGates` keeps the answer with the settled model object, and `withResolvedEngine` hands it on to the model with the engine written into it, since neither gate reads which engine is chosen.
+- ⚠ In the app ask `agentGates`, never `isAgentGraphWasmSupported` / `isAgentGraphWebGPUSupported`, and ask about the model itself, not about a copy like `stateMachineView`: a copy is another object, so everything is compiled again.
+- ⚠ A gate that starts to read the chosen engine must not be handed on any more (`verify-agent-settings`, section *engines*, compares them for each engine).
+
 ### Consumers
 | consumer | reads |
 |---|---|

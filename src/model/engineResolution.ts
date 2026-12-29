@@ -49,6 +49,7 @@
 
 import type { CAModel, CenterBasedConfig, EngineChoice, EngineId, GraphNode, ReproducibilityContract } from './types';
 import type { NodeConfig } from '../modeler/vpl/types';
+import { withAgentSettings } from './agentSettings';
 import { agentTargetOf } from './centerBased';
 import { gpuHere, type GpuHere } from './gpuAvailability';
 import { engineFromLegacyFlags } from './engineFieldMigration';
@@ -241,11 +242,23 @@ function resolveGridLayer(model: CAModel, gpu: GpuHere): LayerResolution {
   return { selected, requested, resolved: requested, compiled: requested, reason: '', auto: false };
 }
 
+export interface AgentGates { wasm: boolean; webgpu: boolean }
+const gates = new WeakMap<CAModel, AgentGates>();
+/** Which of the compiled engines can run the rules of the agents. For rules with many lists only
+ *  compiling them tells, and a dozen places ask after each edit: so every model is asked once.
+ *  The answer is about its settled settings, and does not depend on the engine that is chosen
+ *  (`withResolvedEngine` hands it on). The app never changes a model in place. */
+export function agentGates(model: CAModel): AgentGates {
+  const settled = withAgentSettings(model);
+  let known = gates.get(settled);
+  if (!known) gates.set(settled, known = { wasm: isAgentGraphWasmSupported(settled), webgpu: isAgentGraphWebGPUSupported(settled) });
+  return known;
+}
+
 function resolveAgentLayer(model: CAModel, gpu: GpuHere): LayerResolution {
   const cfg = model.centerBased;
   const selected = selectedAgentEngine(cfg);
-  const wasmOk = isAgentGraphWasmSupported(model);
-  const webgpuOk = isAgentGraphWebGPUSupported(model);
+  const { wasm: wasmOk, webgpu: webgpuOk } = agentGates(model);
 
   if (selected === 'auto') {
     // C5 — the DECLARED CONTRACT decides whether the GPU is a candidate at all.
@@ -338,9 +351,11 @@ export function withResolvedEngine<M extends CAModel>(model: M, gpu = gpuHere())
   // 'js' (writing 'js' back would add a field to every legacy file for no reason).
   const agentStale = !!r.agents && r.agents.selected !== r.agents.compiled && !!model.centerBased;
   if (!gridStale && !agentStale) return model;
-  return {
+  const out = {
     ...model,
     ...(gridStale ? { properties: { ...model.properties, ...flags } } : {}),
     ...(agentStale ? { centerBased: { ...model.centerBased, agentTarget: r.agents!.compiled } } : {}),
   };
+  if (r.agents) gates.set(out, agentGates(model)); // the same rules
+  return out;
 }

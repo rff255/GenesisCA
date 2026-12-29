@@ -51,7 +51,7 @@ import type { SpriteAtlasInput, Light3D, Metaballs3D, AutoZoom3D } from './rende
 import type { VoxelRenderView } from './engine/webgpuRuntime';
 import { LightBallWidget } from './LightBallWidget';
 import { agentTargetOf, resolveMaxBonds, usesEngineSprings } from '../model/centerBased';
-import { enginesKey, resolveEngines, ENGINE_CHOICE_LABEL } from '../model/engineResolution';
+import { agentGates, enginesKey, resolveEngines, ENGINE_CHOICE_LABEL } from '../model/engineResolution';
 import { probeGpu, setGpuAvailable, setGridFitsGpu } from '../model/gpuAvailability';
 import { useGpuHere } from '../model/useGpuHere';
 import { describeSweepMethodology } from '../model/reproducibility';
@@ -59,7 +59,7 @@ import { describeSweepMethodology } from '../model/reproducibility';
 // same gate-backed diagnosis the Properties Compatibility block renders.
 import { diagnoseTargets, ENGINE_LABEL, REASON_CLASS_TAG } from '../model/targetDiagnosis';
 import { bondAttrsOf } from '../model/attributeScope';
-import { compileAgentGraphWasmForModel, isAgentGraphWasmSupported, buildAgentLayoutExtras } from '../modeler/vpl/compiler/agentWasm/compile';
+import { compileAgentGraphWasmForModel, buildAgentLayoutExtras } from '../modeler/vpl/compiler/agentWasm/compile';
 import { enablingValues, rebuildCauses } from './rebuildCauses';
 import { addRebuildNotice, setRebuildNotice } from '../modeler/rebuildNoticeState';
 import { bondReqSlotsForModel } from '../modeler/vpl/compiler/bondRequestQueue';
@@ -67,7 +67,7 @@ import { agentUsesDivisionSibling, agentUsesDivisionRequests } from '../modeler/
 import { resolveAgentFieldGates } from '../model/agentFieldGating';
 import type { DividePartitionSpec } from '../modeler/vpl/compiler/dividePartition';
 import type { AgentLayoutExtras } from './engine/agentEngine';
-import { compileAgentGraphWebGPUForModel, isAgentGraphWebGPUSupported } from '../modeler/vpl/compiler/agentWebgpu/compile';
+import { compileAgentGraphWebGPUForModel } from '../modeler/vpl/compiler/agentWebgpu/compile';
 import { computeAgentWebGPULayout, type AgentWebGPULayout } from '../modeler/vpl/compiler/agentWebgpu/layout';
 import { emitAgentForcePassWGSL } from '../modeler/vpl/compiler/agentWebgpu/forcePass';
 import type { AgentRenderSnapshot } from './engine/agentEngine';
@@ -5155,7 +5155,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // model) and ship the bytes to the worker — mirroring how lattice
     // `wasmStepBytes` are sent. The JS behaviourCode is ALWAYS sent too (the
     // worker keeps it as the fallback + for Show Code).
-    let agentTarget = agentTargetOf(m.centerBased, isAgentGraphWasmSupported(m), isAgentGraphWebGPUSupported(m));
+    const can = agentGates(m);
+    let agentTarget = agentTargetOf(m.centerBased, can.wasm, can.webgpu);
     let agentWasmBytes: Uint8Array | undefined;
     let agentWebgpuBehaviourShader: string | undefined;
     let agentWebgpuForceShader: string | undefined;
@@ -8307,7 +8308,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         const text = String(msg.message ?? '');
         if (!runtimeFallbackSeen.current.has(text)) {
           runtimeFallbackSeen.current.add(text);
-          if (msg.listFull) showAgentNotice(text + (!hideInstructionsPill && isAgentGraphWasmSupported(model) ? ' For more speed, choose WebAssembly in Properties.' : ''), 'warning', 10_000);
+          if (msg.listFull) showAgentNotice(text + (!hideInstructionsPill && agentGates(model).wasm ? ' For more speed, choose WebAssembly in Properties.' : ''), 'warning', 10_000);
           else showAgentNotice(text);
         }
         setRuntimeFallbackCount(runtimeFallbackNow.current.add(text).size);

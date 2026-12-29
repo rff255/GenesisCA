@@ -4,10 +4,8 @@ import type {
   UpdateMode, AsyncScheme, SkipIsolatedEmptyConfig, EngineChoice, EngineId, ReproducibilityContract,
 } from '../../model/types';
 import { REPRODUCIBILITY_LABEL, REPRODUCIBILITY_SUMMARY, REPRODUCIBILITY_GUARDRAIL } from '../../model/reproducibility';
-import { resolveEngines, engineFlags, type LayerResolution } from '../../model/engineResolution';
+import { agentGates, resolveEngines, engineFlags, type LayerResolution } from '../../model/engineResolution';
 import { useGpuHere } from '../../model/useGpuHere';
-import { isAgentGraphWasmSupported } from '../vpl/compiler/agentWasm/compile';
-import { isAgentGraphWebGPUSupported } from '../vpl/compiler/agentWebgpu/compile';
 import { NumberField } from '../vpl/widgets/InlineWidgets';
 import {
   Section, ToggleCard, Segmented, Field, FieldRow, Hint, SubLabel, CheckRow, Advanced, Badge, Callout,
@@ -98,8 +96,7 @@ export function PropertiesExecutionTab() {
 
   // Live per-target support for the CURRENT agent graph — the hints name what
   // this graph can actually do on each engine (the gates clamp to JS otherwise).
-  const agentWasmSupported = topo.agents && isAgentGraphWasmSupported(model);
-  const agentWebgpuSupported = topo.agents && isAgentGraphWebGPUSupported(model);
+  const { wasm: agentWasmSupported, webgpu: agentWebgpuSupported } = topo.agents ? agentGates(model) : { wasm: false, webgpu: false };
   const agentGraphEmpty = !(model.agentGraphNodes ?? []).some(
     n => n.data.nodeType === 'behaviourStep' || n.data.nodeType === 'periodicStep');
   const noRuleYetHint = 'The Agents graph has no Behavior Step (or Agent Periodic Step) yet, so there is no per-agent rule to compile. Add one and this re-evaluates.';
