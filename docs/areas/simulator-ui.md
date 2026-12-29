@@ -610,32 +610,36 @@ Two helpers are the ONLY writers, and every graph-compile arm goes through them:
 
 The two render sites (`.errorBanner` over the canvas and the left settings panel's red block) are
 **unchanged** — they still read `compileError`, which in Live simply never carries a graph-compile
-message. **Switching to the Simulator tab with a broken graph therefore shows the red banner there**,
-because leaving Live flushes the deferral and the same helpers route to the banner again.
+message. **Switching to the Simulator tab with a broken graph shows the red banner there**, from `unfinished`.
 
-### ⚠ LAST GOOD RULE = THE `recompile` POST IS WITHHELD, NOT RECOVERED FROM
+### ⚠ LAST GOOD RULE = THE SIMULATOR WORKS WITH THE LAST MODEL WHOSE RULES COMPILE
 
-`sim.worker.ts` does `stepFn = stepCode ? eval(stepCode) : null` (and the same for `agentBehaviourFn`),
-and `safeCompileGraph` returns an EMPTY step on a throw. So a failed compile does not merely *show* an
-error — **it replaces the running rule with nothing**. Right for the Simulator tab (the user asked to
-recompile); fatal in Live, where a graph is half-wired dozens of times a minute.
+`sim.worker.ts` does `stepFn = stepCode ? eval(stepCode) : null` (and the same for `agentBehaviourFn`), and
+`compileCells` returns an EMPTY step on a throw. So a failed compile does not merely *show* an error: **it replaces the
+running rule with nothing**. And an unfinished rule needs other memory (Organism with one empty arrow: other bond
+requests, no density, another engine), which looked like a structural edit and cost the user the run.
 
-The seam is on the **main thread**: when Live is shown and either half produced a compile error, the
-soft-recompile arm **returns before posting anything** —
+So `SimulatorView` takes its model from **`useRunningModel()`** ([runningModel.ts](src/simulator/runningModel.ts)), not from
+`useModel()`. While the rules of a layer have an error, `model` stays the last one without, **as a whole**, in Live, in the
+Simulator and in the background. The model effect does not even run, and sliders, brush, mappings, indicators, Reset,
+Recompile and the trace belong to the rule that runs. `unfinished` holds the edited model and its error.
 
-```ts
-if (liveRef.current && ruleError) return;   // …and appliedModelRef does NOT advance
-```
-
-A message the worker never receives cannot change its `stepFn`, `wasmStepFn`, WebGPU pipeline or
-`agentBehaviourFn`, so the last good rule survives *by construction*. That early return also skips the
-`setUseWasm` / `setUseWebGPU` posts (they would flip the running engine off a broken compile), the
-direct-render gate refresh and the indicator sync — everything past it is "the apply".
-
-- **Both halves, one gate.** The cell error and the agent `[agents] …` error are accumulated into ONE
-  `ruleError` local, so an agent-graph edit cannot null `agentBehaviourFn` while the cell rule keeps
-  running (a half-frozen model reads as a bug, not as "stale").
-- **`refreshShowCode` runs BEFORE the gate** — Show Code must reflect what the user is typing.
+- **The whole model, never parts.** New attributes, another size or a layer switched on wait too; the message says so.
+  Mixing them in would run new values against old memory. The exceptions are no part of the rules: presets and the saved board.
+- **The repair is one step** from the model that runs (`appliedModelRef`) to the new one: a recompile, or one rebuild.
+- **What the simulator itself changes** (a table, a size that comes with a board, *watched*) goes into both models:
+  `updateProperties` / `updateAttribute` / `updateIndicator` of the hook. A new action that the simulator can do to the
+  model has to go through there, or its control looks dead while there is an error.
+- **A loaded file with an error has nothing from before** (`modelVersion`): it runs as it is, and the layer with the error
+  does nothing. There the message goes through `reportRuleCompile`, and in Live the gate
+  `if (liveRef.current && ruleError) return;` still holds back the next broken edits.
+- **An error is what the JavaScript compile of a layer says.** An empty graph is none (`emptyStep.ts`).
+- The compiles are kept per model object (`compileCells`, `compileAgents`, `withPipelineModel`), so asking for the error does
+  not compile twice.
+- **The Overseer** cannot start while there is an error, and says why. A running experiment goes on: nothing it runs with has changed.
+- **Export as a page and saving** take the edited model, with its error, as before.
+- Test: `verify-app-unfinished-rule.mjs`.
+- **Show Code** follows what the user is typing (`shownCode`), also while it does not run.
 - The offending nodes' amber `!` badges are the existing `nodeValidation` mechanism; the chip's tooltip
   carries the compiler message.
 - ⚠ **Only the JS compile's error counts as `ruleError`** on WASM. An emitter that fails where JS does not is posted, and

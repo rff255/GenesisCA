@@ -1773,6 +1773,8 @@ export function keepHistory(action: ModelAction, before: CAModel, after: CAModel
 const changesDiagrams = (before: CAModel, after: CAModel): boolean =>
   [...before.attributes, ...(before.agentAttributes ?? [])].some(a => a.diagram && attributeOf(after, a.id)?.diagram !== a.diagram);
 const asState = (model: CAModel): ModelState => ({ ...createInitialState(), model });
+/** What an action makes of any model, for one that is not the edited one. */
+export const applyToModel = (model: CAModel, action: ModelAction): CAModel => modelReducer(asState(model), action).model;
 
 export function ModelProvider({ children }: { children: ReactNode }) {
   // Not `useReducer`: an undo step needs the model before and after an action at once.

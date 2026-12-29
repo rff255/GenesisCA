@@ -592,9 +592,11 @@
   font-size: var(--font-2xs);
   line-height: 1.4;
   word-break: break-word;
+  white-space: pre-line;
 }
 
 .errorBanner {
+  white-space: pre-line;
   position: absolute;
   top: 0;
   left: 0;

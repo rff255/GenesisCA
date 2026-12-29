@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { HelpLink } from '../components/HelpLink';
-import { useModel } from '../model/ModelContext';
 import { countsTagOptionsOf, planTagOptionsEdit, remapTagIndex, renameSeriesColors } from '../model/tagOptions';
 import { remapTableForTagEdit } from '../model/tagOptionCascade';
 import { hexToRgba, rgbaToHex, OPAQUE } from '../model/colorHex';
 import { ColorField } from '../modeler/vpl/widgets/ColorField';
 import { compileGraph, compileAgentGraph, type CompileResult, type PeriodicEventCode } from '../modeler/vpl/compiler/compile';
+import { compileAgents, compileCells, useRunningModel, withPipelineModel } from './runningModel';
 import { nothingHappens } from '../modeler/vpl/compiler/emptyStep';
 import { expandVectorAttributes, encodeAttrSets, decodeVectorFromValues } from '../modeler/vpl/compiler/vectorAttr';
 import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
@@ -52,7 +52,7 @@ import type { SpriteAtlasInput, Light3D, Metaballs3D, AutoZoom3D } from './rende
 import type { VoxelRenderView } from './engine/webgpuRuntime';
 import { LightBallWidget } from './LightBallWidget';
 import { agentTargetOf, resolveMaxBonds, usesEngineSprings } from '../model/centerBased';
-import { enginesKey, resolveEngines, withResolvedEngine, ENGINE_CHOICE_LABEL } from '../model/engineResolution';
+import { enginesKey, resolveEngines, ENGINE_CHOICE_LABEL } from '../model/engineResolution';
 import { probeGpu, setGpuAvailable, setGridFitsGpu } from '../model/gpuAvailability';
 import { useGpuHere } from '../model/useGpuHere';
 import { describeSweepMethodology } from '../model/reproducibility';
@@ -1905,49 +1905,6 @@ function formatSeedNumber(v: number): string {
   return String(v);
 }
 
-// "Include central cell" is a schema-level flag that is compiled away before
-// simulation: a neighborhood with the flag set gets [0,0] appended to its
-// effective `coords`, so the worker + all three compilers (which iterate
-// `coords` / read `coords.length`) treat the cell itself as a member with no
-// code changes of their own. This MUST be applied as the first transform at
-// every point the model is handed to the compile/sim pipeline — applying it
-// per-site risks the worker's neighbor tables and the compiled `nSz_<nbr>`
-// desyncing. Returns the same model reference when no neighborhood uses it.
-function withEffectiveNeighborhoods(model: CAModel): CAModel {
-  if (!model.neighborhoods.some(n => n.includeCentralCell)) return model;
-  return {
-    ...model,
-    neighborhoods: model.neighborhoods.map(n => {
-      if (!n.includeCentralCell) return n;
-      // 3D Grid CA: a 3D neighbourhood carries coords3d as the source of truth
-      // and a same-length 2D `coords` projection. The central cell must be
-      // appended to BOTH so the stride invariant (coords.length ===
-      // coords3d.length) holds. Guard against an already-listed centre.
-      if (n.coords3d) {
-        if (n.coords3d.some(([dr, dc, dl]) => dr === 0 && dc === 0 && dl === 0)) return n;
-        return {
-          ...n,
-          coords: [...n.coords, [0, 0] as [number, number]],
-          coords3d: [...n.coords3d, [0, 0, 0] as [number, number, number]],
-        };
-      }
-      // Guard against a hand-edited file that already lists [0,0] — never
-      // double-count the central cell.
-      if (n.coords.some(([r, c]) => r === 0 && c === 0)) return n;
-      return { ...n, coords: [...n.coords, [0, 0] as [number, number]] };
-    }),
-  };
-}
-
-/** C4 (P1) — the model as the COMPILE/SIM PIPELINE must see it: effective
- *  neighbourhoods (above) + the ENGINE resolution baked into the legacy mirror
- *  (`useWasm` / `useWebGPU` / a concrete `centerBased.agentTarget`).
- *
- *  Baking here is what lets `engine: 'auto'` work with ZERO changes downstream:
- *  the compilers, the worker init message and both layout builders keep reading
- *  the representation they always read, and an `'auto'` model that re-resolves
- *  after a graph edit reaches them correctly without any state write. Returns
- *  the same reference when neither transform applies (every legacy model). */
 /** RULE TRACE (P3) — the trace accent as a CANVAS colour.
  *
  *  The hue lives in ONE place (the `--color-trace` theme token, tuned per
@@ -1976,35 +1933,6 @@ function sliderNumberWidth(a: Attribute): number {
 }
 const besideSlider = (a: Attribute): CSSProperties | undefined =>
   (sliderNumberWidth(a) ? { flex: `0 0 ${sliderNumberWidth(a)}px`, minWidth: 0 } : undefined);
-
-function withPipelineModel(model: CAModel): CAModel {
-  return withResolvedEngine(withEffectiveNeighborhoods(model));
-}
-
-/** The JS reference compile, guarded.
- *
- *  A graph carrying DANGLING model references is a SUPPORTED state — the
- *  cross-tab clipboard and macro import both produce one, and the user is meant
- *  to see amber badges in the Modeler + the red compile-error banner here, then
- *  re-point the nodes. The WASM/WebGPU compiles were already try/caught at every
- *  call site; this one was not, so an unexpected throw propagated out of a React
- *  effect and unmounted the whole app (white screen). Degrade to an error the
- *  banner can show instead. */
-function safeCompileGraph(
-  graphNodes: CAModel['graphNodes'],
-  graphEdges: CAModel['graphEdges'],
-  model: CAModel,
-): CompileResult {
-  try {
-    return compileGraph(graphNodes, graphEdges, model);
-  } catch (e) {
-    return {
-      stepCode: '', initCode: '', gridInitCode: '', gridPeriodicCodes: [],
-      inputColorCodes: [], outputMappingCodes: [], stopMessages: [],
-      error: `Compile failed: ${String((e as Error)?.message || e)}`,
-    };
-  }
-}
 
 /** C4 (P1) — Show Code always shows the **JS reference source**, whatever engine
  *  the model runs on, with a header naming that engine.
@@ -2473,7 +2401,8 @@ const DiagnosticsPopover = memo(function DiagnosticsPopover({ diag, demotions, g
  */
 export function SimulatorView({ visible = true, activeTab = true, live = false, hideInstructionsPill = false }: { visible?: boolean; activeTab?: boolean; live?: boolean; hideInstructionsPill?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { model, modelVersion, updateIndicator, setSimulationState, addPreset, duplicatePreset, deletePreset, updatePreset, reorderPresets, updateProperties, updateAttribute } = useModel();
+  // The model that RUNS: while the rules have an error, the last one without (runningModel.ts).
+  const { model, unfinished, modelVersion, updateIndicator, setSimulationState, addPreset, duplicatePreset, deletePreset, updatePreset, reorderPresets, updateProperties, updateAttribute } = useRunningModel();
   const presetReorder = useListReorder(model.presets || [], reorderPresets);
   const workerRef = useRef<Worker | null>(null);
   const pendingStep = useRef(false);
@@ -2535,6 +2464,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const activeAgentViewerRef = useRef(activeAgentViewer); activeAgentViewerRef.current = activeAgentViewer;
   const [showCode, setShowCode] = useState(false);
   const [compiledCode, setCompiledCode] = useState('');
+  /** The error of the rules, while the ones from before it run. */
+  const unfinishedNote = unfinished ? `The rules have an error. Until it is repaired, the simulator stays with the model from before it.\n${unfinished.error}` : '';
   const [actualFps, setActualFps] = useState(0);
   const [actualGps, setActualGps] = useState(0);
   const [brushColor, setBrushColor] = useState((saved.current.brushColor as string) ?? '#4cc9f0');
@@ -3831,7 +3762,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   useEffect(() => () => publishOverseerRunning(false), []);
 
   const handleRunExperiment = () => {
-    if (overseerRunningRef.current || !overseerCompiled.driverCode || !workerRef.current) return;
+    if (overseerRunningRef.current || unfinished || !overseerCompiled.driverCode || !workerRef.current) return;
     // ⚠ LIVE and the Overseer are genuinely exclusive: the model effect aborts a
     // running experiment on ANY model change, and in Live the model changes as
     // the user types — a sweep under a rule that shifts mid-run measures
@@ -5220,7 +5151,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // keep surfacing — only the displayed text changed.
   const compileModel = useCallback(() => {
     const m = withPipelineModel(model);
-    const result = safeCompileGraph(m.graphNodes, m.graphEdges, m);
+    const result = compileCells(m);
     // Agents-only model (Grid Cells disabled): there is no cell graph, so the cell
     // compiler's "No nodes / No Generation Step node" error is EXPECTED — suppress it (the
     // worker skips the cell step via gridCells). Agent compile errors still surface
@@ -5247,7 +5178,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // (Decision D-TARGET). PR-A2 returns a placeholder (agents seed + render but
   // don't behave); PR-A3 wires the real compileAgentGraph over
   // model.agentGraphNodes (the behaviourStep loop + value-outs + force hooks).
-  const compileAgentModel = useCallback((stopIdxBase = 0, dimsModel?: CAModel): { behaviourCode?: string; initCode?: string; periodicCodes?: PeriodicEventCode[]; divisionCode?: string; outputMappingCodes?: Array<{ mappingId: string; code: string }>; inputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; stopMessages: string[]; dividePartitions?: DividePartitionSpec[]; colorViewer: string; error?: string; agentTarget: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentResidencyClean?: boolean; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: Array<{ mappingId: string; code: string; usesBondStore: boolean; usesBondStoreWrite?: boolean; usesIndicators: boolean; usesAux: boolean; usesGeneration?: boolean; canFillLists?: boolean }>; agentWebgpuOmSupported?: boolean } => {
+  const compileAgentModel = useCallback((m: CAModel): { behaviourCode?: string; initCode?: string; periodicCodes?: PeriodicEventCode[]; divisionCode?: string; outputMappingCodes?: Array<{ mappingId: string; code: string }>; inputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; stopMessages: string[]; dividePartitions?: DividePartitionSpec[]; colorViewer: string; error?: string; agentTarget: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentResidencyClean?: boolean; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: Array<{ mappingId: string; code: string; usesBondStore: boolean; usesBondStoreWrite?: boolean; usesIndicators: boolean; usesAux: boolean; usesGeneration?: boolean; canFillLists?: boolean }>; agentWebgpuOmSupported?: boolean } => {
     // A simulator Resize / image-import overrides the live grid dims WITHOUT
     // touching model state, and the agent WASM/WebGPU compilers bake dims-derived
     // layout regions (the spatial-hash reserve, fieldTotal). Compiling from the
@@ -5255,28 +5186,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // WebGPU "spatial hash exceeds the reserve → runs on JS" demotion after a
     // resize, and (worse) a WASM store↔module offset mismatch. So the caller
     // passes the SAME dims-overridden model the grid compilers get.
-    const m = dimsModel ?? model;
     if (!m.topologyMode?.agents) return { colorViewer: '', agentTarget: 'js', stopMessages: [] };
     // The default AGENT viewer = the first agent A→C mapping (drives the agent
     // colour pass). Empty when the model has no agent mappings (agents are then
     // coloured by the behaviour's Set Cell Looks).
     const firstAgentViewer = (m.agentMappings ?? []).find(mp => mp.isAttributeToColor);
     const colorViewer = firstAgentViewer?.id ?? '';
-    // FIX 4: offset the agent stop indices by the cell graph's stop count so the
-    // shared worker stopMessages array `[...cell, ...agent]` aligns 1-based.
-    // Guarded for the same reason as safeCompileGraph: an agent graph pasted
-    // from another model can reference agent attributes / mappings this model
-    // lacks, and that must degrade to the error banner, never a white screen.
-    const ag = (() => {
-      try { return compileAgentGraph(m.agentGraphNodes || [], m.agentGraphEdges || [], m, stopIdxBase); }
-      catch (e) {
-        return {
-          behaviourCode: '', initCode: '', periodicCodes: [], divisionCode: '', stopMessages: [],
-          outputMappingCodes: [], inputMappingCodes: [], dividePartitions: [],
-          error: `Compile failed: ${String((e as Error)?.message || e)}`,
-        };
-      }
-    })();
+    const ag = compileAgents(m);
     if (ag.error) {
       // Surface alongside the cells compile error (Show Code / status). A bare
       // behaviourStep with no flow is fine (empty behaviourCode, no error).
@@ -5401,12 +5317,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       );
     }
     return { behaviourCode: ag.behaviourCode || undefined, initCode: ag.initCode || undefined, periodicCodes: ag.periodicCodes && ag.periodicCodes.length ? ag.periodicCodes : undefined, divisionCode: ag.divisionCode || undefined, outputMappingCodes: ag.outputMappingCodes && ag.outputMappingCodes.length ? ag.outputMappingCodes : undefined, inputMappingCodes: ag.inputMappingCodes && ag.inputMappingCodes.length ? ag.inputMappingCodes : undefined, stopMessages: ag.stopMessages, dividePartitions: ag.dividePartitions, colorViewer, error: ag.error || undefined, agentTarget, agentWasmBytes, agentWasmViewerGuardIds, agentLayoutExtras, agentWasmLayoutSig, agentResidencyClean, agentWebgpuBehaviourShader, agentWebgpuForceShader, agentWebgpuMaxAgents, agentWebgpuMaxHashBins, agentWebgpuLayout, agentRenderLayout, agentWebgpuUsesI32Write, agentWebgpuUsage, agentWebgpuOmShaders, agentWebgpuOmSupported };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  // `model.sprites` is a real dependency since the A2 render-only layout reserves
-  // the sprite runs from it (and `spritesReserved` selects the sprite-aware disc
-  // module) — without it, adding the first sprite to a CPU-target model would keep
-  // compiling a layout with no sprite runs and the billboards would never draw.
-  }, [model.agentGraphNodes, model.agentGraphEdges, model.topologyMode?.agents, model.attributes, model.agentAttributes, model.mappings, model.centerBased, model.sprites]);
+  }, []);
 
   // PR5 (C-D1) — does the agent graph touch the cell field? Scan the agent
   // graph for any of the five field nodes (sampleField / fieldGradient /
@@ -8973,7 +8884,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // exceeds the reserve → runs on JS" demotion after a resize, and a WASM
     // store↔module offset mismatch. Offset the agent stop indices by the cell
     // graph's stop-message count (shared _stopFlag + messages).
-    const agentResult = compileAgentModel(result.stopMessages.length, dimsModel);
+    const agentResult = compileAgentModel(dimsModel);
     // Show Code: the document also documents the AGENT functions + their ABI, so
     // rebuild it now that the agent bundle exists (compileModel() above ran first
     // and could only see the cell half).
@@ -9558,7 +9469,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   /** Compile the TRACE BUILD of both rule graphs, publish their origin tables,
    *  and return the `setTrace` codes payload (null when nothing compiled).
    *
-   *  Guarded like `safeCompileGraph`: a half-wired graph is a SUPPORTED state in
+   *  Guarded like `compileCells`: a half-wired graph is a SUPPORTED state in
    *  Live and a throw out of here would unmount the app. A failed trace build
    *  simply leaves that graph untraced - the engine's own compile has already
    *  reported the error through the chip. */
@@ -10057,13 +9968,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // through unmodified for agent models too. The old `useWebGPU = false`
       // force-disable hack is GONE — the worker's WebGPU step branch bridges the
       // field CPU↔GPU per generation. See the init-path comment for rationale.
-      const result = safeCompileGraph(dimsModel.graphNodes, dimsModel.graphEdges, dimsModel);
+      const result = compileCells(dimsModel);
       // Bond-Graph Agents: recompile the agent graph too (graph-only edit path).
       // dimsModel carries the LIVE dims (a resize sets gridWidth/Height/Depth
       // refs without touching model state) — the agent WASM/WebGPU layouts bake
       // dims-derived regions, so they must see the same override the grid
       // compilers get (the resize hash-reserve/offset-desync fix).
-      const agentResult = compileAgentModel(result.stopMessages.length, dimsModel);
+      const agentResult = compileAgentModel(dimsModel);
       agentCodeRef.current = agentResult;
       // C4 — Show Code is ALWAYS the JS reference source (same as compileModel()).
       // Agents-only model → suppress the expected cell "No nodes / No Step" error.
@@ -10093,7 +10004,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       }
       // ── LIVE (Phase 3) — LAST GOOD RULE ────────────────────────────────────
       // ⚠ The worker does `stepFn = stepCode ? eval(stepCode) : null` (and the
-      // same for `agentBehaviourFn`), and `safeCompileGraph` returns an EMPTY
+      // same for `agentBehaviourFn`), and `compileCells` returns an EMPTY
       // step on a throw — so a failed compile does not merely SHOW an error, it
       // replaces the running rule with nothing. That is right for the Simulator
       // tab (the user asked to recompile) and fatal in Live, where a graph is
@@ -14588,8 +14499,16 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   };
 
 
+  /** Show Code follows what is typed, also while its error keeps it from running. */
+  const shownCode = useMemo(() => {
+    if (!unfinished || !showCode) return compiledCode;
+    const m = withPipelineModel(unfinished.model);
+    return referenceSourceFor(m, compileCells(m), {
+      modelAttrs: currentModelAttrs(), activeViewer: activeViewerRef.current, agent: m.topologyMode?.agents ? compileAgents(m) : undefined,
+    });
+  }, [unfinished, showCode, compiledCode, currentModelAttrs]);
   const handleCopyCode = () => {
-    navigator.clipboard.writeText(compiledCode).catch(() => {});
+    navigator.clipboard.writeText(shownCode).catch(() => {});
   };
 
   const handleResetView = () => {
@@ -16904,10 +16823,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             </>
           )}
 
-          {compileError && (
+          {(compileError || unfinishedNote) && (
             <>
               <hr className={styles.divider} />
-              <div className={styles.error}>{compileError}</div>
+              <div className={styles.error}>{[unfinishedNote, compileError].filter(Boolean).join('\n')}</div>
             </>
           )}
 
@@ -16918,7 +16837,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           {showCode && (
             <div className={styles.codePanel}>
               <button className={styles.copyButton} onClick={handleCopyCode}>Copy</button>
-              <pre className={styles.codeBlock}>{compiledCode || '(no compiled code)'}</pre>
+              <pre className={styles.codeBlock}>{shownCode || '(no compiled code)'}</pre>
             </div>
           )}
           </div>
@@ -16927,9 +16846,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
       {/* === Canvas Area === */}
       <div className={styles.canvasArea} ref={canvasAreaRef}>
-        {compileError && (
+        {/* In Live the chip says what is wrong with the rules. */}
+        {(compileError || (unfinishedNote && !live)) && (
           <div className={styles.errorBanner} data-sim-overlay>
-            {compileError}
+            {[live ? '' : unfinishedNote, compileError].filter(Boolean).join('\n')}
           </div>
         )}
         {/* Settings panel ear — sits at the canvas's left edge. We render it
@@ -16957,8 +16877,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         {live && (
           <LiveViewportBar
             locked={recording}
-            ruleStatus={ruleState.status}
-            ruleMessage={ruleState.message}
+            ruleStatus={unfinished ? 'stale' : ruleState.status}
+            ruleMessage={unfinished ? unfinished.error : ruleState.message}
             onApply={applyLiveChanges}
             // `resetDefaultMode` is the ONE resolver for what a rebuild puts
             // back — the prompt must name it, because "re-seed" and "restore the
@@ -19010,7 +18930,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               runtime={overseerRuntimeRef.current}
               running={overseerRunning}
               version={overseerVersion}
-              compileError={overseerCompiled.error}
+              compileError={unfinished ? `The rules of the model have an error. Repair it to run an experiment.\n${unfinished.error}` : overseerCompiled.error}
               hasExperiment={!!overseerCompiled.driverCode}
               modelName={model.properties.name}
               methodology={(() => {

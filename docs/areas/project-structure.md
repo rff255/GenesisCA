@@ -155,6 +155,7 @@ genesis-ca/
 │   │   ├── Live.module.css           # Splitter + restore-ear styles
 │   │   └── LiveViewportBar.module.css
 │   ├── simulator/
+│   │   ├── runningModel.ts           # The model that the simulator works with: the last one whose rules compile; the model as compilers and worker get it
 │   │   ├── SimulatorView.tsx         # Canvas rendering, zoom/pan, brush tool
 │   │   ├── glowGl.ts                 # WebGL2 halo accumulator for the 2D agent glow on the CPU-overlay path (ONE instanced draw into RGBA16F + one tonemap pass; the Canvas2D sprite path in SimulatorView is its fallback)
 │   │   ├── glowTone.ts               # The ONE definition of the glow tonemap (GLOW_TONE_EXPOSURE, the CPU log-encoding scale + transfer table) imported by every glow path
@@ -278,6 +279,7 @@ genesis-ca/
 │   ├── neighbor-search-gpu-page.mjs  # On a real card, in a page of the dev server, one sitting: the search, full lists, and what reading back costs Particle Life
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
+│   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card
 │   ├── search-models.mjs             # Shared by both: small models whose rules look for agents
 │   ├── verify-full-lists.mjs         # A list of agents that is full on the card: the real worker goes on in JavaScript, compared with a run there from the start; source-mutation controls; --write <file> for the page
 │   ├── wgsl-names.mjs               # Shared by harnesses: names a WGSL shader uses outside the block that declares them (a real card rejects those; Node cannot tell)

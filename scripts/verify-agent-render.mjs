@@ -1378,8 +1378,8 @@ section('B18 — 2D agent sprite billboard pass');
     'the 3D free-mode sphere pass draws no billboards');
   check('the A2 render layout reserves the sprite runs when the model has sprites [sprite]',
     /\{ gridDepth: renderDepth, sprites: \(m\.sprites\?\.length \?\? 0\) > 0 \}/.test(sv));
-  check('model.sprites is a dependency of the agent compile (it decides the layout) [sprite]',
-    /model\.centerBased, model\.sprites\]\);/.test(sv));
+  check('the agent compile takes its model as an argument and keeps none (sprites decide the layout) [sprite]',
+    /const compileAgentModel = useCallback\(\(m: CAModel\)/.test(sv) && !/(?<![.\w])model\./.test((/const compileAgentModel = useCallback\([\s\S]*?\n  \}, \[\]\);/.exec(sv)?.[0] ?? 'model.').replace(/\/\/.*/g, '')));
   check('the atlas is re-shipped on the agentRenderStatus ack [sprite]',
     /postAgentViz\(\);[\s\S]{0,400}?shipSpriteAtlasRef\.current\(\);/.test(sv),
     'a rebuilt surface has no atlas and the worker cannot re-apply a closed bitmap');

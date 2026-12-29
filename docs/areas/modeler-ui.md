@@ -419,9 +419,8 @@ crash (paste Kelp War's whole generation step into a fresh model → switch to t
   installed, and consulted by draw()'s recreate condition; the `ready:false` and
   transfer-failure branches now also RELEASE the transferred canvas. **Any future path that
   turns direct render off must release it too.**
-- **Defence in depth**: `safeCompileGraph` (module-scope, next to `withPipelineModel`) wraps
-  the JS reference compile at both call sites, and `compileAgentModel` wraps
-  `compileAgentGraph` — the WASM/WebGPU compiles were already try/caught at every call site,
+- **Defence in depth**: `compileCells` and `compileAgents` (runningModel.ts) wrap the JS reference
+  compiles — the WASM/WebGPU compiles were already try/caught at every call site,
   so these were the only compiles whose exceptions could reach React. An unexpected throw now
   becomes the red banner (`Compile failed: …`), never a white screen.
 

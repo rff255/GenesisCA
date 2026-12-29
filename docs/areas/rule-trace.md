@@ -521,7 +521,7 @@ frame). Three things must not drift:
    extracted so the soft-recompile arm and the trace build cannot drift. It carries the LIVE dims a
    simulator resize / image import set without touching model state.
 
-`buildTraceCodes()` is guarded like `safeCompileGraph` — a half-wired graph is a **supported** state in
+`buildTraceCodes()` is guarded like `compileCells` (runningModel.ts) — a half-wired graph is a **supported** state in
 Live and a throw out of here would unmount the app — and the agent compile receives the same stop-index
 base the engine's does. It runs **only while a target exists** (it is a second JS compile of the graph),
 and it is where `setTraceOrigin` publishes the origin tables to the store.
