@@ -237,6 +237,7 @@ import { bestMatch, usableFrom } from './quickAddPick';
 import { searchable } from './nodeSearch';
 import { ownedGraphName } from '../../model/stateMachine';
 import { StateDiagramEditor } from '../stateMachine/StateDiagramEditor';
+import { stepOfChange } from '../../model/pipelineSteps';
 import { pipelineOpen, setPipeline, usePipelineOpen } from '../pipeline/pipelineState';
 import { setShowAllAttributes, useShowAllAttributes } from '../stateMachine/attributeScope';
 import { innermost, pushSnapshot, setCurrentPlace, travel } from './graphHistory';
@@ -2225,7 +2226,9 @@ export function GraphEditorInner() {
     writeShownGraph();
     const to = travel(way, getModel());
     if (!to) return;
+    // A setting has no place in a graph: the pipeline opens the step that has it.
     if (!to.setting) setPipeline({ open: false });
+    else if (pipelineOpen()) { const changed = stepOfChange(getModel(), to.model); if (changed) setPipeline({ step: changed }); }
     restoreModel(to.model);
     setActiveGraphState(to.place.graph);
     setCurrentScope([...to.place.scope]); // a new array: the same place is loaded again too

@@ -70,6 +70,17 @@
 .added > .step.open { flex: 1 1 100%; }
 .sum { height: 8px; margin: 3px 12px 19px; border: 1px solid var(--color-text-tertiary); border-top: 0; text-align: center; line-height: 30px; font-size: var(--font-3xs); color: var(--color-text-tertiary); }
 
+/* The rows of Properties › Agents, not wider than they are there at most. */
+.rows { max-width: 420px; margin: var(--space-4) 0; }
+.rows [data-setting] * { white-space: normal; }
+.added > .add { flex: 0 0 auto; padding: 5px 0; }
+.added > .add:has(.menu) { flex-basis: 100%; }
+.menu { box-sizing: border-box; width: min(330px, 100%); margin-top: var(--space-2); padding: var(--space-2); border: 1px solid var(--color-widget-border); border-radius: 5px; background: var(--color-bg-elevated); }
+.menu button { display: block; width: 100%; padding: var(--space-2) var(--space-4); border: 0; border-radius: 3px; background: none; color: var(--color-text-primary); font: inherit; text-align: left; cursor: pointer; }
+.menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--color-accent-soft); outline: none; }
+.menu button:disabled { color: var(--color-text-tertiary); cursor: default; }
+.menu small { display: block; font-size: var(--font-3xs); color: var(--color-text-tertiary); }
+
 .unused { max-width: 1240px; margin: var(--space-8) auto 0; padding-top: var(--space-4); border-top: 1px solid var(--color-border-muted); color: var(--color-text-tertiary); }
 .unused > .title { display: block; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .unused > .title b, .unused > .title span { color: var(--color-text-tertiary); }

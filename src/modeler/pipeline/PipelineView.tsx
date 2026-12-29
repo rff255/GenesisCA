@@ -1,14 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModel } from '../../model/ModelContext';
 import type { Why } from '../../model/agentEffects';
 import { describeGenerationPipeline, describePipelineGroups, eventText } from '../../model/generationPipeline';
-import { ABOUT, cellsTouched, EXPECTED, pipelineParts, stepOfSetting, wayOut, WHERE, type PipelineStep, type Way } from '../../model/pipelineSteps';
+import { ABOUT, cellsTouched, EXPECTED, followed, pipelineParts, stepOfSetting, wayOut, WHERE, type PipelineStep, type Way } from '../../model/pipelineSteps';
 import { partText, whatToAdd, whyText } from '../../model/ruleNames';
 import type { CAModel } from '../../model/types';
 import { useGpuHere } from '../../model/useGpuHere';
 import { getLiveFocus, getLiveShown } from '../../live/liveState';
 import { isTypingTarget, overlayOwnsKeyboard } from '../../live/liveKeyboard';
-import { GoToSetting, openPart, Reasons, showAgentSetting } from '../panels/RuleLink';
+import { AgentSearchRow } from '../panels/AgentSearchRow';
+import { AttractionRow, AutoBondRow, BondsRow, ChargeRow, CollisionRow, GrowthRow, MotionRow, Numbers, SeedRows, SpringsRow, useMorePhysics } from '../panels/AgentSettingRows';
+import { openPart, Reasons, SettingsAt } from '../panels/RuleLink';
 import { LinkButton, openModelerPanel, showSetting } from '../panels/propertiesWidgets';
 import { openScope } from '../vpl/graphState';
 import { PRESENTATION_ONLY_EXPLAINER } from '../vpl/compiler/geometryTaint';
@@ -27,10 +29,11 @@ export function PipelineView() {
 }
 
 function Page() {
-  const { model, modelVersion } = useModel(), { step, unused } = usePipeline(), gpu = useGpuHere();
+  const { model, modelVersion } = useModel(), { step: asked, unused } = usePipeline(), gpu = useGpuHere();
   // Which cells are skipped depends on the engine, and that on the graphics card.
   const phases = useMemo(() => { void gpu; return describeGenerationPipeline(model); }, [model, gpu]);
-  const parts = useMemo(() => pipelineParts(phases, step), [phases, step]);
+  const step = followed(phases, asked), parts = useMemo(() => pipelineParts(phases, step), [phases, step]);
+  useEffect(() => { if (getPipeline().step === asked) setPipeline({ step }); }, [asked, step]);
   const page = useRef<HTMLDivElement>(null), [whyOrder, setWhyOrder] = useState(false);
 
   useLayoutEffect(() => {
@@ -58,7 +61,7 @@ function Page() {
   const list = (steps: PipelineStep[]): ReactNode => steps.map((s, i) => <Step key={s.phase.id} model={model} step={s} open={s.phase.id === step} next={i > 0} />);
   const { agents, cells } = parts, touched = agents && cells ? cellsTouched(model) : [];
   return (
-    <GoToSetting.Provider value={goToSetting}>
+    <SettingsAt.Provider value={IN_STEP}>
       <div className={styles.cover}><div ref={page} className={styles.page} data-pipeline tabIndex={-1}>
         <div className={styles.lead}>
           What happens in this model, in order.
@@ -90,12 +93,11 @@ function Page() {
                   <Movement model={model} open={step === 'forces'} seen={phases.some(p => p.presentation && p.state === 'on')}>
                     {list(agents.rounds.first)}
                     {agents.rounds.first.length > 0 && agents.rounds.added.length > 0 && <Arrow />}
-                    {agents.rounds.added.length > 0 && (
-                      <>
-                        <div className={styles.added}>{agents.rounds.added.map(s => <Step key={s.phase.id} model={model} step={s} open={s.phase.id === step} />)}</div>
-                        {agents.rounds.added.length > 1 && <div className={styles.sum}>added up</div>}
-                      </>
-                    )}
+                    <div className={styles.added}>
+                      {agents.rounds.added.map(s => <Step key={s.phase.id} model={model} step={s} open={s.phase.id === step} />)}
+                      <AddPhysics />
+                    </div>
+                    {agents.rounds.added.length > 1 && <div className={styles.sum}>added up</div>}
                     {agents.rounds.then.length > 0 && agents.rounds.first.length + agents.rounds.added.length > 0 && <Arrow />}
                     {list(agents.rounds.then)}
                     {agents.rounds.first.length + agents.rounds.added.length + agents.rounds.then.length === 0 && <p className={styles.quiet}>Nothing moves the agents. They move when a rule uses Apply Force or Set Velocity, or with physics.</p>}
@@ -121,15 +123,40 @@ function Page() {
         </div>
         <Unused model={model} steps={parts.unused} open={unused} />
       </div></div>
-    </GoToSetting.Provider>
+    </SettingsAt.Provider>
   );
 }
 
-/** A link to a setting opens the step that has it. */
+/** A link to a setting opens the step that has it, with the setting at hand. */
 function goToSetting(model: CAModel, row: string): void {
   const step = stepOfSetting(model, row);
-  if (step) setPipeline({ step }); else showAgentSetting(model, row);
+  if (!step) return; // each has one: test-generation-pipeline
+  setPipeline({ step });
+  focusSetting(row);
 }
+function focusSetting(row: string): void {
+  setTimeout(() => document.querySelector<HTMLElement>(`[data-pipeline] [data-setting="${row}"]`)?.querySelector<HTMLElement>('input, select, [aria-checked=true]')?.focus({ preventScroll: true }));
+}
+const IN_STEP = { goTo: goToSetting, follow: focusSetting };
+
+/** The settings of a step: the same rows as in Properties › Agents. */
+const ROWS: Readonly<Record<string, () => ReactNode>> = {
+  'start.room': () => <><BondsRow /><Numbers of="start.room" /></>,
+  'start.agents': () => <SeedRows />,
+  forces: () => <Numbers of="forces" />,
+  'agent.count': () => <Numbers of="agent.count" />,
+  'agent.charge': () => <ChargeRow />,
+  'agent.softCollision': () => <CollisionRow />,
+  'agent.attraction': () => <AttractionRow />,
+  'agent.springs': () => <SpringsRow alone />,
+  'agent.integrate': () => <><MotionRow /><Numbers of="agent.integrate" /></>,
+  'agent.growth': () => <GrowthRow />,
+  'agent.positional': () => <CollisionRow />,
+  'structural.divide': () => <Numbers of="structural.divide" />,
+};
+/** What the rows say themselves. */
+const REASONS_IN_ROWS: ReadonlySet<string> = new Set(['agent.integrate', 'agent.growth']);
+const DETAIL_IN_ROWS: ReadonlySet<string> = new Set(['start.room', 'start.agents', 'agent.charge', 'agent.softCollision', 'agent.attraction', 'agent.positional', 'agent.growth', 'structural.autoBond']);
 
 function Part({ title, note, loop, children }: { title: string; note?: string; loop?: boolean; children: ReactNode }) {
   return (
@@ -158,7 +185,7 @@ function Movement({ model, open, seen, children }: { model: CAModel; open: boole
         <div className={styles.body}>
           <p>Everything in this frame is done again in each round. Rules, growth, age, bonds, deaths and divisions happen once in a generation.</p>
           {seen && <p>{PRESENTATION_ONLY_EXPLAINER}</p>}
-          <Settings model={model} id="forces" />
+          <Settings model={model} id="forces" said={[]} />
         </div>
       )}
       {children}
@@ -181,7 +208,7 @@ function Step({ model, step: { phase, also }, open, next }: { model: CAModel; st
             <Chevron open={open} /><b>{title}</b>{' '}
             {state === 'on' ? short && <span>{short}</span> : missing
               ? <span>{EXPECTED.has(id) ? 'There is none yet' : 'Not used now'}</span>
-              : <span className={styles.warn}>⚠ {whyText(model, why[0]!)}</span>}
+              : !open && <span className={styles.warn}>⚠ {whyText(model, why[0]!)}</span>}
           </button>
           {state === 'on' && !short && reasons.length > 0 && <span className={styles.links}><Reasons model={model} reasons={reasons} /></span>}
           {events.length === 1 && <LinkButton onClick={() => openPart(model, events[0]!.place)} title={`Show it: ${partText(model, { node: events[0]!.type, place: events[0]!.place })}`}>Open ›</LinkButton>}
@@ -192,14 +219,16 @@ function Step({ model, step: { phase, also }, open, next }: { model: CAModel; st
         {open && (
           <div className={styles.body}>
             <p>{ABOUT[id]}</p>
-            {state !== 'on' && why.map((w, i) => <p key={i} className={state === 'idle' ? styles.warn : ''}>{state === 'idle' && '⚠ '}{whyText(model, w)}. <Out model={model} why={w} /></p>)}
+            {state !== 'on' && why.filter(w => state === 'off' || !('byHand' in w) || stepOfSetting(model, w.byHand) !== id).map((w, i) => (
+              <p key={i} className={state === 'idle' ? styles.warn : ''}>{state === 'idle' && '⚠ '}{whyText(model, w)}. <Out model={model} why={w} here={id} /></p>
+            ))}
             {events.length > 1 && events.map((e, i) => (
               <div key={i}><LinkButton onClick={() => openPart(model, e.place)} title={`Show it: ${partText(model, { node: e.type, place: e.place })}`}>{eventText(model, e)} ›</LinkButton>{e.empty && <span className={styles.quiet}> Nothing is connected to it</span>}</div>
             ))}
-            {state !== 'off' && reasons.length > 0 && <p className={styles.quiet}>Because of <Reasons model={model} reasons={reasons} /></p>}
-            {state !== 'off' && detail && detail !== short && <p className={styles.quiet}>{detail[0]!.toUpperCase() + detail.slice(1)}.</p>}
+            {state !== 'off' && reasons.length > 0 && !REASONS_IN_ROWS.has(id) && <p className={styles.quiet}>Because of <Reasons model={model} reasons={reasons} /></p>}
+            {state !== 'off' && detail && detail !== short && !DETAIL_IN_ROWS.has(id) && <p className={styles.quiet}>{/^\w\w/.test(detail) ? detail[0]!.toUpperCase() + detail.slice(1) : detail}.</p>}
             {also.length > 0 && <p className={styles.quiet}>Also here: {also.map(p => p.title.toLowerCase()).join(', ')}.</p>}
-            <Settings model={model} id={id} />
+            <Settings model={model} id={id} said={why} />
           </div>
         )}
       </div>
@@ -207,20 +236,60 @@ function Step({ model, step: { phase, also }, open, next }: { model: CAModel; st
   );
 }
 
-/** Where one changes the numbers of a step. */
-function Settings({ model, id }: { model: CAModel; id: string }) {
-  const agents = ['start.room', 'start.agents', 'forces', 'structural.autoBond'].includes(id) || /^agent\.(count|charge|softCollision|attraction|springs|integrate|growth|positional)$/.test(id);
+/** What one can change in a step, here or, if it is not of the agents, elsewhere. */
+function Settings({ model, id, said }: { model: CAModel; id: string; said: readonly Why[] }) {
+  const at = useMemo(() => ({ ...IN_STEP, said }), [said]);
+  const rows = id === 'agent.spatialHash' ? <AgentSearchRow model={model} />
+    : id === 'structural.autoBond' ? model.centerBased?.choices?.springs && <AutoBondRow /> : ROWS[id]?.();
   return (
-    <>
-      {agents && <p><LinkButton onClick={() => { openModelerPanel('properties', 'agents'); }}>Change it in Properties, Agents ›</LinkButton></p>}
+    <SettingsAt.Provider value={at}>
+      {rows && <div className={styles.rows}>{rows}</div>}
       {WHERE[id] && <p className={styles.quiet}>Change it: {WHERE[id].map((w, i) => <span key={i}>{i > 0 && ', '}<WayLink model={model} way={w} /></span>)}</p>}
-    </>
+    </SettingsAt.Provider>
+  );
+}
+
+/** The physics that the model does not have, in the frame where most of it works. */
+function AddPhysics() {
+  const more = useMorePhysics(), [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')?.focus();
+    const away = (e: PointerEvent): void => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  }, [open]);
+  if (more.length === 0) return null;
+  const close = (): void => { setOpen(false); box.current?.querySelector('button')?.focus(); };
+  const onKey = (e: React.KeyboardEvent): void => {
+    if (!open) return;
+    const items = [...box.current!.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)')], at = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  return (
+    <div className={styles.add} ref={box} onKeyDown={onKey}>
+      <LinkButton onClick={() => setOpen(!open)} title="Physics that needs no rule">+ Add physics ▾</LinkButton>
+      {open && (
+        <div className={styles.menu} role="menu">
+          {more.map(({ step, name, add, not }) => (
+            <button key={step} type="button" role="menuitem" disabled={!!not} title={not ?? ABOUT[step]} onClick={() => { add(); setOpen(false); setPipeline({ step }); }}>
+              {name}<small>{not ?? ABOUT[step]}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
 function WayLink({ model, way }: { model: CAModel; way: Way }) {
+  const { goTo } = useContext(SettingsAt);
   if ('rules' in way) return <LinkButton onClick={() => openScope?.(way.rules, ['root'])}>Open the rules of the {way.rules} ›</LinkButton>;
-  if ('setting' in way) return <LinkButton onClick={() => showAgentSetting(model, way.setting)} title="Open Properties, Agents">Change it ›</LinkButton>;
+  if ('setting' in way) return <LinkButton onClick={() => goTo(model, way.setting)} title="Show the setting">Change it ›</LinkButton>;
   const go = (): void => {
     if (way.panel !== 'properties') { openModelerPanel(way.panel); return; }
     openModelerPanel('properties', way.tab);
@@ -229,9 +298,9 @@ function WayLink({ model, way }: { model: CAModel; way: Way }) {
   return <LinkButton onClick={go} title={way.panel === 'properties' ? 'Show it in Properties' : 'Open the panel'}>{way.name} ›</LinkButton>;
 }
 
-/** What to do about it. */
-function Out({ model, why }: { model: CAModel; why: Why }) {
-  const way = wayOut(model, why), add = whatToAdd(why);
+/** What to do about it. `here`: the open step around it, whose own settings need no link. */
+function Out({ model, why, here }: { model: CAModel; why: Why; here?: string }) {
+  const found = wayOut(model, why), way = found && 'setting' in found && stepOfSetting(model, found.setting) === here ? undefined : found, add = whatToAdd(why);
   return <>{add && `${add}. `}{way && <WayLink model={model} way={way} />}</>;
 }
 

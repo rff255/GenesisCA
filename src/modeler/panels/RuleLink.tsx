@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from 'react';
 import { rulesOf } from '../../model/diagramEdits';
-import { numbersInUse, ownerOf, type AgentNumber } from '../../model/agentEffects';
+import type { Why } from '../../model/agentEffects';
 import type { AgentReason } from '../../model/agentSettings';
 import { partName, partText, PHYSICS_NAME } from '../../model/ruleNames';
 import type { RulePlace } from '../../model/ruleScan';
@@ -21,23 +21,23 @@ export function openPart(model: CAModel, { rules, diagram, arrow, graphs, node }
   setTimeout(open);
 }
 
-/** The sections of Properties › Agents: of the menus and boxes, and of the numbers of each step. */
-const SECTION: Readonly<Record<string, string>> = {
-  motion: 'agents.rules', bonds: 'agents.rules', growth: 'agents.rules', seedPattern: 'agents.start', seedCount: 'agents.start',
-  'start.room': 'agents.limits', forces: 'agents.limits', 'start.agents': 'agents.start', 'agent.integrate': 'agents.motion',
-  'agent.count': 'agents.rules', 'structural.divide': 'agents.rules', 'agent.growth': 'agents.rules',
-};
-/** Show a setting of the agents, by its `data-setting`, in Properties › Agents. */
-export function showAgentSetting(model: CAModel, row: string): void {
-  openModelerPanel('properties', 'agents');
-  const owner = numbersInUse(model).has(row as AgentNumber) ? ownerOf(row as AgentNumber, model) : '';
-  setTimeout(() => showSetting(SECTION[row] ?? SECTION[owner] ?? 'agents.physics', row));
+/** Show a setting of the agents that another row of Properties › Agents names. */
+function showRow(_model: CAModel, row: string): void {
+  showSetting(row === 'momentum' ? 'agents.motion' : row === 'maxBonds' ? 'agents.limits' : 'agents.physics', row);
 }
-/** Where a link to a setting goes. The pipeline opens the step that has it instead. */
-export const GoToSetting = createContext<((model: CAModel, row: string) => void)>(showAgentSetting);
+/** Where the rows of the settings stand. */
+export interface SettingsPlace {
+  /** Where a link to a setting goes: the pipeline opens the step that has it. */
+  goTo: (model: CAModel, row: string) => void;
+  /** This choice can move the setting to another step: keep the focus on it. */
+  follow?: (row: string) => void;
+  /** The step around the rows says why it does nothing, so they need not. */
+  said?: readonly Why[];
+}
+export const SettingsAt = createContext<SettingsPlace>({ goTo: showRow });
 
 function ReasonLink({ model, reason, full = false }: { model: CAModel; reason: AgentReason; full?: boolean }) {
-  const goTo = useContext(GoToSetting);
+  const { goTo } = useContext(SettingsAt);
   if ('physics' in reason) return <LinkButton onClick={() => goTo(model, reason.physics)} title="Show it">{PHYSICS_NAME[reason.physics]} ›</LinkButton>;
   const text = partText(model, reason);
   return <LinkButton onClick={() => openPart(model, reason.place)} title={`Show it: ${text}`}>{full ? text : partName(model, reason)} ›</LinkButton>;

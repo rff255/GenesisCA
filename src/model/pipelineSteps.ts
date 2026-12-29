@@ -149,6 +149,27 @@ export function wayOut(model: CAModel, why: Why): Way | undefined {
 }
 const NUMBER_OF: Readonly<Record<string, string>> = { attractionRange: 'interactionRange', someBondStiffness: 'bondStiffness', weightOfBonds: 'bondStiffness' };
 
+/** The step that has what is different between two settings of the agents: after an undo it is opened. */
+export function stepOfChange(before: CAModel, after: CAModel): string | undefined {
+  const [a, b] = [before.centerBased, after.centerBased] as [Record<string, unknown> | undefined, Record<string, unknown> | undefined];
+  const changed = (x: Record<string, unknown> | undefined, y: Record<string, unknown> | undefined): string[] =>
+    [...new Set([...Object.keys(x ?? {}), ...Object.keys(y ?? {})])].filter(k => JSON.stringify(x?.[k]) !== JSON.stringify(y?.[k]));
+  const keys = [...changed(before.centerBased?.choices as Record<string, unknown>, after.centerBased?.choices as Record<string, unknown>), ...changed(a, b)];
+  for (const k of keys) {
+    // Where it is on, or read, now or before.
+    const own = k === 'collision' ? stepOfSetting(after.centerBased?.choices?.collision ? after : before, k) : stepOfSetting(after, k) ?? stepOfSetting(before, k);
+    if (own) return own;
+  }
+  return undefined;
+}
+
+/** Soft and hard collision are one setting in two steps: the open one goes along with the choice. */
+export function followed(phases: PipelinePhase[], step: string | null): string | null {
+  const other = step === 'agent.softCollision' ? 'agent.positional' : step === 'agent.positional' ? 'agent.softCollision' : undefined;
+  const has = (id: string): boolean => phases.some(p => p.id === id && p.state !== 'off');
+  return other && !has(step!) && has(other) ? other : step;
+}
+
 /** The step that has a setting of the agents (its `data-setting`). */
 export function stepOfSetting(model: CAModel, row: string): string | undefined {
   if (row === 'collision') return model.centerBased?.choices?.collision === 'positional' ? 'agent.positional' : 'agent.softCollision';
@@ -156,5 +177,5 @@ export function stepOfSetting(model: CAModel, row: string): string | undefined {
 }
 const STEP_OF: Readonly<Record<string, string>> = {
   motion: 'agent.integrate', bonds: 'start.room', growth: 'agent.growth', seedPattern: 'start.agents', seedCount: 'start.agents',
-  attraction: 'agent.attraction', charge: 'agent.charge', springs: 'agent.springs', autoBond: 'structural.autoBond',
+  attraction: 'agent.attraction', charge: 'agent.charge', chargeRange: 'agent.charge', springs: 'agent.springs', autoBond: 'structural.autoBond',
 };

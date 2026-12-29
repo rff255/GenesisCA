@@ -1,6 +1,7 @@
 // THE PIPELINE TAB (src/modeler/pipeline/) in the REAL app, in a browser without a window and WITHOUT
 // a graphics card: that nothing typed or dropped there reaches the graph below it, where its links
-// go, that it follows an edit, and that it fits a narrow page. What it says about a model is held
+// go, that it follows an edit, that the settings in its steps and those of Properties are the same,
+// and that it fits a narrow page. What it says about a model is held
 // by test-generation-pipeline.mjs.
 //
 //   node scripts/verify-app-pipeline.mjs [--run] [--only="the links"]    (--run: without the controls)
@@ -11,7 +12,7 @@ import { startApp } from './help/app.mjs';
 import { panel } from './help/panels.mjs';
 import { attribute, graph, macro, machine, modelOf, STEP } from './search-models.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), EDITOR = 'src/modeler/vpl/GraphEditor.tsx', VIEW = 'src/modeler/pipeline/PipelineView.tsx', LINK = 'src/modeler/panels/RuleLink.tsx';
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), EDITOR = 'src/modeler/vpl/GraphEditor.tsx', VIEW = 'src/modeler/pipeline/PipelineView.tsx', LINK = 'src/modeler/panels/RuleLink.tsx', ROWS = 'src/modeler/panels/AgentSettingRows.tsx';
 /** The faults of the controls, one run for each: [file, from, to, the checks that must then fail]. */
 const FAULTS = [
   [EDITOR, 'pipelineOpen() || !!diagramOfScope', '!!diagramOfScope', ['the graph below']],
@@ -19,10 +20,16 @@ const FAULTS = [
   ['src/modeler/stateMachine/StateDiagramCanvas.tsx', 'if (pipelineOpen()) return;', '', ['the diagram below']],
   [EDITOR, 'if (!to.setting) setPipeline({ open: false });', '', ['the graph below']],
   [LINK, 'rulesOf(model, diagram) : rules ??', 'rulesOf(model, diagram) :', ['the links']],
-  [LINK, "seedPattern: 'agents.start'", "seedPattern: 'agents.physics'", ['the ways']],
+  ['src/model/pipelineSteps.ts', "seedPattern: 'start.agents'", "seedPattern: 'start.room'", ['the ways']],
   [EDITOR, 'if (currentScopeRef.current.length > 1) changeScope', 'if (false) changeScope', ['the tabs']],
   ['src/modeler/ModelerView.tsx', 'activeRightPanel = inPipeline ? null :', 'activeRightPanel =', ['the tabs']],
-  [VIEW, 'pipelineParts(phases, step)', 'pipelineParts(phases)', ['an edit']],
+  [VIEW, 'pipelineParts(phases, step)', 'pipelineParts(phases)', ['an edit', 'a change there']],
+  [VIEW, 'goTo: goToSetting, follow', 'goTo: () => {}, follow', ['a change there']],
+  [VIEW, 'followed(phases, asked)', 'asked', ['a change there']],
+  ['src/model/pipelineSteps.ts', "if (own) return own;", "if (own) return undefined;", ['two fields']],
+  [ROWS, 'numbersInUse(model), low = lowNumbers(model), { said }', 'numbersInUse(model), low = lowNumbers(model), { said: _ } = useContext(SettingsAt), said = undefined as readonly Why[] | undefined, { goTo: __ }', ['a change there']],
+  [VIEW, "'structural.divide': () => <Numbers of=\"structural.divide\" />,", '', ['every number']],
+  [ROWS, "strength('adhesionStiffness', true)", "{}", ['add physics']],
   ['src/modeler/pipeline/Pipeline.module.css', '@container (max-width: 860px)', '@container (max-width: 1px)', ['narrow']],
 ];
 
@@ -158,7 +165,7 @@ async function run(fault, only) {
           const ok = rulesOf ? now.toLowerCase().includes(`[${rulesOf}]`) : focus !== '' || /Mappings|Indicators/i.test(label);
           if (!ok) bad.push(`${id} "${label}": ${now}, "${focus}", "${open}"`);
         }
-        if (await app.eval(id => document.querySelectorAll(`[data-off="${id}"] button`).length, id) === 0 && (await inPipeline())) bad.push(`${id} has no link`);
+        if (await app.eval(id => { const at = document.querySelector(`[data-off="${id}"]`); return !!at && !at.querySelector('button'); }, id)) bad.push(`${id} has no link`);
       }
     }
     return bad.join('; ');
@@ -193,10 +200,106 @@ async function run(fault, only) {
     const expanded = await app.eval(() => document.querySelectorAll('[data-pipeline] [aria-expanded=true]').length);
     return wrong([[/Not used now/.test(now) && /No rule uses Apply Force/.test(now), `switched off: "${now}"`], [gone === '' && stays, `closed: "${gone}", the tab ${stays}`], [/There is none yet/.test(none) && /Open the rules of the agents/.test(none), `no rule: "${none}"`], [expanded === 0, `${expanded} open in another model`]]);
   });
+  const config = () => app.eval(() => { const { choices, repulsionStiffness, adhesionStiffness, maxBonds, momentum } = window.__edited().centerBased; return { choices, repulsionStiffness, adhesionStiffness, maxBonds, momentum }; });
+  const type = async (css, value) => { await app.eval(css => { const i = document.querySelector(css); i.focus(); i.select(); }, css); await app.type(value); await app.sleep(300); };
+  const value = css => app.eval(css => document.querySelector(css)?.value ?? 'none', css);
+  const choose = async (css, v) => { await app.eval((css, v) => { const s = document.querySelector(css); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }, css, v); await app.sleep(400); };
+  const agentsTab = async () => { await panel(app, 'Properties'); await app.click('Agents', { root: 'css:[role=tablist]' }); await app.sleep(200); };
+  const isOpen = () => app.eval(() => [...document.querySelectorAll('[data-pipeline] [data-step] > div > button[aria-expanded=true], [data-pipeline] [data-step=forces] > button[aria-expanded=true]')].map(b => b.closest('[data-step]').dataset.step).join());
+  await check('add physics', async () => {
+    // From the menu, with the same start values as in Properties; what is there is not in the menu.
+    await load({ ...both(), centerBased: { ...AGENTS, adhesionStiffness: 0 } }); await tab('Pipeline');
+    const menu = async () => { await press('[data-pipeline]', '+ Add physics'); return app.eval(() => [...document.querySelectorAll('[data-pipeline] [role=menuitem]')].map(b => `${b.firstChild.data}${b.disabled ? ` (${b.title})` : ''}`)); };
+    const first = await menu();
+    await app.key('ArrowDown'); await app.key('ArrowDown'); await app.key('Enter'); await app.sleep(400);
+    const [added, now] = [await config(), await isOpen()];
+    const second = await menu();
+    await app.key('Escape'); await app.sleep(200);
+    const closed = await app.eval(() => !document.querySelector('[data-pipeline] [role=menu]')), still = await isOpen();
+    await edit("m => ({ ...m, centerBased: { ...m.centerBased, choices: { motion: 'static' } } })");
+    const grey = await menu();
+    await edit("m => ({ ...m, centerBased: { ...m.centerBased, choices: { collision: 'soft', attraction: true, charge: true, springs: true }, autoBond: true } })");
+    const none = await app.eval(() => [...document.querySelectorAll('[data-pipeline] button')].some(b => b.textContent.startsWith('+ Add')));
+    return wrong([[first.join() === 'Collision, soft,Collision, hard,Attraction,Charge,Springs', `the menu: ${first.join()}`], [added.choices.attraction === true && added.adhesionStiffness > 0 && now === 'agent.attraction', `added: ${JSON.stringify(added)}, open: ${now}`],
+      [!second.includes('Attraction') && second.includes('Charge'), `then: ${second.join()}`], [closed && still === 'agent.attraction', `Escape: the menu ${closed}, open ${still}`],
+      [/^Collision, soft \(Motion is set by hand to Static/.test(grey[0]) && grey.includes('Collision, hard') && grey.includes('Springs'), `by hand: ${grey.join()}`], [!none, 'the button is there although everything is on']]);
+  });
+  await check('two fields', async () => {
+    // The same number in Properties and in the step: each shows what is typed in the other, also after an undo.
+    await load({ ...both(), centerBased: { ...AGENTS, repulsionStiffness: 2, choices: { collision: 'soft' } } }); await agentsTab(); await tab('Pipeline'); await open('agent.softCollision');
+    const here = `${step('agent.softCollision')} [data-setting="repulsionStiffness"] input`, there = '[data-section="agents.physics"] [data-setting="repulsionStiffness"] input';
+    const seen = async () => [await value(here), await value(there), (await config()).repulsionStiffness].join(' ');
+    const start = await seen();
+    await type(here, '3.5'); const one = await seen();
+    await app.key('Ctrl+z'); await app.sleep(300); const inside = await seen(); // still in the field
+    await type(here, '3.5'); await blur(); await app.sleep(1200);
+    await type(there, '4'); const two = await seen();
+    await blur(); await open('agent.integrate');
+    await app.key('Ctrl+z'); await app.sleep(500); const back = await seen(), opened = await isOpen();
+    await app.key('Ctrl+y'); await app.sleep(500); const again = await seen();
+    // The step that an undo changes may be gone by then.
+    await app.eval(css => document.querySelector(css).click(), `${step('agent.softCollision')} button`); await app.sleep(200);
+    await choose('[data-section="agents.physics"] select[aria-label="Collision"]', 'off');
+    const off = await text(step('agent.softCollision'));
+    await blur(); await app.key('Ctrl+z'); await app.sleep(500);
+    const on = await isOpen(), fine = (await config()).choices.collision;
+    return wrong([[start === '2 2 2', `at first ${start}`], [one === '3.5 3.5 3.5', `typed in the step: ${one}`], [new Set(inside.split(' ')).size === 1, `an undo inside the field: ${inside}`], [two === '4 4 4', `typed in Properties: ${two}`],
+      [back === '3.5 3.5 3.5' && opened === 'agent.softCollision', `undo: ${back}, open ${opened}`], [again === '4 4 4', `redo: ${again}`], [off === '', `off and closed: "${off}"`], [on === 'agent.softCollision' && fine === 'soft', `undo: open ${on}, ${fine}`]]);
+  });
+  await check('a change there', async () => {
+    // Switched off in its own step it stays, with the box; a reason is said once; links open the step that has the number.
+    await load({ ...both(), centerBased: { ...AGENTS, adhesionStiffness: 0, choices: { attraction: true } } }); await tab('Pipeline'); await open('agent.attraction');
+    const zero = await text(step('agent.attraction')), box = `${step('agent.attraction')} input[type=checkbox]`;
+    await app.eval(css => document.querySelector(css).click(), box); await app.sleep(400);
+    const off = await text(step('agent.attraction'));
+    await app.eval(css => document.querySelector(css).click(), box); await app.sleep(400);
+    const on = await config();
+    // Soft and hard are two steps with one choice: the open one goes along, and the choice keeps the focus.
+    const collision = `[data-pipeline] select[aria-label="Collision"]`, went = [];
+    await edit("m => ({ ...m, centerBased: { ...m.centerBased, choices: { collision: 'soft' } } })"); await open('agent.softCollision');
+    for (const v of ['positional', 'off', 'soft']) { await app.eval(css => document.querySelector(css).focus(), collision); await choose(collision, v); went.push(`${await isOpen()} ${await app.eval(css => document.activeElement === document.querySelector(css), collision)}`); }
+    const steer = (m, type) => ({ ...m, agentGraphNodes: m.agentGraphNodes.map(n => (n.id === 'a2' ? { ...n, data: { nodeType: type, config: type === 'formBond' ? { _port_targetAgent: '1' } : { _port_vx: '1' } } } : n)) });
+    const focus = () => app.eval(() => document.activeElement?.closest('[data-pipeline] [data-setting]')?.dataset.setting ?? '');
+    await load(steer({ ...both(), centerBased: { ...AGENTS, momentum: 0, choices: { collision: 'soft' } } }, 'setVelocity')); await tab('Pipeline'); await open('agent.integrate');
+    await press(`${step('agent.integrate')} [data-setting=motion]`, 'Momentum'); const one = await focus();
+    await load(steer({ ...both(), centerBased: { ...AGENTS, maxBonds: 0, choices: { bonds: true } } }, 'formBond')); await tab('Pipeline');
+    const drain = await text(step('structural.drain')); await open('structural.drain'); await press(step('structural.drain'), 'Change it'); const two = [await focus(), await isOpen()].join(' ');
+    const before = await tabs();
+    return wrong([[zero.split('A Strength of 0 holds nothing together').length === 2, `a strength of 0: "${zero}"`], [/Not used now.*Attraction is off/.test(off), `off: "${off}"`], [on.choices.attraction && on.adhesionStiffness > 0, `on again: ${JSON.stringify(on)}`],
+      [went.join() === 'agent.positional true,agent.positional true,agent.softCollision true', `hard, off, soft: ${went.join()}`],
+      [one === 'momentum', `Momentum › goes to "${one}"`], [/room/.test(drain) || /Max bonds/.test(drain), `no room: "${drain}"`], [two === 'maxBonds start.room' && /\[Pipeline\]/.test(before), `its way: ${two}, ${before}`]]);
+  });
+  await check('every number', async () => {
+    // Each number of Properties, Agents is in one step, and none is in two. Real models: one with division, one with charge, one that counts neighbors.
+    const bad = [];
+    for (const model of ['Organism', 'Growing Graphs', 'Morphogenesis - 3D Tissue']) {
+      await load(model); await agentsTab();
+      await app.eval(() => { for (const id of ['agents.start', 'agents.limits']) if (!document.querySelector(`[data-section="${id}"] input`)) document.querySelector(`[data-section="${id}"] [class*=ectionTitle]`)?.click(); }); await app.sleep(200);
+      const numbers = root => app.eval(css => [...document.querySelectorAll(`${css} [data-setting]`)].filter(e => e.querySelector('input[type=number], input[inputmode]') && !e.querySelector('[data-setting]')).map(e => e.dataset.setting), root);
+      const want = [...new Set(await numbers('[data-section]'))].sort();
+      await tab('Pipeline');
+      const got = [];
+      for (const id of await app.eval(() => [...document.querySelectorAll('[data-pipeline] [data-step]')].map(e => e.dataset.step))) { if ((await isOpen()) !== id) await open(id); got.push(...(await numbers('[data-pipeline]'))); }
+      // First agents that a rule makes: the step is in the list of what is not used, and opens from there.
+      if (!got.includes('seedCount')) { await press('[data-unused]', 'Not used'); await press('[data-off="start.agents"]', 'Change it'); got.push(...(await numbers('[data-pipeline]'))); }
+      if (want.length < 8 || got.sort().join() !== want.join()) bad.push(`${model}: Properties has ${want.join()}, the steps ${got.join()}`);
+    }
+    return bad.join('; ');
+  });
+  await check('in Live', async () => {
+    // A number that starts the world again asks there too, and the field stays in use.
+    await load({ ...both(), centerBased: { ...AGENTS, choices: {} } }); await app.mode('Live'); await app.sleep(700); await tab('Pipeline'); await open('start.room');
+    const css = `${step('start.room')} [data-setting="maxAgents"] input`;
+    await type(css, '70');
+    const [asks, focus] = [await text('[data-rebuild-causes]'), await app.eval(css => document.activeElement === document.querySelector(css), css)];
+    await blur(); await app.key('Ctrl+z'); await app.sleep(500);
+    const [after, back] = [await text('[data-rebuild-causes]'), await value(css)];
+    return wrong([[/70|agents/i.test(asks), `it asks "${asks}"`], [focus, 'the field lost the focus'], [after === '' && back === '60', `undone: "${after}", ${back}`]]);
+  });
   await check('narrow', async () => {
     const bad = [];
     for (const model of ['Growing Graphs', both()]) {
-      await load(model); await tab('Pipeline'); await press('[data-pipeline]', 'Why this order?'); await press('[data-unused]', 'Not used');
+      await load(model); await tab('Pipeline'); await press('[data-pipeline]', 'Why this order?'); await press('[data-unused]', 'Not used'); await open('agent.integrate');
       await app.eval(() => [...document.querySelectorAll('button')].find(b => b.title === 'Close panel')?.click());
       for (const width of [420, 760, 1400]) for (const theme of ['nocturne', 'blender']) {
         await app.size(width, 800, 1);

@@ -9,7 +9,7 @@ import { countsInRange, hiddenStiffness, lowNumbers, numbersInUse, ownerOf, stop
 import { agentSettings, settingsOf, type AgentSetting } from '../../model/agentSettings';
 import { lowText, MOTION_NAME, whyText } from '../../model/ruleNames';
 import { NumberField } from '../vpl/widgets/InlineWidgets';
-import { GoToSetting, Reasons } from './RuleLink';
+import { Reasons, SettingsAt } from './RuleLink';
 import { CheckRow, Field, FieldRow, Hint, LinkButton, Segmented, SubBlock } from './propertiesWidgets';
 import styles from './PanelContent.module.css';
 
@@ -90,7 +90,7 @@ const NO_WARNING: ReadonlySet<LowNumber> = new Set(['someBondStiffness', 'weight
 
 /** The numbers of one step that the engine reads now. */
 export function Numbers({ of }: { of: NumberOwner }) {
-  const { model, cfg, update } = useEdit(), used = numbersInUse(model), low = lowNumbers(model);
+  const { model, cfg, update } = useEdit(), used = numbersInUse(model), low = lowNumbers(model), { said } = useContext(SettingsAt);
   const value = (k: AgentNumber): number | undefined => (k === 'layoutIterations' ? layoutIterationsOf(cfg) : k === 'chargeTheta' ? chargeThetaOf(cfg)
     : k !== 'chargeMaxDist' ? cbNum(cfg, k as 'maxAgents') : chargeRangeOf(cfg) === 'global' ? cfg?.chargeMaxDist || undefined : chargeMaxDistOf(cfg));
   return ORDER.filter(k => used.has(k) && ownerOf(k, model) === of).map(k => {
@@ -104,7 +104,7 @@ export function Numbers({ of }: { of: NumberOwner }) {
             onNumber={n => update({ [k]: n })} onClear={k === 'chargeMaxDist' || k === 'chargeTheta' ? () => update({ [k]: undefined }) : undefined}
           />
         </FieldRow>
-        {is && !SAID_ABOVE.has(is) && (NO_WARNING.has(is) ? <Hint>{lowText(is)}.</Hint> : <Hint warn>⚠ {lowText(is)}.</Hint>)}
+        {is && !SAID_ABOVE.has(is) && !said?.some(w => 'low' in w && w.low === is) && (NO_WARNING.has(is) ? <Hint>{lowText(is)}.</Hint> : <Hint warn>⚠ {lowText(is)}.</Hint>)}
         {k === 'timeStep' && <StableStep />}
       </div>
     );
@@ -141,7 +141,7 @@ function Origin<T extends string | boolean>({ name, setting: s, text, none }: { 
 }
 
 export function MotionRow() {
-  const { model, choose } = useEdit(), { motion } = agentSettings(model), lost = withoutEffect(model), goTo = useContext(GoToSetting);
+  const { model, choose } = useEdit(), { motion } = agentSettings(model), lost = withoutEffect(model), { goTo } = useContext(SettingsAt);
   return (
     <div data-setting="motion">
       <FieldRow label="Motion" title={'How agents move.\n\n• Static: only Set Agent Position moves them.\n• Velocity: they keep the velocity that a rule sets.\n• Force: what pushes and pulls them adds up.\n\nAutomatic follows your rules and the physics below. Another value stays as it is, also when the rules change.'}>
@@ -163,7 +163,7 @@ export function MotionRow() {
 }
 
 export function BondsRow() {
-  const { model, cfg, choose } = useEdit(), { bonds } = agentSettings(model), lost = withoutEffect(model), goTo = useContext(GoToSetting);
+  const { model, cfg, choose } = useEdit(), { bonds } = agentSettings(model), lost = withoutEffect(model), { goTo } = useContext(SettingsAt);
   const text = (v: BondsMode) => (v === 'off' ? 'None' : 'On');
   return (
     <div data-setting="bonds">
@@ -208,25 +208,26 @@ export function GrowthRow() {
 const START = { repulsionStiffness: CENTER_BASED_DEFAULTS.repulsionStiffness, adhesionStiffness: 0.4, bondStiffness: CENTER_BASED_DEFAULTS.bondStiffness, chargeStrength: CENTER_BASED_DEFAULTS.chargeStrength };
 /** Physics as a menu or a box: what stops it, why it cannot be added now, and its strength when it is. */
 function usePhysics() {
-  const edit = useEdit(), { model, cfg } = edit, stopped = stoppedBy(model);
+  const edit = useEdit(), { model, cfg } = edit, stopped = stoppedBy(model), { said } = useContext(SettingsAt);
   return {
-    ...edit, stopped,
+    ...edit, stopped, said,
     noForces: stopped.forces && `${whyText(model, stopped.forces)}, where nothing pushes or pulls. Set it to Automatic or Force to use this.`,
     noBonds: stopped.bonds && 'byHand' in stopped.bonds ? `${whyText(model, stopped.bonds)}. Set them to Automatic or On to use this.` : undefined,
     /** With a strength of 0 it would do nothing. */
     strength: (k: keyof typeof START, on: boolean): Partial<CenterBasedConfig> => (on && cbNum(cfg, k) === 0 ? { [k]: START[k] } : {}),
-    idle: (on: boolean, what = 'Without effect'): ReactNode => on && stopped.forces && <Hint warn>⚠ {what}: {whyText(model, stopped.forces)}.</Hint>,
+    idle: (on: boolean, what = 'Without effect'): ReactNode => on && !said && stopped.forces && <Hint warn>⚠ {what}: {whyText(model, stopped.forces)}.</Hint>,
   };
 }
 
 export function CollisionRow() {
+  const { follow } = useContext(SettingsAt);
   const { choices, choose, noForces, strength, idle } = usePhysics(), collision = choices.collision ?? 'off';
   return (
     <div data-setting="collision">
       <FieldRow label="Collision" title={'What happens when agents overlap.\n\n• Soft: a force pushes them apart.\n• Hard: they are moved apart at the end of the step, so they hardly overlap.'}>
         <select
           className={`${styles.selectInput} ${styles.selectSmall}`} aria-label="Collision" value={collision}
-          onChange={e => { const v = e.target.value; choose({ collision: v === 'soft' || v === 'positional' ? v : undefined }, strength('repulsionStiffness', v === 'soft')); }}
+          onChange={e => { const v = e.target.value; choose({ collision: v === 'soft' || v === 'positional' ? v : undefined }, strength('repulsionStiffness', v === 'soft')); follow?.('collision'); }}
         >
           <option value="off">Off</option>
           <option value="soft" disabled={!!noForces && collision !== 'soft'} title={noForces}>Soft</option>
@@ -279,8 +280,9 @@ export function ChargeRow() {
   );
 }
 
-export function SpringsRow() {
-  const { model, choices, update, choose, stopped, noBonds, strength, idle } = usePhysics(), on = !!choices.springs;
+/** `alone`: without Bond by distance, which is a step of its own. */
+export function SpringsRow({ alone = false }: { alone?: boolean }) {
+  const { model, choices, choose, stopped, said, noBonds, strength, idle } = usePhysics(), on = !!choices.springs;
   return (
     <div data-setting="springs">
       <CheckRow
@@ -288,19 +290,44 @@ export function SpringsRow() {
         onChange={v => choose({ springs: v }, strength('bondStiffness', v))}
         title={(!on && noBonds) || 'Bonded agents hold each other at a distance. Without springs, a bond is only a connection that rules can use.'}
       />
-      {on && stopped.bonds ? <Hint warn>⚠ Without effect: {whyText(model, stopped.bonds)}.</Hint> : idle(on, 'They pull nothing')}
+      {on && stopped.bonds ? !said && <Hint warn>⚠ Without effect: {whyText(model, stopped.bonds)}.</Hint> : idle(on, 'They pull nothing')}
       {on && !stopped.bonds && (
         <SubBlock>
           <Numbers of="agent.springs" />
-          <CheckRow
-            checked={!!model.centerBased?.autoBond} onChange={v => update({ autoBond: v })} label="Bond by distance"
-            title="Agents that come close enough get a bond, and it breaks when they are too far apart. No rule is needed for that."
-          />
-          <Numbers of="structural.autoBond" />
+          {!alone && <AutoBondRow />}
         </SubBlock>
       )}
     </div>
   );
+}
+
+/** Only with springs, which hold the bonds that it makes. */
+export function AutoBondRow() {
+  const { model, update } = useEdit();
+  return (
+    <div data-setting="autoBond">
+      <CheckRow
+        checked={!!model.centerBased?.autoBond} onChange={v => update({ autoBond: v })} label="Bond by distance"
+        title="Agents that come close enough get a bond, and it breaks when they are too far apart. No rule is needed for that."
+      />
+      <Numbers of="structural.autoBond" />
+    </div>
+  );
+}
+
+/** The physics that the model does not have, each with the step it becomes, and why it cannot be added now. */
+export function useMorePhysics(): { step: string; name: string; add: () => void; not?: string }[] {
+  const { model, choices, update, choose, noForces, noBonds, strength } = usePhysics();
+  return [
+    ...(choices.collision ? [] : [
+      { step: 'agent.softCollision', name: 'Collision, soft', not: noForces || undefined, add: () => choose({ collision: 'soft' }, strength('repulsionStiffness', true)) },
+      { step: 'agent.positional', name: 'Collision, hard', add: () => choose({ collision: 'positional' }) },
+    ]),
+    ...(choices.attraction ? [] : [{ step: 'agent.attraction', name: 'Attraction', not: noForces || undefined, add: () => choose({ attraction: true }, strength('adhesionStiffness', true)) }]),
+    ...(choices.charge ? [] : [{ step: 'agent.charge', name: 'Charge', not: noForces || undefined, add: () => choose({ charge: true }, strength('chargeStrength', true)) }]),
+    ...(choices.springs ? [] : [{ step: 'agent.springs', name: 'Springs', not: noBonds, add: () => choose({ springs: true }, strength('bondStiffness', true)) }]),
+    ...(choices.springs && !model.centerBased?.autoBond ? [{ step: 'structural.autoBond', name: 'Bond by distance', not: noBonds, add: () => update({ autoBond: true }) }] : []),
+  ];
 }
 
 // --- the first agents ----------------------------------------------------------------------
