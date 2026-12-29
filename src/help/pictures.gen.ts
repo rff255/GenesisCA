@@ -3,7 +3,7 @@
 export const PICTURES = /*json*/{
   "agent-brush": {"w":780,"h":560,"clip":true,"of":"0f812adae3"},
   "agent-capabilities": {"w":340,"h":820,"of":"5ac45969b2"},
-  "agent-effects": {"w":860,"h":560,"clip":true,"of":"cb3cdd4ce7"},
+  "agent-effects": {"w":860,"h":560,"clip":true,"of":"96e081eedb"},
   "agent-follow": {"w":660,"h":520,"clip":true,"of":"4871e97901"},
   "agent-sprites": {"w":640,"h":920,"of":"271600590e"},
   "agent-vision": {"w":540,"h":360,"of":"08a6db326e"},

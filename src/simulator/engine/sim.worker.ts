@@ -46,7 +46,7 @@ import {
   resolvePositionalCollisions,
   formBond, breakBond, bondSlotIndex, setBondFields, drainAgentBondRequests, sweepStaleBonds, divideAgent,
   primeAgentAttrWrite, swapAgentAttrs, computeAgentMaxHashBins, AGENT_HASH_BIN_CAP,
-  type AgentStore, type AgentSeedSpec, type AgentStatePayload, type AgentAttrSpec, type SpatialHash,
+  type AgentStore, type AgentSeedSpec, type AgentStatePayload, type AgentAttrSpec, type SpatialHash, type AgentOctree,
   type AgentLayoutExtras,
 } from './agentEngine';
 // GRA P6 — graph-global metrics (the measurement layer). Shared with
@@ -61,7 +61,7 @@ import { buildAgentAbiArgs, findsNearby, type AgentAbiShape, type AgentAbiRuntim
 import { computeAgentWebGPULayout, type AgentWebGPULayout } from '../../modeler/vpl/compiler/agentWebgpu/layout';
 import {
   createAgentWebGPURuntime, destroyAgentWebGPURuntime, uploadAgentSoA, uploadAgentHash,
-  uploadAgentControl, uploadAgentForceControl, dispatchAgentStep, readbackAgentStep, uploadAgentSpawnCursor, resetAgentStopFlag,
+  uploadAgentControl, uploadAgentForceControl, dispatchAgentStep, readbackAgentPlaces, readbackAgentStep, uploadAgentSpawnCursor, resetAgentStopFlag,
   uploadAgentGeneration, uploadAgentChargeTree, uploadAgentSprings,
   uploadAgentField, readbackAgentField,
   primeAgentFieldFromGrid, foldAgentFieldToGrid,
@@ -72,7 +72,7 @@ import {
   createAgentRenderOnlyRuntime, presentAgentRenderFromStore, destroyAgentRenderSurface,
   setAgentSpriteAtlas, spriteRenderActive, type AgentSpriteAtlasPayload,
   debugReadAgentPixels, uploadAgentRenderFields, uploadAgentColors,
-  type AgentWebGPURuntime, type AgentRenderSurface, type FieldArray, type AgentRenderView, type AgentRenderView3D, type AgentOMShaderInput,
+  type AgentWebGPURuntime, type AgentPlaces, type AgentRenderSurface, type FieldArray, type AgentRenderView, type AgentRenderView3D, type AgentOMShaderInput,
 } from './agentWebgpuRuntime';
 // E1 device-leak metric (DEV/verification only — surfaced through the __e1bCounters
 // probe so the "one adapter, balanced refcount" claim is reproducible from the
@@ -2037,6 +2037,49 @@ function indexAgentsNow(s: AgentStore): void {
   currentAgentHash = buildSpatialHash(s, Math.max(1e-3, agentBinEdges(s).binEdge), s.worldWidth, s.worldHeight, s.worldDepth, boundaryTreatment === 'torus', agentHashReserve);
 }
 
+/** The rule itself changes where agents are or how large they are (Set Agent Position, Set Agent Radius). */
+let agentRuleReshapes = false;
+const afterRuleViews = new WeakMap<AgentStore, AgentStore>();
+/** The store as the forces of this step see it: the agents where the rule has just put them. Those it created
+ *  come after `hw`, the high water of before the rule, and take part from the next step on. `at` holds the places
+ *  when the CPU's arrays do not have them yet (WebGPU). It has index buffers of its own. */
+function agentsAfterRule(s: AgentStore, hw: number, at?: AgentPlaces): AgentStore {
+  let now = afterRuleViews.get(s);
+  if (!now) { now = Object.create(s) as AgentStore; afterRuleViews.set(s, now); }
+  return Object.assign(now, { highWater: hw, x: at?.x ?? s.x, y: at?.y ?? s.y, z: at?.z ?? s.z, radius: at?.radius ?? s.radius });
+}
+/** Copy the hash and the octree into the memory of the WASM modules (only the live part of each array; their
+ *  sizes travel as arguments). The caller has checked that the hash fits. The regions of the octree exist only
+ *  with GLOBAL charge. */
+function copyIndexIn(s: AgentStore, hash: SpatialHash | null, tree: AgentOctree | null): void {
+  const buf = s.memory!.buffer, L = s.layout!;
+  if (hash) {
+    const nBins = hash.nBinsX * hash.nBinsY * hash.nBinsZ, used = hash.binStart[nBins]!;
+    new Int32Array(buf, L.hashBinStartOffset, nBins + 1).set(hash.binStart.subarray(0, nBins + 1));
+    if (used > 0) new Int32Array(buf, L.hashBinAgentsOffset, used).set(hash.binAgents.subarray(0, used));
+  }
+  if (tree && L.chargeTreeNodes > 0) {
+    const nN = Math.min(tree.nodeCount, L.chargeTreeNodes), nP = Math.min(tree.pointCount, s.maxAgents);
+    new Float64Array(buf, L.treeSortedXOffset, nP).set(tree.sortedX.subarray(0, nP));
+    new Float64Array(buf, L.treeSortedYOffset, nP).set(tree.sortedY.subarray(0, nP));
+    new Float64Array(buf, L.treeSortedZOffset, nP).set(tree.sortedZ.subarray(0, nP));
+    new Float64Array(buf, L.treeNodeCxOffset, nN).set(tree.nodeCx.subarray(0, nN));
+    new Float64Array(buf, L.treeNodeCyOffset, nN).set(tree.nodeCy.subarray(0, nN));
+    new Float64Array(buf, L.treeNodeCzOffset, nN).set(tree.nodeCz.subarray(0, nN));
+    new Float64Array(buf, L.treeNodeExtOffset, nN).set(tree.nodeExt.subarray(0, nN));
+    new Int32Array(buf, L.treeNodeStartOffset, nN).set(tree.nodeStart.subarray(0, nN));
+    new Int32Array(buf, L.treeNodeEndOffset, nN).set(tree.nodeEnd.subarray(0, nN));
+    new Int32Array(buf, L.treeNodeNextOffset, nN).set(tree.nodeNext.subarray(0, nN));
+  }
+}
+/** What the forces look things up in, made from these agents. */
+function indexForForces(now: AgentStore, chargeTreeToo: boolean, treeNodes?: number): { hash: SpatialHash | null; tree: AgentOctree | null } {
+  return {
+    hash: buildSpatialHash(now, Math.max(1e-3, agentBinEdges(now).binEdge), now.worldWidth, now.worldHeight, now.worldDepth, boundaryTreatment === 'torus', agentHashReserve),
+    tree: chargeTreeToo ? buildAgentOctree(now, now.worldDepth > 1, treeNodes) : null,
+  };
+}
+
 /** Run the Division Event graph per daughter so the user can reassign daughter
  *  attributes (asymmetric inheritance). Daughters already inherited the mother's
  *  attributes VERBATIM in `divideAgent` (daughter A reuses the mother slot, so
@@ -2544,15 +2587,18 @@ function runAgentStep(): void {
   // (ÃƒÂ¢Ã¢â‚¬Â°Ã‚Â¥3 bins/axis); the all-pairs fallback runs there. The interaction range OR
   // a larger Get-Nearby query radius sets the bin edge ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â sized generously so the
   // 3ÃƒÆ’Ã¢â‚¬â€3 stencil covers both the soft-sphere cutoff AND typical neighbour queries.
-  const { collisionBinEdge, binEdge } = agentBinEdges(s);
-  const hash = buildSpatialHash(s, Math.max(1e-3, binEdge), W, H, D, boundaryTreatment === 'torus', agentHashReserve);
+  const { binEdge } = agentBinEdges(s);
+  let hash = buildSpatialHash(s, Math.max(1e-3, binEdge), W, H, D, boundaryTreatment === 'torus', agentHashReserve);
   currentAgentHash = hash;
   noteAgentHash(hash, Math.max(1e-3, binEdge), W, H, D, s.liveCount);
   // C10 — the Barnes–Hut octree for GLOBAL charge, built ONCE per generation from
   // the same positions the hash saw (and, like the hash, before the behaviour, so
   // the force pass and every target read one settled structure). ONE TypeScript
   // build; the WASM path copies it into memory and the GPU path uploads it.
-  const chargeTree = doChargeTree ? buildAgentOctree(s, is3d, s.layout?.chargeTreeNodes || undefined) : null;
+  // A rule that moves agents, or changes their radius, leaves both out of date: then the forces
+  // get new ones after it (`indexAgain`). The octree serves only the forces, so it waits.
+  const indexAgain = agentRuleReshapes && (doScan || doChargeTree);
+  let chargeTree = doChargeTree && !indexAgain ? buildAgentOctree(s, is3d, s.layout?.chargeTreeNodes || undefined) : null;
 
   // Compiled behaviour (reads positions + the PREVIOUS step's density ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â a
   // one-step lag, the cost of fusing density into the single neighbour pass;
@@ -2589,8 +2635,6 @@ function runAgentStep(): void {
   // only run when the WASM behaviour ran this step (so the in-memory hash was
   // copied in + the store is wasmBacked). Captured in the success branch below.
   let forcePassReady = false;
-  let fpHashValid = 0, fpNBinsX = 0, fpNBinsY = 0, fpNBinsZ = 0, fpBinSizeX = 1, fpBinSizeY = 1, fpBinSizeZ = 1;
-  let fpOriginX = 0, fpOriginY = 0, fpOriginZ = 0;
   if (agentBehaviourWasmFn && s.wasmBacked && s.memory && s.layout) {
     const fits = !hash || (hash.nBinsX * hash.nBinsY * hash.nBinsZ + 1) <= (s.layout.maxHashBins + 1);
     if (!fits) {
@@ -2607,48 +2651,16 @@ function runAgentStep(): void {
         const L = s.layout;
         // (1) seed the RNG cell from the shared stream.
         new Uint32Array(buf, L.rngStateOffset, 1)[0] = rngState[0]!;
-        // (2) copy the hash into the reserved views (only the live prefix). The
-        // hash DIMS go as args (no per-step memory write for the scalars).
-        let hashValid = 0, nBinsX = 0, nBinsY = 0, nBinsZ = 0, binSizeX = 1, binSizeY = 1, binSizeZ = 1;
-        let originX = 0, originY = 0, originZ = 0;
-        if (hash) {
-          hashValid = 1;
-          nBinsX = hash.nBinsX; nBinsY = hash.nBinsY; nBinsZ = hash.nBinsZ;
-          binSizeX = hash.binSizeX; binSizeY = hash.binSizeY; binSizeZ = hash.binSizeZ;
-          originX = hash.originX; originY = hash.originY; originZ = hash.originZ;
-          const nBins = nBinsX * nBinsY * nBinsZ;
-          const dstStart = new Int32Array(buf, L.hashBinStartOffset, nBins + 1);
-          dstStart.set(hash.binStart.subarray(0, nBins + 1));
-          // binAgents holds liveCount entries grouped by bin (= binStart[nBins]).
-          const used = hash.binStart[nBins]!;
-          if (used > 0) new Int32Array(buf, L.hashBinAgentsOffset, used).set(hash.binAgents.subarray(0, used));
-        }
-        // C10 - copy the Barnes-Hut octree into the reserved regions (the AW-HASH
-        // copy, one structure over). Only the LIVE prefix of each array is copied;
-        // the WASM traversal never reads past treeNodeCount / pointCount. The tree
-        // regions exist only when the model uses GLOBAL charge, so this is skipped
-        // (and reserves nothing) for every other model.
-        if (chargeTree && L.chargeTreeNodes > 0) {
-          const nN = Math.min(chargeTree.nodeCount, L.chargeTreeNodes);
-          const nP = Math.min(chargeTree.pointCount, s.maxAgents);
-          new Float64Array(buf, L.treeSortedXOffset, nP).set(chargeTree.sortedX.subarray(0, nP));
-          new Float64Array(buf, L.treeSortedYOffset, nP).set(chargeTree.sortedY.subarray(0, nP));
-          new Float64Array(buf, L.treeSortedZOffset, nP).set(chargeTree.sortedZ.subarray(0, nP));
-          new Float64Array(buf, L.treeNodeCxOffset, nN).set(chargeTree.nodeCx.subarray(0, nN));
-          new Float64Array(buf, L.treeNodeCyOffset, nN).set(chargeTree.nodeCy.subarray(0, nN));
-          new Float64Array(buf, L.treeNodeCzOffset, nN).set(chargeTree.nodeCz.subarray(0, nN));
-          new Float64Array(buf, L.treeNodeExtOffset, nN).set(chargeTree.nodeExt.subarray(0, nN));
-          new Int32Array(buf, L.treeNodeStartOffset, nN).set(chargeTree.nodeStart.subarray(0, nN));
-          new Int32Array(buf, L.treeNodeEndOffset, nN).set(chargeTree.nodeEnd.subarray(0, nN));
-          new Int32Array(buf, L.treeNodeNextOffset, nN).set(chargeTree.nodeNext.subarray(0, nN));
-        }
+        // (2) copy the hash and the octree into the reserved views.
+        copyIndexIn(s, hash, chargeTree);
         // FULL-COVERAGE: copy the EXTERNAL regions (model attrs / indicators /
         // lookup tables / cell fields) into the reserved in-memory regions the WASM
         // module reads at baked offsets. The cell-field arrays (`readAttrs[id]`) are
         // the closed-feedback source; the WASM behaviour reads + writes them, and we
         // copy the deposit back out AFTER (Decision D-FIELD).
         copyAgentExternalRegionsIn(s);
-        agentBehaviourWasmFn(s.highWater, hashValid, nBinsX, nBinsY, nBinsZ, binSizeX, binSizeY, binSizeZ, W, H, D, torus ? 1 : 0, originX, originY, originZ,
+        agentBehaviourWasmFn(s.highWater, hash ? 1 : 0, hash?.nBinsX ?? 0, hash?.nBinsY ?? 0, hash?.nBinsZ ?? 0, hash?.binSizeX ?? 1, hash?.binSizeY ?? 1, hash?.binSizeZ ?? 1,
+          W, H, D, torus ? 1 : 0, hash?.originX ?? 0, hash?.originY ?? 0, hash?.originZ ?? 0,
           agentWasmViewerGuardIds.indexOf(activeViewer));
         // (3) read the advanced RNG state back so the shared stream stays in lockstep.
         rngState[0] = new Uint32Array(buf, L.rngStateOffset, 1)[0]!;
@@ -2659,9 +2671,6 @@ function runAgentStep(): void {
         // W1 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the in-memory hash is now valid for the SAME step, so the WASM force
         // pass may reuse it. Stash the dims it needs (mirrors the behaviour's).
         forcePassReady = true;
-        fpHashValid = hashValid; fpNBinsX = nBinsX; fpNBinsY = nBinsY; fpNBinsZ = nBinsZ;
-        fpBinSizeX = binSizeX; fpBinSizeY = binSizeY; fpBinSizeZ = binSizeZ;
-        fpOriginX = originX; fpOriginY = originY; fpOriginZ = originZ;
       } catch (e) {
         postFallback('[agents] WASM behavior run failed, falling back to JS: ' + agentWasmFailure(e));
         agentBehaviourWasmFn = null;
@@ -2694,6 +2703,11 @@ function runAgentStep(): void {
   // behaviour just wrote become the live (read) buffer for the structural phase,
   // the render snapshot, and the next step. No-op in async mode.
   swapAgentAttrs(s);
+
+  if (indexAgain) {
+    ({ hash, tree: chargeTree } = indexForForces(agentsAfterRule(s, hw), doChargeTree, s.layout?.chargeTreeNodes || undefined));
+    if (forcePassReady) copyIndexIn(s, hash, chargeTree);
+  }
 
   // L3 - LAYOUT ITERATIONS. The force integrator runs `layoutIterations` times per
   // generation (default 1 => this loop runs once and every line below is exactly the
@@ -2740,11 +2754,11 @@ function runAgentStep(): void {
           // mid-step-Created newborn (grow-allocated beyond `hw`) is NOT force-integrated
           // the step it's born ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â it stays where Create placed it (matches the JS force
           // loop, which also iterates `hw`). Identical for non-spawn (hw === s.highWater).
-          hw, fpHashValid, fpNBinsX, fpNBinsY, fpNBinsZ,
-          fpBinSizeX, fpBinSizeY, fpBinSizeZ,
+          hw, hash ? 1 : 0, hash?.nBinsX ?? 0, hash?.nBinsY ?? 0, hash?.nBinsZ ?? 0,
+          hash?.binSizeX ?? 1, hash?.binSizeY ?? 1, hash?.binSizeZ ?? 1,
           dtOverEta, muR, muA, range, momentum, maxSpeed, growthIter,
           W, H, D, bonding ? 1 : 0, torus ? 1 : 0,
-          fpOriginX, fpOriginY, fpOriginZ,
+          hash?.originX ?? 0, hash?.originY ?? 0, hash?.originZ ?? 0,
           doCollision ? 1 : 0, springs ? 1 : 0, agentUsesDensity ? 1 : 0,
           // L1 charge — ALWAYS appended, even when charge is off. The module declares
           // these four params only when the model uses charge (so a charge-off module
@@ -3177,7 +3191,8 @@ function runAgentStep(): void {
     // `collisionBinEdge`, NOT the charge-widened `binEdge`: the projection only ever
     // needs to see pairs closer than the contact distance, so a charge-widened edge
     // would make its bins needlessly coarse (same result, more candidates scanned).
-    resolvePositionalCollisions(s, iters, collisionBinEdge, agentHashReserve, W, H, D, is3d, torus);
+    // Of the radii as they are now: the rule, an agent it created or growth may have changed the largest.
+    resolvePositionalCollisions(s, iters, agentBinEdges(s).collisionBinEdge, agentHashReserve, W, H, D, is3d, torus);
   }
 
   // Post-step structural phase: bond form/break (Phase B), division + growth +
@@ -3586,7 +3601,7 @@ async function runAgentBatchResident(count: number, bumpGeneration: boolean = tr
     // later recompile starts reading it.
     uploadAgentGeneration(rt, generation);
     rt.device.pushErrorScope('validation');
-    dispatchResidentBatch(rt, count, hw, hp, layoutIterationsOf(cfg));
+    dispatchResidentBatch(rt, count, hw, hp, layoutIterationsOf(cfg), needScan && agentRuleReshapes);
     const dispatchErr = await rt.device.popErrorScope();
     if (dispatchErr) {
       self.postMessage({ type: 'error', message: '[agents][gpu] resident batch validation error: ' + dispatchErr.message });
@@ -3656,15 +3671,10 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
   // runtime has no tree buffers or the tree overflows the reserve, and then the
   // count stays 0 so the shader takes NO traversal rather than walking a truncated
   // tree (never silently wrong).
-  let gpuChargeTreeNodes = 0;
-  if (usesGlobalCharge(cfg) && gpuMotionMode === 2) {
-    const tree = buildAgentOctree(s, s.worldDepth > 1, rt.layout.chargeTreeNodes || undefined);
-    if (tree && uploadAgentChargeTree(rt, tree)) gpuChargeTreeNodes = tree.nodeCount;
-    else if (tree && !agentGpuChargeTreeWarned) {
-      agentGpuChargeTreeWarned = true;
-      postFallback(`[agents] the Barnes-Hut tree (${tree.nodeCount} nodes) exceeds the GPU reserve (${rt.layout.chargeTreeNodes}); global charge is skipped on the GPU this step.`);
-    }
-  }
+  const doChargeTree = usesGlobalCharge(cfg) && gpuMotionMode === 2;
+  const doScan = bonding || doCollision || agentUsesDensity || (chargeParamsOf(cfg).doCharge && gpuMotionMode === 2);
+  // A rule that moves agents, or changes their radius: the forces get a new hash and octree after it.
+  const indexAgain = agentRuleReshapes && (doScan || doChargeTree);
   const momentum = Math.max(0, Math.min(0.999, cbNum(cfg, 'momentum')));
   const maxSpeed = Math.max(0, cbNum(cfg, 'maxSpeed'));
   const dt = s.dt;
@@ -3724,27 +3734,36 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
     nBinsZ: hash ? hash.nBinsZ : 1, binSizeZ: hash ? hash.binSizeZ : 1, fieldD: s.worldDepth,
     originX: hash ? hash.originX : 0, originY: hash ? hash.originY : 0, originZ: hash ? hash.originZ : 0,
   });
-  uploadAgentForceControl(rt, hw, {
-    hashValid, nBinsX: hash ? hash.nBinsX : 0, nBinsY: hash ? hash.nBinsY : 0,
-    binSizeX: hash ? hash.binSizeX : 1, binSizeY: hash ? hash.binSizeY : 1,
-    dtOverEta: dt / eta, muR, muA, range, momentum, maxSpeed,
-    // L3 — the ramp rate is divided by the iteration count so the growth reached
-    // per GENERATION is unchanged however many force passes run (the same rule the
-    // CPU loop uses; `/ 1` is exact, so the default path is untouched).
-    growthRate: growthRate / layoutIterationsOf(cfg),
-    fieldW: W, fieldH: H, bonding: bonding ? 1 : 0, doCollision: doCollision ? 1 : 0, doDensity: agentUsesDensity ? 1 : 0, torus: torus ? 1 : 0,
-    motionMode: gpuMotionMode,   // C9 / STEP 6
-    ...chargeDispatchFields(cfg),
-    // C10 - the CPU-built octree, uploaded for THIS generation. A missing/oversized
-    // tree leaves BOTH the count and the flag at 0, so the shader takes no
-    // traversal rather than walking a truncated one, and no probe can read
-    // "global charge on" while there is no tree to walk (the fits-check
-    // discipline the hash upload already uses; the overflow is warned once).
-    chargeGlobal: gpuChargeTreeNodes > 0 ? 1 : 0,
-    treeNodeCount: gpuChargeTreeNodes,
-    nBinsZ: hash ? hash.nBinsZ : 1, binSizeZ: hash ? hash.binSizeZ : 1, fieldD: s.worldDepth,
-    originX: hash ? hash.originX : 0, originY: hash ? hash.originY : 0, originZ: hash ? hash.originZ : 0,
-  });
+  const uploadForForces = (hash: SpatialHash | null, valid: number, tree: AgentOctree | null): void => {
+    let treeNodes = 0;
+    if (tree && uploadAgentChargeTree(rt, tree)) treeNodes = tree.nodeCount;
+    else if (tree && !agentGpuChargeTreeWarned) {
+      agentGpuChargeTreeWarned = true;
+      postFallback(`[agents] the Barnes-Hut tree (${tree.nodeCount} nodes) exceeds the GPU reserve (${rt.layout.chargeTreeNodes}); global charge is skipped on the GPU this step.`);
+    }
+    uploadAgentForceControl(rt, hw, {
+      hashValid: valid, nBinsX: hash ? hash.nBinsX : 0, nBinsY: hash ? hash.nBinsY : 0,
+      binSizeX: hash ? hash.binSizeX : 1, binSizeY: hash ? hash.binSizeY : 1,
+      dtOverEta: dt / eta, muR, muA, range, momentum, maxSpeed,
+      // L3 — the ramp rate is divided by the iteration count so the growth reached
+      // per GENERATION is unchanged however many force passes run (the same rule the
+      // CPU loop uses; `/ 1` is exact, so the default path is untouched).
+      growthRate: growthRate / layoutIterationsOf(cfg),
+      fieldW: W, fieldH: H, bonding: bonding ? 1 : 0, doCollision: doCollision ? 1 : 0, doDensity: agentUsesDensity ? 1 : 0, torus: torus ? 1 : 0,
+      motionMode: gpuMotionMode,   // C9 / STEP 6
+      ...chargeDispatchFields(cfg),
+      // C10 - the CPU-built octree, uploaded for THIS generation. A missing/oversized
+      // tree leaves BOTH the count and the flag at 0, so the shader takes no
+      // traversal rather than walking a truncated one, and no probe can read
+      // "global charge on" while there is no tree to walk (the fits-check
+      // discipline the hash upload already uses; the overflow is warned once).
+      chargeGlobal: treeNodes > 0 ? 1 : 0,
+      treeNodeCount: treeNodes,
+      nBinsZ: hash ? hash.nBinsZ : 1, binSizeZ: hash ? hash.binSizeZ : 1, fieldD: s.worldDepth,
+      originX: hash ? hash.originX : 0, originY: hash ? hash.originY : 0, originZ: hash ? hash.originZ : 0,
+    });
+  };
+  if (!indexAgain) uploadForForces(hash, hashValid, doChargeTree ? buildAgentOctree(s, s.worldDepth > 1, rt.layout.chargeTreeNodes || undefined) : null);
 
   // G5 field bridge ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â upload the cell field snapshot + prime the atomic deposit
   // accumulator, run the GPU behaviour (which samples fieldRead + atomic-deposits
@@ -3788,7 +3807,14 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
     // Error scope around the dispatch: a validation failure would otherwise be
     // SILENT (dropped work + a readback of unchanged state = frozen dynamics).
     rt.device.pushErrorScope('validation');
-    dispatchAgentStep(rt, hw, layoutIterationsOf(cfg));
+    if (indexAgain) {
+      // The places come back in the middle of the step, and stay beside the store: should this
+      // step fail, the CPU repeats it whole, from the places of before the rule.
+      dispatchAgentStep(rt, hw, layoutIterationsOf(cfg), 'rule');
+      const now = indexForForces(agentsAfterRule(s, hw, await readbackAgentPlaces(rt, s, hw)), doChargeTree, rt.layout.chargeTreeNodes || undefined);
+      uploadForForces(now.hash, uploadAgentHash(rt, now.hash) ? 1 : 0, now.tree);
+      dispatchAgentStep(rt, hw, layoutIterationsOf(cfg), 'forces');
+    } else dispatchAgentStep(rt, hw, layoutIterationsOf(cfg));
     const dispatchErr = await rt.device.popErrorScope();
     if (dispatchErr) {
       self.postMessage({ type: 'error', message: '[agents][gpu] dispatch validation error: ' + dispatchErr.message });
@@ -3859,7 +3885,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
   if (usesPositionalCollision(cfg)) {
     const iters = Math.max(1, Math.floor(cbNum(cfg, 'positionalIterations')));
     const is3dW = s.worldDepth > 1;
-    resolvePositionalCollisions(s, iters, binEdge, agentHashReserve, W, H, s.worldDepth, is3dW, boundaryTreatment === 'torus');
+    resolvePositionalCollisions(s, iters, agentBinEdges(s).binEdge, agentHashReserve, W, H, s.worldDepth, is3dW, boundaryTreatment === 'torus');
   }
 
   // The structural phase runs CPU-side on the settled state (G4). It reads the
@@ -6255,6 +6281,7 @@ function compileFns(
  *  highWater`. Absent code ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ null (agents seed + render but don't behave, the
  *  PR-A2 state). */
 function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode?: string, outputMappingCodes?: Array<{ mappingId: string; code: string }>, inputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>, periodicCodes?: PeriodicEventCodeMsg[]): void {
+  agentRuleReshapes = /_agent(?:X|Radius)\[\w+\] = /.test(behaviourCode ?? '');
   try {
     // eslint-disable-next-line no-eval
     agentBehaviourFn = behaviourCode ? (eval(behaviourCode) as Function) : null;

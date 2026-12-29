@@ -1661,17 +1661,37 @@ export function resetAgentStopFlag(rt: AgentWebGPURuntime): void {
   rt.device.queue.writeBuffer(rt.stopFlagBuf, 0, new Uint32Array([0]).buffer, 0, 4);
 }
 
-export function dispatchAgentStep(rt: AgentWebGPURuntime, highWater: number, layoutIterations = 1): void {
+/** Where the agents are and how large, by id. */
+export interface AgentPlaces { x: Float64Array; y: Float64Array; z?: Float64Array; radius: Float64Array }
+/** Read them in the middle of a step: between the rule that changed them and the forces, whose index the CPU makes. */
+export async function readbackAgentPlaces(rt: AgentWebGPURuntime, s: AgentStore, highWater: number): Promise<AgentPlaces> {
+  const runs = (s.worldDepth > 1 ? ['x', 'y', 'radius', 'z'] : ['x', 'y', 'radius']).map(f => rt.layout.f32Base[f]!);
+  const run = Math.max(1, highWater) * 4, bytes = run * runs.length, staging = acquireStaging(rt, bytes);
+  const enc = rt.device.createCommandEncoder({ label: 'agent-places-readback' });
+  runs.forEach((base, k) => enc.copyBufferToBuffer(rt.agentF32Buf, base * 4, staging.buffer, k * run, run));
+  rt.device.queue.submit([enc.finish()]);
+  await staging.buffer.mapAsync(GPUMapMode.READ, 0, bytes);
+  const read = staging.buffer.getMappedRange(0, bytes);
+  const [x, y, radius, z] = runs.map((_, k) => Float64Array.from(new Float32Array(read, k * run, run / 4)));
+  staging.buffer.unmap(); staging.inUse = false;
+  return { x: x!, y: y!, z, radius: radius! };
+}
+
+/** `only` runs one half of the step: a rule that moves agents needs a new index before the forces. */
+export function dispatchAgentStep(rt: AgentWebGPURuntime, highWater: number, layoutIterations = 1, only?: 'rule' | 'forces'): void {
   const enc = rt.device.createCommandEncoder({ label: 'agent-step-enc' });
   const total = Math.max(1, highWater);
-  // Apply Force To Agent: zero the cross-agent force-scatter accumulator before the
-  // behaviour pass writes it (the force pass then folds it into each self-force seed).
-  if (rt.forceScatterBuf) enc.clearBuffer(rt.forceScatterBuf);
-  const passB = enc.beginComputePass({ label: 'agent-behaviour-pass' });
-  passB.setPipeline(rt.behaviourPipeline);
-  passB.setBindGroup(0, rt.behaviourBindGroup);
-  dispatchAgents(passB, total);
-  passB.end();
+  if (only !== 'forces') {
+    // Apply Force To Agent: zero the cross-agent force-scatter accumulator before the
+    // behaviour pass writes it (the force pass then folds it into each self-force seed).
+    if (rt.forceScatterBuf) enc.clearBuffer(rt.forceScatterBuf);
+    const passB = enc.beginComputePass({ label: 'agent-behaviour-pass' });
+    passB.setPipeline(rt.behaviourPipeline);
+    passB.setBindGroup(0, rt.behaviourBindGroup);
+    dispatchAgents(passB, total);
+    passB.end();
+  }
+  if (only === 'rule') { rt.device.queue.submit([enc.finish()]); return; }
   // L3 — the force integrator, `layoutIterations` times, separated by relax
   // commits. One iteration (the default) encodes exactly the single force pass
   // this used to be. `readbackAgentStep` performs the FINAL xNext→x commit
@@ -4828,7 +4848,7 @@ ${RESIDENT_IDX}
  *  silently integrating the same positions N times. */
 function encodeForceIterations(
   rt: AgentWebGPURuntime, enc: GPUCommandEncoder, total: number, iterations: number,
-  setForce: (pass: GPUComputePassEncoder) => void,
+  setForce: (pass: GPUComputePassEncoder, round: number) => void,
 ): void {
   const canRelax = !!(rt.relaxCommitPipeline && rt.relaxCommitBindGroup);
   const iters = canRelax ? Math.max(1, iterations) : 1;
@@ -4839,7 +4859,7 @@ function encodeForceIterations(
       dispatchAgents(pr, total); pr.end();
     }
     const pf = enc.beginComputePass({ label: 'agent-force-pass' });
-    setForce(pf);
+    setForce(pf, it);
     dispatchAgents(pf, total); pf.end();
   }
 }
@@ -5040,9 +5060,9 @@ export function uploadAgentHashParams(rt: AgentWebGPURuntime, highWater: number,
 
 /** Encode + submit a WHOLE batch of generations in ONE queue submit: per gen
  *  [clear counts → count → scan → scatter] (hash build, when hashValid) →
- *  [clear forceScatter] → behaviour → force → posCommit. No CPU work between
+ *  [clear forceScatter] → behaviour → [the hash again, if the rule moves agents] → force → posCommit. No CPU work between
  *  generations; the implicit inter-pass ordering provides the barriers. */
-export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, highWater: number, hp: ResidentHashParams, layoutIterations = 1): void {
+export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, highWater: number, hp: ResidentHashParams, layoutIterations = 1, ruleMovesAgents = false): void {
   const res = rt.resident;
   if (!res) throw new Error('resident pipelines not built');
   const enc = rt.device.createCommandEncoder({ label: 'agent-resident-batch' });
@@ -5063,6 +5083,8 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
     if (rt.forceScatterBuf) enc.clearBuffer(rt.forceScatterBuf);
     const pb = enc.beginComputePass({ label: 'agent-behaviour-pass' });
     pb.setPipeline(rt.behaviourPipeline); pb.setBindGroup(0, rt.behaviourBindGroup); dispatchAgents(pb, total); pb.end();
+    // The forces look at the agents where the rule has just put them: new bins, and with them a new mirror.
+    if (ruleMovesAgents) encodeHash();
     // B1: when the mirror was built (needScan), run the mirror-variant force pass
     // (coalesced neighbour reads from the bin-sorted mirror); else the shared
     // per-gen force pipeline (custom-force models — no scan, no mirror).
@@ -5071,8 +5093,9 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
     // per iteration would triple the pass count for a displacement far below one
     // bin edge. posCommit still runs exactly ONCE per generation, below, so the
     // generation counter and the force-accumulator reset stay per-generation.
-    encodeForceIterations(rt, enc, total, layoutIterations, pf => {
-      if (res.forceMirrorPipeline && res.forceMirrorBind) {
+    // The mirror holds the places of before the first force pass, so only that one may read it.
+    encodeForceIterations(rt, enc, total, layoutIterations, (pf, round) => {
+      if (round === 0 && res.forceMirrorPipeline && res.forceMirrorBind) {
         pf.setPipeline(res.forceMirrorPipeline); pf.setBindGroup(0, res.forceMirrorBind);
       } else {
         pf.setPipeline(rt.forcePipeline); pf.setBindGroup(0, rt.forceBindGroup);

@@ -377,7 +377,8 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
       active: true,
       detail: `neighbor queries, fastest around radius ${num(cbNum(cfg, 'neighbourQueryRadius'))}${
         scan && chargeCutoff ? ` (widened to the charge cutoff ${num(chargeMaxDistOf(cfg))})` : ''
-      } · O(N), not O(N²)`,
+      } · O(N), not O(N²)${
+        (scan || chargeGlobal) && hasAny(content.agent, 'setAgentPosition', 'setAgentRadius') ? ' · again after your rule, which moves or resizes agents' : ''}`,
     });
     push({
       id: 'agent.primeAttrs', title: 'Prime synchronous attribute buffer', owner: 'engine', tempo: 'generation',

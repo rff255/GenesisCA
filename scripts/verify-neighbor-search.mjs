@@ -155,13 +155,13 @@ async function start(M, spec, engine, agents) {
   const ready = async () => {
     for (let t = 0; ; t++) {
       tell({ type: 'getDiagnostics' });
-      if (heard('diagnostics').engine.agents === engine && (engine !== 'webgpu' || heard('agentRuntimeReady'))) return;
+      const runs = heard('diagnostics').engine;
+      if (runs.agents === engine && (engine !== 'wasm' || runs.agentEngineActive === 'wasm') && (engine !== 'webgpu' || heard('agentRuntimeReady'))) return;
       if (t > 300) throw new Error(`the worker runs ${JSON.stringify(heard('diagnostics').engine)}: ${said.map(m => m.message ?? '').join(' ')}`);
       await pause(5);
     }
   };
   await ready();
-  if (wasm) await pause(15);
   tell({ type: 'seedAgents', agents: agents.map(({ x, y, z = 0, radius = 0.5 }) => ({ x, y, z, radius })), activeViewer: '' });
   const names = Object.keys(agents[0]).filter(k => !['x', 'y', 'z', 'radius'].includes(k));
   if (names.length > 0) agents.forEach((a, i) => tell({ type: 'paintAgents', ids: [i], sets: names.map(attrId => ({ attrId, value: a[attrId] })), torus, activeViewer: '' }));
@@ -364,6 +364,71 @@ const sections = {
       report(`forces: new bonds, ${what}`, here.every(b => b === 0) ? 'the test itself: no bonds' : there.join() === here.join() ? '' : `${there.reduce((a, b) => a + b, 0)} bond ends, want ${here.reduce((a, b) => a + b, 0)}`);
     }
   },
+
+  async after(M, report, engines) {
+    const DT = 0.1, soft = { motion: 'force', collision: 'soft' };
+    const move = (g, f, deep) => { const at = g.node('getSelfPosition'), plus = (a, b) => [g.node('arithmeticOperator', { operation: '+' }, { x: [at, a], y: g.get(b) }), 'result']; g.run(f, 'setAgentPosition', {}, { agentId: g.me(), x: plus('x', 'tx'), y: plus('y', 'ty'), z: deep ? plus('z', 'tz') : 0 }); };
+    const grow = (g, f) => g.run(f, 'setAgentRadius', {}, { agentId: g.me(), radius: g.get('r') });
+    const make = (g, f) => { const at = g.node('getSelfPosition'), id = [g.run(f, 'createAgent', {}, { x: [at, 'x'], y: [at, 'y'], radius: 1 }), 'handle']; g.run(f, 'addAgentToWorld', {}, { handle: id }); };
+    const flat = { W: 60, H: 45 }, deep = { W: 26, H: 24, D: 20 }, bonds = { bonds: 'physics' };
+    const cases = {
+      '2D torus': { ...flat }, '2D bounded': { ...flat, torus: false }, '3D torus': { ...deep }, '3D bounded': { ...deep, torus: false },
+      '2D torus, three generations': { ...flat, gens: 3 }, '3D bounded, three generations': { ...deep, torus: false, gens: 3 },
+      // Bonds, a radius, new agents and the global charge keep the card from running whole batches.
+      '2D torus, with bonds': { ...flat, caps: bonds, set: { maxBonds: 2 } }, '3D bounded, with bonds, three generations': { ...deep, torus: false, gens: 3, caps: bonds, set: { maxBonds: 2 } },
+      'charge up to a distance': { ...flat, caps: { collision: 'off', charge: 'on' }, set: { chargeRange: 'cutoff', chargeMaxDist: 7 } },
+      'radii that the rule enlarges, 2D': { ...flat, bins: 1, rules: [grow] }, 'radii that the rule enlarges, 3D bounded': { ...deep, torus: false, bins: 1, rules: [grow] },
+      // The forces run three times in a generation, each time on where the agents are then.
+      'three rounds of forces': { ...flat, rules: [], bins: 5, gens: 2, rounds: 3 }, 'three rounds of forces, 3D bounded, after a move': { ...deep, torus: false, bins: 5, gens: 2, rounds: 3 },
+      'new agents, who are not felt yet': { ...flat, rules: [move, make], count: 200 }, 'how many are near, for the next generation': { ...flat, gens: 2, caps: { collision: 'off' }, crowded: true },
+    };
+    for (const [what, { gens = 1, caps, set, rules = [move], count = 400, crowded, rounds = 1, ...w }] of Object.entries(cases)) for (const engine of engines) {
+      const D = w.D ?? 1, size = [w.W, w.H, D], axes = D > 1 ? ['x', 'y', 'z'] : ['x', 'y'], torus = w.torus !== false, at = chance(83), grows = rules.includes(grow), moves = rules.includes(move);
+      const agents = Array.from({ length: count }, (_, i) => ({ x: at(0, w.W), y: at(0, w.H), z: D > 1 ? at(0, D) : 0, radius: grows ? 0.5 : 1, r: 0.5 + i % 4 * 0.6, tx: moves ? at(-4, 4) : 0, ty: moves ? at(-4, 4) : 0, tz: moves && D > 1 ? at(-4, 4) : 0 }));
+      const short = (d, k) => (torus ? d - Math.round(d / size[k]) * size[k] : d), k = -3, charged = caps?.charge === 'on', far = set?.chargeMaxDist ?? Infinity;
+      // The same by hand: move, add up the forces of all pairs, take the step.
+      let now = agents.map(a => axes.map(x => a[x])), near = agents.map(() => 0), pushed = 0;
+      for (let g = 0; g < gens; g++) {
+        const radius = i => (grows ? agents[i].r : agents[i].radius), seen = agents.map(() => 0);
+        now = now.map((p, i) => p.map((v, a) => v + agents[i][`t${axes[a]}`]));
+        for (let round = 0, old; old = now, round < rounds; round++) now = old.map((p, i) => {
+          const force = axes.map(() => 0);
+          old.forEach((q, j) => {
+            const off = q.map((v, a) => short(v - p[a], a)), d = Math.hypot(...off), s = radius(i) + radius(j);
+            if (j === i || d === 0) return;
+            if (d < 1.4 * s) seen[i]++;
+            const f = charged ? (d <= far ? k * (1 / (1 + d * d) - 1 / (1 + far * far)) : 0) : crowded || d >= s ? 0 : (d - s) / d;
+            off.forEach((v, a) => { force[a] += f * v; });
+          });
+          pushed = Math.max(pushed, DT * Math.hypot(...force));
+          return p.map((v, a) => { const x = v + DT * force[a]; return torus ? x : Math.min(size[a], Math.max(0, x)); });
+        });
+        if (g < gens - 1) near = seen;
+      }
+      const rule = (g, f) => { if (crowded) g.run(f, 'setAttribute', { attributeId: 'near' }, { value: [g.node('neighbourDensity'), 'value'] }); for (const r of rules) r(g, f, D > 1); };
+      const it = await start(M, { ...w, bins: w.bins ?? 3, rule, caps: { ...soft, ...caps }, set: { repulsionStiffness: 1, adhesionStiffness: 0, interactionRange: 1.4, drag: 1, timeStep: DT, bondStiffness: 0, chargeStrength: k, layoutIterations: rounds, ...set } }, engine, agents);
+      await it.step(gens);
+      const got = await it.state(), off = now.map((p, i) => Math.hypot(...p.map((v, a) => short(got[i][axes[a]] - v, a)))), bad = off.filter(o => !(o < (engine === 'webgpu' ? 2e-3 : 1e-9))).length;
+      report(`after: ${what}, ${engine}`, !crowded && pushed < 0.05 ? 'the test itself: nobody is pushed' : bad > 0 ? `${bad} of ${count} agents elsewhere, by up to ${Math.max(...off).toFixed(4)}` : crowded ? differs(got, near.map(n => ({ near: n })), ['near']) : '');
+    }
+    // The charge of all is an approximation, so it is compared with itself: the same agents, already where the rule puts them.
+    for (const [what, w, gens] of [['2D torus', flat, 1], ['3D bounded, two generations', { ...deep, torus: false }, 2]]) for (const engine of engines) {
+      const D = w.D ?? 1, at = chance(85), agents = Array.from({ length: 300 }, () => ({ x: at(0, w.W), y: at(0, w.H), z: D > 1 ? at(0, D) : 0, tx: at(-4, 4), ty: at(-4, 4), tz: D > 1 ? at(-4, 4) : 0 }));
+      const go = async (rule, from, count) => { const it = await start(M, { ...w, rule, caps: { motion: 'force', charge: 'on' }, set: { chargeRange: 'global', chargeStrength: -3, timeStep: 0.1 } }, engine, from); await it.step(count); return it.state(); };
+      const got = await go((g, f) => move(g, f, D > 1), agents, gens);
+      let want = agents;
+      for (let g = 0; g < gens; g++) want = await go((g, f) => g.run(f, 'setAttribute', { attributeId: 'near' }, { value: 1 }), want.map((p, i) => ({ x: p.x + agents[i].tx, y: p.y + agents[i].ty, z: p.z + agents[i].tz })), 1);
+      const off = got.map((p, i) => Math.hypot(p.x - want[i].x, p.y - want[i].y, p.z - want[i].z)), bad = off.filter(o => !(o < (engine === 'webgpu' ? 2e-3 : 1e-9))).length;
+      report(`after: charge of all, ${what}, ${engine}`, bad > 0 ? `${bad} of 300 agents elsewhere, by up to ${Math.max(...off).toFixed(4)}` : '');
+    }
+    // Hard collision runs on the CPU for every engine, with bins of its own.
+    const w = { ...flat, bins: 1 }, at = chance(84), agents = Array.from({ length: 200 }, (_, i) => ({ x: at(0, 60), y: at(0, 45), radius: 0.5, r: 0.5 + i % 4 * 0.6 }));
+    for (const engine of engines) {
+      const go = async bins => { const it = await start(M, { ...w, bins, rule: grow, caps: { motion: 'force', collision: 'positional' }, set: { positionalIterations: 1, interactionRange: 1 } }, engine, agents); await it.step(); return it.state(); };
+      const [bins, pairs] = [await go(1), await go(100)], off = bins.map((p, i) => Math.hypot(p.x - pairs[i].x, p.y - pairs[i].y)), bad = off.filter(o => !(o < 1e-3)).length;
+      report(`after: hard collision with radii that the rule enlarges, ${engine}`, bad > 0 ? `${bad} of 200 agents elsewhere, by up to ${Math.max(...off).toFixed(4)}` : pairs.every((p, i) => Math.hypot(p.x - agents[i].x, p.y - agents[i].y) < 0.01) ? 'the test itself: nobody is pushed' : '');
+    }
+  },
 };
 
 // --- for a real graphics card -------------------------------------------------------
@@ -410,6 +475,19 @@ const CONTROLS = [
   breaks('forces', 'js', 'an agent outside a torus looks around at the edge', BIN, 'if (!torus) return', 'return'),
   breaks('forces', 'wasm', 'an agent outside a torus looks around at the edge', WASM, 'em.localGet(torusL);\n    em.ifThenElse(', 'em.i32Const(0);\n    em.ifThenElse('),
   breaks('forces', 'webgpu', 'an agent outside a torus looks around at the edge', WGSL, 'if (torus != 0u) { return', 'if (n == 0u) { return'),
+  ...['js', 'wasm', 'webgpu'].flatMap(engine => [
+    breaks('after', engine, 'forces with the index of before the rule', WORKER, 'const indexAgain = agentRuleReshapes', 'const indexAgain = false'),
+    { ...breaks('after', engine, 'a larger radius does not count as a change', WORKER, '/_agent(?:X|Radius)', '/_agent(?:X)'), hits: 'radii that the rule enlarges, 2D' },
+    { ...breaks('after', engine, 'hard collision with bins for the radii of before the rule', WORKER, engine === 'webgpu' ? 'agentBinEdges(s).binEdge, agentHashReserve' : 'agentBinEdges(s).collisionBinEdge', engine === 'webgpu' ? 'binEdge, agentHashReserve' : 'binEdge'), hits: 'hard collision' },
+  ]),
+  ...['js', 'wasm'].flatMap(engine => [
+    { section: 'after', engine, what: 'the charge of all with the tree of before the rule', hits: 'charge of all', edits: [{ file: WORKER, from: 'doChargeTree && !indexAgain ?', to: 'doChargeTree ?' }, { file: WORKER, from: '({ hash, tree: chargeTree } = ', to: '({ hash } = ' }] },
+    { ...breaks('after', engine, 'agents that feel a new one', WORKER, '{ highWater: hw, x:', '{ highWater: s.highWater, x:'), hits: 'not felt yet' },
+  ]),
+  breaks('after', 'wasm', 'an index made again that does not reach the memory', WORKER, 'if (forcePassReady) copyIndexIn(s, hash, chargeTree);', 'if (forcePassReady) copyIndexIn(s, null, chargeTree);'),
+  { ...breaks('after', 'webgpu', 'the charge of all with the tree of before the rule', WORKER, '? 1 : 0, now.tree);', '? 1 : 0, doChargeTree ? buildAgentOctree(s, s.worldDepth > 1) : null);'), hits: 'charge of all' },
+  { ...breaks('after', 'webgpu', 'whole batches with one index for the rule and the forces', CARD, 'if (ruleMovesAgents) encodeHash();', ''), hits: 'three generations' },
+  { ...breaks('after', 'webgpu', 'a mirror that is older than the last round of forces', CARD, 'round === 0 && res.', 'res.'), hits: 'three rounds' },
 ];
 
 const passed = [], failed = [];

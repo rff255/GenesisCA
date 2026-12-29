@@ -949,6 +949,9 @@ function sectionAgentDriver(model: CAModel): string {
     L.push('  //    Also BUILD THE BARNES-HUT OCTREE (global charge), once per generation,');
     L.push('  //    from the same positions the hash saw.');
   }
+  L.push('  //    A rule that moves agents (Set Agent Position) or changes their radius (Set');
+  L.push('  //    Agent Radius) leaves this out of date: BUILD IT AGAIN between the rule and');
+  L.push('  //    the force pass.');
   if (sync) L.push(N() + ' SYNC agent attributes: copy read -> write before the behavior runs.');
   L.push(N() + ' THE RULE — ONE call per generation; the per-agent loop is INSIDE.');
   L.push('  agentBehaviourFn(...agentLoopArgs);');
