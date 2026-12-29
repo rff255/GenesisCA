@@ -4914,6 +4914,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const agentUiSyncPostedRef = useRef<boolean>(true);
   // rAF coalescing token for setAgentCamera.
   const agentCameraRafRef = useRef<number>(0);
+  const agentPictureRafRef = useRef<number>(0);
   // Last posted camera key (skip redundant setAgentCamera posts).
   const lastAgentCameraKeyRef = useRef<string>('');
   // UI-sync debounce-OFF timer (so a brush stroke doesn't thrash the readback).
@@ -5898,17 +5899,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         : `${v2.scalePx}|${v2.oxPx}|${v2.oyPx}|${v2.canvasW}|${v2.canvasH}|${v2.startX}|${v2.startY}|${v2.copiesX}|${v2.copiesY}|${v2.outlineOn}|${v2.glowOn}|${v2.glowSize}|${v2.glowIntensity}|${v2.glowSteepness}|${v2.glowCore}|${v2.bgR}|${v2.bgG}|${v2.bgB}|${v2.bgA}|${v2.showGrid ? 1 : 0}|${v2.showAgents ? 1 : 0}`;
       if (key === lastAgentCameraKeyRef.current) return;
       lastAgentCameraKeyRef.current = key;
-      workerRef.current.postMessage({ type: 'setAgentCamera', view });
-      // Re-blit AFTER the worker's camera-triggered present lands (double-rAF —
-      // the grid's compositor-lag trick). Without this the FIRST valid present
-      // after attach is never blitted: at load the ack-time draw() blits the
-      // attach present (made with a null camera → zero uniform → black), the
-      // camera post then presents the real frame into the placeholder, and no
-      // draw follows until the next stepped/interaction — the reported
-      // "black on load until Play or a mouse move".
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (agentDirectRenderActiveRef.current) drawRef.current();
-      }));
+      workerRef.current.postMessage({ type: 'setAgentCamera', view });   // answered with `agentPicture`
     });
   }, [computeAgentRenderView]);
 
@@ -8596,6 +8587,15 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         voxelCanvasRef.current = null;
         forceGridUiSyncOn();
       }
+    }
+    // The worker has drawn the agents for another view, without a step: copy the picture. A
+    // canvas shows here one frame after it is drawn, hence the second frame. A new answer
+    // starts the wait again, so the last picture is always copied.
+    if (msg.type === 'agentPicture' && !is3dRef.current) {
+      cancelAnimationFrame(agentPictureRafRef.current);
+      agentPictureRafRef.current = requestAnimationFrame(() => {
+        agentPictureRafRef.current = requestAnimationFrame(() => { if (agentDirectRenderActiveRef.current) drawRef.current(); });
+      });
     }
     // A1 direct AGENT render — the runtime-ready trigger + the attach ack.
     if (msg.type === 'agentRuntimeReady') {

@@ -1532,6 +1532,12 @@ function presentAgentsIfActive(): void {
   else if (agentRenderRuntime) presentAgentRenderFromStore(agentRenderRuntime, agentStore);
 }
 
+/** A picture of the agents that no `stepped` follows. In 2D the page copies it from the canvas,
+ *  so it has to be told when the picture is there. How long that takes depends on the computer. */
+function tellAgentPicture(): void {
+  void activeRenderSurface()?.device.queue.onSubmittedWorkDone().then(() => self.postMessage({ type: 'agentPicture' }), () => { /* the card is gone */ });
+}
+
 /** One-shot readback: if the CPU agent store is stale (free-mode residency),
  *  pull the GPU state down so a CPU consumer (mutation / inspect / save) sees
  *  fresh values. Returns true if it read back. */
@@ -10095,6 +10101,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           // main-side, so the extra upload cost is one-shot.
           if (!agentStoreStale) presentAgentsIfActive();
           else presentAgentsOnce(rt, agentStore ? agentStore.highWater : 0);
+          tellAgentPicture();
         }
       }
       break;
@@ -10160,7 +10167,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           // present; A1 re-uploads its SoA because the widened upload predicate
           // (spriteRunsUploaded) only just became true.
           if (agentWebgpuRuntime && rt === agentWebgpuRuntime) agentGpuUploadPending = true;
-          if (agentRenderActive) presentAgentsIfActive();
+          if (agentRenderActive) { presentAgentsIfActive(); tellAgentPicture(); }
         } else {
           msg.atlas.bitmap?.close();
         }
@@ -10177,6 +10184,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           if (agentRenderView) applyAgentRenderView(rt, agentRenderView);
           uploadAgentViz(rt, agentViz3d, agentPlane3d);   // re-apply the scene geometry (wireframes + brush plane)
           presentAgentsIfActive();
+          tellAgentPicture();
         }
       }
       break;

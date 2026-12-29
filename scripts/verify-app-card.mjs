@@ -5,9 +5,11 @@
 //     without it;
 //   - a grid that does not fit starts again without the card, and a smaller one with it;
 //   - the card stops in the middle of a run: the process of this browser that talks to it is
-//     really ended. The model starts again on the card, and the second time without it.
+//     really ended. The model starts again on the card, and the second time without it;
+//   - agents are on the screen before the first step, after loading and after Reset, also when
+//     the worker is slow to draw them (every check runs with such a worker). With a control.
 //
-//   node scripts/verify-app-card.mjs                 (about half a minute)
+//   node scripts/verify-app-card.mjs [--only="part of a name"]     (about a minute and a half)
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -15,6 +17,7 @@ import { startApp } from './help/app.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LIMIT = 'Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize)';
+const VIEW = "    case 'setAgentCamera': {";
 const server = await createServer({
   root: ROOT, logLevel: 'error', cacheDir: join(ROOT, 'node_modules/.vite-help'),
   server: { port: 51821, strictPort: false, hmr: false, watch: null },
@@ -26,12 +29,22 @@ const server = await createServer({
       if (!code.includes(LIMIT)) throw new Error('the limit of the card is somewhere else now');
       return code.replace(LIMIT, '2097152');
     },
+  }, {
+    // A worker that is slow to draw another view, as on a busy computer.
+    name: 'slow-worker', enforce: 'pre',
+    transform(code, id) {
+      if (!id.split('?')[0].replaceAll('\\', '/').endsWith('src/simulator/engine/sim.worker.ts')) return null;
+      if (!code.includes(VIEW)) throw new Error('the view of the agents arrives somewhere else now');
+      return code.replace(VIEW, () => `${VIEW} if (!(msg as any).late) { setTimeout(() => self.onmessage!({ data: { ...msg, late: true } } as any), 250); break; }`);
+    },
   }],
 });
 await server.listen();
 const app = await startApp(server.resolvedUrls.local[0], { card: true });
 let failed = 0;
+const only = process.argv.find(a => a.startsWith('--only='))?.slice(7) ?? '';
 const check = async (name, fn) => {
+  if (!name.includes(only)) return;
   app.errors.length = 0;
   let bad;
   try { bad = await fn(); } catch (e) { bad = String(e.message ?? e); }
@@ -104,6 +117,43 @@ await check('Boids - Flocking: the agents move', async () => {
   await app.steps(20, 0);
   const after = await state();
   return before.agents === after.agents ? 'they stand still' : (await red()) || (/⚠|✗/.test(await chip()) ? `the chip says "${await chip()}"` : '');
+});
+/** How much of the picture of the simulation is not empty, in hundredths. */
+const lit = () => app.eval(() => Math.max(...[...document.querySelectorAll('canvas')].map(c => {
+  const area = c.width * c.height, ctx = c.isConnected && area > 100_000 && c.getContext('2d');
+  if (!ctx) return 0;
+  const p = ctx.getImageData(0, 0, c.width, c.height).data;
+  let n = 0;
+  for (let i = 0; i < p.length; i += 4) if (p[i + 3] > 0 && p[i] + p[i + 1] + p[i + 2] > 60) n++;
+  return Math.round(100 * n / area);
+})));
+/** The same once there is something, which can take a while: the first start builds the shaders. */
+const drawn = async brief => {
+  for (let i = 0; i < (brief ? 10 : 40); i++) { const n = await lit(); if (n > 0) return n; await app.sleep(250); }
+  return 0;
+};
+// On the card, over a field that it draws too, and on WebAssembly, where the card only draws.
+const beforeStep = async deaf => {
+  const seen = [];
+  await app.eval(deaf => {
+    window.__get ??= Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get;
+    Object.defineProperty(MessageEvent.prototype, 'data', { configurable: true, get() { const d = window.__get.call(this); return deaf && d?.type === 'agentPicture' ? {} : d; } });
+  }, deaf);
+  for (const [what, name, cells, agents] of [['the card', 'Particle Life', 'wasm', 'webgpu'], ['a field', 'Chemotaxis - Aggregation', 'webgpu', 'webgpu'], ['WebAssembly', 'Particle Life', 'wasm', 'wasm']]) {
+    await load(name, cells, agents);
+    seen.push([`${what}, loaded`, await drawn(deaf)]);
+    if (deaf) continue;   // what a Reset shows then depends on what else redraws the page
+    await app.click('css:button[title^="Reset"]');
+    await app.sleep(1000);
+    seen.push([`${what}, after Reset`, await drawn()]);
+  }
+  return seen;
+};
+await check('agents are there before the first step, with a slow worker', async () => {
+  const seen = await beforeStep(false), without = await beforeStep(true);
+  await app.eval(() => { Object.defineProperty(MessageEvent.prototype, 'data', { configurable: true, get: window.__get }); });
+  if (seen.some(([, n]) => n < 1)) return JSON.stringify(seen);
+  return without.every(([, n]) => n < 1) ? '' : `control: a page that does not hear of the picture shows it all the same (${JSON.stringify(without)}, else ${JSON.stringify(seen)})`;
 });
 const resize = async w => {
   await app.eval(w => { const i = [...document.querySelectorAll('span')].find(s => s.textContent === 'W' && s.nextElementSibling).parentElement.querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, w); i.dispatchEvent(new Event('input', { bubbles: true })); }, String(w));
