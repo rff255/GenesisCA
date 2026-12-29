@@ -878,7 +878,7 @@ SAME grown graph under both force laws and reads every parameter off the shipped
 | charge k | `chargeStrength` **−3** | `chargeStrength` **−3** | was −10 |
 | charge cutoff | `chargeMaxDist` **2000**, culled inside the traversal | `chargeMaxDist` **2000** under `chargeRange:'global'` | **the engine addition** |
 | Barnes-Hut θ | `theta2 = 0.81` ⇒ **0.9** | `chargeTheta` **0.9** | ✓ |
-| tree rebuild | once per FRAME, before `tickSteps` | once per GENERATION, before the iteration loop | ✓ |
+| tree rebuild | once per FRAME, before `tickSteps` | before every iteration | ours is newer: with an old tree every node is pushed by its own old place |
 | integration | `vel += F; pos += vel; vel *= 0.9` — **no dt at all** | `v = momentum·v + (dt/η)·F; x += v` | equivalent iff dt/η = 1 |
 | momentum | `1 − velocityDecay` = **0.9** | `momentum` **0.9** | was 0 |
 | effective step | 1 | `timeStep 0.4 / drag 0.4` ⇒ **exactly 1** | see the clamp trick |

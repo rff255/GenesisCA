@@ -1579,8 +1579,8 @@ export interface CenterBasedConfig {
    *  phase (the bond request-queue drain, division, death, auto-bond) still runs
    *  exactly once per generation, after the last iteration. The graph-authored
    *  Apply Force is held constant across the iterations (it is an external force
-   *  for that generation), and the spatial hash is built once per generation —
-   *  per-iteration displacement is tiny next to the bin edge. */
+   *  for that generation). Each one looks for neighbors at the places of now: the
+   *  spatial hash and the octree of the global charge are made again before it. */
   layoutIterations?: number;
   /** When true, the engine's built-in soft-sphere repulsion/adhesion is OFF —
    *  ALL motion comes from the graph's Apply Force (pure custom-force models

@@ -110,8 +110,8 @@ ok('the force pass IS inside the loop (WASM dispatch)', insideLoop.includes('age
 ok('the position commit IS inside the loop', insideLoop.includes('swapPositions(s, is3d);'));
 ok('the JS 3D and 2D force arms are both inside the loop',
   (insideLoop.match(/const xN = s\.xNext/g) || []).length === 2);
-ok('the spatial hash is built ONCE, before the loop (not per iteration)',
-  runAgentStepBody.slice(0, loopAt).includes('buildSpatialHash(') && !insideLoop.includes('buildSpatialHash('));
+ok('every further iteration looks at the places of now: a new hash and octree before it',
+  insideLoop.includes('if (_lit > 0 && (doScan || doChargeTree)) indexNow();'));
 ok('the graph-force accumulator is zeroed ONCE, before the loop',
   runAgentStepBody.slice(0, loopAt).includes('s.forceX.fill(0, 0, hw)') && !insideLoop.includes('s.forceX.fill(0'));
 ok('the compiled behaviour runs ONCE, before the loop', !insideLoop.includes('runBehaviourJs()'));
@@ -143,18 +143,18 @@ ok('THE GPU INVARIANT: relax commit does NOT zero the force accumulator',
   'the generation\'s graph-authored Apply Force would be dropped after iteration 1');
 
 const residentBatch = fnBody(gpu, 'export function dispatchResidentBatch(');
-ok('the resident batch runs the force pass through encodeForceIterations',
-  residentBatch.includes('encodeForceIterations(rt, enc, total, layoutIterations'));
+ok('the resident batch runs the force pass through encodeForceRounds',
+  residentBatch.includes('encodeForceRounds(rt, enc, total, layoutIterations, 0, layoutIterations'));
 ok('the resident batch still runs posCommit exactly once per generation',
   (residentBatch.match(/res\.commitPipeline/g) || []).length === 1);
 const perGenDispatch = fnBody(gpu, 'export function dispatchAgentStep(');
-ok('the per-gen dispatch runs the force pass through encodeForceIterations',
-  perGenDispatch.includes('encodeForceIterations(rt, enc, total, layoutIterations'));
-const encodeIters = fnBody(gpu, 'function encodeForceIterations(');
-ok('encodeForceIterations degrades to 1 iteration when the relax pipeline is missing',
-  encodeIters.includes('const iters = canRelax ? Math.max(1, iterations) : 1;'));
-ok('encodeForceIterations emits N force passes and N-1 relax commits',
-  /if \(it > 0\)/.test(encodeIters));
+ok('the per-gen dispatch runs the force pass through encodeForceRounds',
+  perGenDispatch.includes('encodeForceRounds(rt, enc, total, rounds, '));
+const encodeIters = fnBody(gpu, 'function encodeForceRounds(');
+ok('encodeForceRounds degrades to 1 iteration when the relax pipeline is missing',
+  encodeIters.includes('const last = (canRelax ? Math.max(1, rounds) : 1) - 1;'));
+ok('encodeForceRounds emits N force passes and N-1 relax commits',
+  /if \(round === last\) break;[\s\S]*agent-relax-commit/.test(encodeIters));
 
 // ---------------------------------------------------------------------------
 console.log('\n=== C. The REAL WASM force pass — semantics of the extra iterations ===');

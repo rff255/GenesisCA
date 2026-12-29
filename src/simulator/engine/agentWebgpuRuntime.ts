@@ -1684,11 +1684,12 @@ export async function readbackAgentPlaces(rt: AgentWebGPURuntime, s: AgentStore,
   return { x: x!, y: y!, z, radius: radius! };
 }
 
-/** `only` runs one half of the step: a rule that moves agents needs a new index before the forces. */
-export function dispatchAgentStep(rt: AgentWebGPURuntime, highWater: number, layoutIterations = 1, only?: 'rule' | 'forces'): void {
+/** One generation, or a part of it: from the rule, or from the round of forces `from`, up to before the round
+ *  `until`. It is cut where the places have changed and the forces need a new index. */
+export function dispatchAgentStep(rt: AgentWebGPURuntime, highWater: number, rounds = 1, from: 'rule' | number = 'rule', until = rounds): void {
   const enc = rt.device.createCommandEncoder({ label: 'agent-step-enc' });
   const total = Math.max(1, highWater);
-  if (only !== 'forces') {
+  if (from === 'rule') {
     // Apply Force To Agent: zero the cross-agent force-scatter accumulator before the
     // behaviour pass writes it (the force pass then folds it into each self-force seed).
     if (rt.forceScatterBuf) enc.clearBuffer(rt.forceScatterBuf);
@@ -1698,15 +1699,14 @@ export function dispatchAgentStep(rt: AgentWebGPURuntime, highWater: number, lay
     dispatchAgents(passB, total);
     passB.end();
   }
-  if (only === 'rule') { rt.device.queue.submit([enc.finish()]); return; }
-  // L3 — the force integrator, `layoutIterations` times, separated by relax
-  // commits. One iteration (the default) encodes exactly the single force pass
-  // this used to be. `readbackAgentStep` performs the FINAL xNext→x commit
-  // CPU-side, as before.
-  encodeForceIterations(rt, enc, total, layoutIterations, pass => {
+  // L3 — the force integrator, `rounds` times, separated by relax commits. One
+  // round (the default) encodes exactly the single force pass this used to be.
+  // `readbackAgentStep` performs the FINAL xNext→x commit CPU-side, as before.
+  encodeForceRounds(rt, enc, total, rounds, from === 'rule' ? 0 : from, until, pass => {
     pass.setPipeline(rt.forcePipeline);
     pass.setBindGroup(0, rt.forceBindGroup);
   });
+  if (until < rounds) { rt.device.queue.submit([enc.finish()]); return; }
   // PX — sync agent update: fold the attribute WRITE runs onto the READ runs. Passes
   // in one encoder execute in order, so this observes every behaviour write; the
   // force pass touches only geometry/velocity, never a user attribute, so its
@@ -4843,27 +4843,28 @@ ${RESIDENT_IDX}
 }`;
 }
 
-/** L3 — append one force pass, plus the `iterations − 1` extra [relax-commit →
- *  force] pairs, to an encoder. THE single place both GPU dispatch sites express
+/** L3 — append the rounds of forces `from` to before `until`, of `rounds` in a generation.
+ *  Every one but the LAST of the generation is followed by a relax commit, so that after it `x` holds
+ *  the places the next one starts from. THE single place both GPU dispatch sites express
  *  "run the force integrator N times per generation", so they cannot disagree.
- *  `iterations` collapses to 1 when the relax-commit pipeline is unavailable, so a
- *  build failure degrades to today's behaviour instead of skipping the commits and
+ *  `rounds` collapses to 1 when the relax-commit pipeline is unavailable, so a
+ *  build failure degrades to one round instead of skipping the commits and
  *  silently integrating the same positions N times. */
-function encodeForceIterations(
-  rt: AgentWebGPURuntime, enc: GPUCommandEncoder, total: number, iterations: number,
-  setForce: (pass: GPUComputePassEncoder, round: number) => void,
+function encodeForceRounds(
+  rt: AgentWebGPURuntime, enc: GPUCommandEncoder, total: number, rounds: number, from: number, until: number,
+  setForce: (pass: GPUComputePassEncoder) => void, beforeRound?: () => void,
 ): void {
   const canRelax = !!(rt.relaxCommitPipeline && rt.relaxCommitBindGroup);
-  const iters = canRelax ? Math.max(1, iterations) : 1;
-  for (let it = 0; it < iters; it++) {
-    if (it > 0) {
-      const pr = enc.beginComputePass({ label: 'agent-relax-commit' });
-      pr.setPipeline(rt.relaxCommitPipeline!); pr.setBindGroup(0, rt.relaxCommitBindGroup!);
-      dispatchAgents(pr, total); pr.end();
-    }
+  const last = (canRelax ? Math.max(1, rounds) : 1) - 1;
+  for (let round = from; round < until && round <= last; round++) {
+    if (round > 0) beforeRound?.();
     const pf = enc.beginComputePass({ label: 'agent-force-pass' });
-    setForce(pf, it);
+    setForce(pf);
     dispatchAgents(pf, total); pf.end();
+    if (round === last) break;
+    const pr = enc.beginComputePass({ label: 'agent-relax-commit' });
+    pr.setPipeline(rt.relaxCommitPipeline!); pr.setBindGroup(0, rt.relaxCommitBindGroup!);
+    dispatchAgents(pr, total); pr.end();
   }
 }
 
@@ -5063,7 +5064,8 @@ export function uploadAgentHashParams(rt: AgentWebGPURuntime, highWater: number,
 
 /** Encode + submit a WHOLE batch of generations in ONE queue submit: per gen
  *  [clear counts → count → scan → scatter] (hash build, when hashValid) →
- *  [clear forceScatter] → behaviour → [the hash again, if the rule moves agents] → force → posCommit. No CPU work between
+ *  [clear forceScatter] → behaviour → [the hash again, if the rule moves agents] → force → [the hash again → force, for
+ *  each further round] → posCommit. No CPU work between
  *  generations; the implicit inter-pass ordering provides the barriers. */
 export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, highWater: number, hp: ResidentHashParams, layoutIterations = 1, ruleMovesAgents = false): void {
   const res = rt.resident;
@@ -5091,19 +5093,17 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
     // B1: when the mirror was built (needScan), run the mirror-variant force pass
     // (coalesced neighbour reads from the bin-sorted mirror); else the shared
     // per-gen force pipeline (custom-force models — no scan, no mirror).
-    // L3 — `layoutIterations` force passes, separated by relax commits. The hash
-    // built above is REUSED across the iterations (as on the CPU): rebuilding it
-    // per iteration would triple the pass count for a displacement far below one
-    // bin edge. posCommit still runs exactly ONCE per generation, below, so the
+    // L3 — `layoutIterations` force passes, separated by relax commits. Where the forces look
+    // for neighbors, each further one gets a new hash and mirror (as on the CPU): the mirror holds
+    // places. posCommit still runs exactly ONCE per generation, below, so the
     // generation counter and the force-accumulator reset stay per-generation.
-    // The mirror holds the places of before the first force pass, so only that one may read it.
-    encodeForceIterations(rt, enc, total, layoutIterations, (pf, round) => {
-      if (round === 0 && res.forceMirrorPipeline && res.forceMirrorBind) {
+    encodeForceRounds(rt, enc, total, layoutIterations, 0, layoutIterations, pf => {
+      if (res.forceMirrorPipeline && res.forceMirrorBind) {
         pf.setPipeline(res.forceMirrorPipeline); pf.setBindGroup(0, res.forceMirrorBind);
       } else {
         pf.setPipeline(rt.forcePipeline); pf.setBindGroup(0, rt.forceBindGroup);
       }
-    });
+    }, res.forceMirrorPipeline ? encodeHash : undefined);
     const pm = enc.beginComputePass({ label: 'agent-pos-commit' });
     pm.setPipeline(res.commitPipeline); pm.setBindGroup(0, res.commitBind); dispatchAgents(pm, total); pm.end();
     // PX — the attribute commit (sync agent update), per generation, exactly as the

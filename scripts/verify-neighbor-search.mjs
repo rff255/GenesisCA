@@ -421,6 +421,22 @@ const sections = {
       const off = got.map((p, i) => Math.hypot(p.x - want[i].x, p.y - want[i].y, p.z - want[i].z)), bad = off.filter(o => !(o < (engine === 'webgpu' ? 2e-3 : 1e-9))).length;
       report(`after: charge of all, ${what}, ${engine}`, bad > 0 ? `${bad} of 300 agents elsewhere, by up to ${Math.max(...off).toFixed(4)}` : '');
     }
+    // Every round of forces looks at the places of now. Alone, an agent feels no charge, so nothing but the constant
+    // force moves it; and one that is brought near another in the first round pushes it in the second, and is pushed.
+    for (const [dim, w] of [['2D', { W: 60, H: 45 }], ['3D', { W: 30, H: 24, D: 24 }]]) for (const engine of engines) for (const agentUpdateMode of engine === 'webgpu' ? ['sync', 'async'] : ['async']) {
+      const deep = dim === '3D', y = 7, z = deep ? 7 : 0, how = `${dim}, ${engine}${engine === 'webgpu' && agentUpdateMode === 'async' ? ', whole batches on the card' : ''}`, near = engine === 'webgpu' ? 5e-5 : 1e-9;
+      const go = async (fx, rounds, caps, agents) => {
+        const it = await start(M, { ...w, bins: 3, caps: { motion: 'force', ...caps }, rule: (g, f) => g.run(f, 'applyForce', {}, { fx: g.get('tx'), fy: 0, fz: 0 }),
+          set: { repulsionStiffness: 1, adhesionStiffness: 0, interactionRange: 1.4, drag: 1, timeStep: 0.1, chargeRange: 'global', chargeStrength: -3, layoutIterations: rounds, agentUpdateMode } }, engine, agents);
+        await it.step();
+        return (await it.state()).map(a => [a.x, a.y, a.z ?? 0]);
+      };
+      const off = (got, want) => Math.max(...got.map((p, i) => Math.hypot(...p.map((v, a) => v - want[i][a])))), told = (got, want) => (off(got, want) < near ? '' : `at ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+      // Four steps of 0.1 with a force of 2. The global charge keeps the card from running whole batches.
+      if (agentUpdateMode === 'sync' || engine !== 'webgpu') report(`after: alone with the charge of all, four rounds, ${how}`, told(await go(2, 4, { charge: 'on' }, [{ x: 5, y, z, tx: 2, radius: 1 }]), [[5.8, y, z]]));
+      // From 1 to 6, half a unit too near the other at 7.5; then the force and the push together.
+      report(`after: a pair that comes near in the first round, ${how}`, told(await go(50, 2, { collision: 'soft' }, [{ x: 1, y, z, tx: 50, radius: 1 }, { x: 7.5, y, z, tx: 0, radius: 1 }]), [[6 + 0.1 * (50 - 0.5), y, z], [7.5 + 0.1 * 0.5, y, z]]));
+    }
     // Hard collision runs on the CPU for every engine, with bins of its own.
     const w = { ...flat, bins: 1 }, at = chance(84), agents = Array.from({ length: 200 }, (_, i) => ({ x: at(0, 60), y: at(0, 45), radius: 0.5, r: 0.5 + i % 4 * 0.6 }));
     for (const engine of engines) {
@@ -487,7 +503,9 @@ const CONTROLS = [
   breaks('after', 'wasm', 'an index made again that does not reach the memory', WORKER, 'if (forcePassReady) copyIndexIn(s, hash, chargeTree);', 'if (forcePassReady) copyIndexIn(s, null, chargeTree);'),
   { ...breaks('after', 'webgpu', 'the charge of all with the tree of before the rule', WORKER, '? 1 : 0, now.tree);', '? 1 : 0, doChargeTree ? buildAgentOctree(s, s.worldDepth > 1) : null);'), hits: 'charge of all' },
   { ...breaks('after', 'webgpu', 'whole batches with one index for the rule and the forces', CARD, 'if (ruleMovesAgents) encodeHash();', ''), hits: 'three generations' },
-  { ...breaks('after', 'webgpu', 'a mirror that is older than the last round of forces', CARD, 'round === 0 && res.', 'res.'), hits: 'three rounds' },
+  { ...breaks('after', 'webgpu', 'a mirror that is older than the last round of forces', CARD, 'if (round > 0) beforeRound?.();', ''), hits: 'whole batches' },
+  { ...breaks('after', 'webgpu', 'one index for all rounds of forces', WORKER, 'round < rounds; round++) cuts.push(round);', 'round < 0; round++) cuts.push(round);'), hits: 'four rounds' },
+  ...['js', 'wasm'].map(engine => ({ ...breaks('after', engine, 'one index for all rounds of forces', WORKER, 'if (_lit > 0 && (doScan || doChargeTree)) indexNow();', ''), hits: engine === 'js' ? 'four rounds' : 'comes near' })),
 ];
 
 const passed = [], failed = [];

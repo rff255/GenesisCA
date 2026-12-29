@@ -2722,10 +2722,11 @@ function runAgentStep(): void {
   // the render snapshot, and the next step. No-op in async mode.
   swapAgentAttrs(s);
 
-  if (indexAgain) {
+  const indexNow = (): void => {
     ({ hash, tree: chargeTree } = indexForForces(agentsAfterRule(s, hw), doChargeTree, s.layout?.chargeTreeNodes || undefined));
     if (forcePassReady) copyIndexIn(s, hash, chargeTree);
-  }
+  };
+  if (indexAgain) indexNow();
 
   // L3 - LAYOUT ITERATIONS. The force integrator runs `layoutIterations` times per
   // generation (default 1 => this loop runs once and every line below is exactly the
@@ -2737,15 +2738,18 @@ function runAgentStep(): void {
   //
   // The graph-authored Apply Force (forceX/Y/Z) is NOT cleared between iterations -
   // it is a constant external force for this generation, so every iteration re-seeds
-  // from it, exactly as one longer step would. The spatial hash is likewise built
-  // ONCE per generation: per-iteration displacement is tiny next to a bin edge, and
-  // rebuilding it would (a) cost a pass and (b) diverge from the GPU paths, which
-  // cannot rebuild a CPU-uploaded hash mid-encoder.
+  // from it, exactly as one longer step would.
+  //
+  // EVERY ROUND LOOKS THINGS UP AT THE PLACES OF NOW: before each further one the hash
+  // and the octree are made again, as after a rule that moves agents. With the old ones a
+  // pair that has just come near would be missed, and with global charge every agent would
+  // be pushed by its own old place.
   for (let _lit = 0; _lit < layoutIters; _lit++) {
     // swapPositions swaps the x/xNext REFERENCES on the JS path, so re-read them
     // at the top of every iteration - a stale local would integrate the previous
     // iteration's buffer and silently freeze the layout.
     x = s.x; y = s.y; z = s.z;
+    if (_lit > 0 && (doScan || doChargeTree)) indexNow();
     // Age + the growth ramp advance ONCE per generation, not once per iteration:
     // the extra iterations are solver relaxation, not extra time.
     //   growth: each iteration ramps by `rate / iterations`. The ramp is
@@ -3828,14 +3832,18 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
     // Error scope around the dispatch: a validation failure would otherwise be
     // SILENT (dropped work + a readback of unchanged state = frozen dynamics).
     rt.device.pushErrorScope('validation');
-    if (indexAgain) {
+    // The step in one go, or cut before each round of forces that needs a new index: the first one after a
+    // rule that moves agents, and every further one (there nobody moves with Motion = Static).
+    const rounds = layoutIterationsOf(cfg), cuts: number[] = indexAgain ? [0] : [];
+    if ((doScan || doChargeTree) && gpuMotionMode !== 0) for (let round = 1; round < rounds; round++) cuts.push(round);
+    dispatchAgentStep(rt, hw, rounds, 'rule', cuts[0]);
+    for (const [k, round] of cuts.entries()) {
       // The places come back in the middle of the step, and stay beside the store: should this
       // step fail, the CPU repeats it whole, from the places of before the rule.
-      dispatchAgentStep(rt, hw, layoutIterationsOf(cfg), 'rule');
       const now = indexForForces(agentsAfterRule(s, hw, await readbackAgentPlaces(rt, s, hw)), doChargeTree, rt.layout.chargeTreeNodes || undefined);
       uploadForForces(now.hash, uploadAgentHash(rt, now.hash) ? 1 : 0, now.tree);
-      dispatchAgentStep(rt, hw, layoutIterationsOf(cfg), 'forces');
-    } else dispatchAgentStep(rt, hw, layoutIterationsOf(cfg));
+      dispatchAgentStep(rt, hw, rounds, round, cuts[k + 1]);
+    }
     const dispatchErr = await rt.device.popErrorScope();
     if (dispatchErr) {
       self.postMessage({ type: 'error', message: '[agents][gpu] dispatch validation error: ' + dispatchErr.message });
