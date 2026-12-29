@@ -326,6 +326,33 @@ function suite(M, sections, log) {
       check(`A undo goes back to where the change was made, ${on}`, eq(to.place.scope, ['root', 'diagram:type']));
       check(`A … and leaves what was added since, ${on}`, listOf(s.model).length === count && eq(diagram(s.model), diagram(m)) && faults(s.model).length === 0, faults(s.model));
     }
+    { // The settings of the agents, where nothing of a graph changes.
+      const s = store(M, { ...m, centerBased: { enabled: true, momentum: 0.5 } }), set = changes => s.dispatch({ type: 'UPDATE_CENTER_BASED', changes }), cfg = () => JSON.stringify(s.model.centerBased);
+      const start = cfg();
+      for (const n of [0, 0.2, 0.25]) { set({ momentum: n }); s.edit(x => ({ ...x, seen: n }), { quiet: true }); } // as the editor writes sizes back
+      set({ momentum: 0.25 });
+      const typed = cfg();
+      set({ adhesionStiffness: 1, choices: { attraction: true } });
+      const one = cfg();
+      set({ choices: { attraction: true, charge: true } });
+      s.travel('undo');
+      check(`A a click is a step of its own, ${on}`, cfg() === one, cfg());
+      set({ choices: { attraction: true } });
+      const at = { graph: 'cells', scope: ['root', 'diagram:type'] };
+      M.setCurrentPlace(at);
+      s.dispatch({ type: agents ? 'ADD_AGENT_ATTRIBUTE' : 'ADD_ATTRIBUTE', isModelAttribute: false });
+      s.edit(x => ({ ...x, centerBased: { ...x.centerBased, maxSpeed: 3 } }), { quiet: true });
+      const to = s.travel('undo'), left = s.model.centerBased;
+      check(`A one click with two settings goes back at once, ${on}`, left.adhesionStiffness === undefined && left.choices === undefined && left.momentum === 0.25, cfg());
+      check(`A … and leaves later settings, and the user where they are, ${on}`, left.maxSpeed === 3 && eq(to?.place, at), cfg());
+      s.edit(x => { const { maxSpeed: _, ...rest } = x.centerBased; return { ...x, centerBased: rest }; }, { quiet: true });
+      check(`A … as before the click, ${on}`, cfg() === typed, cfg());
+      s.travel('undo');
+      check(`A a typed number is one step, ${on}`, cfg() === start && s.model.seen === 0.25, `${cfg()} ${s.model.seen}`);
+      check(`A a number that stays the same is no step, ${on}`, s.travel('undo') === undefined);
+      s.travel('redo'); s.travel('redo');
+      check(`A redo of settings, ${on}`, eq(JSON.parse(cfg()), JSON.parse(one)), cfg());
+    }
     { // The same list changed again since: the edit added, or deleted, one of it.
       const type = agents ? 'ADD_AGENT_ATTRIBUTE' : 'ADD_ATTRIBUTE', s = store(M, m), ids = () => listOf(s.model).map(a => a.id);
       const key = agents ? 'agentAttributes' : 'attributes', last = attribute('last', 'integer');
@@ -799,7 +826,12 @@ const CONTROLS = [
   breaks('every letter is a step', 'A typing is one step', H, 'last.key === key && time - last.time < SAME_EDIT_MS', 'false'),
   breaks('quiet edits are steps', 'A a quiet edit', 'src/model/ModelContext.tsx', 'if (!action.quiet) pushModelEdit', 'pushModelEdit'),
   breaks('redo into a graph that is gone', 'A redo fills', H, 'return there ? { ...model, macroDefs: [...model.macroDefs, def] } : undefined;', 'return undefined;'),
-  breaks('undo does not say where', 'A undo goes back to where', H, 'return { model: next, place };', "return { model: next, place: { graph: 'cells', scope: ['root'] } };"),
+  breaks('undo does not say where', 'A undo goes back to where', H, 'return { model: next, place: entry.place ?? here };', "return { model: next, place: { graph: 'cells', scope: ['root'] } };"),
+  breaks('settings are no step', 'A a typed number', X, 'pushModelEdit(undefined, before, after, typed', 'if (false) pushModelEdit(undefined, before, after, typed'),
+  breaks('a click joins the one before it', 'A a click is a step of its own', X, '? `${action.type} ${field}` : undefined', '? `${action.type} ${field}` : action.type'),
+  breaks('settings remember where the user was', 'A … and leaves later settings', X, 'pushModelEdit(undefined, before, after, typed', "pushModelEdit({ graph: 'cells', scope: ['root'] }, before, after, typed"),
+  breaks('a step takes back what else changed', 'A a typed number', H, 'before: revertEdit(before, last.after, last.before)', 'before: last.before'),
+  breaks('the same settings again are a step', 'A one click with two settings', X, 'if (deepEqualPlain(was, is)) return;', ''),
   breaks('the dialog forgets who names the state', 'C a state: its rules', D, 'if (then && (n !== old ||', 'if (then && ('),
   breaks('the dialog forgets Is In State', 'C an Is In State that names a group', D, "(old.data.nodeType === 'isInState' && old.data.config.stateId !== then.data.config.stateId)", 'false'),
   breaks('the dialog forgets the arrows', 'C a state: its arrows', D, 'if (!left.has(a.id)) lines.push(', 'if (false) lines.push('),

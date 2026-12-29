@@ -19,6 +19,9 @@ const FAULTS = [
   [CAUSES, 'follows: !chosen });', 'follows: true });', ['no notice']],
   [CAUSES, "Motion becomes ${MOTION_NAME[to]}", 'It becomes ${MOTION_NAME[to]}', ['the notice', 'undo and redo', 'the question in Live']],
   [SIM, 'noticeOwed.current ??= {', 'noticeOwed.current = {', ['no notice']],
+  [SIM, 'causes.length > 0 && travelsSeen !== travels', 'false', ['undo of a setting']],
+  ['src/modeler/vpl/widgets/InlineWidgets.tsx', 'if (canonical !== external) props.onNumber(v);', 'props.onNumber(v);', ['undo of a setting']],
+  ['src/model/ModelContext.tsx', 'if (deepEqualPlain(was, is)) return;', 'return;', ['undo of a setting', 'undo in Live']],
   [SIM, "{ status: 'rebuild', message: '', causes: causeTexts }", "{ status: 'rebuild', message: '', causes: causeTexts.slice(0, 1) }", ['the question in Live']],
   [ENGINE, 'dst as Float64Array)[i * to + k]', 'dst as Float64Array)[i * from + k]', ['a board with other room']],
   [SIM, 'if (msg.refused) setCompileError(text);', '', ['a board with other room']],
@@ -175,6 +178,49 @@ async function run(fault, only) {
     for (const key of ['Delete', 'Ctrl+z', 'Ctrl+y']) { await app.key(key); await app.sleep(2000); said.push(await notice()); await app.eval(() => document.querySelector('[data-rebuild-notice] [aria-label=Close]')?.click()); }
     const [gone, back, again] = said, none = /^Motion becomes Static, as no rule moves the agents any more\./;
     return wrong([[none.test(gone), `deleted: "${gone}"`], [/^Motion becomes Force, because of Apply Force\./.test(back), `undone: "${back}"`], [none.test(again), `redone: "${again}"`]]);
+  });
+  await check('undo of a setting', async () => {
+    // Beside a rule, with the keys of the editor. Each time: what the settings are, and what a notice says.
+    await app.load(file(['push'], { momentum: 0.5 })); await agentsTab();
+    const start = await app.eval(() => JSON.stringify(window.__edited().centerBased));
+    const now = () => app.eval(() => { const c = window.__edited().centerBased; return [c.momentum, c.adhesionStiffness, JSON.stringify(c.choices ?? {})].join(' '); });
+    const key = async k => { await app.eval(() => document.activeElement?.blur()); await app.key(k); await app.sleep(400); return now(); };
+    const field = '[data-setting="momentum"] input', shown = () => app.eval(css => document.querySelector(css).value, field);
+    // Into a field that shows its default and out again is no edit, and takes no redo away.
+    await app.click('css:[data-setting="maxSpeed"] input'); await app.eval(() => document.activeElement.blur()); await app.sleep(200);
+    const clean = await app.eval(s => JSON.stringify(window.__edited().centerBased) === s, start);
+    await app.eval(css => { const i = document.querySelector(css); i.focus(); i.select(); }, field); await app.type('0.25');
+    await app.sleep(1200);
+    await app.click('Attraction', { root: 'css:[data-setting="attraction"]' });
+    const clicked = await now();
+    await draw('push', 'tie'); await app.sleep(1300);
+    const steps = [await key('Ctrl+z'), await key('Ctrl+z'), await key('Ctrl+z')], first = await shown(), again = [await key('Ctrl+y'), await key('Ctrl+y')], second = await shown();
+    // By hand, back to automatic, and back again: the menu is not before the user, so the notice names it.
+    await app.sleep(1300); await app.eval(() => document.querySelector('[data-rebuild-notice] [aria-label=Close]')?.click());
+    await choose('Motion', 'static'); await app.sleep(1300);
+    const menu = await notice(), said = [];
+    for (const k of ['Ctrl+z', 'Ctrl+y']) { await key(k); await app.sleep(1600); said.push(await notice()); } // the second takes the place of the first
+    await app.eval(() => [...document.querySelectorAll('[data-setting="motion"] button')].find(b => b.textContent === 'Use automatic').click()); await app.sleep(300);
+    const automatic = await now(), byHand = await key('Ctrl+z');
+    return wrong([
+      [clean, 'a click into a field edits the settings'],
+      [/^0\.25 \S+ \{"attraction":true\}$/.test(clicked) && !/ 0 | {2}/.test(clicked), `attraction: ${clicked}`],
+      [steps[0] === clicked && steps[1] === '0.25  {}' && steps[2] === '0.5  {}' && first === '0.5', `undone: ${steps.join(' | ')}, the field: ${first}`],
+      [again[0] === '0.25  {}' && again[1] === clicked && second === '0.25', `redone: ${again.join(' | ')}, the field: ${second}`],
+      [menu === '' && /^Motion becomes Force, because of /.test(said[0]) && /^Motion becomes Static, set by hand\./.test(said[1]), `notices: "${menu}", "${said.join('", "')}"`],
+      [!/motion/.test(automatic) && /"motion":"static"/.test(byHand), `automatic: ${automatic}, undone: ${byHand}`]]);
+  });
+  await check('undo in Live', async () => {
+    await app.load(file(['push'])); await agentsTab(); await app.mode('Live'); await app.sleep(600);
+    if (!(await app.eval(() => !!document.querySelector('[data-setting="motion"]')))) await app.click('css:button[title^="Properties"]');
+    await step(5);
+    await choose('Motion', 'static');
+    const [asked, during] = [await asks(), await board()];
+    await app.eval(() => document.activeElement?.blur()); await app.key('Ctrl+z'); await app.sleep(500);
+    const [none, synced, still] = [await asks(), await chip(), await board()];
+    await app.key('Ctrl+y'); await app.sleep(500);
+    const again = await asks();
+    return wrong([[/^Motion becomes Static, set by hand\./.test(asked), `asked: "${asked}"`], [none === '' && /Synced/.test(synced) && still.worker === during.worker && still.generation === 5, `undone: "${none}", "${synced.slice(0, 30)}", ${JSON.stringify(still)}`], [again === asked, `redone: "${again}"`]]);
   });
   await check('the question in Live', async () => {
     await app.load(file(['steer'])); await app.mode('Live'); await app.sleep(600); await step(5);

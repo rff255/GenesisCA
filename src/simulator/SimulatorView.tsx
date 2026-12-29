@@ -2354,7 +2354,7 @@ const DiagnosticsPopover = memo(function DiagnosticsPopover({ diag, demotions, g
 export function SimulatorView({ visible = true, activeTab = true, live = false, hideInstructionsPill = false }: { visible?: boolean; activeTab?: boolean; live?: boolean; hideInstructionsPill?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // The model that RUNS: while the rules have an error, the last one without (runningModel.ts).
-  const { model, unfinished, modelVersion, updateIndicator, setSimulationState, addPreset, duplicatePreset, deletePreset, updatePreset, reorderPresets, updateProperties, updateAttribute } = useRunningModel();
+  const { model, unfinished, modelVersion, travels, updateIndicator, setSimulationState, addPreset, duplicatePreset, deletePreset, updatePreset, reorderPresets, updateProperties, updateAttribute } = useRunningModel();
   const presetReorder = useListReorder(model.presets || [], reorderPresets);
   const workerRef = useRef<Worker | null>(null);
   const pendingStep = useRef(false);
@@ -8684,7 +8684,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
   // Reusable worker initializer (used by structural effect and dimension/image apply)
   /** A rebuild that nobody was asked about, from the model before the first one of them. */
-  const noticeOwed = useRef<{ since: typeof model; engines: string; restarted: boolean } | null>(null);
+  const noticeOwed = useRef<{ since: typeof model; engines: string; restarted: boolean; undone?: boolean } | null>(null);
   const noticeOwedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The saved board while it does not fit the size or the boundary. It is not in the model
    *  then, so it is not saved, and Reset does not bring its size back. A size is typed digit by
@@ -8700,7 +8700,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     noticeOwedTimer.current = setTimeout(() => {
       const owed = noticeOwed.current, now = appliedModelRef.current, aside = boardAside.current, missed = boardMissed.current;
       noticeOwed.current = null;
-      const causes = owed && now ? rebuildCauses(owed.since, now, owed.engines).filter(cause => cause.follows) : [];
+      const causes = owed && now ? rebuildCauses(owed.since, now, owed.engines).filter(cause => cause.follows || owed.undone) : [];
       const texts = causes.map(cause => cause.text), restarted = causes.length > 0 && !!owed?.restarted, leaves = !!aside && !aside.told;
       if (leaves) {
         aside.told = true;
@@ -8712,7 +8712,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       }
       if (texts.length === 0) return;
       if (activeTabRef.current || liveRef.current) showAgentNotice([...texts, ...(restarted ? ['The simulation started again.'] : [])].join(' '), leaves ? 'warning' : 'info', 8000);
-      else addRebuildNotice({ causes: texts, restarted, setting: causes.find(cause => cause.setting)?.setting });
+      else addRebuildNotice({ causes: texts, restarted, setting: causes.find(cause => cause.setting)?.setting }, owed?.undone);
     }, REBUILD_NOTICE_MS);
   }, [showAgentNotice]);
   useEffect(() => () => { if (noticeOwedTimer.current) clearTimeout(noticeOwedTimer.current); }, []);
@@ -9749,6 +9749,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  model the user has since replaced. */
   const appliedGpuRef = useRef(gpu);
   const appliedModelVersionRef = useRef(modelVersion);
+  const appliedTravelsRef = useRef(travels);
   useEffect(() => {
     const prev = prevModelRef.current;
     prevModelRef.current = model;
@@ -9764,6 +9765,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // program (the driver was compiled from the old model; a reinit/recompile
     // changes the worker under its feet) — abort cleanly with a journal note.
     if (prev && overseerRunningRef.current) abortExperiment('model changed');
+
+    const travelsSeen = appliedTravelsRef.current;
+    appliedTravelsRef.current = travels;
 
     // LIVE: a fresh LOAD_MODEL / NEW_MODEL, or an explicit Apply / Ctrl+Enter /
     // Live exit, applies unconditionally.
@@ -9811,8 +9815,11 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
     // In the background nobody was asked, so it is said afterwards.
     if (versionChanged) { noticeOwed.current = null; boardAside.current = null; boardMissed.current = null; setRebuildNotice(null); }
-    else if (applied && !liveRef.current && !gpuFlipped && causes.some(cause => cause.follows)) {
-      noticeOwed.current ??= { since: applied, engines: workerEngines.current, restarted: false };
+    else if (applied && !liveRef.current && !gpuFlipped) {
+      // Somebody who undoes a choice may not have its menu before them, so that is said too.
+      const undone = causes.length > 0 && travelsSeen !== travels;
+      if (undone || causes.some(cause => cause.follows)) noticeOwed.current ??= { since: applied, engines: workerEngines.current, restarted: false };
+      if (undone) noticeOwed.current!.undone = true;
     }
     if (noticeOwed.current) {
       if (needsFullInit && generationRef.current > 0) noticeOwed.current.restarted = true;

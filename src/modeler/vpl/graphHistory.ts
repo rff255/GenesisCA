@@ -26,7 +26,8 @@ type Entry =
   /** `def`: the macro the graph is in. An action left empty is thrown away, and an undo
    *  must be able to fill it again. */
   | { kind: 'graph'; place: Place; nodes: GraphNode[]; edges: GraphEdge[]; def?: MacroDef; edit?: { before: CAModel; after: CAModel } }
-  | { kind: 'model'; place: Place; before: CAModel; after: CAModel; key?: string; time: number };
+  /** Without a place it is a setting of the model, which no graph shows. */
+  | { kind: 'model'; place?: Place; before: CAModel; after: CAModel; key?: string; time: number };
 
 /** Where the user is, for edits made in a side panel. Kept by the graph editor. */
 let here: Place = { graph: 'cells', scope: ['root'] };
@@ -106,11 +107,13 @@ export function joinSnapshot(before: CAModel, after: CAModel): void {
   undoStack[undoStack.length - 1] = { ...last, edit: { before: last.edit?.before ?? before, after } };
 }
 
-/** After an edit of the model. `key` names the field: see `SAME_EDIT_MS`. */
-export function pushModelEdit(place: Place, before: CAModel, after: CAModel, key?: string, time = Date.now()): void {
+/** After an edit of the model. `key` names the field: see `SAME_EDIT_MS`. Without a `place`
+ *  an undo leaves the user where they are. */
+export function pushModelEdit(place: Place | undefined, before: CAModel, after: CAModel, key?: string, time = Date.now()): void {
   const last = undoStack[undoStack.length - 1];
-  if (last?.kind === 'model' && key && last.key === key && time - last.time < SAME_EDIT_MS && last.after === before) {
-    undoStack[undoStack.length - 1] = { ...last, after, time };
+  if (last?.kind === 'model' && key && last.key === key && time - last.time < SAME_EDIT_MS) {
+    // Something else may have changed the model in between: that is no part of this step.
+    undoStack[undoStack.length - 1] = { ...last, before: revertEdit(before, last.after, last.before), after, time };
     redoStack = [];
   } else push({ kind: 'model', place, before, after, key, time });
 }
@@ -151,13 +154,12 @@ export function replayInHistory(model: CAModel, replay: (m: CAModel) => CAModel)
 export function travel(way: 'undo' | 'redo', model: CAModel): { model: CAModel; place: Place } | undefined {
   const [from, to] = way === 'undo' ? [undoStack, redoStack] : [redoStack, undoStack];
   for (let entry = from.pop(); entry; entry = from.pop()) {
-    const { place } = entry;
     if (entry.kind === 'model') {
       to.push(entry);
       const next = way === 'undo' ? revertEdit(model, entry.after, entry.before) : revertEdit(model, entry.before, entry.after);
-      return { model: next, place };
+      return { model: next, place: entry.place ?? here };
     }
-    const there = ready(model, entry);
+    const { place } = entry, there = ready(model, entry);
     if (!there) continue;
     if (entry.edit) {
       // Both sides are known from here on, so it goes on as an edit of the model.

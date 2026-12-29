@@ -93,7 +93,7 @@ export function ruleErrorOf(model: CAModel): string {
   return [cells, agents && `[agents] ${agents}`].filter(Boolean).join('\n');
 }
 
-export interface RunningModel extends Pick<ModelContextValue, 'modelVersion' | 'addPreset' | 'duplicatePreset' | 'deletePreset' | 'updatePreset' | 'reorderPresets' | 'setSimulationState' | 'updateProperties' | 'updateAttribute' | 'updateIndicator'> {
+export interface RunningModel extends Pick<ModelContextValue, 'modelVersion' | 'travels' | 'addPreset' | 'duplicatePreset' | 'deletePreset' | 'updatePreset' | 'reorderPresets' | 'setSimulationState' | 'updateProperties' | 'updateAttribute' | 'updateIndicator'> {
   model: SettledModel;
   /** The edited model and its error, while an earlier one runs instead of it. */
   unfinished: { model: CAModel; error: string } | null;

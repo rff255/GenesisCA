@@ -743,7 +743,7 @@ Apply Force"), and not when the user just chose it (a menu, a size, a new attrib
   else a fresh seed, and that a board which does not fit leaves the model, and what brings it back.
 - **In the background** nothing asks. A second after the last edit the causes that `follow` are told, compared
   with the model before the first of these edits: over the graph in the Modeler, as a toast in the Simulator.
-  Nothing on loading a model, nor when the graphics card changes. Undo and redo are edits like any other.
+  Nothing on loading a model, nor when the graphics card changes. With undo and redo (`travels` in ModelContext) every cause is told, also a choice of the user, whose menu may not be on the screen then; and it takes the place of a notice that is still shown.
 - **A saved board that does not fit the size or the boundary is put ASIDE** (`boardAside`), not deleted: a size is
   typed digit by digit and each digit builds the world, and undo does not cover sizes. It is out of the model
   meanwhile, so nothing else has to know: it is not saved, and Reset does not bring its size back. Every start of a

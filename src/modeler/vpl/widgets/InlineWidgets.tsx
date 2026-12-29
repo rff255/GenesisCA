@@ -215,7 +215,8 @@ export function NumberField(props: NumberFieldProps) {
       const canonical = String(v);
       lastCommittedRef.current = canonical;
       setDraft(canonical);
-      props.onNumber(v);
+      // Only to click into the field and out again is no edit.
+      if (canonical !== external) props.onNumber(v);
     } else {
       // Invalid / empty without onClear: restore the last committed value.
       setDraft(lastCommittedRef.current);

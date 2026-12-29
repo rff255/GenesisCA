@@ -16,9 +16,9 @@ export function setRebuildNotice(next: RebuildNoticeText | null): void {
   shown = next;
   listeners.forEach(tell => tell());
 }
-/** Together with what is still shown. */
-export const addRebuildNotice = (more: RebuildNoticeText): void => setRebuildNotice(!shown ? more : {
-  causes: [...new Set([...shown.causes, ...more.causes])], restarted: shown.restarted || more.restarted, setting: more.setting ?? shown.setting,
+/** Together with what is still shown, or `instead` of it: an undo takes back what that said. */
+export const addRebuildNotice = (more: RebuildNoticeText, instead = false): void => setRebuildNotice(!shown ? more : {
+  causes: instead ? more.causes : [...new Set([...shown.causes, ...more.causes])], restarted: shown.restarted || more.restarted, setting: instead ? more.setting : more.setting ?? shown.setting,
 });
 export function subscribeRebuildNotice(tell: () => void): () => void {
   listeners.add(tell);

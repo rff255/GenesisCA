@@ -185,6 +185,8 @@ interface ModelState {
   model: CAModel;
   isDirty: boolean;
   modelVersion: number;
+  /** How often an undo or redo changed the model. */
+  travels: number;
   /** Name of the file the current model was loaded from / last saved to.
    *  Display-only (shown in the top bar after the project name); never
    *  serialized into the model. Null for new/unsaved models. */
@@ -333,7 +335,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
     }
 
     case 'RESTORE_MODEL':
-      return action.model === state.model ? state : { ...state, isDirty: true, model: action.model };
+      return action.model === state.model ? state : { ...state, isDirty: true, travels: state.travels + 1, model: action.model };
 
     case 'ADD_ATTRIBUTE': {
       const newAttr: Attribute = {
@@ -1076,7 +1078,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
     }
 
     case 'NEW_MODEL':
-      return { model: action.seed ?? EMPTY_MODEL, isDirty: false, modelVersion: state.modelVersion + 1, loadedFileName: null, lastSaveOptions: null };
+      return { model: action.seed ?? EMPTY_MODEL, isDirty: false, modelVersion: state.modelVersion + 1, travels: state.travels, loadedFileName: null, lastSaveOptions: null };
 
     case 'LOAD_MODEL': {
       let m = action.model;
@@ -1246,7 +1248,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
           };
         }
       }
-      return { model: m, isDirty: false, modelVersion: state.modelVersion + 1, loadedFileName: action.fileName ?? null, lastSaveOptions: null };
+      return { model: m, isDirty: false, modelVersion: state.modelVersion + 1, travels: state.travels, loadedFileName: action.fileName ?? null, lastSaveOptions: null };
     }
 
     case 'MARK_SAVED':
@@ -1587,6 +1589,8 @@ export interface ModelContextValue {
   model: CAModel;
   isDirty: boolean;
   modelVersion: number;
+  /** Another number: an undo or redo is part of what changed. */
+  travels: number;
   /** The model now, also between a dispatch and the render that follows it. */
   getModel: () => CAModel;
   /** Apply a pure edit (diagramEdits.ts) as one step of undo. `key`: the field typed in,
@@ -1706,7 +1710,7 @@ const ModelContext = createContext<ModelContextValue | null>(null);
 // ---------------------------------------------------------------------------
 
 function createInitialState(): ModelState {
-  return { model: DEFAULT_MODEL, isDirty: false, modelVersion: 0, loadedFileName: null, lastSaveOptions: null };
+  return { model: DEFAULT_MODEL, isDirty: false, modelVersion: 0, travels: 0, loadedFileName: null, lastSaveOptions: null };
 }
 
 /** What an action means for the undo history. */
@@ -1719,6 +1723,14 @@ export function keepHistory(action: ModelAction, before: CAModel, after: CAModel
     case 'EDIT_MODEL':
       if (!action.quiet) pushModelEdit(getCurrentPlace(), before, after, action.key);
       return;
+    case 'UPDATE_CENTER_BASED': {
+      // Settings of the agents. A number that is typed is one step, every click is its own.
+      const was = before.centerBased, is = after.centerBased, [field, more] = Object.keys(action.changes) as (keyof CenterBasedConfig)[];
+      if (deepEqualPlain(was, is)) return;
+      const typed = field !== undefined && more === undefined && [was?.[field], is?.[field]].some(v => typeof v === 'number');
+      pushModelEdit(undefined, before, after, typed ? `${action.type} ${field}` : undefined);
+      return;
+    }
     case 'UPDATE_ATTRIBUTE':
     case 'UPDATE_AGENT_ATTRIBUTE':
     case 'REMOVE_ATTRIBUTE':
@@ -2098,6 +2110,7 @@ export function ModelProvider({ children }: { children: ReactNode }) {
       model: state.model,
       isDirty: state.isDirty,
       modelVersion: state.modelVersion,
+      travels: state.travels,
       getModel,
       editModel,
       restoreModel,
@@ -2181,6 +2194,7 @@ export function ModelProvider({ children }: { children: ReactNode }) {
       state.model,
       state.isDirty,
       state.modelVersion,
+      state.travels,
       state.loadedFileName,
       state.lastSaveOptions,
       getModel,
