@@ -32,8 +32,8 @@
 import type { CAModel, CenterBasedConfig, EngineChoice, EngineId, GraphNode, ReproducibilityContract } from './types';
 import type { NodeConfig } from '../modeler/vpl/types';
 import { resolveMaxBonds } from './centerBased';
-import { resolveEngines, gridWebgpuBlockers, NO_GPU } from './engineResolution';
-import { gpuAvailable } from './gpuAvailability';
+import { resolveEngines, gridWebgpuBlockers, NO_GPU, noGpuForGrid } from './engineResolution';
+import { gpuHere } from './gpuAvailability';
 import { contractViolationFor, reproducibilityOf } from './reproducibility';
 import { cellFieldAttrsOf } from './attributeScope';
 import { residencyModelBlockers, type ResidencyGraphFacts } from './agentResidency';
@@ -236,7 +236,7 @@ function diagnoseGrid(model: CAModel): LayerDiagnosis {
     const b = gridWebgpuBlockers(model);
     if (b.modelIssue) gpuBlockers.push(R('semantics', `${b.modelIssue} ${PRINCIPLE_SEQUENTIAL}`));
     for (const msg of b.nodeIssues) gpuBlockers.push(R('semantics', msg));
-    if (!gpuAvailable()) gpuBlockers.push(R('capacity', `${NO_GPU}.`));
+    if (gpuHere() !== 'all') gpuBlockers.push(R('capacity', `${noGpuForGrid(gpuHere())}.`));
   }
   // C5 — the honest per-device statement. The grid's per-cell PCG IS re-derived
   // by `setRngSeed` (the worker handler writes the WASM cell AND calls
@@ -258,7 +258,7 @@ function diagnoseGrid(model: CAModel): LayerDiagnosis {
   const byId: Record<EngineId, EngineVerdict> = { js, wasm, webgpu };
   // The compilers return an error for a rejected target and the worker stays on
   // JS (the always-runnable fallback) — the documented grid demotion, decided by
-  // `resolveEngines`; without a graphics card the grid runs on WebAssembly. Auto never lands here (it only ever picks a passing engine).
+  // `resolveEngines`; without a graphics card that has room for it the grid runs on WebAssembly. Auto never lands here (it only ever picks a passing engine).
   const demotionReason = res.resolved !== res.requested ? byId[res.requested].blockers[0] : undefined;
 
   return {
@@ -429,10 +429,10 @@ function diagnoseAgents(model: CAModel, saved: CAModel): LayerDiagnosis {
     }
   }
 
-  if (!gpuAvailable() && !noBehaviourRoot) gpuBlockers.push(R('capacity', `${NO_GPU}.`));
+  if (gpuHere() === 'none' && !noBehaviourRoot) gpuBlockers.push(R('capacity', `${NO_GPU}.`));
 
   const gpuNotes: Reason[] = [];
-  if (webgpuSupported && gpuAvailable()) {
+  if (webgpuSupported && gpuHere() !== 'none') {
     gpuNotes.push(R('reproducibility', 'Statistical parity — f32 math and a per-agent RNG stream. Statistically equivalent to the CPU engines, never bit-identical; Set Random Seed does not pin a run, so Overseer sweeps do not reproduce here.'));
     // C5 — say so on the ENGINE row too, so the consequence of picking it is
     // visible before it is picked (not only once it is the resolved engine).
@@ -448,7 +448,7 @@ function diagnoseAgents(model: CAModel, saved: CAModel): LayerDiagnosis {
     }
   }
   const webgpu: EngineVerdict = {
-    engine: 'webgpu', ok: webgpuSupported && gpuAvailable(), blockers: gpuBlockers, notes: gpuNotes,
+    engine: 'webgpu', ok: webgpuSupported && gpuHere() !== 'none', blockers: gpuBlockers, notes: gpuNotes,
   };
 
   const verdicts = [wasm, webgpu, js];

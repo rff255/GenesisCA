@@ -1584,9 +1584,10 @@ function compileExpression(ctx: AgentWasmCtx, node: GraphNode): ValueRef {
   const cfg = node.data.config as Record<string, unknown>;
   const visibleCount = clampVisibleCount(cfg['visibleCount']);
   const { map, errors } = buildVarMap(cfg as Parameters<typeof buildVarMap>[0], visibleCount);
-  if (errors.length > 0) throw new Error(`expression: ${errors[0]}`);
+  // Unread: 0, as in JS (formulas.ts says which one).
+  if (errors.length > 0) return { inline: true, value: 0, valtype: F64 };
   const res = parseExpression(String(cfg['expression'] ?? ''), map);
-  if ('error' in res) throw new Error(`expression: ${res.error}`);
+  if ('error' in res) return { inline: true, value: 0, valtype: F64 };
   return emitWasm(res.ast, ctx.em, formulaInputs(ctx, node, visibleCount));
 }
 
@@ -1607,9 +1608,9 @@ function compileLogicalExpression(ctx: AgentWasmCtx, node: GraphNode): ValueRef 
   const cfg = node.data.config as Record<string, unknown>;
   const visibleCount = clampVisibleCount(cfg['visibleCount']);
   const { map, errors } = buildLogicVarMap(cfg as Parameters<typeof buildLogicVarMap>[0], visibleCount);
-  if (errors.length > 0) throw new Error(`logicalExpression: ${errors[0]}`);
+  if (errors.length > 0) return { inline: true, value: 0, valtype: F64 };
   const res = parseLogicExpression(String(cfg['expression'] ?? ''), map);
-  if ('error' in res) throw new Error(`logicalExpression: ${res.error}`);
+  if ('error' in res) return { inline: true, value: 0, valtype: F64 };
   const bit = emitLogicWasm(
     res.ast,
     em,

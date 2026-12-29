@@ -17,15 +17,16 @@ const PLACES = [
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** Starts the browser. The graphics card is not used: WebGL is computed on the CPU and
- *  WebGPU is off, so a capture never disturbs what else runs on the card. */
-export async function startBrowser({ width = 1440, height = 900, scale = 1 } = {}) {
+ *  WebGPU is off, so a capture never disturbs what else runs on the card. `card`: it is used,
+ *  only by verify-app-card.mjs. */
+export async function startBrowser({ width = 1440, height = 900, scale = 1, card = false } = {}) {
   const exe = PLACES.find(p => p && existsSync(p));
   if (!exe) throw new Error('No Chrome or Edge found. Set HELP_BROWSER to the path of one.');
   const profile = mkdtempSync(join(tmpdir(), 'gca-help-'));
   const child = spawn(exe, [
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--mute-audio',
-    '--disable-gpu', '--enable-unsafe-swiftshader',
+    ...(card ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] : ['--disable-gpu', '--enable-unsafe-swiftshader']),
     '--hide-scrollbars', '--force-color-profile=srgb',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows', 'about:blank',
@@ -52,7 +53,11 @@ export async function startBrowser({ width = 1440, height = 900, scale = 1 } = {
       if (m.error) w?.no(new Error(`${w.method}: ${m.error.message}`)); else w?.ok(m.result);
     } else for (const f of listeners.get(m.method) ?? []) f(m.params);
   };
+  // When the browser goes away it answers nothing any more, often not even `Browser.close`. Who
+  // still waits would wait forever.
+  ws.onclose = () => { for (const w of waiting.values()) w.no(new Error(`${w.method}: the browser is gone`)); waiting.clear(); };
   const raw = (method, params = {}, sessionId) => new Promise((ok, no) => {
+    if (ws.readyState !== WebSocket.OPEN) return no(new Error(`${method}: the browser is gone`));
     const id = next++;
     waiting.set(id, { ok, no, method });
     ws.send(JSON.stringify({ id, method, params, sessionId }));
@@ -66,6 +71,8 @@ export async function startBrowser({ width = 1440, height = 900, scale = 1 } = {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
   return {
     send, on,
+    /** The process of this browser that talks to the card ends, as after a crash of the driver. */
+    crashGpu: () => raw('Browser.crashGpuProcess').catch(() => {}),
     async stop() {
       try { await raw('Browser.close'); } catch { /* already gone */ }
       child.kill();

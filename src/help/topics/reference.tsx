@@ -137,8 +137,8 @@ export const engines: Topic = {
       The model still runs correctly.
     </p>
     <p>
-      On a computer without a graphics card that can be used, <Ui>Auto</Ui> takes another engine by itself, and a model that is set to <Ui>WebGPU</Ui> runs on WebAssembly. The setting in the model stays as
-      it is, for computers that can.
+      On a computer without a graphics card that can be used, <Ui>Auto</Ui> takes another engine by itself, and a model that is set to <Ui>WebGPU</Ui> runs on WebAssembly. The same happens
+      if the grid is too large for the card. The setting in the model stays as it is, for computers that can.
     </p>
 
     <H at="gpu">Why not on the graphics card?</H>

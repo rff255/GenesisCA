@@ -76,7 +76,7 @@ import {
 // E1 device-leak metric (DEV/verification only — surfaced through the __e1bCounters
 // probe so the "one adapter, balanced refcount" claim is reproducible from the
 // committed tree; a page-side import() would get a DIFFERENT module instance).
-import { sharedGpuRefCount, sharedGpuAdapterRequestCount, setSharedGpuEventSink, setSharedGpuLostHandler, NoGpuDevice } from './sharedGpuDevice';
+import { sharedGpuRefCount, sharedGpuAdapterRequestCount, setSharedGpuEventSink, setSharedGpuLostHandler, NoGpuDevice, NoRoomOnGpu } from './sharedGpuDevice';
 // RULE TRACE (P2) — the write-recording sandbox + the wire protocol. Both are
 // DOM-free; `traceProtocol` carries no runtime import of the compiler (type-only),
 // so the worker bundle is unchanged in weight for a non-tracing session.
@@ -4556,6 +4556,7 @@ function startWebGPUInit(
       webgpuGridFailed = true;
       const msg = (e instanceof Error) ? e.message : String(e);
       if (e instanceof NoGpuDevice) postGpuGone(false);
+      else if (e instanceof NoRoomOnGpu) { logRuntimeEvent(`[webgpu] ${msg}`); self.postMessage({ type: 'gridTooLarge' }); }
       else postFallback('[webgpu] init failed: ' + msg);
       self.postMessage({ type: 'useWebGPUStatus', enabled: useWebGPU, ready: false, directRender: false });
     })

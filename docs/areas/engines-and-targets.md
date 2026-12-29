@@ -171,12 +171,14 @@ A new (empty, synchronous) model therefore resolves **Auto → WebGPU**. When Au
 **`withResolvedEngine(model)`** bakes the resolution into the mirror + a concrete `agentTarget`. It bakes the **compiled** engine, NOT the resolved one: for an EXPLICIT choice that a gate rejects, the requested target must still be COMPILED, because that compile's error is what produces the user-visible message and C3's fallback event. Auto never picks a failing engine, so they are the same there. Returns the SAME reference when nothing changes (memoisation + effect deps untouched). Applied by **`withPipelineModel`** in [SimulatorView.tsx](src/simulator/SimulatorView.tsx) (the model handed to the compilers/worker at init, soft recompile and Show Code) and inside **`serializeModel`** (so a saved file's mirror always matches the live resolution).
 
 ### The computer counts too — [gpuAvailability.ts](src/model/gpuAvailability.ts)
-The gates answer for the RULE; whether this browser has a graphics card is a second question, and `resolveEngines(model, gpu = gpuAvailable())` asks both. Without one, Auto takes the next engine and says why, and a WebGPU chosen by hand runs on WebAssembly (agents: JS if that gate fails) with a notice and an amber chip.
+The gates answer for the RULE; whether this browser has a graphics card is a second question, and `resolveEngines(model, gpu = gpuHere())` asks both. The answer is `'all'`, `'agents'` (there is a card, but the grid does not fit on it) or `'none'`. Without one, Auto takes the next engine and says why, and a WebGPU chosen by hand runs on WebAssembly (agents: JS if that gate fails) with a notice and an amber chip.
 - **`compiled`** is what the compilers and the worker get. It differs from `requested` only here: a WebGPU this computer does not have is never tried. `enginesKey(model)` joins both layers; another key means the worker has to start anew.
-- **What goes into a FILE must not depend on the computer**: `serializeModel` and the reproducibility migration ask with `gpu = true`. The model keeps the choice of the user.
+- **What goes into a FILE must not depend on the computer**: `serializeModel` and the reproducibility migration ask with `gpu = 'all'`. The model keeps the choice of the user.
 - `probeGpu()` runs before the first model starts (app **and** exported viewer). The worker has the last word: it sends `gpuGone` when it gets no device or loses it.
-- ⚠ A component that keeps an answer of `resolveEngines` / `diagnoseTargets` must depend on `useGpuAvailable()` as well as on the model.
-- ⚠ In Node the answer is always "yes", so harnesses see the choice for a computer with a card. Pass `false` to test the other one.
+- **A grid that is too large** is only known by trying: the setup compares with the limits of the device and makes the buffers inside an `out-of-memory` scope (without it a full card gives dead buffers and no error). It throws `NoRoomOnGpu`, the worker sends `gridTooLarge`, and the page starts the same grid again without the card. That answer holds for this model at this size (`tooLargeGrid`): another size, another model or *Recompile* tries the card again.
+- ⚠ A new worker may run on another engine than the one before, so the page forgets the old diagnostics and fallbacks when it starts one. The chip would go on naming the old engine.
+- ⚠ A component that keeps an answer of `resolveEngines` / `diagnoseTargets` must depend on `useGpuHere()` as well as on the model.
+- ⚠ In Node the answer is always `'all'`, so harnesses see the choice for a computer with a card. Pass another one, or use `setGpuAvailable` / `setGridFitsGpu`.
 
 ### Consumers
 | consumer | reads |

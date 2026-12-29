@@ -1,0 +1,153 @@
+// The Simulator in the REAL app with the REAL graphics card, in a browser without a window.
+// ⚠ It uses the card: ask before running it while somebody works or plays on this computer.
+//
+//   - the cells (2D and 3D) and the agents run on it, and the cells do exactly what they do
+//     without it;
+//   - a grid that does not fit starts again without the card, and a smaller one with it;
+//   - the card stops in the middle of a run: the process of this browser that talks to it is
+//     really ended. The model starts again on the card, and the second time without it.
+//
+//   node scripts/verify-app-card.mjs                 (about half a minute)
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+import { startApp } from './help/app.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const LIMIT = 'Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize)';
+const server = await createServer({
+  root: ROOT, logLevel: 'error', cacheDir: join(ROOT, 'node_modules/.vite-help'),
+  server: { port: 51821, strictPort: false, hmr: false, watch: null },
+  plugins: [{
+    // A card with 2 MB in one buffer, so that a grid of an ordinary size does not fit.
+    name: 'small-card', enforce: 'pre',
+    transform(code, id) {
+      if (!id.split('?')[0].replaceAll('\\', '/').endsWith('src/simulator/engine/webgpuRuntime.ts')) return null;
+      if (!code.includes(LIMIT)) throw new Error('the limit of the card is somewhere else now');
+      return code.replace(LIMIT, '2097152');
+    },
+  }],
+});
+await server.listen();
+const app = await startApp(server.resolvedUrls.local[0], { card: true });
+let failed = 0;
+const check = async (name, fn) => {
+  app.errors.length = 0;
+  let bad;
+  try { bad = await fn(); } catch (e) { bad = String(e.message ?? e); }
+  if (!bad && app.errors.length) bad = `uncaught: ${app.errors[0].slice(0, 200)}`;
+  if (bad) failed++;
+  console.log(`${bad ? '✗' : '✓'} ${name}${bad ? `: ${bad}` : ''}`);
+};
+const load = async (name, engine, agents) => {
+  await app.load(await app.eval(async (name, engine, agents) => {
+    const m = await (await fetch(`/models/${encodeURIComponent(name)}.gcaproj`)).json();
+    Object.assign(m.properties, { engine, useWebGPU: engine === 'webgpu', useWasm: engine === 'wasm' }, agents && { reproducibility: 'statistical' });
+    if (agents) m.centerBased.agentTarget = agents;
+    return m;
+  }, name, engine, agents), { asIs: true });
+  await app.mode('Simulator');
+};
+const text = re => app.eval(re => [...document.querySelectorAll('span')].find(s => new RegExp(re).test(s.textContent) && !s.children.length)?.textContent ?? '', re);
+const chip = async () => (await text('^⚙ ')).slice(2);
+const red = () => app.eval(() => document.querySelector('[class*=errorBanner]')?.textContent ?? '');
+const notice = () => app.eval(() => document.querySelector('[data-notice-severity]')?.textContent ?? '');
+/** The simulation itself says that the card is ready. Until then a step does not count. */
+const onCard = () => app.until(() => new Promise(done => {
+  const w = window.__simWorker, on = e => { if (e.data?.type !== 'diagnostics') return; w.removeEventListener('message', on); const { grid, agentEngineActive } = e.data.engine; done((grid ?? agentEngineActive) === 'webgpu' || agentEngineActive === 'webgpu'); };
+  setTimeout(() => done(false), 1000);
+  w.addEventListener('message', on);
+  w.postMessage({ type: 'getDiagnostics' });
+}));
+/** What the cells hold, and where the agents are, asked from the simulation itself. */
+const state = () => app.eval(() => new Promise((done, no) => {
+  const w = window.__simWorker, on = e => {
+    if (e.data?.type !== 'state') return;
+    w.removeEventListener('message', on);
+    window.__last = { attributes: e.data.attributes, modelAttrs: e.data.modelAttrs, indicators: e.data.indicators, linkedAccumulators: e.data.linkedAccumulators, colors: e.data.colors, width: e.data.width, height: e.data.height, depth: e.data.depth };
+    const sum = b => { let h = 2166136261, n = 0; for (const x of new Uint8Array(b)) { h = Math.imul(h ^ x, 16777619) >>> 0; if (x) n++; } return `${h.toString(36)}/${n}`; };
+    const buffers = o => Object.entries(o ?? {}).flatMap(([k, v]) => v instanceof ArrayBuffer ? [[k, sum(v)]] : ArrayBuffer.isView(v) ? [[k, sum(v.buffer)]] : []);
+    done({ generation: e.data.generation, cells: Object.entries(e.data.attributes).map(([k, v]) => `${k} ${sum(v.buffer)}`).join(), agents: buffers(e.data.agents).map(x => x.join(' ')).join() });
+  };
+  setTimeout(() => no(new Error('the simulation did not answer')), 8000);
+  w.addEventListener('message', on);
+  w.postMessage({ type: 'getState' });
+}));
+
+await app.open().catch(() => app.open());
+console.log(`card: ${await app.eval(async () => { const a = await navigator.gpu?.requestAdapter(); return a ? `${a.info.vendor} ${a.info.architecture}${a.info.isFallbackAdapter ? ' (computed on the CPU!)' : ''}` : 'NONE'; })}`);
+
+for (const name of ['Game Of Life', 'Life3D']) await check(`${name}: the same cells as without the card`, async () => {
+  const seen = [];
+  for (const engine of ['wasm', 'webgpu']) {
+    await load(name, engine);
+    if (engine === 'webgpu') await onCard();
+    // A random start is another one each time, so the card gets the board of the first.
+    if (engine === 'webgpu') {
+      await app.eval(() => window.__simWorker.postMessage({ type: 'loadState', ...window.__board, activeViewer: '' }));
+      await app.sleep(500);
+    }
+    const before = await state();
+    if (engine === 'wasm') await app.eval(() => { window.__board = window.__last; });
+    await app.steps(20, 0);
+    const after = await state();
+    if (before.cells === after.cells) return `nothing moves on ${engine}`;
+    if (await red()) return `red message on ${engine}: ${await red()}`;
+    seen.push(`${before.cells} → ${after.cells} at ${after.generation}`);
+  }
+  return seen[0] === seen[1] ? '' : seen.join(' BUT ON THE CARD ');
+});
+await check('Boids - Flocking: the agents move', async () => {
+  await load('Boids - Flocking', 'wasm', 'webgpu');
+  await onCard();
+  const before = await state();
+  await app.steps(20, 0);
+  const after = await state();
+  return before.agents === after.agents ? 'they stand still' : (await red()) || (/⚠|✗/.test(await chip()) ? `the chip says "${await chip()}"` : '');
+});
+const resize = async w => {
+  await app.eval(w => { const i = [...document.querySelectorAll('span')].find(s => s.textContent === 'W' && s.nextElementSibling).parentElement.querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, w); i.dispatchEvent(new Event('input', { bubbles: true })); }, String(w));
+  await app.click('Resize');
+  await app.sleep(1500);
+};
+await check('a grid that does not fit', async () => {
+  await load('Game Of Life', 'auto');
+  await onCard();
+  await resize(2000);   // 2000 x 300 cells of 4 bytes
+  await app.steps(2, 0);
+  await app.sleep(200);
+  const large = [await text('^\\d+×\\d+$'), await chip(), await red()].join(' | ');
+  await resize(200);
+  await onCard();
+  await app.steps(2, 0);
+  const small = [await text('^\\d+×\\d+$'), await chip(), await red()].join(' | ');
+  return large !== '2000×300 | WASM | ' ? `the large one: ${large}` : small !== '200×300 | WebGPU | ' ? `the small one: ${small}` : '';
+});
+await check('the card stops, and is there again', async () => {
+  await load('Game Of Life', 'auto');
+  await onCard();
+  await app.steps(5, 0);
+  await app.eval(() => { const now = performance.now.bind(performance); performance.now = () => now() + 60_000; });   // as if it ran for a minute
+  await app.crashGpu();
+  await app.sleep(2500);
+  const said = await notice();
+  await app.steps(3, 0);
+  await app.sleep(200);
+  const now = [await chip(), await red()].join(' | ');
+  return !/graphics card stopped working.*started again, from generation 0/.test(said) ? `the notice says "${said}", the chip ${now}` : now !== 'WebGPU | ' ? now : (await state()).generation !== 3 ? 'it did not start again' : '';
+});
+await check('the card stops right after a start', async () => {
+  await load('Game Of Life', 'auto');
+  await onCard();
+  await app.crashGpu();
+  await app.sleep(2500);
+  const said = await notice();
+  await app.steps(3, 0);
+  await app.sleep(200);
+  const now = [await chip(), await red()].join(' | ');
+  return !/started again without it, from generation 0/.test(said) ? `the notice says "${said}", the chip ${now}` : now !== 'WASM | ' ? now : '';
+});
+
+await app.stop();
+await server.close();
+process.exit(failed ? 1 : 0);

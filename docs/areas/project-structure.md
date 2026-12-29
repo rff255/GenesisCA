@@ -111,6 +111,7 @@ genesis-ca/
 │   │           ├── compile.ts        # Two-pass compiler (hoisted values + flow). Also THE TRACE BUILD (`opts.trace`) — per-node value records, per-flow-node execution records, a single-element body, CSE + fusion off; absent ⇒ byte-identical to the pre-trace compiler
 │   │           ├── traceOrigin.ts    # Rule Trace: the ORIGIN table (lowered id → user node / port / composite component / macro path) folded from the ADDITIVE `origin` map each lowering pass returns (no id is ever renamed) + `resolveTraceOrigin` + THE ONE definition of the trace ROOT KEYS (re-exported by traceProtocol.ts) + `CompileOptions`
 │   │           ├── machineTrace.ts   # Rule Trace: whom each generated node of a state machine stands for (machineOrigins)
+│   │           ├── formulas.ts       # A Math / Logical Expression that cannot be read: 0 on every engine, named by the compile and by the badge
 │   │           ├── macroExpand.ts    # Shared expandMacros — flattens macro instances (all 3 targets)
 │   │           ├── danglingRefs.ts   # Pre-compile gate: a NON-EMPTY config id naming a model element the model lacks (a cross-model paste / macro import) returns a NAMED compile error instead of emitting `_undef` (cell + agent graphs)
 │   │           ├── listSlots.ts      # Which of an agent engine's few lists of agents a node writes to, shared between code blocks when a rule has more
@@ -235,7 +236,7 @@ genesis-ca/
 │   │   ├── defaultModel.ts           # EMPTY_MODEL (for New + the initial state on every app load)
 │   │   ├── archetypes.ts             # C7 (P6): MODEL_ARCHETYPES + buildArchetypeModel — the New-model seeds (pure)
 │   │   ├── gpuAvailability.ts        # Is there a graphics card for WebGPU on this computer? Asked at the start, corrected by the worker
-│   │   ├── useGpuAvailable.ts        # The same for React components
+│   │   ├── useGpuHere.ts             # The same for React components
 │   │   ├── agentCapabilities.ts      # Agent Capability Profiles: presets + dependency closure + node→capability table + usage-widened migration inference + footprint estimate (the single source of truth)
 │   │   ├── fileOperations.ts         # .gcaproj save/load/download + .gcastate serialization
 │   │   ├── agentTypeRemovalMigration.ts # Strips the removed built-in agent `type` from legacy files (setAgentType nodes, createAgent _port_type, behaviourStep myType edges); wired into LOAD_MODEL + macroImport + the dev harness
@@ -277,6 +278,7 @@ genesis-ca/
 │   ├── pick-gpu-models.mjs          # Of the models that harnesses wrote with --write <dir>, those a real graphics card must run: one per construct; --machines: which random machines verify-state-machines.mjs runs (state-machines-random.json)
 │   ├── verify-generation-loop.mjs    # What one generation is, in the real worker on every pair of engines: small models against values worked out by hand; source-mutation controls
 │   ├── verify-app-simulator.mjs      # The Simulator in the real app, in a browser without a graphics card
+│   ├── verify-app-card.mjs           # The same with the real card: ask before running it
 │   ├── verify-model-machines.mjs     # State machines of the whole model, rules that set model attributes, and the order inside a generation: the real worker through random scripts against model-machine-interpreter.mjs; --write <dir> for model-machine-gpu-page.mjs. All three drive a worker through model-machine-follow.mjs
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --full for all random machines; --write <dir> for pick-gpu-models.mjs and then state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
 │   ├── verify-live-diagram.mjs       # The real worker: counts per state, state breakpoints, brush and ownership, an empty graph; source-mutation controls

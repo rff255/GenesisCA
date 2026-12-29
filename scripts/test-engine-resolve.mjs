@@ -25,7 +25,7 @@ export { migrateEngineField, engineFromLegacyFlags } from '../src/model/engineFi
 export { migrateReproducibilityField } from '../src/model/reproducibilityMigration.ts';
 export { reproducibilityOf, inferContract, engineHonoursContract, contractViolationFor, describeSweepMethodology } from '../src/model/reproducibility.ts';
 export { resolveEngines, withResolvedEngine, engineFlags, selectedGridEngine, selectedAgentEngine, gridWebgpuOk, enginesKey } from '../src/model/engineResolution.ts';
-export { setGpuAvailable } from '../src/model/gpuAvailability.ts';
+export { setGpuAvailable, setGridFitsGpu } from '../src/model/gpuAvailability.ts';
 export { diagnoseTargets } from '../src/model/targetDiagnosis.ts';
 export { agentTargetOf } from '../src/model/centerBased.ts';
 export { defaultCenterBasedConfig } from '../src/model/centerBased.ts';
@@ -47,7 +47,7 @@ const {
   migrateReproducibilityField, reproducibilityOf, inferContract, engineHonoursContract,
   contractViolationFor, describeSweepMethodology,
   resolveEngines, withResolvedEngine, engineFlags, selectedGridEngine, selectedAgentEngine, gridWebgpuOk,
-  enginesKey, setGpuAvailable, diagnoseTargets,
+  enginesKey, setGpuAvailable, setGridFitsGpu, diagnoseTargets,
   agentTargetOf, defaultCenterBasedConfig, EMPTY_MODEL, serializeModel,
   isAgentGraphWasmSupported, isAgentGraphWebGPUSupported,
 } = M;
@@ -417,7 +417,20 @@ console.log('\n=== 3a. No graphics card ===');
   noCard('without a card,');
   ok(enginesKey(auto) !== withCard, 'the worker has to start anew when the card goes');
   ok(/WebGPU is not available/.test(resolveEngines(auto).grid.reason), 'Auto says why it did not take WebGPU');
+  // Both answers at once: no card stays no card, whatever the grid.
+  setGridFitsGpu(false);
+  noCard('without a card and with a large grid,');
   setGpuAvailable(true);
+  // The card is there and the grid does not fit: only the cells change their engine.
+  for (const [name, m, cells, , cCells] of MATRIX) {
+    const r = resolveEngines(m), ofAgents = name === 'Auto' || name === 'WebGPU by hand' || name.includes('asynchronous') ? 'webgpu' : r.agents.selected;
+    eq([r.grid.resolved, r.grid.compiled, r.agents.resolved].join(), [cells, cCells, ofAgents].join(), `grid too large, ${name}: cells, compiled for, agents`);
+    ok(diagnoseTargets(m).layers.some(l => l.verdicts.some(v => v.engine === 'webgpu' && v.blockers.some(b => /too large for WebGPU|synchronous/.test(b.message ?? b.text ?? JSON.stringify(b))))), `grid too large, ${name}: Diagnostics says so`);
+    eq(serializeModel(m), saved.get(m), `grid too large, ${name}: the file does not depend on it`);
+  }
+  ok(/too large for WebGPU/.test(resolveEngines(auto).grid.reason), 'Auto says that the grid is too large');
+  ok(enginesKey(auto) !== withCard, 'the worker has to start anew when the grid does not fit');
+  setGridFitsGpu(true);
   eq(resolveEngines(auto).grid.resolved, 'webgpu', 'the card is back: WebGPU again, for the same model object');
   eq(enginesKey(auto), withCard, 'and the same engines as before');
   // CONTROL: with a card the same questions must not pass.

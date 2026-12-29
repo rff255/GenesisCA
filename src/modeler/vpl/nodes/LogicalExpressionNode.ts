@@ -26,9 +26,8 @@ import { emitLogicJS } from '../compiler/expression/emitLogic';
  *
  * `compile()` (the JS target) parses the formula and emits it via `emitLogicJS`.
  * The WASM and WebGPU targets — cell and agent alike — have their own emitter
- * entries that walk the same parsed AST. On a bad formula the JS target emits
- * `0` (the modeler's amber badge already tells the user what's wrong); the other
- * targets report the error and the worker falls back to JS.
+ * entries that walk the same parsed AST. A formula that cannot be read gives
+ * `0` on every target, and the compile names it (`formulas.ts`).
  */
 const INPUT_PORTS: PortDef[] = VISIBLE_PORT_IDS.map(id => ({
   id,

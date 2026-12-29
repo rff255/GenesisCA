@@ -53,8 +53,8 @@ import type { VoxelRenderView } from './engine/webgpuRuntime';
 import { LightBallWidget } from './LightBallWidget';
 import { agentTargetOf, resolveMaxBonds, usesEngineSprings } from '../model/centerBased';
 import { enginesKey, resolveEngines, withResolvedEngine, ENGINE_CHOICE_LABEL } from '../model/engineResolution';
-import { probeGpu, setGpuAvailable } from '../model/gpuAvailability';
-import { useGpuAvailable } from '../model/useGpuAvailable';
+import { probeGpu, setGpuAvailable, setGridFitsGpu } from '../model/gpuAvailability';
+import { useGpuHere } from '../model/useGpuHere';
 import { describeSweepMethodology } from '../model/reproducibility';
 // C1 (P2/P4) — the compile-target chip's amber state + its reason come from the
 // same gate-backed diagnosis the Properties Compatibility block renders.
@@ -1963,6 +1963,19 @@ function traceMarkColor(): string {
   return traceMarkColorCache.value;
 }
 
+/** The width of the number beside a slider: room for every value that the slider can give, and
+ *  for the default. From the declaration alone, as a width that follows the value would move
+ *  the slider while it is dragged. */
+function sliderNumberWidth(a: Attribute): number {
+  if (!a.hasBounds || a.min == null || a.max == null || (a.type !== 'integer' && a.type !== 'float')) return 0;
+  const step = a.type === 'integer' ? 1 : (a.max - a.min) / 100;
+  const decimals = step > 0 && step < 1 ? Math.min(6, (String(Number(step.toPrecision(6))).split('.')[1] ?? '').length) : 0;
+  const chars = Math.max(...[a.min, a.max].map(v => v.toFixed(decimals).length), String(a.defaultValue ?? '').length);
+  return 30 + 7 * Math.min(10, Math.max(3, chars));
+}
+const besideSlider = (a: Attribute): CSSProperties | undefined =>
+  (sliderNumberWidth(a) ? { flex: `0 0 ${sliderNumberWidth(a)}px`, minWidth: 0 } : undefined);
+
 function withPipelineModel(model: CAModel): CAModel {
   return withResolvedEngine(withEffectiveNeighborhoods(model));
 }
@@ -2673,7 +2686,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // too costly to re-run on every stepped re-render. The WebGPU grid target is
   // additionally tracked live via useWebGPUStatus (ready:false ⇒ the worker
   // fell back / errored) so the chip stays honest about silent demotions.
-  const gpu = useGpuAvailable();
+  const gpu = useGpuHere();
   const compileTargetInfo = useMemo(() => {
     const gridCellsOn = model.topologyMode?.gridCells !== false;
     // C4 — the RESOLVED engine per layer, from the single resolver (`resolveEngines`),
@@ -2695,14 +2708,16 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     const contractIssues = diagnosis.layers
       .filter(l => l.contractViolation)
       .map(l => `${l.label}: ${l.contractViolation!.text}`);
-    // WebGPU was chosen by hand and this computer does not have it.
-    const noGpu = gpu ? '' : [gridCellsOn && res.grid, res.agents]
+    // WebGPU was chosen by hand and this computer does not have it, or not enough of it.
+    const noGpu = gpu === 'all' ? '' : [gridCellsOn && res.grid, res.agents]
       .filter(l => l && l.selected === 'webgpu' && l.compiled !== 'webgpu').map(l => (l as { reason: string }).reason).join(' ');
     return { gridCellsOn, grid, agents, demotions, contractIssues, contract: diagnosis.contract, noGpu };
   }, [model, gpu]);
   /** What the worker was started with, and when. */
   const workerEngines = useRef('');
   const workerStartedAt = useRef(0);
+  /** The grid that the graphics card had no room for. The next one is tried again. */
+  const tooLargeGrid = useRef('');
   // 'pending' until the worker acks; 'failed' when useWebGPUStatus reports
   // ready:false while WebGPU is the selected grid target (device/init failure —
   // the worker falls back to JS where it can, or surfaces an error).
@@ -2788,14 +2803,17 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // C6 (P4) — the RUNTIME-fallback tally, fed by the worker's `fallback: true`
   // posts (a PUSH, unlike the pull-only Events list which only refreshes while
   // the popover is open). It exists so the ⚙ chip can go amber the instant the
-  // engine stops running what the model asked for, without polling. The Set is
+  // engine stops running what the model asked for, without polling. `Seen` is
   // the per-session toast de-dupe: one toast per distinct message, however many
-  // times the worker re-reports it.
+  // times the worker re-reports it. `Now` is what counts for the chip: a new rule
+  // or a new worker sets every engine up again, so what went wrong before is over
+  // (`forgetFallbacks`), and what is still wrong is reported again.
   const [runtimeFallbackCount, setRuntimeFallbackCount] = useState(0);
+  const runtimeFallbackNow = useRef<Set<string>>(new Set());
+  const forgetFallbacks = useCallback(() => { runtimeFallbackNow.current = new Set(); setRuntimeFallbackCount(0); }, []);
   const showAgentNoticeRef = useRef<(message: string, severity?: NoticeSeverity, ms?: number) => void>(() => {});
   const runtimeFallbackSeen = useRef<Set<string>>(new Set());
   useEffect(() => {
-    setRuntimeFallbackCount(0);
     runtimeFallbackSeen.current = new Set();
   }, [modelVersion]);
   // Once per model. Auto says nothing: it promised the fastest engine there is, and keeps it.
@@ -8425,13 +8443,15 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           runtimeFallbackSeen.current.add(text);
           showAgentNotice(text);
         }
-        setRuntimeFallbackCount(runtimeFallbackSeen.current.size);
+        setRuntimeFallbackCount(runtimeFallbackNow.current.add(text).size);
       } else {
         setCompileError(msg.message as string);
       }
       pendingStep.current = false;
     } else if (msg.type === 'gpuGone') {
       void onGpuGone(!!msg.lost);
+    } else if (msg.type === 'gridTooLarge') {
+      onGridTooLarge();
     } else if (msg.type === 'ready') {
       pendingStep.current = false;
     } else if (msg.type === 'state') {
@@ -8781,6 +8801,14 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     if (lost) showAgentNotice(`The graphics card stopped working for this page. The simulation was started again${again ? '' : ' without it'}, from generation 0.`, 'warning', 8000);
   };
 
+  /** The card has no room for this grid, of the size it has NOW (a resize does not change the
+   *  model): the same grid starts again, on the engine that is left. */
+  const onGridTooLarge = () => {
+    tooLargeGrid.current = gridKey(gridWidth.current, gridHeight.current, gridDepth.current);
+    initWorkerWithDimensions(gridWidth.current, gridHeight.current, gridDepth.current, 'Starting without WebGPU…');
+  };
+  const gridKey = (w: number, h: number, d: number): string => `${modelVersion} ${w} ${h} ${d}`;
+
   // Reusable worker initializer (used by structural effect and dimension/image apply)
   const initWorkerWithDimensions = useCallback((w: number, h: number, dOverride?: number, busyLabel?: string) => {
     // Announce the reinit. The heavy work (grid allocation, neighbour tables,
@@ -8837,6 +8865,14 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     inspectOrientationsRef.current.clear();
     srcCanvasRef.current = null;
     srcCanvasTransferredRef.current = false;
+    // 3D Grid CA: derive the layer count. `dOverride` (from the simulator resize
+    // panel) wins; otherwise from the model (dimension 3d ? gridDepth : 1) so the
+    // renderer + getState/save agree.
+    const d3 = dOverride != null
+      ? Math.max(1, dOverride)
+      : (model.properties.dimension === '3d' ? Math.max(1, model.properties.gridDepth ?? 1) : 1);
+    // Before anything asks for an engine.
+    setGridFitsGpu(tooLargeGrid.current !== gridKey(w, h, d3));
     const result = compileModel();
     const firstViewer = model.mappings.find(m => m.isAttributeToColor);
     const viewer = firstViewer?.id ?? '';
@@ -8854,12 +8890,6 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // user edits an attribute or mapping while pan/zoom-focused on a region)
     // — resetting in that case throws the user back to a fresh view every
     // edit, breaking the back-and-forth tweak workflow.
-    // 3D Grid CA: derive the layer count. `dOverride` (from the simulator resize
-    // panel) wins; otherwise from the model (dimension 3d ? gridDepth : 1) so the
-    // renderer + getState/save agree.
-    const d3 = dOverride != null
-      ? Math.max(1, dOverride)
-      : (model.properties.dimension === '3d' ? Math.max(1, model.properties.gridDepth ?? 1) : 1);
     const dimsChanged = gridWidth.current !== w || gridHeight.current !== h || gridDepth.current !== d3;
     gridWidth.current = w;
     gridHeight.current = h;
@@ -8899,11 +8929,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     }
 
     const worker = createSimWorker();
+    forgetFallbacks();
+    setDiagnostics(null);   // of the worker before, perhaps on another engine
     workerEngines.current = enginesKey(model);
     workerStartedAt.current = performance.now();
     worker.onmessage = (e) => {
       // Of a worker that was just replaced: the new one is asked by itself.
-      if (e.data?.type === 'gpuGone' && workerRef.current !== worker) return;
+      if ((e.data?.type === 'gpuGone' || e.data?.type === 'gridTooLarge') && workerRef.current !== worker) return;
       onWorkerMessageRef.current(e);
     };
     // Resize / image-import override grid dimensions WITHOUT updating the
@@ -10113,6 +10145,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       if (dimsModel.properties.useWebGPU && !webgpuResult.error && directRenderActiveRef.current) {
         recompilePendingCanvasRefresh.current = true;
       }
+      forgetFallbacks();
       workerRef.current?.postMessage({
         type: 'recompile',
         stepCode: result.stepCode,
@@ -14241,6 +14274,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     appliedModelRef.current = model;
     setRuleState({ status: 'ok', message: '' });
     liveApplyForceRef.current = false;
+    tooLargeGrid.current = '';
     workerRef.current?.terminate();
     workerRef.current = null;
     initWorkerWithDimensions(model.properties.gridWidth, model.properties.gridHeight, undefined, 'Recompiling…');
@@ -16567,10 +16601,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           </div>
           <button className={styles.controlButton} onClick={handleApplyDimensions}>Resize</button>
           <div className={styles.fieldRow} style={{ marginTop: 6 }}>
-            <span className={styles.statLabel} style={{ flex: 1 }} title="How neighbors outside the grid are handled">Boundary</span>
+            <span className={styles.statLabel} title="How neighbors outside the grid are handled">Boundary</span>
             <select
               className={styles.brushInput}
-              style={{ flex: 1, width: 0, minWidth: 0 }}
+              style={{ flex: '1 0 auto', width: 'auto' }}
               value={model.properties.boundaryTreatment}
               onChange={e => updateProperties({ boundaryTreatment: e.target.value as 'torus' | 'constant' })}
             >
@@ -16735,7 +16769,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               </button>
               {modelAttrs.map(a => (
                 <div key={a.id} className={styles.fieldRow} style={a.type === 'lookupTable' ? { flexWrap: 'wrap' } : undefined}>
-                  <span className={styles.statLabel} style={{ flex: a.type === 'lookupTable' ? '1 0 100%' : 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.description || a.name}>{a.name}{setByRules.has(a.id) && (
+                  <span className={styles.statLabel} style={{ flex: a.type === 'lookupTable' ? '1 0 100%' : sliderNumberWidth(a) ? '1 1 50px' : 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={a.description || a.name}>{a.name}{setByRules.has(a.id) && (
                     <span title={a.diagram
                       ? 'A diagram also changes this. Your change wins until the next arrow.'
                       : 'A rule also changes this. Your change wins until the rule sets it again.'}> ◉</span>
@@ -16744,28 +16778,28 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                     <input type="checkbox" checked={(runtimeModelAttrs[a.id] ?? 0) === 1}
                       onChange={e => handleModelAttrChange(a.id, e.target.checked ? 1 : 0)} />
                   ) : a.type === 'integer' ? (
-                    <div style={{ display: 'flex', gap: 4, alignItems: 'center', flex: 2, minWidth: 0 }}>
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center', flex: sliderNumberWidth(a) ? `1 1 ${sliderNumberWidth(a) + 36}px` : 2, minWidth: 0 }}>
                       {a.hasBounds && a.min != null && a.max != null && (
                         <input type="range" min={a.min} max={a.max} step={1}
                           value={runtimeModelAttrs[a.id] ?? 0}
                           onChange={e => handleModelAttrChange(a.id, Math.round(Number(e.target.value)))}
                           style={{ flex: 1, minWidth: 0, width: '100%' }} />
                       )}
-                      <NumberField className={styles.brushInput} integer
+                      <NumberField className={styles.brushInput} integer style={besideSlider(a)}
                         min={a.hasBounds && a.min != null ? a.min : undefined}
                         max={a.hasBounds && a.max != null ? a.max : undefined}
                         value={runtimeModelAttrs[a.id] ?? 0}
                         onNumber={n => handleModelAttrChange(a.id, n)} />
                     </div>
                   ) : a.type === 'float' ? (
-                    <div style={{ display: 'flex', gap: 4, alignItems: 'center', flex: 2, minWidth: 0 }}>
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center', flex: sliderNumberWidth(a) ? `1 1 ${sliderNumberWidth(a) + 36}px` : 2, minWidth: 0 }}>
                       {a.hasBounds && a.min != null && a.max != null && (
                         <input type="range" min={a.min} max={a.max} step={(a.max - a.min) / 100}
                           value={runtimeModelAttrs[a.id] ?? 0}
                           onChange={e => handleModelAttrChange(a.id, Number(e.target.value))}
                           style={{ flex: 1, minWidth: 0, width: '100%' }} />
                       )}
-                      <NumberField className={styles.brushInput}
+                      <NumberField className={styles.brushInput} style={besideSlider(a)}
                         min={a.hasBounds && a.min != null ? a.min : undefined}
                         max={a.hasBounds && a.max != null ? a.max : undefined}
                         value={runtimeModelAttrs[a.id] ?? 0}
@@ -17000,7 +17034,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             // guarantee the running engine cannot deliver).
             const contractIssues = compileTargetInfo.contractIssues;
             // C6 (P4) — a RUNTIME fallback keeps the chip amber for the rest of
-            // the session too. Driven by the pushed `fallback: true` posts, so it
+            // the run too, until the rule changes. Driven by the pushed `fallback: true` posts, so it
             // is live without polling (the Events list only refreshes while the
             // popover is open). Reset by `modelVersion` with the rest.
             const amber = failed || demoted || contractIssues.length > 0 || runtimeFallbackCount > 0;
@@ -17021,7 +17055,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                 ? `\n\n⚠ Reproducibility contract (${compileTargetInfo.contract}):\n${contractIssues.join('\n\n')}`
                 : '')
               + (runtimeFallbackCount > 0
-                ? `\n\n⚠ ${runtimeFallbackCount} runtime fallback${runtimeFallbackCount === 1 ? '' : 's'} this session — the engine is running a different path than requested. See Events below.`
+                ? `\n\n⚠ ${runtimeFallbackCount} runtime fallback${runtimeFallbackCount === 1 ? '' : 's'} — the engine is running a different path than requested. See Events below.`
                 : '')
               + '\n\nClick for the fast-path diagnostics (what actually engaged this run).';
             // C3 (P4): the chip is now also the diagnostics trigger. Its own

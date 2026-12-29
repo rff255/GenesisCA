@@ -10,7 +10,7 @@ import { modelAttrWriteIssues } from './nodes/modelAttrWriteIssues';
 import { categoryChoice } from '../../model/indicatorCategory';
 import { linkedAttributeOf } from '../../model/indicatorSource';
 import { resolveEngines } from '../../model/engineResolution';
-import { useGpuAvailable } from '../../model/useGpuAvailable';
+import { useGpuHere } from '../../model/useGpuHere';
 import { INTERPOLATION_METHODS, INTERPOLATION_SHORT_LABELS, DEFAULT_INTERPOLATION_METHOD } from './nodes/interpolationMethods';
 import type { InterpolationMethod } from './nodes/interpolationMethods';
 import { buildVarMap, parseExpression, clampVisibleCount, VISIBLE_PORT_IDS, MAX_VISIBLE, FORMULA_NODE_TYPES } from './compiler/expression/parser';
@@ -1324,7 +1324,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
   // When the model targets WebGPU, also surface target-specific rejections
   // (async-only nodes, non-parallel-safe Update Indicator ops) so the user
   // sees them in the modeler before hitting the runtime compile error.
-  const gpu = useGpuAvailable();
+  const gpu = useGpuHere();
   const configIssues = useMemo(
     () => {
       // C4 - badge for the engine that will actually RUN. Under `engine: 'auto'`

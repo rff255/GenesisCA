@@ -2,11 +2,14 @@
 // what a person sees where Node cannot look.
 //
 //   - a computer without WebGPU: Auto and an explicit WebGPU run on another engine, say what is
-//     true, and the board moves; the worker's "no card" and "the card is gone" are believed;
+//     true, and the board moves; the worker's "no card", "the card is gone" and "the grid is too
+//     large" are believed;
+//   - Live, while a formula is half typed: the last good rule goes on, on the same engine;
 //   - leaving the Simulator with "Fuse agents into blobs" on;
 //   - the speed while an experiment sets the board back.
 //
 // Each check has its control: the same run on sources with the fix taken out must fail it.
+// The same with a real card: verify-app-card.mjs.
 //
 //   node scripts/verify-app-simulator.mjs            (both runs, side by side, about a minute)
 //   node scripts/verify-app-simulator.mjs --run      (without the controls)
@@ -20,7 +23,9 @@ const SELF = fileURLToPath(import.meta.url), ROOT = resolve(dirname(SELF), '..')
 const WITHOUT = [
   ['src/simulator/SimulatorView.tsx', 'if (parentW < 1 || parentH < 1)', 'if (parentW < 0)', ['blobs']],
   ['src/simulator/SimulatorView.tsx', 'gen >= lastGenForGps.current ? gen - lastGenForGps.current : gen', 'gen - lastGenForGps.current', ['speed']],
-  ['src/model/gpuAvailability.ts', 'if (v === available) return;', 'return;', ['auto cells', 'explicit cells', 'explicit agents', 'auto agents', 'worker has no card', 'card lost', 'card back']],
+  ['src/model/gpuAvailability.ts', 'set(v, gridFits); }', '}', ['auto cells', 'explicit cells', 'explicit agents', 'auto agents', 'worker has no card', 'card lost', 'card back']],
+  ['src/simulator/SimulatorView.tsx', 'setGridFitsGpu(tooLargeGrid.current !== gridKey(w, h, d3));', '', ['grid too large']],
+  ['src/modeler/vpl/compiler/formulas.ts', 'if (issue) return', 'if (issue && !issue) return', ['half a formula']],
 ];
 const ALWAYS = ['explicit, but not possible'];   // had been right before, too
 
@@ -112,7 +117,7 @@ if (process.argv[2] === '--run' || process.argv[2] === '--broken') {
       set(w) {
         real = w; window.__started++;
         const on = w.onmessage;
-        w.onmessage = e => { if (e.data?.type !== 'gpuGone') return on(e); window.__gone++; on({ data: { ...e.data, lost: as === 'lost' } }); };
+        w.onmessage = e => { if (e.data?.type !== 'gpuGone') return on(e); window.__gone++; on({ data: as === 'too large' ? { type: 'gridTooLarge' } : { ...e.data, lost: as === 'lost' } }); };
       },
     });
     M.setGpuAvailable(true);
@@ -145,14 +150,78 @@ if (process.argv[2] === '--run' || process.argv[2] === '--broken') {
     return n !== 3 ? `${n} new workers, not 3 (the card, the card again, without it)` : await runs('WASM');
   });
 
+  await check('grid too large', async () => {
+    // The same grid starts again without the card, and another size is tried on it again.
+    await load('Game Of Life', 'webgpu');
+    await fooled('too large');
+    await settled(2);
+    const [n, said, size] = [await started(), await notice(), () => app.eval(() => [...document.querySelectorAll('span')].find(s => /^\d+×\d+$/.test(s.textContent) && !s.children.length)?.textContent)];
+    if (n !== 2) return `${n} new workers, not 2 (the card, then without it)`;
+    if (!/too large for WebGPU.*WebAssembly/.test(said)) return `the notice says "${said}"`;
+    const moved = await runs('WASM⚠');
+    if (moved) return moved;
+    await app.eval(() => { const w = [...document.querySelectorAll('input')].find(i => i.value === '300'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(w, '120'); w.dispatchEvent(new Event('input', { bubbles: true })); });
+    await app.click('Resize');
+    await settled(4);
+    const again = await started();
+    return again !== 4 ? `${again} new workers after the resize, not 4` : await size() !== '120×300' ? `the size is ${await size()}, not 120×300` : await runs('WASM⚠');
+  });
+
+  await check('half a formula', async () => {
+    // Game of Life, with "alive" from a formula: 1 while it is right.
+    const rule = expression => app.eval(async expression => {
+      const m = await (await fetch('/models/Game%20Of%20Life.gcaproj')).json();
+      Object.assign(m.properties, { engine: 'wasm', useWasm: true, useWebGPU: false });
+      m.graphNodes = [m.graphNodes.find(n => n.data.nodeType === 'step'),
+        { id: 'f', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'expression', config: { expression, visibleCount: 2 } } },
+        { id: 's', type: 'caNode', position: { x: 300, y: 0 }, data: { nodeType: 'setAttribute', config: { attributeId: 'alive' } } }];
+      m.graphEdges = [{ id: 'e1', source: m.graphNodes[0].id, target: 's', sourceHandle: 'output_flow_do', targetHandle: 'input_flow_do' }, { id: 'e2', source: 'f', target: 's', sourceHandle: 'output_value_result', targetHandle: 'input_value_value' }];
+      return m;
+    }, expression);
+    await app.load(await rule('1 + 0'), { asIs: true });
+    await app.mode('Live');
+    await app.sleep(800);
+    const alive = () => app.eval(() => new Promise(done => {
+      const w = window.__simWorker, on = e => { if (e.data?.type !== 'state') return; w.removeEventListener('message', on); const a = new Uint8Array(e.data.attributes.alive.buffer); done(a.reduce((n, x) => n + x, 0) / a.length); };
+      w.addEventListener('message', on); w.postMessage({ type: 'getState' });
+    }));
+    const step = () => app.eval(() => { window.__simWorker.postMessage({ type: 'step', count: 1, activeViewer: '' }); });
+    const type = async text => {
+      await app.eval(t => {
+        const i = [...document.querySelectorAll('.react-flow__node[data-id=f] input, .react-flow__node[data-id=f] textarea')].find(x => x.value.includes('1'));
+        if (!i) throw new Error('no field for the formula');
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(i), 'value').set.call(i, t); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      }, text);
+      await app.sleep(900);
+    };
+    await app.click('Edit expression', { root: 'css:.react-flow__node[data-id=f]' });
+    await type('1 +');
+    const [warned, engine] = [await notice(), await chip()];
+    await step();
+    const during = await alive();
+    await type('1 - 1');
+    await step();
+    const after = await alive(), then = await chip();
+    return during !== 1 ? `with half a formula ${during} of the cells live, not all` : /failed/.test(warned) ? `the notice says "${warned}"` : engine !== 'WASM' || then !== 'WASM' ? `the chip says "${engine}", then "${then}"` : after !== 0 ? `the finished formula does not run: ${after}` : '';
+  });
   await check('blobs', async () => {
     await load('Morphogenesis - Growing Tissue', 'wasm', 'wasm');
     await app.click('Fuse agents into blobs');
     await app.eval(() => document.activeElement?.blur());
     await app.key('Enter');
-    await app.sleep(500);
+    const steps = n => app.eval(n => new Promise((done, no) => {
+      const w = window.__simWorker, on = e => { if (e.data?.type === 'stepped' && --n <= 0) { w.removeEventListener('message', on); done(); } };
+      setTimeout(() => no(new Error('the simulation does not run')), 15000);
+      w.addEventListener('message', on);
+    }), n);
+    await steps(3);
     await app.mode('Modeler');
-    await app.sleep(800);
+    // The run pauses there. A step that was under way still arrives and is drawn; by itself
+    // that is a matter of luck, so one is sent.
+    const late = steps(1);
+    await app.eval(() => { window.__simWorker.postMessage({ type: 'step', count: 1, activeViewer: '' }); });
+    await late;
+    await app.sleep(500);
   });
   await check('speed', async () => {
     await app.load('GoL Replicate Statistics');

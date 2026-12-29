@@ -30,6 +30,8 @@ import { requestGpuAdapter } from '../../model/gpuAvailability';
 /** No device at all, unlike a device on which something failed: the worker tells the page,
  *  which then runs the model on another engine (gpuAvailability.ts). */
 export class NoGpuDevice extends Error {}
+/** A device, but not enough room on it for the grid. The same answer from the page. */
+export class NoRoomOnGpu extends Error {}
 
 export interface SharedGpuDevice {
   device: GPUDevice;

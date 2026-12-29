@@ -6,8 +6,7 @@ import { agentNodeRequirement, nodeSatisfiesCapabilities, resolveAgentProfile, c
 import { getNodeDef, getAllNodeDefs } from './registry';
 import { defaultCenterBasedConfig } from '../../../model/centerBased';
 import { CURRENT_VIEWER_SENTINEL } from './SetCellLooksNode';
-import { buildVarMap, parseExpression, clampVisibleCount } from '../compiler/expression/parser';
-import { buildLogicVarMap, parseLogicExpression } from '../compiler/expression/logicParser';
+import { formulaIssues } from '../compiler/formulas';
 import { getActiveGraphKind, getOpenMacroScope } from '../graphState';
 import { VECTOR_LOWERED } from '../compiler/vectorAttr';
 import { multiAttrSlotIndices, slotAttrKey } from '../compiler/multiAttrExpand';
@@ -675,33 +674,9 @@ export function detectMissingConfig(
       }
       break;
 
-    case 'expression': {
-      const visibleCount = clampVisibleCount(config.visibleCount);
-      const { map, errors } = buildVarMap(config, visibleCount);
-      for (const e of errors) issues.push(e);
-      const formula = String(config.expression ?? '');
-      if (!formula.trim()) {
-        issues.push('Enter a formula');
-      } else if (errors.length === 0) {
-        const res = parseExpression(formula, map);
-        if ('error' in res) issues.push(`Formula error: ${res.error}`);
-      }
+    case 'expression': case 'logicalExpression':
+      issues.push(...formulaIssues(nodeType, config));
       break;
-    }
-
-    case 'logicalExpression': {
-      const visibleCount = clampVisibleCount(config.visibleCount);
-      const { map, errors } = buildLogicVarMap(config, visibleCount);
-      for (const e of errors) issues.push(e);
-      const formula = String(config.expression ?? '');
-      if (!formula.trim()) {
-        issues.push('Enter a formula');
-      } else if (errors.length === 0) {
-        const res = parseLogicExpression(formula, map);
-        if ('error' in res) issues.push(`Formula error: ${res.error}`);
-      }
-      break;
-    }
 
     // Rotate Around Axis is Rodrigues about an arbitrary 3D axis — a 2D model
     // has no Z, so a stale config carrying it (authored in 3D, or hand-edited)

@@ -454,7 +454,7 @@ async function misplaced(M, check) {
       const link = (source, out, target, into, cat) => edges.push({ id: `l${edges.length}`, source, target, sourceHandle: `output_${cat}_${out}`, targetHandle: `input_${cat}_${into}` });
       at('root', event, setup);
       const elements = { attributeId: type === 'getModelAttribute' ? 'level' : /ondAttribute/.test(type) ? 'bond' : /nteraction/.test(type) ? 'table' : agents ? 'e' : 'n', neighborhoodId: 'hood', indicatorId: 'evAcc', mappingId: 'look', tagIndex: 0, directionTag: 'E' };
-      at('it', type, { ...def.defaultConfig, ...Object.fromEntries(Object.entries(elements).filter(([k]) => k in (def.defaultConfig ?? {}))) });
+      at('it', type, { ...def.defaultConfig, ...(def.defaultConfig?.expression === '' && { expression: 'a' }), ...Object.fromEntries(Object.entries(elements).filter(([k]) => k in (def.defaultConfig ?? {}))) });
       if (wired) for (const p of def.ports.filter(x => x.kind === 'input' && x.category === 'value' && !x.isArray)) { at(`one_${p.id}`, 'getConstant', { constType: 'integer', constValue: '1' }); link(`one_${p.id}`, 'value', 'it', p.id, 'value'); }
       if (wired) for (const p of def.ports.filter(x => x.kind === 'input' && x.isArray)) { at(`list_${p.id}`, 'getAllNeighborIndexes', { neighborhoodId: 'hood' }); link(`list_${p.id}`, 'indexes', 'it', p.id, 'value'); }
       const flowIn = def.ports.find(p => p.kind === 'input' && p.category === 'flow'), out = def.ports.find(p => p.kind === 'output' && p.category === 'value');

@@ -35,11 +35,11 @@
 // was standing in for, and the grid Overseer sample ships on WebGPU precisely
 // because a grid sweep does reproduce there.
 //
-// THE COMPUTER COUNTS TOO (`gpuAvailable`). A rule that could run on WebGPU still needs a
+// THE COMPUTER COUNTS TOO (`gpuHere`). A rule that could run on WebGPU still needs a
 // browser and a card that offer it. Without one, Auto takes the next engine, and a WebGPU
 // chosen by hand runs on that same engine and says so. What is written into a FILE must not
 // depend on the computer that writes it: `serializeModel` and the reproducibility migration
-// ask with `gpu = true`.
+// ask with `gpu = 'all'`.
 //
 // `resolveEngines` is MEMOISED on the model object (WeakMap). The reducer creates
 // a new model object per edit, so this evaluates once per model version and is
@@ -50,7 +50,7 @@
 import type { CAModel, CenterBasedConfig, EngineChoice, EngineId, GraphNode, ReproducibilityContract } from './types';
 import type { NodeConfig } from '../modeler/vpl/types';
 import { agentTargetOf } from './centerBased';
-import { gpuAvailable } from './gpuAvailability';
+import { gpuHere, type GpuHere } from './gpuAvailability';
 import { engineFromLegacyFlags } from './engineFieldMigration';
 import { contractViolationFor, reproducibilityOf } from './reproducibility';
 import {
@@ -200,21 +200,24 @@ const AUTO_AGENTS_JS = 'Neither compiled agent engine can run this graph, so Aut
 
 /** Why a rule that could run on WebGPU does not. Also read by `diagnoseTargets`. */
 export const NO_GPU = 'WebGPU is not available in this browser or on this computer';
+/** The same, for the grid alone. */
+export const noGpuForGrid = (gpu: GpuHere): string =>
+  gpu === 'all' ? '' : gpu === 'none' ? NO_GPU : 'This grid is too large for WebGPU on this computer';
 
-function resolveGridLayer(model: CAModel, gpu: boolean): LayerResolution {
+function resolveGridLayer(model: CAModel, gpu: GpuHere): LayerResolution {
   const selected = selectedGridEngine(model);
 
   if (selected === 'auto') {
     // The GRID policy is contract-INDEPENDENT (see the module header): the GPU
     // grid honours Exact. The contract only changes what the reason SAYS.
     const ok = gridWebgpuOk(model);
-    if (ok && gpu) {
+    if (ok && gpu === 'all') {
       const sparse = model.properties.skipIsolatedEmpty?.enabled ? AUTO_GRID_SPARSE : '';
       const contract = reproducibilityOf(model) === 'exact' ? AUTO_GRID_GPU_EXACT : '';
       return { selected, requested: 'webgpu', resolved: 'webgpu', compiled: 'webgpu', reason: AUTO_GRID_GPU + contract + sparse, auto: true };
     }
     const b = gridWebgpuBlockers(model);
-    const why = ok ? `${NO_GPU}.` : b.modelIssue ?? b.nodeIssues[0] ?? 'a WebGPU gate rejects this model';
+    const why = ok ? `${noGpuForGrid(gpu)}.` : b.modelIssue ?? b.nodeIssues[0] ?? 'a WebGPU gate rejects this model';
     return {
       selected, requested: 'wasm', resolved: 'wasm', compiled: 'wasm', auto: true,
       reason: `Auto picked WebAssembly — ${why}`,
@@ -232,13 +235,13 @@ function resolveGridLayer(model: CAModel, gpu: boolean): LayerResolution {
       reason: b.modelIssue ?? b.nodeIssues[0] ?? 'a WebGPU gate rejects this model',
     };
   }
-  if (requested === 'webgpu' && !gpu) {
-    return { selected, requested, resolved: 'wasm', compiled: 'wasm', auto: false, reason: `${NO_GPU}, so the grid runs on WebAssembly instead.` };
+  if (requested === 'webgpu' && gpu !== 'all') {
+    return { selected, requested, resolved: 'wasm', compiled: 'wasm', auto: false, reason: `${noGpuForGrid(gpu)}, so the grid runs on WebAssembly instead.` };
   }
   return { selected, requested, resolved: requested, compiled: requested, reason: '', auto: false };
 }
 
-function resolveAgentLayer(model: CAModel, gpu: boolean): LayerResolution {
+function resolveAgentLayer(model: CAModel, gpu: GpuHere): LayerResolution {
   const cfg = model.centerBased;
   const selected = selectedAgentEngine(cfg);
   const wasmOk = isAgentGraphWasmSupported(model);
@@ -254,7 +257,7 @@ function resolveAgentLayer(model: CAModel, gpu: boolean): LayerResolution {
     if (exact) {
       pick = wasmOk ? 'wasm' : 'js';
       reason = wasmOk ? AUTO_AGENTS_EXACT : AUTO_AGENTS_EXACT_JS;
-    } else if (webgpuOk && gpu) {
+    } else if (webgpuOk && gpu !== 'none') {
       pick = 'webgpu'; reason = AUTO_AGENTS_GPU;
     } else if (wasmOk) {
       pick = 'wasm'; reason = webgpuOk ? `${NO_GPU}, so Auto picks WebAssembly.` : AUTO_AGENTS_WASM;
@@ -265,7 +268,7 @@ function resolveAgentLayer(model: CAModel, gpu: boolean): LayerResolution {
   }
 
   const requested = selected;
-  if (requested === 'webgpu' && webgpuOk && !gpu) {
+  if (requested === 'webgpu' && webgpuOk && gpu === 'none') {
     const instead: EngineId = wasmOk ? 'wasm' : 'js';
     return {
       selected, requested, resolved: instead, compiled: instead, auto: false,
@@ -282,13 +285,13 @@ function resolveAgentLayer(model: CAModel, gpu: boolean): LayerResolution {
   return { selected, requested, resolved, compiled: requested, reason, auto: false };
 }
 
-const caches = { yes: new WeakMap<CAModel, EngineResolution>(), no: new WeakMap<CAModel, EngineResolution>() };
+const caches: Record<GpuHere, WeakMap<CAModel, EngineResolution>> = { all: new WeakMap(), agents: new WeakMap(), none: new WeakMap() };
 
 /** Which engine each layer will run, on this computer. Memoised on the model object. A React
- *  component that keeps the answer has to depend on `useGpuAvailable()` as well as on the
- *  model. `gpu = true`: whatever this computer has, for what goes into a file. */
-export function resolveEngines(model: CAModel, gpu = gpuAvailable()): EngineResolution {
-  const cache = gpu ? caches.yes : caches.no;
+ *  component that keeps the answer has to depend on `useGpuHere()` as well as on the
+ *  model. `gpu = 'all'`: whatever this computer has, for what goes into a file. */
+export function resolveEngines(model: CAModel, gpu = gpuHere()): EngineResolution {
+  const cache = caches[gpu];
   const hit = cache.get(model);
   if (hit) return hit;
   const contract = reproducibilityOf(model);
@@ -325,7 +328,7 @@ export function enginesKey(model: CAModel): string {
  *
  *  Returns the SAME object reference when nothing changes, so memoisation and
  *  effect dependency arrays are untouched for every existing model. */
-export function withResolvedEngine(model: CAModel, gpu = gpuAvailable()): CAModel {
+export function withResolvedEngine(model: CAModel, gpu = gpuHere()): CAModel {
   const r = resolveEngines(model, gpu);
   const flags = engineFlags(r.grid.compiled);
   const gridStale = !!model.properties.useWasm !== flags.useWasm

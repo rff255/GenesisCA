@@ -16,9 +16,8 @@ import { emitJS } from '../compiler/expression/emitJS';
  *
  * `compile()` (the JS target) parses the formula and emits it via `emitJS`. The
  * WASM and WebGPU targets have their own `VALUE_NODE_EMITTERS` entries that
- * walk the same parsed AST. On a bad formula the JS target emits `0` (the
- * modeler's amber badge already tells the user what's wrong); WASM/WebGPU push
- * to `ctx.errors` and the worker falls back to JS.
+ * walk the same parsed AST. A formula that cannot be read gives `0` on every
+ * target, and the compile names it (`formulas.ts`).
  */
 const INPUT_PORTS: PortDef[] = VISIBLE_PORT_IDS.map(id => ({
   id,

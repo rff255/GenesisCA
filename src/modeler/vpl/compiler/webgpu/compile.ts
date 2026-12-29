@@ -1650,9 +1650,10 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
   expression: ({ node, ctx, inputs }) => {
     const visibleCount = clampVisibleCount(node.data.config.visibleCount);
     const { map, errors } = buildVarMap(node.data.config, visibleCount);
-    if (errors.length > 0) { ctx.errors.push(`expression: ${errors[0]}`); return null; }
+    // Unread: 0, as in JS (formulas.ts says which one).
+    if (errors.length > 0) return emitLet(ctx, 'f32', '0.0', 'expr');
     const res = parseExpression(String(node.data.config.expression ?? ''), map);
-    if ('error' in res) { ctx.errors.push(`expression: ${res.error}`); return null; }
+    if ('error' in res) return emitLet(ctx, 'f32', '0.0', 'expr');
     return emitLet(ctx, 'f32', emitWgsl(res.ast, inputs), 'expr');
   },
 
@@ -1714,9 +1715,9 @@ const VALUE_NODE_EMITTERS: Record<string, NodeValueEmitter> = {
   logicalExpression: ({ node, ctx, inputs }) => {
     const visibleCount = clampVisibleCount(node.data.config.visibleCount);
     const { map, errors } = buildLogicVarMap(node.data.config, visibleCount);
-    if (errors.length > 0) { ctx.errors.push(`logicalExpression: ${errors[0]}`); return null; }
+    if (errors.length > 0) return emitLet(ctx, 'bool', 'false', 'lexp');
     const res = parseLogicExpression(String(node.data.config.expression ?? ''), map);
-    if ('error' in res) { ctx.errors.push(`logicalExpression: ${res.error}`); return null; }
+    if ('error' in res) return emitLet(ctx, 'bool', 'false', 'lexp');
     const expr = emitLogicWgsl(
       res.ast,
       (portId) => {

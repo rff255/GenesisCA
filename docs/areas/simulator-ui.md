@@ -638,6 +638,11 @@ direct-render gate refresh and the indicator sync — everything past it is "the
 - **`refreshShowCode` runs BEFORE the gate** — Show Code must reflect what the user is typing.
 - The offending nodes' amber `!` badges are the existing `nodeValidation` mechanism; the chip's tooltip
   carries the compiler message.
+- ⚠ **Only the JS compile's error counts as `ruleError`** on WASM. An emitter that fails where JS does not is posted, and
+  the worker falls back to JS with the unfinished rule. That is why an unread formula gives 0 on every engine
+  (`compiler-core.md`, *A formula that cannot be read*).
+- The ⚠ of the engine chip counts what is wrong NOW (`forgetFallbacks` at each posted rule and each new worker; the
+  worker reports again what still holds). `runtimeFallbackSeen` is only "one toast per message".
 - Recovery is automatic: the first error-free compile posts `recompile` normally and the chip returns to
   `● Synced`.
 

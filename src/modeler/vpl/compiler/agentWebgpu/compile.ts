@@ -1051,9 +1051,10 @@ function compileExpression(ctx: AgentWgpuCtx, node: GraphNode): ValueRef {
   const cfg = node.data.config as Record<string, unknown>;
   const visibleCount = clampVisibleCount(cfg['visibleCount']);
   const { map, errors } = buildVarMap(cfg as Parameters<typeof buildVarMap>[0], visibleCount);
-  if (errors.length > 0) throw new Error(`expression: ${errors[0]}`);
+  // Unread: 0, as in JS (formulas.ts says which one).
+  if (errors.length > 0) return emitLet(ctx, 'f32', '0.0', 'ex');
   const res = parseExpression(String(cfg['expression'] ?? ''), map);
-  if ('error' in res) throw new Error(`expression: ${res.error}`);
+  if ('error' in res) return emitLet(ctx, 'f32', '0.0', 'ex');
   return emitLet(ctx, 'f32', emitWgsl(res.ast, formulaInputs(ctx, node, visibleCount)), 'ex');
 }
 
@@ -1072,9 +1073,9 @@ function compileLogicalExpression(ctx: AgentWgpuCtx, node: GraphNode): ValueRef 
   const cfg = node.data.config as Record<string, unknown>;
   const visibleCount = clampVisibleCount(cfg['visibleCount']);
   const { map, errors } = buildLogicVarMap(cfg as Parameters<typeof buildLogicVarMap>[0], visibleCount);
-  if (errors.length > 0) throw new Error(`logicalExpression: ${errors[0]}`);
+  if (errors.length > 0) return emitLet(ctx, 'f32', '0.0', 'lgx');
   const res = parseLogicExpression(String(cfg['expression'] ?? ''), map);
-  if ('error' in res) throw new Error(`logicalExpression: ${res.error}`);
+  if ('error' in res) return emitLet(ctx, 'f32', '0.0', 'lgx');
   const cond = emitLogicWgsl(
     res.ast,
     (portId) => `${inF32(ctx, node, portId, 0)} != 0.0`,

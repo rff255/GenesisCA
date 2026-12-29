@@ -9,18 +9,27 @@
 //
 // Without an answer (a script in Node, the first moments of the app) the machine counts as able.
 
-let available = true;
+/** What this computer can run on WebGPU: everything, only agents (the grid needs more of the
+ *  card than there is), or nothing. For what goes into a file, ask with 'all'. */
+export type GpuHere = 'all' | 'agents' | 'none';
+
+let available = true, gridFits = true;
 const listeners = new Set<() => void>();
 
-export function gpuAvailable(): boolean { return available; }
+export function gpuHere(): GpuHere { return !available ? 'none' : gridFits ? 'all' : 'agents'; }
 
-export function setGpuAvailable(v: boolean): void {
-  if (v === available) return;
-  available = v;
-  for (const f of [...listeners]) f();
+function set(card: boolean, fits: boolean): void {
+  const before = gpuHere();
+  available = card; gridFits = fits;
+  if (gpuHere() !== before) for (const f of [...listeners]) f();
 }
+export function setGpuAvailable(v: boolean): void { set(v, gridFits); }
 
-export function subscribeGpuAvailable(f: () => void): () => void {
+/** Only trying shows it, so the worker says when the grid that it was given does not fit. It
+ *  holds for this grid of this model: the page says so again for the next one. */
+export function setGridFitsGpu(v: boolean): void { set(available, v); }
+
+export function subscribeGpuHere(f: () => void): () => void {
   listeners.add(f);
   return () => { listeners.delete(f); };
 }

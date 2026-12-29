@@ -686,6 +686,15 @@ The once-per-firing-generation counterpart to the PER-AGENT `Agent Periodic Step
 
 **THE RENAME THAT CAME WITH THEM.** `periodicStep`'s label became **`Agent Periodic Step`** (the type id is unchanged — ids are never renamed). The user's report is the whole justification: *"it got me very confused into thinking that it was a global periodic step"*. The two names are deliberately **first-word-distinct** — "Agent Periodic **Step**" vs "**Population** Periodic **Event**" — because the confusion was about SCANNING a name, so a shared prefix would have reproduced it.
 
+### A formula that cannot be read
+
+Half a formula is normal while somebody types, so it must not change the engine. **Every emitter gives 0 (false) for a
+Math / Logical Expression that cannot be read, and none of them refuses the model.** The one place that names it is the
+JS compile (`compileGraph`, `compileAgentGraph`), through `unreadFormula` in
+[formulas.ts](src/modeler/vpl/compiler/formulas.ts); the badge of the node asks `formulaIssues` in the same file. Live
+keeps the last good rule because of that error. A node that no event uses is only marked. An emitter that returns an
+error here instead brings back the "recompile failed" message at every key. Gate: `test-logical-expression.mjs`, 6b.
+
 ### A node under an event that cannot run it
 
 The function of an event has only what its parameters give. `gridInit` / `gridPeriodic` have no `idx`; `agentInit`,

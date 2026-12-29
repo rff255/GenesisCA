@@ -203,8 +203,8 @@ export function serializeModel(model: CAModel): string {
   // 'auto' model saves the engine it actually resolves to and an OLDER build
   // (which knows only the flags) opens the file and runs the same engine.
   // Identity for every explicit choice — the flags already match.
-  // `true`: the same file from every computer, with or without a graphics card.
-  return stringifyCompact(withResolvedEngine(model, true));
+  // 'all': the same file from every computer, with or without a graphics card.
+  return stringifyCompact(withResolvedEngine(model, 'all'));
 }
 
 export function modelFilename(model: CAModel): string {

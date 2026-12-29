@@ -7,6 +7,7 @@ import { getAllNodeDefs, getNodeDef } from '../nodes/registry';
 import { CURRENT_VIEWER_SENTINEL } from '../nodes/SetCellLooksNode';
 import { hemifieldArraysUsed } from '../nodes/SenseHemifieldNode';
 import { failsWithoutAgent, misplacedNodes } from '../nodes/misplacedNodes';
+import { unreadFormula } from './formulas';
 import { parseHandleId, type CompileContext } from '../types';
 import { classifyLoopInvariant } from './loopInvariant';
 import { safeId } from './identifierSafe';
@@ -1983,6 +1984,7 @@ export function compileGraph(
   // node, instead of "idx is not defined" from the worker. Each attribute slot is a node here,
   // as it is for the mark in the editor (misplacedNodes.ts).
   let misplacedError: string | undefined;
+  const formulaError = unreadFormula(graphNodes, graphEdges);
   {
     const single = expandMultiAttrs(graphNodes, graphEdges, model);
     const misplaced = misplacedNodes(single.nodes, single.edges, model);
@@ -2896,6 +2898,7 @@ export function compileGraph(
   const error = asyncValidationError
     ?? variegatedValidationError
     ?? misplacedError
+    ?? formulaError
     ?? (!stepNode ? 'No Generation Step node found. Add one: the rules of the cells start there.' : undefined);
 
   return {
@@ -3459,6 +3462,8 @@ export function compileAgentGraph(
   // Collected error messages for the single-agent and the Output Mapping functions: a
   // broken one is left out and named, and must not take the rest with it.
   const omErrors: string[] = [];
+  const formulaError = unreadFormula(drawn.nodes, drawn.edges);
+  if (formulaError) omErrors.push(formulaError);
   /** What an event cannot run (misplacedNodes.ts). */
   const misplaced = misplacedNodes(drawn.nodes, drawn.edges, model);
   const notUnder = (root: GraphNode): string => misplaced.find(m => m.root === root.id)?.why ?? '';

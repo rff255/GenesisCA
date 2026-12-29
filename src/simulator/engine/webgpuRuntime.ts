@@ -17,7 +17,7 @@ import {
   type LinkedDef, type ReductionPlan,
   buildReductionPlan, emitReductionShader,
 } from './webgpuReduce';
-import { acquireSharedGpuDevice, NoGpuDevice, releaseSharedGpuDevice } from './sharedGpuDevice';
+import { acquireSharedGpuDevice, NoGpuDevice, NoRoomOnGpu, releaseSharedGpuDevice } from './sharedGpuDevice';
 import { buildSceneWireframeVerts, buildBrushPlaneVerts, SCENE_MSAA_SAMPLES, type BrushPlaneSpec } from './sceneWireframe';
 
 export interface WebGPURuntimeInit {
@@ -385,9 +385,8 @@ function destroyStagingPool(rt: WebGPURuntime): void {
 export async function setupBuffersAndPipelines(rt: WebGPURuntime): Promise<void> {
   const { device, layout } = rt;
 
-  // Defensive size check — surface a clear error before createBuffer's lower-
-  // level "buffer size exceeds device limit" exception confuses the user.
-  const limit = device.limits.maxStorageBufferBindingSize;
+  // Does the grid fit? First by the limits of the device, then (below) by trying.
+  const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
   const offenders: Array<{ name: string; bytes: number }> = [];
   if (layout.attrsBytes > limit) offenders.push({ name: 'attrsRead/Write', bytes: layout.attrsBytes });
   if (layout.nbrBytes > limit) offenders.push({ name: 'nbrOffsets', bytes: layout.nbrBytes });
@@ -395,10 +394,11 @@ export async function setupBuffersAndPipelines(rt: WebGPURuntime): Promise<void>
   if (offenders.length > 0) {
     const fmt = (n: number) => `${(n / 1048576).toFixed(1)} MB`;
     const msgs = offenders.map(o => `${o.name} needs ${fmt(o.bytes)}`).join('; ');
-    throw new Error(
-      `Grid is too large for WebGPU on this device (max storage buffer ${fmt(limit)}). ${msgs}. Try reducing grid size, simplifying neighborhoods, or switching to JavaScript / WebAssembly target.`,
-    );
+    throw new NoRoomOnGpu(`the grid is too large for this device (at most ${fmt(limit)} in one buffer): ${msgs}`);
   }
+
+  // Without a scope, a card that is full gives buffers that do not work, and no word about it.
+  device.pushErrorScope('out-of-memory');
 
   rt.attrsBufA = device.createBuffer({
     label: 'attrsA', size: layout.attrsBytes,
@@ -453,6 +453,8 @@ export async function setupBuffersAndPipelines(rt: WebGPURuntime): Promise<void>
     label: 'glyphColors', size: layout.glyphColorsBytes,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
   });
+  const full = await device.popErrorScope();
+  if (full) throw new NoRoomOnGpu(`the graphics card has no room for this grid: ${full.message}`);
 
   rt.bindGroupLayout = device.createBindGroupLayout({
     label: 'genesisca-bgl',

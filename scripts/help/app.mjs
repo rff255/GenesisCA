@@ -8,8 +8,8 @@ const SIZE = { width: 1280, height: 800 };
 const SCALE = 1.5;
 
 /** Runs in the page. The pointer is ours, as a browser without a window draws none. */
-function helper() {
-  Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined }); // never the graphics card
+function helper(card) {
+  if (!card) Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined }); // never the graphics card
   const css = document.createElement('style');
   css.textContent = `*{transition:none!important;caret-color:transparent!important}
     #hp{position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;display:none}
@@ -50,12 +50,12 @@ function helper() {
   };
 }
 
-export async function startApp(url) {
-  const b = await startBrowser({ ...SIZE, scale: SCALE });
+export async function startApp(url, { card = false } = {}) {
+  const b = await startBrowser({ ...SIZE, scale: SCALE, card });
   const errors = [];
   b.on('Runtime.exceptionThrown', e => errors.push(e.exceptionDetails.exception?.description ?? e.exceptionDetails.text));
   b.on('Page.javascriptDialogOpening', () => b.send('Page.handleJavaScriptDialog', { accept: true }));
-  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${helper})()` });
+  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${helper})(${card})` });
 
   const app = {
     errors, sleep,
@@ -248,6 +248,7 @@ export async function startApp(url) {
     async frame(ms) { if (app.clip) app.clip.frames.push({ ms, shot: await app.shot(app.clip.area) }); },
     /** Lets something be read: the clip stands still for `ms`. */
     hold: ms => app.frame(ms),
+    crashGpu: () => b.crashGpu(),
     stop: () => b.stop(),
   };
   return app;

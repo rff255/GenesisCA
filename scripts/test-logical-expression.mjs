@@ -49,6 +49,10 @@
 //      WASM module + a real WGSL shader carrying the f32 comparisons. (JS ↔ WASM
 //      agent bit-parity is covered permanently by the `[synthetic] Logical
 //      Expression` entry in scripts/parity-agent-wasm.mjs.)
+//   6b. A formula that CANNOT BE READ, in this node and in Math Expression: every engine emits
+//      what it emits for 0 / false (WASM of the agents: it only compiles) (so no engine refuses the model while somebody
+//      types), and the compile of the cells and of the agents names the formula. A node that no
+//      event uses names nothing.
 //   7. Registration sweep: the registry entry, the Overseer allowlist, and the
 //      node's universality (no `requirements`, so Cells AND Agents).
 //
@@ -731,6 +735,7 @@ console.log('== backwards compatibility ==');
 // 6. Agent surfaces
 // ---------------------------------------------------------------------------
 console.log('== agents ==');
+let agentBase;
 {
   const g = mkGraph();
   const bs = g.n('behaviourStep', {});
@@ -786,6 +791,7 @@ console.log('== agents ==');
     graphNodes: [], graphEdges: [], agentGraphNodes: g.nodes, agentGraphEdges: g.edges, macroDefs: [],
   });
 
+  agentBase = agentModel.centerBased;
   const all = M.compileAll(agentModel);
   check('agent JS compiles', !all.agent.error, all.agent.error ?? '');
   check('agent WASM gate accepts logicalExpression', all.agent.wasm.supported, all.agent.wasm.error ?? 'gate rejected');
@@ -842,6 +848,45 @@ console.log('== agents ==');
       check(`agent WGSL emits the ${op} comparison`, lets.includes(` ${op} `), lets.slice(0, 200));
     }
     check('agent WGSL negative literal is parenthesised', /\(-1\.5\)/.test(lets), lets.slice(0, 200));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 6b. A formula that cannot be read
+// ---------------------------------------------------------------------------
+console.log('== unread formulas ==');
+/** Without the names, which are other ones for each graph, and with `false` as the number it is. */
+const plain = code => code.replace(/_vn[0-9a-z]+/g, '_vn').replaceAll('(false ? 1 : 0)', '0').replaceAll('select(0.0, 1.0, false)', '0.0');
+for (const [type, zero, one, half, label] of [['logicalExpression', 'false', 'true', 'a AND', 'Logical Expression'], ['expression', '0', '1', 'a +', 'Math Expression']]) {
+  const out = (expression, { agents = false, used = true } = {}) => {
+    const g = mkGraph();
+    const f = g.n(type, { expression, visibleCount: 2 }), set = g.n('setAttribute', { attributeId: 'x' });
+    const from = g.n(agents ? 'behaviourStep' : 'step', {});
+    if (used) g.v(f, 'result', set, 'value');
+    g.f(from, 'do', set, 'do');
+    const x = { id: 'x', name: 'x', type: 'float', description: '', isModelAttribute: false, defaultValue: '0' };
+    const m = M.migrateForHarness({ ...model, topologyMode: { gridCells: !agents, agents }, centerBased: agents ? agentBase : undefined,
+      attributes: agents ? [] : [x], agentAttributes: agents ? [x] : [], mappings: [],
+      graphNodes: agents ? [] : g.nodes, graphEdges: agents ? [] : g.edges, agentGraphNodes: agents ? g.nodes : [], agentGraphEdges: agents ? g.edges : [] });
+    const all = M.compileAll(m);
+    if (agents) return { error: all.agent.error, refused: all.agent.wasm.error ?? all.agent.webgpu.error, emitted: [plain(all.agent.behaviourCode), all.agent.wasm.bytesLen > 0, plain(all.agent.webgpu.shaderCode)] };
+    const js = M.compileGraph(m.graphNodes, m.graphEdges, m), gpu = M.compileGraphWebGPU(m.graphNodes, m.graphEdges, m);
+    const wasm = M.compileGraphWasm(m.graphNodes, m.graphEdges, m, M.computeLayoutFromModel(m), M.buildViewerIds(m));
+    return { error: js.error, refused: wasm.error ?? gpu.error, emitted: [plain(js.stepCode), Buffer.from(wasm.bytes ?? []).toString('hex'), gpu.shaderCode] };
+  };
+  for (const agents of [false, true]) {
+    const where = `${label}, ${agents ? 'agents' : 'cells'}`;
+    const right = out(zero, { agents });
+    check(`${where}: a formula that is right has no error`, !right.error && !right.refused && right.emitted.every(Boolean), `${right.error} ${right.refused}`);
+    const other = out(one, { agents });
+    check(`${where}: CONTROL: ${one} is not taken for ${zero}`, right.emitted.every((x, i) => x === true || x !== other.emitted[i]));
+    for (const [name, text, says] of [['half a formula', half, 'Formula error'], ['no formula', '', 'Enter a formula']]) {
+      const r = out(text, { agents });
+      check(`${where}: ${name} is named`, !!r.error?.includes(`"${label}": ${says}`), String(r.error));
+      check(`${where}: ${name} counts as ${zero} on every engine`, !r.refused && r.emitted.every((x, i) => x === right.emitted[i]), String(r.refused ?? r.emitted.map((x, i) => x === right.emitted[i])));
+    }
+    const idle = out('', { agents, used: false });
+    check(`${where}: a node that nothing uses is not named`, !idle.error && !idle.refused, `${idle.error} ${idle.refused}`);
   }
 }
 
