@@ -211,8 +211,8 @@ const sections = {
     const now = m => { const c = M.settingsOf(m), p = c.agentCapabilities; return [p.motion, p.collision, p.charge, p.bonds, p.autoBond, p.growth, c.useBondingPhysics, c.maxBonds]; };
     const all = [auto(nothing), auto(under('applyForce')), auto(under('formBond'), {}, { maxBonds: 0 }), auto(under('divideAgent'), { collision: 'soft', springs: true }, { autoBond: true }), auto(under('applyForce'), { motion: 'static', bonds: false, growth: false }), auto(under('createAgent')), auto(nothing, { collision: 'positional', bonds: true })];
     is('gets the same settings', all.map(before), all.map(now));
-    is('a new model, before it has a rule', on(M, M.buildArchetypeModel('tissue')), 'force physics');
-    is('each card, and what is by hand on it', ['particles', 'flocking', 'tissue', 'gra', 'caOnAgents'].map(id => { const m = M.buildArchetypeModel(id); return [on(M, m), hand(M, m).length]; }), [['force', 0], ['static', 0], ['force physics', 0], ['force physics', 0], ['static', 0]]);
+    is('springs, before there is a rule', on(M, { ...M.buildArchetypeModel('tissue'), agentGraphNodes: [], agentGraphEdges: [] }), 'force physics');
+    is('each card, and what is by hand on it', ['particles', 'flocking', 'tissue', 'gra', 'caOnAgents'].map(id => { const m = M.buildArchetypeModel(id); return [on(M, m), hand(M, m).length]; }), [['force', 0], ['force', 0], ['force physics growth', 0], ['force physics', 0], ['static', 0]]);
   },
 
   models(M, is) {

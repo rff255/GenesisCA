@@ -104,7 +104,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `test-agent-abi.mjs` | STEP 0 verification for the shared agent-ABI descriptor: prove that |
 | `test-agent-capabilities.mjs` | What each agent node needs, a stored profile that is made to fit, and the bytes per agent. |
 | `test-agent-sprite-webgpu.mjs` | Set Agent Sprite on the WebGPU agent target — verification. |
-| `test-archetypes.mjs` | C7 (P6) — MODEL ARCHETYPE gate. |
+| `test-archetypes.mjs` | THE CARDS OF File › New: each is a sound model (no badge, nothing by hand or without effect, no idle step in the Pipeline tab, the same after saving and loading), and its rule does what the card says on JS, WASM and WebGPU; Life, the crystal and the snowflake cell by cell against a calculation of its own. Name parts to run them alone (`ca2d,gra`). |
 | `test-asc-import.mjs` | Esri ASCII grid (.asc) import / export verification. |
 | `test-assert-viewer.mjs` | Assert Active Output Mapping — functional verification on ALL THREE cell |
 | `test-bonds-allocation.mjs` | STEP 3 verification: the Bonds capability gates the ragged bond store. A |

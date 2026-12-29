@@ -61,8 +61,8 @@ export const modeler: Topic = {
       <tbody>
         <tr><td><Ui>Classic CA (2D)</Ui>, <Ui>3D CA</Ui></td><td>A grid of cells. The 3D one begins with 50 × 50 × 50.</td></tr>
         <tr><td><Ui>Particle system</Ui>, <Ui>Flocking</Ui></td><td><To topic="agents">Agents</To> that push each other, or that see and steer.</td></tr>
-        <tr><td><Ui>Bonded tissue / morphogenesis</Ui></td><td>Agents that join, grow and divide.</td></tr>
-        <tr><td><Ui>Graph automaton (GRA)</Ui></td><td>Agents as the nodes of a network whose <To topic="bonds">connections change</To>.</td></tr>
+        <tr><td><Ui>Growing tissue</Ui></td><td>Agents that join, grow and divide.</td></tr>
+        <tr><td><Ui>Growing graph</Ui></td><td>Agents as the nodes of a network whose <To topic="bonds">connections change</To>.</td></tr>
         <tr><td><Ui>CA on agents</Ui></td><td>Agents that stand still and follow a rule like that of cells.</td></tr>
         <tr><td><Ui>Empty</Ui></td><td>A plain 2D grid.</td></tr>
       </tbody>

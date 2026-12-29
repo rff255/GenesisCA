@@ -244,7 +244,8 @@ genesis-ca/
 │   │   ├── macroImport.ts            # cloneMacroWithFreshIds — ID regen for macro imports; countMacroInstances — THE model-wide instance walk (all 4 stores)
 │   │   ├── macroReferences.ts        # M1: which MODEL ELEMENTS a macro's subgraph names (config values, ids embedded in KEYS + edge HANDLES, the transitive closure) → the `.gcamacro` `references` bundle
 │   │   ├── defaultModel.ts           # EMPTY_MODEL (for New + the initial state on every app load)
-│   │   ├── archetypes.ts             # C7 (P6): MODEL_ARCHETYPES + buildArchetypeModel — the New-model seeds (pure)
+│   │   ├── archetypes.ts             # C7 (P6): MODEL_ARCHETYPES + buildArchetypeModel — the cards of File→New (pure)
+│   │   ├── starterRules.ts           # The rule that each of those cards opens with
 │   │   ├── gpuAvailability.ts        # Is there a graphics card for WebGPU on this computer? Asked at the start, corrected by the worker
 │   │   ├── useGpuHere.ts             # The same for React components
 │   │   ├── agentCapabilities.ts      # What each agent node needs; a stored profile completed and made to fit; the bytes per agent
@@ -318,7 +319,7 @@ genesis-ca/
 │   ├── verify-kelp-war-machine.mjs   # The two Kelp Wars of the library (graph, state diagram) == a plain JS rule, every cell AND random number for 1000 generations: JS, WASM, the WebGPU shader on the CPU; on a real card: kelp-war-gpu-page.mjs
 │   ├── test-growing-graphs-physics.mjs # Growing Graphs LAYOUT parity: our real force pass vs a Node port of znah's force.js/main.c
 │   ├── bench-spatial-index.mjs       # C11: shipped hash vs a per-radius hash vs an exact octree range query (+ --stats: every shipped model's radius/density)
-│   ├── test-archetypes.mjs           # C7 (P6): the New-model seeds — Empty IS EMPTY_MODEL, per-card coherence, migration+resolution
+│   ├── test-archetypes.mjs           # The cards of File→New: each is sound, and its rule does what the card says on three engines
 │   ├── check-no-unseeded-random.mjs  # C7 (P7): no Math.random() on a simulation-semantic path (allowlist + stale-entry check)
 │   ├── test-global-periodic.mjs      # Global Periodic Events: the two roots RUN — the grid fn over a real WASM module's memory (and the WASM step reads its write), the agent fn spawning through the real engine primitives (5 source-mutation negative controls)
 │   ├── test-macro-references.mjs     # M1: macro reference collection + closure + the .gcamacro round trip (5 source-mutation negative controls)

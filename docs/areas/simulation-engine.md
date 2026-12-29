@@ -156,7 +156,7 @@ The app is functional with these major systems:
 
 ### State Management
 - `src/model/ModelContext.tsx` — React Context + useReducer holding entire CAModel
-- `src/model/defaultModel.ts` — `EMPTY_MODEL` seeds the app on every load; `src/model/archetypes.ts` (C7/P6) builds the File→New archetype seeds on top of it (`buildArchetypeModel('empty')` returns `EMPTY_MODEL` itself)
+- `src/model/defaultModel.ts` — `EMPTY_MODEL` seeds the app on every load; `src/model/archetypes.ts` (C7/P6) builds the cards of File→New on top of it, with the rules in `starterRules.ts` (`buildArchetypeModel('empty')` returns `EMPTY_MODEL` itself)
 - `src/model/fileOperations.ts` — Save (.gcaproj) / Load / Download utilities
 - No model auto-save / auto-restore across reloads — stripping partial state (`simulationState` / `presets` were too big for the ~5 MB localStorage quota) led to misleading restore-then-silently-lose-preset/grid flows. Explicit `.gcaproj` save only.
 - `beforeunload` warning (ModelContext) fires when `state.isDirty` is true so accidental close/reload prompts the user. `isDirty` is reset by `NEW_MODEL`, `LOAD_MODEL`, and `MARK_SAVED` (FileMenu's Save handler calls `markSaved()` after a successful download).

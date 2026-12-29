@@ -1,170 +1,248 @@
-// C7 (P6) — MODEL ARCHETYPE gate.
+// THE CARDS OF File > New (src/model/archetypes.ts, starterRules.ts).
 //
-// The New-model chooser seeds a whole paradigm in one click. Three things have to
-// stay true or the feature quietly lies:
+//   cards   -- the list, and what each card is: layers, size, contract, physics
+//   sound   -- no badge in the editor, nothing set by hand or to 0, the same after saving and loading, a new
+//              object each time; the Pipeline tab has no warning, and a way to each thing that is not used
+//   the rest -- one part for each card. Its rule runs on JS, WASM and WebGPU (run-model.mjs) and does what
+//              the card says: where nothing is left to chance, each cell or agent equals a calculation of
+//              our own; else a number that tells the right rule from a wrong one
+//   Z       -- NEGATIVE CONTROLS, always run: a card with one thing changed must fail.
 //
-//   1. `'empty'` is TODAY'S New, field-for-field — the historical behaviour must
-//      stay reachable and unchanged (it is also the escape hatch).
-//   2. Every seed is COHERENT: the topology/dimension the card claims, a closure-
-//      stable capability profile, `engine: 'auto'`, the declared contract, and —
-//      the easy silent failure — room for bonds on the cards with springs.
-//   3. Every seed RESOLVES: it survives the load-time migrations unchanged and
-//      `resolveEngines` reports no contract violation (a card that seeds an
-//      engine/contract pair the gates reject would ship a broken model).
+// What only the app can show (the dialog, the picture of a bird, undo) is not here.
 //
-//   node scripts/test-archetypes.mjs
-import { build } from 'esbuild';
-import { writeFileSync, mkdtempSync, unlinkSync } from 'fs';
-import { tmpdir } from 'os';
-import { join, dirname, resolve } from 'path';
-import { fileURLToPath, pathToFileURL } from 'url';
+// Run from the repo root:  node scripts/test-archetypes.mjs [part,part...]
+import { load, start } from './run-model.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ENTRY = `
-export { MODEL_ARCHETYPES, buildArchetypeModel } from '../src/model/archetypes.ts';
-export { EMPTY_MODEL } from '../src/model/defaultModel.ts';
-export { computeCapabilityClosure } from '../src/model/agentCapabilities.ts';
-export { settingsOf } from '../src/model/agentSettings.ts';
-export { resolveMaxBonds, usesBondingPhysics, usesEngineSprings, usesEngineCollision, collisionMode, usesCharge } from '../src/model/centerBased.ts';
-export { resolveEngines } from '../src/model/engineResolution.ts';
-export { reproducibilityOf } from '../src/model/reproducibility.ts';
-export { migrateForHarness } from '../src/dev/compileHarness.ts';
-export { describeGenerationPipeline } from '../src/model/generationPipeline.ts';
-export { diagnoseTargets } from '../src/model/targetDiagnosis.ts';
-`;
-const dir = mkdtempSync(join(tmpdir(), 'gca-arch-'));
-const entryPath = join(ROOT, 'scripts', '__arch_entry.ts');
-writeFileSync(entryPath, ENTRY);
-const outPath = join(dir, 'bundle.mjs');
-await build({ entryPoints: [entryPath], bundle: true, format: 'esm', platform: 'node', outfile: outPath, logLevel: 'error', absWorkingDir: process.cwd() });
-const M = await import(pathToFileURL(outPath).href);
-try { unlinkSync(entryPath); } catch { /* best effort */ }
+const M = await load([], `
+export { MODEL_ARCHETYPES, buildArchetypeModel } from './src/model/archetypes.ts';
+export { EMPTY_MODEL } from './src/model/defaultModel.ts';
+export { modelReducer } from './src/model/ModelContext.tsx';
+export { serializeModel, parseModelJSON } from './src/model/fileOperations.ts';
+export { agentSettings, settingsOf } from './src/model/agentSettings.ts';
+export { effectiveAgentDt } from './src/model/centerBased.ts';
+export { hiddenStiffness, lowNumbers, withoutEffect } from './src/model/agentEffects.ts';
+export { resolveEngines } from './src/model/engineResolution.ts';
+export { reproducibilityOf } from './src/model/reproducibility.ts';
+export { describeGenerationPipeline } from './src/model/generationPipeline.ts';
+export { ABOUT, wayOut } from './src/model/pipelineSteps.ts';
+export { whyText } from './src/model/ruleNames.ts';
+export { setActiveGraphKind } from './src/modeler/vpl/graphState.ts';
+export { detectCapabilityRequirements, detectEdgeHazard, detectMisplacedNode, detectMissingConfig, detectWebGPUIncompatibilities } from './src/modeler/vpl/nodes/nodeValidation.ts';`);
+const ENGINES = ['js', 'wasm', 'webgpu'], same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const nodesOf = m => [m, ...m.macroDefs].flatMap(g => [...(g.graphNodes ?? []), ...(g.agentGraphNodes ?? []), ...(g.nodes ?? [])]);
+const node = (m, type, has = () => true) => { const n = nodesOf(m).find(n => n.data.nodeType === type && has(n.data)); if (!n) throw new Error(`no ${type}`); return n.data; };
+/** A card, with something changed for a control. */
+const card = (id, change) => { const m = structuredClone(M.buildArchetypeModel(id)); change?.(m); return m; };
+const formula = (from, to) => m => { const d = node(m, 'logicalExpression', d => d.config.expression.includes(from)); d.config.expression = d.config.expression.replace(from, to); };
+const sized = (gridWidth, gridHeight, gridDepth = 1) => m => Object.assign(m.properties, { gridWidth, gridHeight, gridDepth });
+const both = (...changes) => m => changes.forEach(c => c?.(m));
 
-const {
-  MODEL_ARCHETYPES, buildArchetypeModel, EMPTY_MODEL,
-  computeCapabilityClosure, settingsOf,
-  resolveMaxBonds, usesBondingPhysics, usesEngineSprings, usesEngineCollision, collisionMode, usesCharge,
-  resolveEngines, reproducibilityOf, migrateForHarness, describeGenerationPipeline, diagnoseTargets,
-} = M;
-
-let pass = 0; const fails = [];
-const ok = (cond, msg) => { if (cond) pass++; else fails.push(msg); };
-const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-// --- 1. `empty` IS today's New ---------------------------------------------
-const empty = buildArchetypeModel('empty');
-ok(empty === EMPTY_MODEL, "buildArchetypeModel('empty') returns EMPTY_MODEL itself (identity)");
-ok(eq(empty, EMPTY_MODEL), "buildArchetypeModel('empty') deep-equals EMPTY_MODEL");
-ok(empty.properties.reproducibility === undefined, "'empty' does not add a contract field (absent ⇒ exact)");
-ok(empty.centerBased === undefined, "'empty' seeds no agent config");
-ok(eq(empty.topologyMode, { gridCells: true, agents: false }), "'empty' is a grid-only model");
-
-// --- 2. Every archetype builds a coherent model ------------------------------
-const EXPECT = {
-  ca2d:       { grid: true,  agents: false, dim: '2d', contract: 'exact' },
-  ca3d:       { grid: true,  agents: false, dim: '3d', contract: 'exact' },
-  particles:  { grid: false, agents: true,  dim: '2d', contract: 'statistical', choices: { collision: 'soft' } },
-  flocking:   { grid: false, agents: true,  dim: '2d', contract: 'statistical', choices: {} },
-  tissue:     { grid: false, agents: true,  dim: '2d', contract: 'exact',       choices: { collision: 'soft', springs: true } },
-  gra:        { grid: false, agents: true,  dim: '2d', contract: 'exact',       choices: { collision: 'soft', charge: true, springs: true } },
-  caOnAgents: { grid: false, agents: true,  dim: '2d', contract: 'exact',       choices: {} },
-  empty:      { grid: true,  agents: false, dim: '2d', contract: 'exact' },
+// --- the list ------------------------------------------------------------------------------
+/** [layers, size, contract, what is on by choice, what follows from the rules and the choices] */
+const CARDS = {
+  ca2d: ['cells', '100x100x1', 'exact'],
+  ca3d: ['cells', '65x65x65', 'exact'],
+  particles: ['agents', '120x120x1', 'statistical', { collision: 'soft', attraction: true }, 'motion'],
+  flocking: ['agents', '120x120x1', 'statistical', { collision: 'soft' }, 'motion'],
+  tissue: ['agents', '100x100x1', 'exact', { collision: 'soft', springs: true }, 'motion bonds growth'],
+  gra: ['agents', '200x200x1', 'exact', { collision: 'soft', charge: true, springs: true }, 'motion bonds'],
+  caOnAgents: ['agents', '104x104x1', 'exact', {}, ''],
+  empty: ['cells', '100x100x1', 'exact'],
 };
-
-ok(MODEL_ARCHETYPES.length === Object.keys(EXPECT).length,
-  `MODEL_ARCHETYPES has ${Object.keys(EXPECT).length} cards (got ${MODEL_ARCHETYPES.length})`);
-
-for (const a of MODEL_ARCHETYPES) {
-  const e = EXPECT[a.id];
-  ok(!!e, `archetype '${a.id}' is expected by this gate (add it here when you add a card)`);
-  if (!e) continue;
-  const m = buildArchetypeModel(a.id);
-
-  ok(m.topologyMode.gridCells === e.grid, `${a.id}: gridCells === ${e.grid}`);
-  ok(m.topologyMode.agents === e.agents, `${a.id}: agents === ${e.agents}`);
-  ok((m.properties.dimension ?? '2d') === e.dim, `${a.id}: dimension === ${e.dim}`);
-  ok(m.properties.engine === 'auto', `${a.id}: engine === 'auto'`);
-  ok(reproducibilityOf(m) === e.contract, `${a.id}: contract === ${e.contract}`);
-  ok(a.label.length > 0 && a.description.length > 0 && a.tags.length > 0, `${a.id}: card copy present`);
-
-  // 3D must be a REAL volume — `is3dModel` needs depth > 1, so a 3D card that
-  // forgot gridDepth would render as a flat 2D grid claiming to be 3D.
-  if (e.dim === '3d') ok((m.properties.gridDepth ?? 1) > 1, `${a.id}: gridDepth > 1 (a real volume)`);
-
-  if (!e.agents) {
-    ok(m.centerBased === undefined, `${a.id}: no agent config on a grid-only archetype`);
-    continue;
+const RULED = Object.keys(CARDS).filter(id => id !== 'empty');
+const has = (m, k) => { const v = M.settingsOf(m).agentCapabilities[k]; return v !== 'off' && v !== 'static' && v !== false; };
+const facts = m => {
+  const { gridWidth: w, gridHeight: h, gridDepth: d } = m.properties, { gridCells, agents } = m.topologyMode, base = [[gridCells && 'cells', agents && 'agents'].filter(Boolean).join(), `${w}x${h}x${d}`, M.reproducibilityOf(m)];
+  return m.centerBased ? [...base, m.centerBased.choices, ['motion', 'bonds', 'growth'].filter(k => has(m, k)).join(' ')] : base;
+};
+function cards() {
+  const bad = [], before = JSON.stringify(M.EMPTY_MODEL);
+  if (!same(M.MODEL_ARCHETYPES.map(a => a.id), Object.keys(CARDS))) bad.push(`the cards are ${M.MODEL_ARCHETYPES.map(a => a.id)}`);
+  for (const a of M.MODEL_ARCHETYPES) {
+    const got = facts(M.buildArchetypeModel(a.id));
+    if (!same(got, CARDS[a.id])) bad.push(`${a.id} is ${JSON.stringify(got)}`);
+    if (!a.label || !a.description || (a.id !== 'empty' && a.tags.length === 0)) bad.push(`${a.id} has no text`);
   }
-
-  const cb = m.centerBased;
-  ok(!!cb, `${a.id}: seeds a centerBased config`);
-  if (!cb) continue;
-  ok(cb.choices && !('agentCapabilities' in cb), `${a.id}: only the choices are stored`);
-  const set = settingsOf(m), prof = set.agentCapabilities;
-  ok(eq(computeCapabilityClosure(prof), prof), `${a.id}: capability profile is closure-stable`);
-  ok(eq(cb.choices, e.choices), `${a.id}: the choices are ${JSON.stringify(e.choices)}`);
-  ok((cb.seedCount ?? 0) > 0, `${a.id}: seeds a starting population (${cb.seedCount})`);
-  ok(cb.seedPattern === 'compact' || cb.seedPattern === 'scatter', `${a.id}: seedPattern set`);
-  ok(cb.agentTarget === 'auto', `${a.id}: agentTarget === 'auto'`);
-  // The agent world IS the grid frame 1:1, so the grid dims must be the world.
-  ok(m.properties.gridWidth === cb.worldWidth && m.properties.gridHeight === cb.worldHeight,
-    `${a.id}: grid dims === agent world dims (the 1:1 frame)`);
-
-  // THE SILENT FAILURE: a card with springs and no room for bonds. Nothing could ever bond.
-  const wantsBonds = prof.bonds !== 'off';
-  ok(wantsBonds ? resolveMaxBonds(set) > 0 : resolveMaxBonds(set) === 0,
-    `${a.id}: bond store ${wantsBonds ? 'allocated' : 'dropped'} (resolveMaxBonds ${resolveMaxBonds(set)})`);
-  ok(!usesBondingPhysics(set), `${a.id}: no attraction`);
-
-  // The profile and the engine resolvers must agree about what runs.
-  ok(usesEngineCollision(set) === (prof.collision !== 'off'), `${a.id}: collision resolver agrees with the profile`);
-  ok(collisionMode(set) === prof.collision, `${a.id}: collisionMode === profile.collision`);
-  ok(usesEngineSprings(set) === (prof.bonds === 'physics'), `${a.id}: spring resolver agrees with the profile`);
-  ok(usesCharge(set) === (prof.charge === 'on'), `${a.id}: charge resolver agrees with the profile`);
+  if (M.buildArchetypeModel('empty') !== M.EMPTY_MODEL || JSON.stringify(M.EMPTY_MODEL) !== before) bad.push('Empty is not the empty model');
+  return bad;
 }
 
-// --- 3. Every seed survives migration + resolves with no contract violation ---
-for (const a of MODEL_ARCHETYPES) {
-  const m = buildArchetypeModel(a.id);
-  // migrateForHarness mirrors the LOAD_MODEL guards (engine, contract, agent
-  // capability completion). A seed that changes under it is a seed that would
-  // look different the moment the user saved and re-opened it.
-  const after = migrateForHarness(JSON.parse(JSON.stringify(m)));
-  ok(after.properties.engine === m.properties.engine, `${a.id}: engine survives the load-time migration`);
-  ok(reproducibilityOf(after) === reproducibilityOf(m), `${a.id}: contract survives the load-time migration`);
+// --- a card is a sound model -----------------------------------------------------------------
+const objects = (x, all = new Set()) => { if (x && typeof x === 'object' && !all.has(x)) { all.add(x); Object.values(x).forEach(v => objects(v, all)); } return all; };
+const portOf = handle => handle.split('_').slice(2).join('_');
+function unsound(m) {
+  const bad = [];
+  for (const [kind, nodes, edges] of [['cells', m.graphNodes, m.graphEdges], ['agents', m.agentGraphNodes, m.agentGraphEdges], ...m.macroDefs.map(d => ['agents', d.nodes, d.edges])]) {
+    M.setActiveGraphKind(kind);
+    const type = new Map(nodes.map(n => [n.id, n.data.nodeType]));
+    for (const n of nodes) {
+      if (n.type === 'commentNode') continue;
+      const { nodeType: t, config } = n.data, wired = new Set(edges.filter(e => e.target === n.id).map(e => e.targetHandle));
+      bad.push(...[...M.detectMissingConfig(t, config, m, wired), ...M.detectCapabilityRequirements(t, m), ...M.detectWebGPUIncompatibilities(t, config, m), ...(nodes === m.graphNodes || nodes === m.agentGraphNodes ? M.detectMisplacedNode(n.id, m) : [])].map(text => `a badge on ${t}: ${text}`));
+    }
+    for (const e of edges) { const text = M.detectEdgeHazard(type.get(e.source), portOf(e.sourceHandle), type.get(e.target), portOf(e.targetHandle)); if (text) bad.push(`a wire: ${text}`); }
+  }
+  M.setActiveGraphKind('cells');
+  if (!nodesOf(m).some(n => n.type === 'commentNode' && /Try: /.test(n.data.text))) bad.push('no comment says what to try');
+  if (m.properties.engine !== 'auto' || (m.centerBased && m.centerBased.agentTarget !== 'auto')) bad.push('the engine is not Automatic');
+  const engines = M.resolveEngines(m);
+  if (engines.grid.contractViolation || engines.agents?.contractViolation) bad.push('its engine breaks the contract');
   if (m.centerBased) {
-    ok(eq(settingsOf(after), settingsOf(m)),
-      `${a.id}: capability profile survives the load-time migration`);
+    for (const [k, v] of Object.entries(M.agentSettings(m))) if (v?.byHand) bad.push(`${k} is by hand`);
+    const low = Object.keys(M.lowNumbers(m)), idle = Object.entries(M.withoutEffect(m)).filter(([, v]) => v.length), hidden = M.hiddenStiffness(m), cfg = M.settingsOf(m);
+    if (low.length || idle.length || hidden.length) bad.push(`numbers without effect: ${[...low, ...idle.map(([k]) => k), ...hidden.map(h => h.number)]}`);
+    if (Math.abs(M.effectiveAgentDt(cfg) - cfg.timeStep) > 1e-12) bad.push('the engine takes a smaller time step than the card says');
+    if (cfg.worldWidth !== m.properties.gridWidth || cfg.worldHeight !== m.properties.gridHeight) bad.push('the world of the agents has another size');
   }
-
-  const r = resolveEngines(m);
-  ok(!r.grid.contractViolation && !r.agents?.contractViolation,
-    `${a.id}: no contract violation (grid ${r.grid.resolved} / agents ${r.agents?.resolved ?? 'n/a'})`);
-  ok(r.grid.selected === 'auto', `${a.id}: grid engine selection is Auto`);
-
-  // The two read-only clarity panels must be able to describe every seed — they
-  // are the surfaces the in-browser verification asserts through.
-  const phases = describeGenerationPipeline(m);
-  ok(Array.isArray(phases) && phases.length > 0, `${a.id}: generation pipeline describes it (${phases.length} phases)`);
-  const diag = diagnoseTargets(m);
-  const wantLayers = (m.topologyMode.gridCells !== false ? 1 : 0) + (m.topologyMode.agents ? 1 : 0);
-  ok(diag.layers.length === wantLayers,
-    `${a.id}: compatibility readout describes every active layer (${diag.layers.length})`);
-  ok(diag.layers.every(l => l.verdicts.some(v => v.ok)),
-    `${a.id}: every layer has at least one runnable engine`);
+  for (const p of M.describeGenerationPipeline(m)) {
+    if (p.state === 'idle') bad.push(`Pipeline: ${p.id} does nothing: ${p.why.map(w => M.whyText(m, w))}`);
+    if (!M.ABOUT[p.id] && p.step === p.id) bad.push(`Pipeline: nothing says what ${p.id} does`);
+    for (const w of p.why) if (w.fact === 'empty' ? !p.events.length : !M.wayOut(m, w)) bad.push(`Pipeline: no way out of "${M.whyText(m, w)}" (${p.id})`);
+  }
+  // As a file, and opened again.
+  const again = x => M.modelReducer({ modelVersion: 0 }, { type: 'LOAD_MODEL', model: M.parseModelJSON(M.serializeModel(x)) }).model, back = again(m);
+  // The engine that Automatic takes, and the numbers that follow from the rules, are in a file for older apps.
+  const said = (x, k) => k === 'properties' ? { ...x[k], useWasm: 0, useWebGPU: 0 } : k === 'centerBased' && x[k] ? [x[k].choices, x[k].agentTarget, x[k].searchBins, Object.entries({ ...M.settingsOf(x), neighbourQueryRadius: 0 }).sort(([a], [b]) => a < b ? -1 : 1)] : x[k];
+  const lost = Object.keys(m).filter(k => !same(said(m, k), said(back, k)));
+  if (lost.length || M.serializeModel(back) !== M.serializeModel(again(back))) bad.push(`other after saving and loading: ${lost.map(k => `${k} ${JSON.stringify(said(m, k))} -> ${JSON.stringify(said(back, k))}`)}`);
+  return bad;
+}
+function sound() {
+  const bad = [];
+  for (const id of RULED) {
+    const a = M.buildArchetypeModel(id), b = M.buildArchetypeModel(id), others = new Set([...objects(M.EMPTY_MODEL), ...objects(b)]);
+    if (!same(a, b)) bad.push(`${id} is not the same each time`);
+    if ([...objects(a)].some(x => others.has(x))) bad.push(`${id} shares a part with another model`);
+    bad.push(...unsound(a).map(text => `${id}: ${text}`));
+  }
+  return bad;
 }
 
-ok(buildArchetypeModel('gra').centerBased.autoBond === false,
-  'GRA seeds auto-bond OFF (a GRA bonds BY RULE; distance-bonding would fight it)');
-
-// --- 4. Negative controls (the gate can fail) --------------------------------
-{
-  ok(reproducibilityOf(buildArchetypeModel('flocking')) !== 'exact', 'NEG: flocking would fail an exact-contract expectation');
-  ok(resolveMaxBonds({ ...settingsOf(buildArchetypeModel('tissue')), maxBonds: 0 }) === 0,
-    'NEG: without room the tissue has no bond store (the silent failure this gate catches)');
+// --- the cells -------------------------------------------------------------------------------
+const differ = (a, b) => a.reduce((n, v, i) => n + (v !== b[i]), 0);
+/** `next(before, generation)` against the engine, cell by cell. */
+async function compare(it, id, first, generations, next, every = 1) {
+  let now = first, wrong = 0;
+  for (let g = 0; g <= generations; g++) {
+    if (g % every === 0 || g === generations) wrong += differ(now, Array.from((await it.state())[id]));
+    if (wrong || g === generations) break;
+    now = next(now, g);
+    await it.step(1);
+  }
+  return { wrong, now };
+}
+async function ca2d(engine, change) {
+  const m = card('ca2d', change), it = await start(M, m, engine), W = 100, bad = [];
+  await it.reset();
+  const first = Array.from((await it.state()).alive), share = first.reduce((a, b) => a + b, 0) / first.length;
+  if (share < 0.25 || share > 0.35) bad.push(`${share} alive at the start`);
+  const { wrong } = await compare(it, 'alive', first, 20, a => a.map((v, i) => {
+    let n = 0;
+    for (const dy of [-1, 0, 1]) for (const dx of [-1, 0, 1]) if (dx || dy) n += a[(i % W + dx + W) % W + W * ((Math.floor(i / W) + dy + W) % W)];
+    return +(n === 3 || (v && n === 2));
+  }));
+  return wrong ? [...bad, `${wrong} cells are not as in the Game of Life`] : bad;
+}
+/** A world that is no cube, so that no axis can stand for another. */
+async function ca3d(engine, change) {
+  const [W, H, D] = [40, 21, 12], total = W * H * D, it = await start(M, card('ca3d', both(sized(W, H, D), change)), engine), at = (x, y, z) => (x + W) % W + W * ((y + H) % H + H * ((z + D) % D));
+  await it.reset();
+  const first = Array(total).fill(0);
+  first[at(W >> 1, H >> 1, D >> 1)] = 1;
+  const near = first.map((_, i) => { const x = i % W, y = Math.floor(i / W) % H, z = Math.floor(i / W / H); return [at(x + 1, y, z), at(x - 1, y, z), at(x, y + 1, z), at(x, y - 1, z), at(x, y, z + 1), at(x, y, z - 1)]; });
+  const { wrong, now } = await compare(it, 'born', first, 90, (a, g) => g % 4 !== 1 ? a : a.map((v, i) => v || (near[i].filter(j => a[j]).length === 1 ? g : 0)));
+  const grown = now.filter(Boolean).length / total;
+  return wrong ? [`${wrong} cells of the crystal are others`] : grown < 0.05 || grown > 0.5 ? [`${grown} of the world has grown`] : [];
 }
 
-console.log(fails.length
-  ? `\nFAILED ${fails.length} / ${pass + fails.length}\n` + fails.map(f => '  ✗ ' + f).join('\n') + '\n'
-  : `OK — ${pass} archetype checks passed.`);
-process.exit(fails.length ? 1 : 0);
+// --- the agents ------------------------------------------------------------------------------
+const round = (d, size) => d - size * Math.round(d / size);
+/** For each agent the others within `r`, over the edges too. */
+const around = (s, W, H, r) => Array.from(s.x, (x, i) => { const near = []; for (let j = 0; j < s.x.length; j++) if (j !== i && s.alive[j] && s.alive[i] && Math.hypot(round(s.x[j] - x, W), round(s.y[j] - s.y[i], H)) < r) near.push(j); return near; });
+const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
+async function after(id, engine, change, generations) {
+  const it = await start(M, card(id, change), engine);
+  await it.reset();
+  await it.step(generations);
+  const s = await it.state(), m = it.model.properties, notes = it.notes().map(n => n.message);
+  return { s, notes, near: r => around(s, m.gridWidth, m.gridHeight, r) };
+}
+const heat = value => m => { m.attributes.find(a => a.id === 'heat').defaultValue = String(value); };
+/** Drops, and with more heat none. */
+async function particles(engine, change) {
+  const bad = [], at = async h => mean((await after('particles', engine, both(heat(h), change), 300)).near(4).map(n => n.length)), drops = await at(2);
+  if (drops < 6) bad.push(`no drops: ${drops.toFixed(1)} neighbors at Heat 2`);
+  else if (!change) { const gas = await at(6); if (gas > 3) bad.push(`${gas.toFixed(1)} neighbors at Heat 6`); }
+  return bad;
+}
+/** The birds near each other fly the same way: 1 is exactly the same, 0 any way. */
+async function flocking(engine, change) {
+  const { s, near } = await after('flocking', engine, change, 300), speed = Array.from(s.vx, (v, i) => Math.hypot(v, s.vy[i])), bad = [];
+  const way = mean(near(6).flatMap((list, i) => list.map(j => (s.vx[i] * s.vx[j] + s.vy[i] * s.vy[j]) / (speed[i] * speed[j] || 1))));
+  if (way < 0.8) bad.push(`birds near each other fly ${way.toFixed(2)} the same way`);
+  if (mean(speed) < 0.3) bad.push(`they fly ${mean(speed).toFixed(2)} in a generation`);
+  return bad;
+}
+async function tissue(engine, change) {
+  const { s, notes } = await after('tissue', engine, change, 1500), n = s.x.length, bad = [];
+  if (n < 300 || n >= 1500) bad.push(`${n} cells`);
+  if (notes.length) bad.push(...notes);
+  if (mean(Array.from(s.bondCount)) < 2) bad.push('the cells do not stick together');
+  return bad;
+}
+/** One tree, that ends where it is crowded. */
+async function gra(engine, change) {
+  const { s } = await after('gra', engine, change, change ? 600 : 2500), n = s.x.length, bonds = s.bondCount.reduce((a, b) => a + b, 0) / 2, most = Math.max(...s.bondCount), bad = [];
+  if (n < 100 || n > 350) bad.push(`${n} nodes`);
+  if (bonds !== n - 1) bad.push(`${bonds} bonds of ${n} nodes`);
+  if (most !== 3) bad.push(`a node has ${most} bonds`);
+  return bad;
+}
+async function caOnAgents(engine, change) {
+  const bad = [];
+  for (const [W, H, generations] of [[104, 104, 160], [33, 200, 0]]) {
+    const it = await start(M, card('caOnAgents', both(sized(W, H), change)), engine);
+    await it.reset();
+    const s = await it.state(), near = around(s, W, H, 2.7), first = Array.from(s.frozen), rows = 2 * Math.round(H / 3.4641), columns = Math.round(W / 2);
+    const degree = [...new Set(near.map(n => n.length))];
+    if (!same(degree, [6]) || s.x.length !== rows * columns) bad.push(`${W}x${H}: ${s.x.length} agents with ${degree} neighbors`);
+    if (!same(first.flatMap((v, i) => v ? [i] : []), [(rows / 2) * columns + (columns >> 1)])) bad.push(`${W}x${H}: another beginning`);
+    if (bad.length || !generations) continue;
+    const { wrong, now } = await compare(it, 'frozen', first, generations, (a, g) => g % 5 ? a : a.map((v, i) => +(v || near[i].filter(j => a[j]).length === 1)), 5);
+    const frozen = now.reduce((a, b) => a + b, 0);
+    if (wrong) bad.push(`${wrong} agents of the snowflake are others`); else if (frozen !== 1779) bad.push(`${frozen} are frozen at the end`);
+  }
+  return bad;
+}
+
+// --- all ---------------------------------------------------------------------------------------
+const RUNS = { ca2d, ca3d, particles, flocking, tissue, gra, caOnAgents };
+const cut = type => m => { const id = m.agentGraphNodes.find(n => n.data.nodeType === type).id; m.agentGraphEdges = m.agentGraphEdges.filter(e => e.target !== id); };
+/** [part, what is changed, the change, what it must say] */
+const CONTROLS = [
+  ['sound', 'a number of 0', () => unsound(card('particles', m => { m.centerBased.adhesionStiffness = 0; })), /without effect/],
+  ['sound', 'attraction without collision', () => unsound(card('particles', m => { m.centerBased.choices = { attraction: true, motion: 'static' }; })), /by hand.*Pipeline/s],
+  ['sound', 'a node without its attribute', () => unsound(card('ca2d', m => { m.attributes = []; })), /a badge/],
+  ['sound', 'an old field that loading changes', () => unsound(card('tissue', m => { m.properties.goal = 'x'; })), /other after saving/],
+  ['ca2d', 'born with 2', formula('n == 3', 'n == 2'), /Game of Life/],
+  ['ca3d', 'a generation later', formula('== 1 AND mod(time, 4) == 1', '== 1 AND mod(time, 4) == 2'), /crystal/],
+  ['ca3d', 'Y and Z exchanged', m => { const id = m.graphNodes.find(n => n.data.nodeType === 'setCellAtPosition').id, [y, z] = ['y', 'z'].map(p => m.graphEdges.find(e => e.target === id && e.targetHandle.endsWith(`_${p}`))); [y.source, z.source] = [z.source, y.source]; }, /crystal/],
+  ['particles', 'no attraction', m => { m.centerBased.choices = { collision: 'soft' }; }, /no drops/],
+  ['flocking', 'no alignment', m => { m.attributes.find(a => a.id === 'alignment').defaultValue = '0'; }, /the same way/],
+  ['tissue', 'all divide', formula(' AND bonds < 4', ''), /cells|places/],
+  ['gra', 'no bonds', cut('formBond'), /bonds/],
+  ['gra', 'also where it is crowded', formula('near < 10', 'near < 1000'), /nodes/],
+  ['caOnAgents', 'sees further', m => { node(m, 'neighbourCensus').config._port_radius = '3.6'; }, /snowflake/],
+  ['caOnAgents', 'an odd number of rows', m => { node(m, 'expression', d => d.config.expression.includes('3.4641')).config.expression = '2 * round(height / 3.4641) + 1'; }, /neighbors/],
+];
+const asked = process.argv[2]?.split(','), wanted = part => !asked || asked.includes(part), bad = [];
+let checks = 0;
+const say = (what, list, t0) => { checks++; bad.push(...list.map(text => `${what}: ${text}`)); console.log(`${list.length ? '✗' : '✓'} ${what} (${((Date.now() - t0) / 1000).toFixed(1)} s)${list.slice(0, 6).map(text => `\n    ${text}`).join('')}`); };
+for (const [what, check] of [['cards', cards], ['sound', sound]]) if (wanted(what)) say(what, check(), Date.now());
+for (const [id, run] of Object.entries(RUNS)) if (wanted(id)) for (const engine of ENGINES) { const t0 = Date.now(); say(`${id} on ${engine}`, await run(engine), t0); }
+for (const [part, what, change, says] of CONTROLS) if (wanted(part)) {
+  const t0 = Date.now(), found = part === 'sound' ? change() : await RUNS[part]('wasm', change), told = found.join('\n');
+  say(`Z ${part}, ${what}`, says.test(told) ? [] : [`not seen: ${told || 'nothing'}`], t0);
+}
+console.log(bad.length ? `\nFAILED: ${bad.length}` : `\nOK: ${checks} checks of the cards`);
+process.exit(bad.length ? 1 : 0);

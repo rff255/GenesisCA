@@ -284,24 +284,30 @@ Both radios carry Principle 1's words as a subtitle:
 Phase C7 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C7, implementing [PROPOSAL_CLARITY_SIMPLIFICATION.md](docs/PROPOSAL_CLARITY_SIMPLIFICATION.md) **P6** + **P7**; plan + mockup [docs/PLAN_CLARITY_C7.md](docs/PLAN_CLARITY_C7.md)/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** (no compiler file is touched — P6 is model state, P7 is worker runtime).
 
 ### P6 — the New Model chooser ([archetypes.ts](src/model/archetypes.ts) + [NewModelDialog.tsx](src/components/NewModelDialog.tsx))
-`File ▾ → New` opens a card grid instead of always producing `EMPTY_MODEL`. A card is a **SEED, not a wizard**: it dispatches ONE `NEW_MODEL` carrying a fully-formed `CAModel` and every field it set stays editable in the panel it belongs to. **No new schema** — `NEW_MODEL` just gained an optional `seed` (absent ⇒ `EMPTY_MODEL`, today's New byte-for-byte), and `newModel(seed?)` carries it.
+`File ▾ → New` opens a card grid instead of always producing `EMPTY_MODEL`. A card is a **SEED, not a wizard**: it dispatches ONE `NEW_MODEL` carrying a fully-formed `CAModel` and every field it set stays editable in the panel it belongs to. **No new schema** — `NEW_MODEL` just gained an optional `seed` (absent ⇒ `EMPTY_MODEL`), and `newModel(seed?)` carries it.
 
-| Card | Topology | Grid / agent world | Choices | Contract |
+**Each card but Empty opens with a small rule that works.** World, physics and contract are in `archetypes.ts`, the rules in [starterRules.ts](src/model/starterRules.ts).
+
+| Card | World | Rule | Physics (`choices`) | Contract |
 |---|---|---|---|---|
-| Classic CA (2D) | grid | 2D 100×100 | — | exact |
-| 3D CA | grid | 3D 50×50×50 | — | exact |
-| Particle system | agents | 120×120 · 300 seeded · scatter | soft collision | **statistical** |
-| Flocking | agents | 120×120 · 260 seeded · scatter | — | **statistical** |
-| Bonded tissue / morphogenesis | agents | 100×100 · 12 · compact · maxBonds 8 · auto-bond | soft collision, springs | exact |
-| Graph automaton (GRA) | agents | 200×200 · 4 · compact · maxBonds 8 · charge on | soft collision, charge, springs | exact |
-| CA on agents | agents | 60×60 · 256 · compact | — | exact |
-| Empty | grid | 2D 100×100 | — | (absent ⇒ exact) |
+| Classic CA (2D) | cells 100×100 | Game of Life | — | exact |
+| 3D CA | cells 65×65×65 | a crystal: grows where exactly 1 of 6 neighbors has grown, every 4th generation | — | exact |
+| Particle system | agents 120×120 · 400 scattered | heat, against the attraction | soft collision, attraction | **statistical** |
+| Flocking | agents 120×120 · 260 scattered | cohesion and alignment, a bird as sprite | soft collision | **statistical** |
+| Growing tissue | agents 100×100 · 12 compact · auto-bond | grow, and divide while there is room | soft collision, springs | exact |
+| Growing graph | agents 200×200 · 1 | a node makes nodes and bonds to them | soft collision, charge, springs | exact |
+| CA on agents | agents 104×104 · 3120 made by the Agent Init Event | Packard's snowflake on a hexagonal lattice (a macro) | none | exact |
+| Empty | cells 100×100 | — | — | (absent ⇒ exact) |
 
-Every card also sets `engine: 'auto'` (C4 then resolves + displays the pick — a fresh grid model reads **Auto → WebGPU**). The grid dimensions on an agents card ARE the agent world (the agent frame IS the grid frame 1:1, Decision D-FIELD), so `worldWidth/Height` are seeded to match.
+Every card also sets `engine: 'auto'` (C4 then resolves + displays the pick). The grid dimensions on an agents card ARE the agent world (the agent frame IS the grid frame 1:1, Decision D-FIELD), so `worldWidth/Height` are seeded to match.
 - **Particle system + Flocking declare `statistical`** (C5): a large interchangeable population is the shape that wants the WebGPU agent target, whose per-agent PCG is seeded once at runtime creation and cannot be pinned by `setRngSeed`. Declaring it up front lets Auto pick the GPU **without a contract violation**.
-- **A card says only what no rule can tell** (`choices`). Motion, bonds and growth follow from the rules that its user will draw. The GRA card has springs and charge, as `Cubic GRA` and `SDCA` do: without them a graph has no layout and lies in a pile. **A card with springs needs `maxBonds`**, or nothing could ever bond.
+- **A card says only what no rule can tell** (`choices`). Motion, bonds and growth follow from its rule. The graph has springs and charge: without them it has no layout and lies in a pile. It has no auto-bond, which would join nodes that only come near each other.
+- **A card must be what a careful user would have made**: nothing set by hand, no number without effect, no badge, no step in the Pipeline tab that does nothing, a comment with something to try, and a time step that the engine takes as it is (`effectiveAgentDt`; for the forces of the four cards that move it is 0.05). `test-archetypes.mjs` asks the functions of the app for all of it.
+- **A card is a NEW object each time** (`agentGates` answers once per model object, and an edit in one model must never reach another). Only `'empty'` is `EMPTY_MODEL` itself. The ids in a card are fixed, so it is the same model each time.
+- **How to write a rule**: `g.add(type, at, config, values)` as in the editor; a node, port or field that does not exist throws. **A port without a field takes its value from a wire only** ("Compare To" of Group Counting is 0 without one), so the label says it. A new agent exactly on its mother is never pushed away from her: make it beside her.
+- **The lattice** of the snowflake stretches its rows a little to fit a world of any size, with an even number of rows, so that each agent has 6 neighbors also across the edges.
 - **The unsaved-changes flow is unchanged and the chooser opens AFTER it** ([FileMenu.tsx](src/components/FileMenu.tsx) `handleNew`): the `isDirty` branch still raises the in-app `ConfirmDialog`, whose `onConfirm` now opens the chooser instead of calling `newModel()`. So the destructive confirmation still guards the destructive act, AND cancelling the chooser (Esc / backdrop / Cancel) keeps the current model even though the confirm was already accepted. Ordering it the other way would ask the user to choose something that might then be thrown away.
-- **Gate**: [scripts/test-archetypes.mjs](scripts/test-archetypes.mjs) (201 checks) — `'empty'` IS `EMPTY_MODEL` (object identity + deep-equal); per card the topology/dimension/choices/engine/contract; a real volume for 3D; room for bonds; every seed survives `migrateForHarness` unchanged and resolves with no contract violation; both C1/C2 panels can describe it. Negative-controlled by SOURCE MUTATION (dropping the tissue bond ceiling → `tissue: bond store allocated (resolveMaxBonds 0)`).
+- **Gate**: [scripts/test-archetypes.mjs](scripts/test-archetypes.mjs) — each card is sound, as above, and is the same model after saving and loading; its rule runs in the real worker on JS, WASM and WebGPU and does what the card says. The Game of Life, the crystal and the snowflake equal a calculation of the test's own, cell by cell. With controls. `'empty'` IS `EMPTY_MODEL`.
 
 ### P7 — determinism: every simulation-semantic draw is seeded
 **`nextRandom()`** ([sim.worker.ts](src/simulator/engine/sim.worker.ts), next to `rngState`) draws from the SHARED stream with the exact xorshift32 (13/17/5) the compiled code uses. It replaced `Math.random()` at the three **sim-semantic** worker sites: `initAgents`' **`seedPattern: 'scatter'`** placement (2 draws/agent in 2D, 3 in 3D), `initGrid`'s **`asyncScheme: 'cyclic'`** one-time order shuffle, and `runStep`'s per-step **`random-order` Fisher–Yates + `random-independent`** picks. The async order was the bigger hole: P7's own claim ("Reset reproduces exactly on the CPU engines") is *false for every asynchronous model* while the visit order is unseeded.
