@@ -52,7 +52,7 @@ export const MODEL_ARCHETYPES: ModelArchetype[] = [
   },
   {
     id: 'tissue', label: 'Growing tissue',
-    description: 'Cells grow, divide and stick together, until there is no more room.',
+    description: 'Cells grow, divide and stick together. The yellow ones still have room, the blue ones are full.',
     tags: ['agents', 'bonds'],
   },
   {

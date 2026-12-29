@@ -75,7 +75,7 @@
 
 ## A graph without a step is a rule that does nothing
 
-`withStep` ([emptyStep.ts](src/modeler/vpl/compiler/emptyStep.ts)) puts in a step that leads nowhere, before anything else and in all six front-ends, when the model has cells (or agents) and their graph has no step. So an empty Cells graph beside agents, or the reverse, compiles on every engine and the other tier runs. ⚠ It used to be the error "No nodes in graph", and in Live that error held back the edits of the OTHER graph too. A new front-end must call it. `nothingHappens` is what is still said to the user of a cells-only model without a rule; it is a hint, not an error. An empty Agents graph itself runs on JS: there is nothing to compile.
+`withStep` ([emptyStep.ts](src/modeler/vpl/compiler/emptyStep.ts)) puts in a step that leads nowhere, before anything else and in all six front-ends, when the model has cells (or agents) and their graph has no step. So an empty Cells graph beside agents, or the reverse, compiles on every engine and the other tier runs. ⚠ It used to be the error "No nodes in graph", and in Live that error held back the edits of the OTHER graph too. A new front-end must call it. Two things are still said to the user of a cells-only model without a rule, and neither is a compile error: a graph with nodes but no Generation Step gets the banner (`nothingHappens`), a graph with no nodes at all, which somebody has just begun, a calm ⓘ over the board (`noRuleYet`, drawn in SimulatorView from the model). An empty Agents graph itself runs on JS: there is nothing to compile.
 
 ## Value Sinking (cross-target compile optimisation)
 

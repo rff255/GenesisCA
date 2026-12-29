@@ -6,7 +6,7 @@ import { hexToRgba, rgbaToHex, OPAQUE } from '../model/colorHex';
 import { ColorField } from '../modeler/vpl/widgets/ColorField';
 import { compileGraph, compileAgentGraph, type CompileResult, type PeriodicEventCode } from '../modeler/vpl/compiler/compile';
 import { compileAgents, compileCells, useRunningModel, withPipelineModel } from './runningModel';
-import { nothingHappens } from '../modeler/vpl/compiler/emptyStep';
+import { noRuleYet, nothingHappens } from '../modeler/vpl/compiler/emptyStep';
 import { expandVectorAttributes, encodeAttrSets, decodeVectorFromValues } from '../modeler/vpl/compiler/vectorAttr';
 import { hasGlyphsInModel } from '../modeler/vpl/compiler/glyphsUsage';
 import { agentGraphUsesField, engineIndicators, ruleUse } from '../modeler/vpl/compiler/graphScans';
@@ -4907,6 +4907,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // Live-agent count from the stepped message (snapshot present → snap.liveCount,
   // free mode → the agentLiveCount scalar). Drives the stats chip.
   const agentLiveCountRef = useRef<number>(0);
+  /** Draws the chip again when the number changes without a generation, as after a stroke. */
+  const [, setAgentCount] = useState(0);
   // Last UI-sync value posted (avoid redundant messages). Bound by the SAME
   // UI-SYNC MIRROR INVARIANT as gridUiSyncPostedRef (see its doc comment):
   // only ever assigned from a value the worker was told / acked, or the module
@@ -7907,6 +7909,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // else the free-mode scalar (the worker renders the frame GPU-side).
       if (msg.agents !== undefined && (msg.agents as AgentRenderSnapshot | null)) agentLiveCountRef.current = (msg.agents as AgentRenderSnapshot).liveCount;
       else if (typeof msg.agentLiveCount === 'number') agentLiveCountRef.current = msg.agentLiveCount as number;
+      setAgentCount(agentLiveCountRef.current);
       // A1: re-evaluate whether a feature needs live CPU agent state (hover while
       // playing is the common transition the per-frame call catches).
       if (agentDirectRenderActiveRef.current) updateAgentUiSync();
@@ -17368,6 +17371,14 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             retired on 2026-09-07 \u2014 the choice is now the viewer control on the
             transport bar, between G/F and play. See the "VIEWER CONTROL" block
             above the JSX for the doctrine call.) */}
+
+        {/* A model that somebody has just begun. It stands where the notices do, so it waits for them. */}
+        {noRuleYet(model) && !compileError && !unfinished && !agentNotice && !endConditionNotice && (
+          <div className={styles.noRule} data-sim-overlay>
+            <span>{NOTICE_STYLE.info.glyph}</span>
+            <span>This model has no rule yet, so nothing will happen.{hideInstructionsPill ? '' : ' Draw one in the Modeler. It begins with a Generation Step.'}</span>
+          </div>
+        )}
 
         {/* End-condition pause notice (informational, not an error) */}
         {endConditionNotice && (

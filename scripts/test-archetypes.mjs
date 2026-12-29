@@ -191,7 +191,13 @@ async function flocking(engine, change) {
   return bad;
 }
 async function tissue(engine, change) {
-  const { s, notes } = await after('tissue', engine, change, 1500), n = s.x.length, bad = [];
+  const it = await start(M, card('tissue', change), engine), bad = [];
+  await it.reset(); await it.step(200);
+  // While it grows: yellow where a cell can still divide, blue where it is full, and one sees through.
+  const young = await it.state(), yellow = Array.from(young.bondCount, (_, i) => young.colors[4 * i] > young.colors[4 * i + 2]), roomy = Array.from(young.bondCount, b => b < 4);
+  if (!same(yellow, roomy) || new Set(roomy).size !== 2 || young.colors[3] !== 170) bad.push(`${differ(yellow, roomy)} of ${roomy.length} cells have the wrong color`);
+  await it.step(1300);
+  const s = await it.state(), notes = it.notes().map(m => m.message), n = s.x.length;
   if (n < 300 || n >= 1500) bad.push(`${n} cells`);
   if (notes.length) bad.push(...notes);
   if (mean(Array.from(s.bondCount)) < 2) bad.push('the cells do not stick together');
@@ -236,6 +242,7 @@ const CONTROLS = [
   ['ca3d', 'Y and Z exchanged', m => { const id = m.graphNodes.find(n => n.data.nodeType === 'setCellAtPosition').id, [y, z] = ['y', 'z'].map(p => m.graphEdges.find(e => e.target === id && e.targetHandle.endsWith(`_${p}`))); [y.source, z.source] = [z.source, y.source]; }, /crystal/],
   ['particles', 'no attraction', m => { m.centerBased.choices = { collision: 'soft' }; }, /no drops/],
   ['flocking', 'no alignment', m => { m.attributes.find(a => a.id === 'alignment').defaultValue = '0'; }, /the same way/],
+  ['tissue', 'colored by age', m => { const at = m.agentGraphNodes.find(n => n.data.nodeType === 'getBondDegree'); at.data.nodeType = 'getAge'; for (const e of m.agentGraphEdges) if (e.source === at.id) e.sourceHandle = 'output_value_age'; }, /wrong color/],
   ['tissue', 'all divide', formula(' AND bonds < 4', ''), /cells|places/],
   ['gra', 'no bonds', cut('formBond'), /bonds/],
   ['gra', 'also where it is crowded', formula('near < 10', 'near < 1000'), /nodes/],

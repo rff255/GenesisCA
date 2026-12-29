@@ -294,7 +294,7 @@ Phase C7 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICA
 | 3D CA | cells 65×65×65 | a crystal: grows where exactly 1 of 6 neighbors has grown, every 4th generation | — | exact |
 | Particle system | agents 120×120 · 400 scattered | heat, against the attraction | soft collision, attraction | **statistical** |
 | Flocking | agents 120×120 · 260 scattered | cohesion and alignment, a bird as sprite | soft collision | **statistical** |
-| Growing tissue | agents 100×100 · 12 compact · auto-bond | grow, and divide while there is room | soft collision, springs | exact |
+| Growing tissue | agents 100×100 · 12 compact · auto-bond | grow, and divide while there is room; an Agent Output Mapping colors by the number of bonds, and one sees through the cells a little, or a full tissue would be one area | soft collision, springs | exact |
 | Growing graph | agents 200×200 · 1 | a node makes nodes and bonds to them | soft collision, charge, springs | exact |
 | CA on agents | agents 104×104 · 3120 made by the Agent Init Event | Packard's snowflake on a hexagonal lattice (a macro) | none | exact |
 | Empty | cells 100×100, or agents, or both | — | — | (absent ⇒ exact) |

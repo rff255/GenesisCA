@@ -611,6 +611,8 @@ Two helpers are the ONLY writers, and every graph-compile arm goes through them:
 The two render sites (`.errorBanner` over the canvas and the left settings panel's red block) are
 **unchanged** — they still read `compileError`, which in Live simply never carries a graph-compile
 message. **Switching to the Simulator tab with a broken graph shows the red banner there**, from `unfinished`.
+A model of only cells with nothing in its graph is no fault: `.noRule`, a calm ⓘ over the board in every mode, comes from the
+model (`noRuleYet`, emptyStep.ts), gives way to the banner and the notices, and one paints through it.
 
 ### ⚠ LAST GOOD RULE = THE SIMULATOR WORKS WITH THE LAST MODEL WHOSE RULES COMPILE
 

@@ -21,7 +21,10 @@ const FAULTS = [
   [DIALOG, 'const create = () => onCreate(selected, start);', "const create = () => onCreate(selected, 'cells');", 'empty'],
   ['src/model/ModelContext.tsx', "case 'LOAD_MODEL':\n      clearHistory();", "case 'LOAD_MODEL':\n      if (action.type === 'LOAD_MODEL') clearHistory();", 'each card'],
   ['src/components/FileMenu.tsx', 'setPipeline({ open: false });', '', 'empty'],
+  ['src/modeler/vpl/compiler/emptyStep.ts', 'onlyCells(model) && model.graphNodes.length === 0', 'false', 'empty'],
+  ['src/simulator/SimulatorView.tsx', 'setAgentCount(agentLiveCountRef.current);', '', 'empty'],
   [RULES, "const force = g.add('applyForce', [660, 0]", "const force = g.add('applyForce', [660, 2600]", 'each card'],
+  [RULES, "g.add('addAgentToWorld', [890, 130]", "g.add('addAgentToWorld', [890, 0]", 'each card'],
   [RULES, 'defaultDirection: 0', 'defaultDirection: 90', 'the bird'],
 ];
 const CARDS = ['ca2d', 'ca3d', 'particles', 'flocking', 'tissue', 'gra', 'caOnAgents'];
@@ -98,6 +101,15 @@ async function run(fault, only) {
       [high1 === high2 && away === 'ca3d - ca3d', `another card: ${away}, ${high1} and ${high2} px high`], [closed && same(before, after), `Enter on Cancel: closed ${closed}, ${after.name}`],
       [narrow === 'particles - particles', `narrow, down: ${narrow}`], [low, 'low: the buttons are out of the window'], [seen, 'low: the last card is out of sight'], [same(made.layers, LAYERS.agents), `Enter in the choice made ${made.layers}`]]);
   });
+  /** Wires that run behind a node they do not belong to: they look as if they came from it. */
+  const behind = () => app.eval(() => {
+    const nodes = [...document.querySelectorAll('.react-flow__node')].map(n => ({ id: n.dataset.id, r: n.getBoundingClientRect() }));
+    return [...document.querySelectorAll('.react-flow__edge')].flatMap(e => {
+      const p = e.querySelector('path'), m = p.getScreenCTM(), length = p.getTotalLength(), [, from, to] = /from (\S+) to (\S+)/.exec(e.getAttribute('aria-label'));
+      const points = Array.from({ length: 101 }, (_, i) => p.getPointAtLength(length * i / 100).matrixTransform(m));
+      return nodes.filter(n => n.id !== from && n.id !== to && points.some(q => q.x > n.r.left + 2 && q.x < n.r.right - 2 && q.y > n.r.top + 2 && q.y < n.r.bottom - 2)).map(n => `${from} to ${to} behind ${n.id}`);
+    });
+  });
   await check('each card', async () => {
     const bad = [];
     await app.size(1366, 768, 1); // a small laptop
@@ -109,11 +121,12 @@ async function run(fault, only) {
         const pane = document.querySelector('.react-flow__pane').getBoundingClientRect(), all = [...document.querySelectorAll('.react-flow__node')].map(n => n.getBoundingClientRect());
         return { nodes: all.length, out: all.filter(r => r.left < pane.left || r.right > pane.right || r.top < pane.top || r.bottom > pane.bottom).length, zoom: new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform).a, modeler: [...document.querySelectorAll('nav button')].find(b => /modeActive|active/i.test(b.className))?.innerText };
       });
+      const lost = await behind();
       await app.eval(() => document.activeElement?.blur()); await app.key('Ctrl+z'); await app.sleep(200);
       const undone = await edited();
       await app.mode('Simulator'); await app.sleep(400); await app.steps(2); await app.mode('Live'); await app.sleep(500); await app.mode('Modeler');
       const asked = await dialog(); await app.key('Escape');
-      const why = wrong([[edit, 'no question about the changes before'], [view.nodes === now.nodes && now.nodes > 3, `${view.nodes} of ${now.nodes} nodes are drawn`], [view.out === 0, `${view.out} nodes are out of the window`], [view.zoom >= 0.6, `the graph is at ${view.zoom.toFixed(2)}`],
+      const why = wrong([[edit, 'no question about the changes before'], [view.nodes === now.nodes && now.nodes > 3, `${view.nodes} of ${now.nodes} nodes are drawn`], [view.out === 0, `${view.out} nodes are out of the window`], [view.zoom >= 0.6, `the graph is at ${view.zoom.toFixed(2)}`], [lost.length === 0, `wires ${lost.join(', ')}`],
         [undone.moved === now.moved && undone.name === now.name, 'an undo changes it'], [!asked, 'seen in the Simulator and in Live, it counts as changed']]);
       if (why) bad.push(`${id}: ${why}`);
     }
@@ -129,14 +142,27 @@ async function run(fault, only) {
       // The graph of the kind that was open stays open, but not the pipeline.
       if (!same(m.layers, layers) || m.nodes || tabs !== { cells: '[Cells] Pipeline', agents: '[Agents] Pipeline', both: 'Cells [Agents] Pipeline' }[start]) bad.push(`${start}: ${m.layers}, ${m.nodes} nodes, ${tabs}`);
       const pipeline = () => app.eval(() => { [...document.querySelectorAll('[class*=graphTabs] button')].pop().click(); });
-      if (start === 'cells') { await pipeline(); await app.sleep(300); continue; }
+      const said = () => app.eval(() => ['noRule', 'errorBanner'].map(c => document.querySelector(`[class*=${c}]`)?.textContent ?? '').join(' | '));
+      if (start === 'cells') {
+        // Only cells and no rule yet: a calm word. Nodes that never run are a fault, as before.
+        for (const mode of ['Simulator', 'Live']) { await app.mode(mode); await app.sleep(600); if (!/^ⓘ.*no rule yet.*Generation Step\. \| $/.test(await said())) bad.push(`${mode}, no rule: ${await said()}`); }
+        await app.mode('Modeler');
+        await app.eval(`window.__dispatch({ type: 'EDIT_MODEL', edit: m => ({ ...m, graphNodes: [{ id: 'x', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'getGeneration', config: {} } }] }) })`);
+        await app.mode('Simulator'); await app.sleep(600);
+        if (!/^ \| No Generation Step/.test(await said())) bad.push(`a node without a step: ${await said()}`);
+        await app.mode('Modeler'); await pipeline(); await app.sleep(300); continue;
+      }
       // Agents without a rule can be painted, and they stay.
       await app.mode('Simulator'); await app.sleep(600);
+      if ((await said()) !== ' | ') bad.push(`${start}: ${await said()}`);
       const box = await app.eval(() => { const r = [...document.querySelectorAll('canvas')].map(c => c.getBoundingClientRect()).sort((a, b) => b.width * b.height - a.width * a.height)[0]; return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
       const count = () => app.eval(() => +(/(\d+) agents/.exec(document.body.innerText)?.[1] ?? -1)), none = await count();
-      await app.click(box); await app.sleep(300); await app.move({ x: box.x + 30, y: box.y }); await app.sleep(200); const some = await count(); // the number follows with the mouse await app.steps(3); await app.sleep(300);
-      found.push(none, some, await count());
-      if (none !== 0 || !(some > 0) || (await count()) !== some) bad.push(`${start}: agents before, after a stroke and 3 generations: ${found.slice(-3)}`);
+      await app.click(box); await app.sleep(500); const one = await count();
+      // The number of the second stroke is there without another move of the mouse.
+      await app.click({ x: box.x + 100, y: box.y }); await app.sleep(500); const some = await count();
+      await app.steps(3); await app.sleep(300);
+      found.push(none, one, some, await count());
+      if (none !== 0 || !(one > 0) || !(some > one) || (await count()) !== some) bad.push(`${start}: agents before, after one stroke, two, and 3 generations: ${found.slice(-4)}`);
       await app.mode('Modeler'); await pipeline(); await app.sleep(300);
     }
     return bad.join('; ');

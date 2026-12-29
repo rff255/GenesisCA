@@ -132,7 +132,7 @@ export async function start(M, model, engine, seed = 7) {
       said.splice(0, Infinity, ...said.filter(m => m.type !== 'state'));
       if (!agents) return { ...out, ...Object.fromEntries(Object.entries(s.attributes).map(([id, v]) => [id, new VALUES[v.type](v.buffer)])) };
       const n = a.highWater, floats = b => new Float64Array(b).slice(0, n);
-      return { ...out, alive: new Uint8Array(a.alive).slice(0, n), x: floats(a.x), y: floats(a.y), vx: floats(a.vx), vy: floats(a.vy), radius: floats(a.radius), bondCount: new Int32Array(a.bondCount).slice(0, n), bondPartner: new Int32Array(a.bondPartner), maxBonds: a.maxBonds,
+      return { ...out, alive: new Uint8Array(a.alive).slice(0, n), x: floats(a.x), y: floats(a.y), vx: floats(a.vx), vy: floats(a.vy), radius: floats(a.radius), bondCount: new Int32Array(a.bondCount).slice(0, n), bondPartner: new Int32Array(a.bondPartner), maxBonds: a.maxBonds, colors: new Uint8Array(a.colors),
         ...Object.fromEntries((model.agentAttributes ?? []).map(({ id, type }) => [id, new VALUES[type](a.attrs[id].buffer).slice(0, n)])) };
     },
     notes: () => { const all = said.filter(m => m.type === 'agentOverflow'); said.splice(0, Infinity, ...said.filter(m => m.type !== 'agentOverflow')); return all; },

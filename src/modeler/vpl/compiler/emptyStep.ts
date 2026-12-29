@@ -15,10 +15,15 @@ export function withStep(nodes: GraphNode[], model: CAModel, kind: 'cells' | 'ag
   return [...nodes, { id: '__step', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config: {} } }];
 }
 
-/** What to tell the user of a model that has only cells, and no rule for them: it is valid,
- *  and nothing will ever happen. */
+const onlyCells = (model: CAModel): boolean => !model.topologyMode?.agents && model.topologyMode?.gridCells !== false;
+
+/** Only cells, and nothing in their graph: somebody has just begun. That is no fault, so the
+ *  simulator says it calmly. */
+export const noRuleYet = (model: CAModel): boolean => onlyCells(model) && model.graphNodes.length === 0;
+
+/** What to tell the user of a model that has only cells, and nodes but no rule for them: it is
+ *  valid, and nothing will ever happen. */
 export function nothingHappens(model: CAModel): string {
-  if (model.topologyMode?.agents || model.topologyMode?.gridCells === false) return '';
-  if (model.graphNodes.some(n => n.data.nodeType === 'step')) return '';
-  return model.graphNodes.length === 0 ? 'No nodes in graph.' : 'No Generation Step node found. Add one: the rules of the cells start there.';
+  if (!onlyCells(model) || noRuleYet(model) || model.graphNodes.some(n => n.data.nodeType === 'step')) return '';
+  return 'No Generation Step node found. Add one: the rules of the cells start there.';
 }

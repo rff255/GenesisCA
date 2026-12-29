@@ -1,3 +1,4 @@
+import { writeCategoricalPalette } from '../modeler/vpl/nodes/CategoricalColorNode';
 import { getEffectivePorts } from '../modeler/vpl/effectivePorts';
 import { getActiveGraphKind, setActiveGraphKind } from '../modeler/vpl/graphState';
 import { getNodeDef } from '../modeler/vpl/nodes/registry';
@@ -128,12 +129,12 @@ export function crystal(m: CAModel): void {
     const born = g.add('getCellAttribute', [240, 270], { attributeId: 'born' }), time = g.add('getGeneration', [240, 380]);
     const now = g.formula('logicalExpression', [470, 170], 'born == 0 AND n == 1 AND mod(time, 4) == 1', { born: [born, 'value'], n: [n, 'count'], time: [time, 'value'] }, 'Grows now?', { _exprW: 330 });
     const grows = g.add('conditional', [820, 0], {}, { condition: now });
-    const set = g.add('setAttribute', [1040, 0], { attributeId: 'born' }, { value: [time, 'value'] });
+    const set = g.add('setAttribute', [1040, 240], { attributeId: 'born' }, { value: [time, 'value'] });
     g.flow([step, 'do'], [grows, 'check']);
     g.flow([grows, 'then'], [set, 'do']);
-    const start = g.add('gridInit', [0, 520]);
+    const start = g.add('gridInit', [0, 460]);
     const middle = (side: string, axis: string, y: number): Wire => g.formula('expression', [240, y], 'floor(size / 2)', { size: [start, side] }, `Middle: ${axis}`);
-    const first = g.add('setCellAtPosition', [560, 520], { attributeId: 'born' }, { x: middle('width', 'X', 520), y: middle('height', 'Y', 670), z: middle('depth', 'Z', 820), value: 1 });
+    const first = g.add('setCellAtPosition', [560, 460], { attributeId: 'born' }, { x: middle('width', 'X', 530), y: middle('height', 'Y', 680), z: middle('depth', 'Z', 830), value: 1 });
     g.flow([start, 'do'], [first, 'do']);
     g.comment('A crystal. An empty cell grows when exactly 1 of the 6 cells at its faces has grown, every 4th generation. Try: n > 0 instead of n == 1.');
   });
@@ -177,7 +178,11 @@ export function flocking(m: CAModel): void {
   });
 }
 
+/** The color for 0 to 8 neighbors: yellow with room to divide, up to 3, then blue, and darker the fuller. */
+const ROOM = [[255, 245, 170], [255, 235, 125], [255, 220, 85], [250, 200, 50], [110, 220, 210], [70, 190, 225], [60, 145, 235], [90, 100, 225], [130, 70, 200]].map(([r, g, b]) => ({ r: r!, g: g!, b: b! }));
+
 export function growingTissue(m: CAModel): void {
+  m.agentMappings = [mapping('room', 'Room', { description: 'Yellow: fewer than 4 neighbors, so there is room to divide. Blue: full.' })];
   agents(m, g => {
     const step = g.add('behaviourStep', [0, 0]), grow = g.add('setTargetRadius', [240, 0], {}, { value: 2.2 });
     const ripe = g.formula('logicalExpression', [240, 140], 'radius > 2.1 AND bonds < 4', { radius: [step, 'myRadius'], bonds: [step, 'myBondDegree'] }, 'Grown, with room around it');
@@ -185,6 +190,11 @@ export function growingTissue(m: CAModel): void {
     g.flow([step, 'do'], [grow, 'do']);
     g.flow([grow, 'next'], [divides, 'check']);
     g.flow([divides, 'then'], [divide, 'do']);
+    const look = g.add('agentOutputMapping', [0, 330], { mappingId: 'room' }), bonds = g.add('getBondDegree', [0, 440]);
+    const shade = g.add('categoricalColor', [240, 440], writeCategoricalPalette({}, ROOM, ROOM[8]!), { index: [bonds, 'value'] }, 'Yellow: has room');
+    // One sees through them a little, or cells of the same color would be one area.
+    const paint = g.add('setCellLooks', [560, 330], { mappingId: 'room' }, { r: [shade, 'r'], g: [shade, 'g'], b: [shade, 'b'], a: 170 });
+    g.flow([look, 'do'], [paint, 'do']);
     g.comment('A cell grows, and divides when it is large and has fewer than 4 neighbors. Try: 4 → 3 grows arms.');
   });
 }
@@ -202,7 +212,7 @@ export function growingGraph(m: CAModel): void {
       return [g.add('arithmeticOperator', [290, y], { operation: 'add' }, { x: [step, mine], y: [off, 'value'] }, `Beside me: ${axis}`), 'result'];
     };
     const make = g.add('createAgent', [690, 0], {}, { x: beside('myX', 370, 'X'), y: beside('myY', 490, 'Y'), radius: 1.5 });
-    const put = g.add('addAgentToWorld', [890, 0], {}, { handle: [make, 'handle'] });
+    const put = g.add('addAgentToWorld', [890, 130], {}, { handle: [make, 'handle'] });
     const bond = g.add('formBond', [1120, 0], {}, { targetAgent: [make, 'handle'], restLength: 8 });
     g.flow([step, 'do'], [grows, 'check']);
     g.flow([grows, 'then'], [make, 'do']);
@@ -224,23 +234,23 @@ function hexagonalLattice(m: CAModel): MacroDef {
   };
   m.macroDefs = [def];
   const { nodes, edges } = agents(m, h => {
-    const into = h.add('macroInput', [0, 170], { macroDefId: def.id }), out = h.add('macroOutput', [1420, 0], { macroDefId: def.id });
+    const into = h.add('macroInput', [0, 200], { macroDefId: def.id }), out = h.add('macroOutput', [1260, 210], { macroDefId: def.id });
     const width: Wire = [into, 'width'], height: Wire = [into, 'height'];
-    const columns = h.formula('expression', [330, 130], 'round(width / 2)', { width }, 'Columns');
-    const rows = h.formula('expression', [330, 290], '2 * round(height / 3.4641)', { height }, 'Rows, an even number');
-    const eachRow = h.add('loop', [620, 0], {}, { count: rows }), eachColumn = h.add('loop', [870, 0], {}, { count: columns });
+    const columns = h.formula('expression', [510, 20], 'round(width / 2)', { width }, 'Columns');
+    const rows = h.formula('expression', [310, 300], '2 * round(height / 3.4641)', { height }, 'Rows, an even number');
+    const eachRow = h.add('loop', [510, 220], {}, { count: rows }), eachColumn = h.add('loop', [740, 0], {}, { count: columns });
     const row: Wire = [eachRow, 'index'], column: Wire = [eachColumn, 'index'];
-    const x = h.formula('expression', [870, 170], '(column + mod(row, 2) / 2 + 0.25) * width / columns', { column, row, width, columns }, 'X: every other row half a step to the right');
-    const y = h.formula('expression', [870, 340], '(row + 0.5) * height / rows', { row, height, rows }, 'Y');
-    const make = h.add('createAgent', [1180, 100], {}, { x, y, radius: 1 }), put = h.add('addAgentToWorld', [1420, 170], {}, { handle: [make, 'handle'] });
-    const middle = h.formula('expression', [870, 500], 'floor(rows / 2) * columns + floor(columns / 2)', { rows, columns }, 'Middle: agents are numbered row by row');
+    const x = h.formula('expression', [960, 50], '(column + mod(row, 2) / 2 + 0.25) * width / columns', { column, row, width, columns }, 'X: every other row half a step to the right');
+    const y = h.formula('expression', [940, 410], '(row + 0.5) * height / rows', { row, height, rows }, 'Y');
+    const make = h.add('createAgent', [1300, 20], {}, { x, y, radius: 1 }), put = h.add('addAgentToWorld', [1500, 20], {}, { handle: [make, 'handle'] });
+    const middle = h.formula('expression', [860, 240], 'floor(rows / 2) * columns + floor(columns / 2)', { rows, columns }, 'Middle: agents are numbered row by row');
     h.flow([into, 'do'], [eachRow, 'do']);
     h.flow([eachRow, 'body'], [eachColumn, 'do']);
     h.flow([eachColumn, 'body'], [make, 'do']);
     h.flow([make, 'next'], [put, 'do']);
     h.flow([eachRow, 'next'], [out, 'next']);
     h.value(middle, [out, 'middle']);
-    h.comment('Every other row is moved by half a step. So each agent touches 6 others, also across the edges of the world.', [0, -10]);
+    h.comment('Every other row is moved by half a step. So each agent touches 6 others, also across the edges of the world.', [0, 20]);
   }, 'h');
   return Object.assign(def, { nodes, edges });
 }
