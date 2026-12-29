@@ -11,6 +11,7 @@
 //   old     -- what an app from before gets out of a saved file: the same settings
 //   models  -- the included agent models, against a table written by hand
 //   memory  -- fields that the agents do not have, and nodes that no event runs, on all three engines
+//   causes  -- each edit that needs the world built again, in words; and what goes on without it
 //   Z       -- NEGATIVE CONTROLS, always run.
 //
 // Run from the repo root:  node scripts/verify-agent-settings.mjs
@@ -19,7 +20,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { graph, machine, modelOf, RUN, STEP, use } from './search-models.mjs';
+import { attribute, graph, machine, modelOf, RUN, STEP, use } from './search-models.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), dir = mkdtempSync(join(tmpdir(), 'agent-settings-'));
 const ENTRY = `export * from './src/model/agentSettings.ts';
@@ -31,7 +32,8 @@ export { modelReducer } from './src/model/ModelContext.tsx';
 export { serializeModel } from './src/model/fileOperations.ts';
 export { buildArchetypeModel } from './src/model/archetypes.ts';
 export { compileAll } from './src/dev/compileHarness.ts';
-export { bondReqSlotsForModel } from './src/modeler/vpl/compiler/bondRequestQueue.ts';`;
+export { bondReqSlotsForModel } from './src/modeler/vpl/compiler/bondRequestQueue.ts';
+export { rebuildCauses } from './src/simulator/rebuildCauses.ts';`;
 let bundles = 0;
 async function load(edits = []) {
   const outfile = join(dir, `bundle${bundles++}.mjs`), applied = new Set();
@@ -216,6 +218,42 @@ const sections = {
     const errors = m => ['js', 'wasm', 'webgpu'].map(agentTarget => JSON.stringify(M.compileAll({ ...m, centerBased: { ...m.centerBased, agentTarget } }), (k, v) => (v instanceof Uint8Array ? v.length : v)).match(/"error":"[^"]+"/g) ?? []).flat().filter(e => !/No nodes in graph|no Generation Step node/.test(e));
     is('loose nodes compile on every engine', errors(loose), []);
   },
+
+  causes(M, is) {
+    /** The sentences; `*` for one that follows from an edit of something else. */
+    const why = (a, b) => M.rebuildCauses(M.withAgentSettings(a), M.withAgentSettings(b)).map(x => x.text + (x.follows ? ' *' : ''));
+    const base = { attributes: [attribute('heat', 'float')], mappings: [{ id: 'v', name: 'Look', isAttributeToColor: true }], neighborhoods: [{ id: 'h', name: 'Moore', coords: [[0, 1]] }], indicators: [{ id: 'i', name: 'Hot', kind: 'standalone', dataType: 'integer', defaultValue: '0', accumulationMode: 'per-generation' }], topologyMode: { gridCells: true, agents: true } };
+    const plain = auto(nothing, {}, {}, base), then = (draw, choices, cfg) => auto(draw, choices, cfg, base), of = change => ({ ...plain, ...change }), prop = change => of({ properties: { ...plain.properties, ...change } });
+    const both = (...types) => g => { let at = [g.node(STEP), 'do']; for (const t of types) { const n = g.node(t); g.wire('flow', at, n, 'do'); at = [n, 'next']; } };
+    const pushed = then(under('applyForce')), steered = then(under('setVelocity'));
+    is('motion', [why(plain, pushed), why(pushed, steered), why(steered, plain), why(plain, steered)], [['Motion becomes Force, because of Apply Force. *'], ['Motion becomes Velocity, as nothing pushes or pulls the agents any more. *'], ['Motion becomes Static, as no rule moves the agents any more. *'], ['Motion becomes Velocity, because of Set Velocity. *']]);
+    is('motion from the menu, and back', [why(pushed, then(under('applyForce'), { motion: 'static' })), why(then(under('applyForce'), { motion: 'static' }), pushed), why(then(nothing, { motion: 'force' }), plain)], [['Motion becomes Static, set by hand.'], ['Motion becomes Force, because of Apply Force.'], ['Motion becomes Static, as no rule moves the agents.']]);
+    is('fixed at what it is', why(pushed, then(under('applyForce'), { motion: 'force' })), []);
+    is('several reasons', why(plain, then(both('applyForce', 'applyForceToAgent'), { charge: true })), ['Motion becomes Force, because of Apply Force and 2 more. *', 'The agents near each agent are counted now for the physics.']);
+    is('a velocity that Momentum erases', why(steered, then(both('setVelocity', 'applyForce'), {}, { momentum: 0 })), ['Motion becomes Force, because of Apply Force. Momentum is 0, so Set Velocity does nothing: raise Momentum to keep the velocity. *']);
+    const tied = then(under('formBond'));
+    is('bonds, with the queue for them', [why(plain, tied), why(tied, plain), why(tied, then(under('formBond'), { bonds: false })), why(plain, then(nothing, { springs: true }))], [['Agents can have bonds now, up to 4, because of Form Bond. *'], ['Agents have no bonds any more, as no rule needs them. *', ], ['Agents have no bonds any more, set by hand.'], ['Motion becomes Force, because of Springs. *', 'Agents can have bonds now, up to 4, because of Springs. *']]);
+    is('the queue alone, and its numbers', [why(then(under('forEachBond')), then(both('forEachBond', 'breakBond'))), why(tied, then(under('formBond'), {}, { maxBonds: 6 })), why(tied, then(under('formBond'), {}, { bondRequestDepth: 3 }))], [['Rules make or break bonds now, because of Break Bond. *'], ['Max bonds / agent becomes 6.'], ['Bond requests / agent / step becomes 3.']]);
+    is('growth and what is kept for each agent', [why(plain, then(under('setTargetRadius'))), why(plain, then(under('setAgentRadius'))), why(plain, then(read('getAge', 'age'))), why(plain, then(under('setAgentSprite'))), why(plain, then(read('neighbourDensity', 'value')))],
+      [['Agents grow now, because of Set Target Radius. *'], ['The size of agents changes now, because of Set Radius (by ID). *'], ['Agents count their age now, because of Get Age. *'], ['Agents can have sprites now, because of Set Sprite. *'], ['The agents near each agent are counted now, because of Neighbor Density. *']]);
+    const acts = machine({ defs: { while: 4 } }), g = graph('acts');
+    g.wire('flow', [g.node('macroInput'), 'do'], g.node('applyForce'), 'do');
+    is('from an action of a diagram', why(auto(RUN(STEP), {}, {}, machine({ defs: { while: 4 } })), auto(RUN(STEP), {}, {}, { ...acts, macroDefs: [{ ...acts.macroDefs[0], nodes: g.nodes, edges: g.edges }] })), ['Motion becomes Force, because of Apply Force. *']);
+    is('from a formula', why(auto(RUN(STEP), {}, {}, machine({ inputs: [{ name: 'x', kind: 'attribute' }] })), auto(RUN(STEP), {}, {}, machine({ inputs: [{ name: 'x', kind: 'agentCount', among: 'bonded' }] }))), ['Agents can have bonds now, up to 4, because of the arrow "a → b". *']);
+    is('the layers and the sizes', [of({ topologyMode: { gridCells: false, agents: true } }), of({ topologyMode: { gridCells: true, agents: false } }), of({ centerBased: { ...plain.centerBased, maxAgents: 70 } }), of({ centerBased: { ...plain.centerBased, agentUpdateMode: 'sync' } }), prop({ gridWidth: 9 }), prop({ dimension: '3d', gridDepth: 5 })].map(b => why(plain, b)),
+      [['The cell grid is switched off.'], ['Agents are switched off.'], ['Max agents becomes 70.'], ['The agents are updated synchronously now.'], ['The size becomes 9 × 45.'], ['The size becomes 60 × 45 × 5.']]);
+    is('how cells run', [prop({ boundaryTreatment: 'constant' }), prop({ updateMode: 'asynchronous' }), prop({ asyncScheme: 'cyclic' }), prop({ skipIsolatedEmpty: { enabled: true } }), of({ variegatedCells: { enabled: true, sourceAttributeId: 'heat' } })].map(b => why(plain, b)),
+      [['The boundary becomes Constant.'], ['The cells are updated asynchronously now.'], ['The update scheme becomes Cyclic.'], ['The settings of Skip Isolated Empty Cells changed.'], ['The setup of the variegated cells changed.']]);
+    const more = [attribute('a', 'float'), attribute('b', 'float'), attribute('c', 'float')];
+    is('the lists', [of({ attributes: [...plain.attributes, ...more] }), of({ attributes: [] }), of({ attributes: [{ ...plain.attributes[0], type: 'integer' }] }), of({ agentAttributes: [...plain.agentAttributes, more[0]] }), of({ bondAttributes: [more[0]] }), of({ neighborhoods: [{ ...plain.neighborhoods[0], coords: [[1, 1]] }] }), of({ mappings: [] }), of({ indicators: [] })].map(b => why(plain, b)),
+      [['New attributes: “a”, “b” and 1 more.'], ['Removed attribute: “heat”.'], ['Changed attribute: “heat”.'], ['New agent attribute: “a”.'], ['New bond attribute: “a”.'], ['Changed neighborhood: “Moore”.'], ['Removed mapping: “Look”.'], ['Removed indicator: “Hot”.']]);
+    is('another order', why(of({ attributes: more }), of({ attributes: [more[1], more[0], more[2]] })), ['The order of the attributes changed.']);
+    const looks = useGlyph => ({ graphNodes: [{ id: 's', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'setCellLooks', config: { mappingId: 'v', useGlyph } } }] });
+    is('glyphs', [why(of(looks(false)), of(looks(true))), why(of(looks(true)), plain)], [['Cells show glyphs now, because of Set Cell Looks. *'], ['No rule shows glyphs in the cells any more. *']]);
+    is('another engine: chosen, and not', [M.rebuildCauses(M.withAgentSettings(plain), M.withAgentSettings(prop({ engine: 'wasm', useWasm: true }))), M.rebuildCauses(M.withAgentSettings(plain), M.withAgentSettings(plain), 'webgpu js')].map(l => l.map(x => x.text + (x.follows ? ' *' : ''))),
+      [['The cells run on WebAssembly now, no longer on Debug / Reference (JS).'], ['The cells run on Debug / Reference (JS) now, no longer on WebGPU. *']]);
+    is('what a run goes on with', [of({ attributes: [{ ...plain.attributes[0], name: 'warmth', description: 'x', max: 3 }] }), of({ centerBased: { ...plain.centerBased, momentum: 0.2, drag: 3 } }), of({ indicators: [{ ...plain.indicators[0], name: 'x' }] }), then(under('killAgent')), { ...plain }].map(b => why(plain, b)), [[], [], [], [], []]);
+  },
 };
 
 const SETTINGS = 'model/agentSettings.ts';
@@ -241,6 +279,11 @@ const CONTROLS = [
   breaks('file', 'saved and loaded', 'by hand after making it fit', SETTINGS, 'raw.motion ?? stored.motion', 'stored.motion'),
   breaks('old', 'gets the same settings', 'only the choices are written', SETTINGS, '    ...cfg,\n    ...(cfg.searchBins', '    enabled: true,\n    ...(cfg.searchBins'),
   breaks('models', 'each of them', 'the springs of a file are lost', SETTINGS, "springs = stored.bonds === 'physics' || !!kept", 'springs = !!kept'),
+  breaks('causes', 'motion', 'Motion is not looked at', 'simulator/rebuildCauses.ts', 'motionModeCode(a.centerBased) !== motionModeCode(b.centerBased) ||', ''),
+  breaks('causes', 'from the menu', 'a choice counts as following', 'simulator/rebuildCauses.ts', 'follows: !chosen });', 'follows: true });'),
+  breaks('causes', 'the lists', 'attributes of bonds are missing', 'simulator/rebuildCauses.ts', '!attrsStructurallyEqual(a.bondAttributes ?? [], b.bondAttributes ?? [])', 'false'),
+  breaks('causes', 'another engine', 'engines are missing', 'simulator/rebuildCauses.ts', 'let needed = startedEngines !== enginesKey(model);', 'let needed = false;'),
+  breaks('causes', 'what a run goes on with', 'any edit counts', 'simulator/rebuildCauses.ts', 'if (a.type !== b.type) return false;', 'if (a.type !== b.type || a.name !== b.name) return false;'),
   breaks('memory', 'fields only', 'fields for loose nodes', 'model/ruleScan.ts', 'all: nodesRunBy(nodes.filter(r => starts(r.data?.nodeType) === when), nodes, edges)', "all: when === 'often' ? [...nodes, { id: 'z', data: { nodeType: 'getAge' } }] : []"),
 ];
 

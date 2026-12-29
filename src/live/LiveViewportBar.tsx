@@ -12,11 +12,12 @@ interface Props {
   ruleStatus: LiveRuleStatus;
   /** The compile error / the reason, shown in the chip's tooltip. */
   ruleMessage: string;
+  /** Why the world has to be built again to apply what is held back. Empty: it goes on. */
+  rebuildCauses: string[];
   /** Apply whatever is being held back (also bound to Ctrl+Enter). */
   onApply: () => void;
-  /** What a rebuild would put on the board, resolved by the simulator's own
-   *  `resetDefaultMode` — the prompt has to name it, because "re-seed" and
-   *  "restore the saved board" are very different outcomes. */
+  /** What a rebuild would put on the board: a fresh seed and the saved board are very
+   *  different outcomes. */
   rebuildOutcome: string;
   /** RULE TRACE (P3) — what is being traced, already worded by the simulator
    *  (`Tracing cell (12, 34)`, `Tracing agent #7`, both joined with ` · `).
@@ -51,10 +52,12 @@ const CHIP: Record<LiveRuleStatus, { dot: string; label: string; cls: string; hi
   },
   rebuild: {
     dot: '⟳', label: 'Rebuild needed', cls: 'chipRebuild',
-    hint: 'A structural change (grid size, attributes, neighborhoods, capabilities…) needs the '
-      + 'world rebuilt, which re-seeds the board. Nothing has been applied yet.',
+    hint: 'The edit needs the world built again. Nothing has been applied yet.',
   },
 };
+
+/** More of them would cover the board. The chip's tooltip has all. */
+const SHOWN_CAUSES = 4;
 
 const icon = (children: React.ReactNode) => (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -112,7 +115,7 @@ const POLICY_TITLE =
  * the floating overlay panels.
  */
 export function LiveViewportBar({
-  locked, ruleStatus, ruleMessage, onApply, rebuildOutcome,
+  locked, ruleStatus, ruleMessage, rebuildCauses, onApply, rebuildOutcome,
   traceLabel = null, tracePaused = null, traceLost = null, onStopTrace,
 }: Props) {
   const layout = useSyncExternalStore(subscribeLiveLayout, getLiveLayout);
@@ -169,9 +172,9 @@ export function LiveViewportBar({
   const policy = POLICY[layout.applyPolicy];
   const canApply = ruleStatus === 'pending' || ruleStatus === 'rebuild';
   const showActions = canApply && !promptDismissed;
-  const chipTitle = ruleStatus === 'rebuild'
-    ? `${chip.hint}\n\nApplying it rebuilds the world — the board goes back to ${rebuildOutcome}.`
-    : (ruleMessage ? `${chip.hint}\n\n${ruleMessage}` : chip.hint);
+  const rebuilds = canApply && rebuildCauses.length > 0;
+  const outcome = `Applying it rebuilds the world: the board goes back to ${rebuildOutcome}.`;
+  const chipTitle = [chip.hint, ...(rebuilds ? [rebuildCauses.map(text => `• ${text}`).join('\n'), outcome] : ruleMessage ? [ruleMessage] : [])].join('\n\n');
 
   return (
     // `data-live-bar` is how `SimulatorView` finds this element to measure it
@@ -195,7 +198,7 @@ export function LiveViewportBar({
             type="button"
             className={`${styles.btn} ${styles.btnPrimary}`}
             onClick={onApply}
-            title={ruleStatus === 'rebuild'
+            title={rebuilds
               ? `Rebuild the world now — the board goes back to ${rebuildOutcome}. (Ctrl+Enter)`
               : 'Apply the pending edits to the running simulation. (Ctrl+Enter)'}
           >Apply</button>
@@ -211,6 +214,16 @@ export function LiveViewportBar({
             >Later</button>
           )}
         </>
+      )}
+      {/* What the question is about. Below the bar and as wide, so the bar does not grow. */}
+      {showActions && rebuilds && (
+        <div className={styles.causes} role="status" data-rebuild-causes>
+          {rebuildCauses.slice(0, SHOWN_CAUSES).map((text, i) => <div key={i}>{text}</div>)}
+          {rebuildCauses.length > SHOWN_CAUSES && (
+            <div title={rebuildCauses.slice(SHOWN_CAUSES).join('\n')}>And {rebuildCauses.length - SHOWN_CAUSES} more.</div>
+          )}
+          <div className={styles.causesEnd}>{outcome}</div>
+        </div>
       )}
       {/* Apply policy. Auto is today's behaviour (~100 ms after an edit);
           On demand holds the model→worker step until Apply / Ctrl+Enter.

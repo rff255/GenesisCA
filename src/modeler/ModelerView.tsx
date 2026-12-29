@@ -16,6 +16,7 @@ import { MappingsPanelContent } from './panels/MappingsPanelContent';
 import { PalettePanelContent } from './panels/PalettePanelContent';
 import type { PaletteHandle } from './panels/PalettePanelContent';
 import { VariegatedCellsPanelContent } from './panels/VariegatedCellsPanelContent';
+import { RebuildNotice } from './RebuildNotice';
 import { GraphEditorInner } from './vpl/GraphEditor';
 import { NodeExplorer } from './vpl/NodeExplorer';
 import type { NodeExplorerHandle } from './vpl/NodeExplorer';
@@ -447,6 +448,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
         <div className={styles.graphArea}>
           <div className={styles.graphEditorSlot}>
             <GraphEditorInner />
+            <RebuildNotice />
           </div>
           {/* RULE TRACE (P5) — the bottom drawer. LIVE ONLY (doctrine HIDE: the
               graph the panel annotates is only on screen here), and the panel

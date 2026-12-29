@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useModel } from '../../model/ModelContext';
 import type { PanelContentProps } from '../ModelerDetailContext';
 import { modelerUiState } from '../modelerUiState';
-import { SubTabs, PROPERTIES_TABS, type PropertiesTab } from './propertiesWidgets';
+import { OPEN_MODELER_PANEL_EVENT, SubTabs, PROPERTIES_TABS, type OpenModelerPanelDetail, type PropertiesTab } from './propertiesWidgets';
 import { PropertiesSetupTab } from './PropertiesSetupTab';
 import { PropertiesExecutionTab } from './PropertiesExecutionTab';
 import { PropertiesAgentsTab } from './PropertiesAgentsTab';
@@ -35,6 +35,12 @@ export function PropertiesPanelContent({ mode = 'list' }: PanelContentProps = {}
     if (!agentsOn && tab === 'agents') setTab('setup');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentsOn, tab]);
+  // Asked for from somewhere else while the panel is open.
+  useEffect(() => {
+    const onOpen = (e: Event) => { const to = (e as CustomEvent<OpenModelerPanelDetail>).detail?.propertiesTab; if (to) setTabState(to); };
+    window.addEventListener(OPEN_MODELER_PANEL_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_MODELER_PANEL_EVENT, onOpen);
+  }, []);
   if (mode === 'detail') return null;
   const shown: PropertiesTab = !agentsOn && tab === 'agents' ? 'setup' : tab;
   return (

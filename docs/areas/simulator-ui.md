@@ -678,7 +678,7 @@ next edit would compare the new model against the **already-changed** baseline, 
 come back `false`, and the deferred rebuild would be silently lost — the worker running a layout the
 model no longer describes, the exact baked-offset desync class the 25 comparisons exist to prevent.
 
-So **`needsFullInit` is computed against `appliedModelRef.current` — the last model actually pushed to
+(The comparisons are in [rebuildCauses.ts](src/simulator/rebuildCauses.ts).) So **`needsFullInit` is computed against `appliedModelRef.current` — the last model actually pushed to
 the worker — and that ref advances ONLY inside the two branches that really push** (the full reinit and
 the soft recompile, the latter *after* the last-good-rule gate). Consequences worth knowing:
 
@@ -729,9 +729,23 @@ a single-line `<input>`, so nothing is stolen. The capture-review modal still wi
 `needsFullInit` in Live sets `status: 'rebuild'` instead of terminating the worker. The chip reads
 `⟳ Rebuild needed` and offers **Apply** / **Later**; **Later** collapses the prompt to the bare chip
 (clicking the chip brings the buttons back) and changes **nothing** about the deferral, which lives in
-`appliedModelRef`. The Apply tooltip names what comes back — resolved from `resetDefaultMode`
-(`resetRestoresBoard` + `savedBoard`), the one resolver, as *"the saved board"* or *"a fresh seed from
-the Init Events"*.
+`appliedModelRef`.
+
+**Every rebuild says why** ([rebuildCauses.ts](src/simulator/rebuildCauses.ts)). `needsFullInit` IS
+`rebuildCauses(applied, model, engines).length > 0`: one table of [when it is a reason, what it is called].
+⚠ A new reason for another layout belongs in that table and nowhere else, so none can be without a sentence.
+Opening a model always rebuilds (`versionChanged`), whatever the table says: the same file opened twice differs in nothing.
+A cause is marked `follows` when it comes from an edit of something else ("Motion becomes Force, because of
+Apply Force"), and not when the user just chose it (a menu, a size, a new attribute).
+
+- **In Live** a card below the bar lists up to four causes, all of them are in the tooltip, and the last line
+  says what Applying it brings back: the saved board if it still fits (`boardFits`, the same test that arms it),
+  else a fresh seed, and that a saved board of another size goes from the model.
+- **In the background** nothing asks. A second after the last edit the causes that `follow` are told, compared
+  with the model before the first of these edits: over the graph in the Modeler, as a toast in the Simulator.
+  Nothing on loading a model, nor when the graphics card changes. Undo and redo are edits like any other.
+
+Test: `causes` in [verify-agent-settings.mjs](scripts/verify-agent-settings.mjs).
 
 ### UI-doctrine disposition (Phase 3 controls)
 

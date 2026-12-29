@@ -47,6 +47,8 @@ genesis-ca/
 │   │   ├── RightActivityBar.tsx     # Right ear-tab pills (Explorer + Palette, or Diagram)
 │   │   ├── PanelShell.tsx            # Panel wrapper (header + scrollable body)
 │   │   ├── ModelerView.tsx
+│   │   ├── RebuildNotice.tsx         # Over the graph: what an edit of a rule changed about the model, and that the simulation started again (+ .module.css)
+│   │   ├── rebuildNoticeState.ts     # Its text, which the simulator writes
 │   │   ├── ModelerDetailContext.tsx  # Per-panel detail selection (master-detail 2nd panel)
 │   │   ├── modelerUiState.ts          # Module-global snapshot of ModelerView panel/selection state (survives tab-switch unmount)
 │   │   ├── panels/                   # Panel content components
@@ -157,6 +159,7 @@ genesis-ca/
 │   │   └── LiveViewportBar.module.css
 │   ├── simulator/
 │   │   ├── runningModel.ts           # The model that the simulator works with: the last one whose rules compile; the model as compilers and worker get it
+│   │   ├── rebuildCauses.ts          # Why a changed model needs the worker started again, in words: the one table of reasons
 │   │   ├── SimulatorView.tsx         # Canvas rendering, zoom/pan, brush tool
 │   │   ├── glowGl.ts                 # WebGL2 halo accumulator for the 2D agent glow on the CPU-overlay path (ONE instanced draw into RGBA16F + one tonemap pass; the Canvas2D sprite path in SimulatorView is its fallback)
 │   │   ├── glowTone.ts               # The ONE definition of the glow tonemap (GLOW_TONE_EXPOSURE, the CPU log-encoding scale + transfer table) imported by every glow path
@@ -282,7 +285,7 @@ genesis-ca/
 │   ├── verify-nearby-in-events.mjs   # Nearby agents asked for in a Division Event and an agent Input Mapping: the real worker against a loop over all agents, JS + WASM, sync/async, 2D/3D, torus/bounded; source-mutation controls
 │   ├── verify-neighbor-search.mjs    # Agents find every neighbor for every radius: the real worker on JS / WASM / WebGPU against a plain loop, bins of every size, torus, moves, births, colors, trace, forces (also after a rule moved agents); source-mutation controls per engine; --write <file> for the page
 │   ├── neighbor-search-gpu-page.mjs  # On a real card, in a page of the dev server, one sitting: the search, full lists, and what reading back costs Particle Life
-│   ├── verify-agent-settings.mjs     # The settings of the agents that follow from the rules (agentSettings.ts), by hand and in files; source-mutation controls
+│   ├── verify-agent-settings.mjs     # The settings of the agents that follow from the rules (agentSettings.ts), by hand and in files; why an edit starts the world again (rebuildCauses.ts); source-mutation controls
 │   ├── verify-agent-effects.mjs      # Which numbers of the agents change a run, against the list the panel shows (agentEffects.ts); source-mutation controls
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card

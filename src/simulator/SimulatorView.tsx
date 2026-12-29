@@ -8,7 +8,6 @@ import { compileGraph, compileAgentGraph, type CompileResult, type PeriodicEvent
 import { compileAgents, compileCells, useRunningModel, withPipelineModel } from './runningModel';
 import { nothingHappens } from '../modeler/vpl/compiler/emptyStep';
 import { expandVectorAttributes, encodeAttrSets, decodeVectorFromValues } from '../modeler/vpl/compiler/vectorAttr';
-import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import { hasGlyphsInModel } from '../modeler/vpl/compiler/glyphsUsage';
 import { agentGraphUsesField, engineIndicators, ruleUse } from '../modeler/vpl/compiler/graphScans';
 import { agentGraphReadsEngineDensity } from '../modeler/vpl/compiler/densityExpand';
@@ -61,9 +60,11 @@ import { describeSweepMethodology } from '../model/reproducibility';
 import { diagnoseTargets, ENGINE_LABEL, REASON_CLASS_TAG } from '../model/targetDiagnosis';
 import { bondAttrsOf } from '../model/attributeScope';
 import { compileAgentGraphWasmForModel, isAgentGraphWasmSupported, buildAgentLayoutExtras } from '../modeler/vpl/compiler/agentWasm/compile';
+import { enablingValues, rebuildCauses } from './rebuildCauses';
+import { addRebuildNotice, setRebuildNotice } from '../modeler/rebuildNoticeState';
 import { bondReqSlotsForModel } from '../modeler/vpl/compiler/bondRequestQueue';
 import { agentUsesDivisionSibling, agentUsesDivisionRequests } from '../modeler/vpl/compiler/divisionUse';
-import { resolveAgentFieldGates, motionModeCode } from '../model/agentFieldGating';
+import { resolveAgentFieldGates } from '../model/agentFieldGating';
 import type { DividePartitionSpec } from '../modeler/vpl/compiler/dividePartition';
 import type { AgentLayoutExtras } from './engine/agentEngine';
 import { compileAgentGraphWebGPUForModel, isAgentGraphWebGPUSupported } from '../modeler/vpl/compiler/agentWebgpu/compile';
@@ -1737,6 +1738,14 @@ function embeddedBoardOf(model: CAModel): SimulationState | null {
   return (s.width != null && s.height != null && s.attributes != null && s.colors != null) ? s : null;
 }
 
+/** Does a snapshot come back when the world is built again with this size? It is laid out for one
+ *  W × H × D and one boundary. One from before the boundary was tracked fits every boundary. */
+function boardFits(s: SimulationState, model: CAModel, w: number, h: number, d: number): boolean {
+  const depth = s.gridDepth ?? s.depth ?? 1;
+  return depth === d && ((s.width == null && s.height == null) || (s.width === w && s.height === h))
+    && (!s.boundaryTreatment || s.boundaryTreatment === model.properties.boundaryTreatment);
+}
+
 // Parameterized Input Mappings — per-PARAMETER brush values, keyed by mapping id
 // then parameter key. Per-model (parameter keys are model-specific), so its own
 // localStorage entry, mirroring the Manual Brush exactly (D6): these are per-user
@@ -1999,21 +2008,6 @@ function referenceSourceFor(
 }
 
 
-/** Compare two attribute lists for STRUCTURAL changes only — the kind of changes
- *  that affect worker init (buffer layout, indicator ids, sub-attribute parent
- *  checks, variegated face-pattern lookup size, sentinel-cell defaults). Returns
- *  true when the only differences are in live-tunable fields that the running
- *  worker can absorb without a reinit:
- *    - name / description / hasBounds / min / max / symmetric: pure UI fields,
- *      never read by the worker.
- *    - tableValues: interaction-table data, pushed via updateInteractionTable.
- *      Lives outside the cell-attr / model-attr layout.
- *  The existing reference-equality check `prev.attributes === model.attributes`
- *  forced a reinit on EVERY updateAttribute (the reducer always rebuilds the
- *  array). That wiped the grid whenever a preset, Reset-to-Default, or in-panel
- *  interaction-table edit fired — even though none of those touch buffer layout.
- *  This structural compare keeps the existing "reinit on shape change" semantic
- *  while letting live-tunable updates flow through without disturbing the grid. */
 /** Serialize an Attribute to the worker's AttrDef shape (init + recompile). Shared
  *  by the cell-attribute and agent-attribute payloads so they never diverge.
  *  `agentAccess` rides cell attributes (drives the worker's fieldSpecs). `list` holds the
@@ -2032,69 +2026,9 @@ function toAttrDefMsg(a: Attribute, _i: number, list: Attribute[]) {
   };
 }
 
-/** `parentValues` plus the states of `parentGroups`. */
-function enablingValues(a: Attribute, list: Attribute[]): string[] | undefined {
-  return a.parentGroups?.length ? subAttrInfo(a, { attributes: list })?.parentValues : a.parentValues;
-}
-
-function attrsStructurallyEqual(prev: Attribute[], curr: Attribute[]): boolean {
-  if (prev === curr) return true;
-  if (prev.length !== curr.length) return false;
-  for (let i = 0; i < prev.length; i++) {
-    const a = prev[i]!, b = curr[i]!;
-    if (a === b) continue;
-    if (a.id !== b.id) return false;
-    if (a.type !== b.type) return false;
-    if (a.isModelAttribute !== b.isModelAttribute) return false;
-    if (a.defaultValue !== b.defaultValue) return false;
-    // A `vector` attr's dims drive its component count (2 vs 3 float buffers) — a
-    // change re-lays out the SoA, so it needs a full reinit. defaultValue usually
-    // changes alongside (the dropdown resets it), but guard the dims directly so a
-    // hand-edited file / independent-dims edit can't desync compiler vs worker.
-    if ((a.vectorDims ?? 2) !== (b.vectorDims ?? 2)) return false;
-    if (a.boundaryValue !== b.boundaryValue) return false;
-    // Generic Agent Platform: the agent field-access permission drives fieldSpecs
-    // (which cell attrs are threaded as `_field_` into the agent loop) — a change
-    // alters the agent loop signature, so it needs a full worker reinit.
-    if ((a.agentAccess ?? 'none') !== (b.agentAccess ?? 'none')) return false;
-    if (a.parentAttributeId !== b.parentAttributeId) return false;
-    if (a.undefinedValue !== b.undefinedValue) return false;
-    if (a.neighborhoodHintId !== b.neighborhoodHintId) return false;
-    // tagOptions order matters (face-pattern lookup keys + node-config tag indices)
-    const at = a.tagOptions, bt = b.tagOptions;
-    const al = at?.length ?? 0, bl = bt?.length ?? 0;
-    if (al !== bl) return false;
-    for (let j = 0; j < al; j++) if (at![j] !== bt![j]) return false;
-    // parentValues order matters (sub-attribute parent-check)
-    if (!a.parentGroups?.length !== !b.parentGroups?.length) return false;
-    const ap = enablingValues(a, prev), bp = enablingValues(b, curr);
-    const apl = ap?.length ?? 0, bpl = bp?.length ?? 0;
-    if (apl !== bpl) return false;
-    for (let j = 0; j < apl; j++) if (ap![j] !== bp![j]) return false;
-    // facePatternAssignments: compare as a key→value map
-    const fpaA = a.facePatternAssignments ?? {};
-    const fpaB = b.facePatternAssignments ?? {};
-    const fpaKeys = new Set([...Object.keys(fpaA), ...Object.keys(fpaB)]);
-    for (const k of fpaKeys) if (fpaA[k] !== fpaB[k]) return false;
-    // Lookup Table key sources: changing which palette / tag attribute an axis
-    // uses changes the table's dimensions → memory layout → requires full reinit.
-    if (JSON.stringify(a.rowKeySource) !== JSON.stringify(b.rowKeySource)) return false;
-    if (JSON.stringify(a.colKeySource) !== JSON.stringify(b.colKeySource)) return false;
-  }
-  return true;
-}
-
-/** Layout-affecting signature of the variegation config: the source attribute
- *  (drives facePatternLookup size) + each palette's label COUNT (drives the
- *  dimensions of any facePalette-keyed Lookup Table). A change here resizes
- *  wasmMemory regions, so it must force a full worker reinit rather than a soft
- *  recompile (which would leave stale-sized table views and crash on set()). */
-function variegatedLayoutKey(model: CAModel): string {
-  const v = model.variegatedCells;
-  if (!v?.enabled) return 'off';
-  const palettes = (v.facePalettes ?? []).map(p => `${p.id}:${p.labels.length}`).join(',');
-  return `${v.sourceAttributeId}|${palettes}`;
-}
+/** A notice about a rebuild comes this long after the last edit. */
+const REBUILD_NOTICE_MS = 1000;
+const NO_CAUSES: string[] = [];
 
 // Tiny chevron icons used by the viewer / transport bar collapse toggles. Inline
 // SVG (not Unicode glyphs) so the up and down variants are pixel-identical —
@@ -2442,10 +2376,11 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   //   rebuild — a STRUCTURAL edit is deferred; applying it re-seeds the board
   //
   // Outside Live this stays `ok` and the banner behaves exactly as it always has.
-  const [ruleState, setRuleState] = useState<{ status: LiveRuleStatus; message: string }>(
+  const [ruleState, setRuleState] = useState<{ status: LiveRuleStatus; message: string; causes?: string[] }>(
     { status: 'ok', message: '' });
   const ruleStateRef = useRef(ruleState); ruleStateRef.current = ruleState;
   const liveRef = useRef(live); liveRef.current = live;
+  const activeTabRef = useRef(activeTab); activeTabRef.current = activeTab;
   const liveLayoutState = useSyncExternalStore(subscribeLiveLayout, getLiveLayout);
   const applyPolicy = liveLayoutState.applyPolicy;
   const applyPolicyRef = useRef(applyPolicy); applyPolicyRef.current = applyPolicy;
@@ -9306,20 +9241,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // restore them.
     if (model.simulationState && !pendingSimStateRestore.current) {
       const s = model.simulationState;
-      // 3D Grid CA: include DEPTH in the match (a snapshot is laid out for a
-      // specific W×H×D). Without this a gridDepth edit slips through as
-      // "compatible", the stale snapshot is re-armed, and applySimulationState's
-      // adapt branch reverted the depth — the dimension-reset loop in 3D.
-      const sDepth = s.gridDepth ?? s.depth ?? 1;
-      const dimsMatch = (s.width == null && s.height == null)
-        ? sDepth === d3
-        : (s.width === w && s.height === h && sDepth === d3);
-      // Stored states from before boundary was tracked have no
-      // `boundaryTreatment` field — treat as compatible (don't pre-emptively
-      // drop them). Newer snapshots are stamped on save.
-      const boundaryMatch = !s.boundaryTreatment
-        || s.boundaryTreatment === model.properties.boundaryTreatment;
-      if (dimsMatch && boundaryMatch) {
+      if (boardFits(s, model, w, h, d3)) {
         pendingSimStateRestore.current = model.simulationState;
       } else {
         pendingSimStateRestore.current = null;
@@ -9743,6 +9665,24 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  new model, and a stale deferral would otherwise fire a rebuild against a
    *  model the user has since replaced. */
   const appliedGpuRef = useRef(gpu);
+  /** A rebuild that nobody was asked about, from the model before the first one of them. */
+  const noticeOwed = useRef<{ since: typeof model; engines: string; restarted: boolean } | null>(null);
+  const noticeOwedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Says it once the edits have stopped. What was changed back by then is not worth a word. */
+  const sayRebuildSoon = useCallback(() => {
+    if (noticeOwedTimer.current) clearTimeout(noticeOwedTimer.current);
+    noticeOwedTimer.current = setTimeout(() => {
+      const owed = noticeOwed.current, now = appliedModelRef.current;
+      noticeOwed.current = null;
+      if (!owed || !now) return;
+      const causes = rebuildCauses(owed.since, now, owed.engines).filter(cause => cause.follows);
+      if (causes.length === 0) return;
+      const texts = causes.map(cause => cause.text);
+      if (activeTabRef.current) showAgentNotice([...texts, ...(owed.restarted ? ['The simulation started again.'] : [])].join(' '), 'info', 8000);
+      else addRebuildNotice({ causes: texts, restarted: owed.restarted, setting: causes.find(cause => cause.setting)?.setting });
+    }, REBUILD_NOTICE_MS);
+  }, [showAgentNotice]);
+  useEffect(() => () => { if (noticeOwedTimer.current) clearTimeout(noticeOwedTimer.current); }, []);
   const appliedModelVersionRef = useRef(modelVersion);
   useEffect(() => {
     const prev = prevModelRef.current;
@@ -9767,95 +9707,11 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     const forceApply = liveApplyForceRef.current || versionChanged || gpuFlipped;
     liveApplyForceRef.current = false;
 
-    const needsFullInit = !applied || !workerRef.current
-      || applied.properties.gridWidth !== model.properties.gridWidth
-      || applied.properties.gridHeight !== model.properties.gridHeight
-      // 3D Grid CA (B2): depth/dimension change the lattice size (total = W*H*D)
-      // and the baked WASM/WebGPU `total` literal — a soft recompile would keep
-      // the stale W*H buffers, so force a full reinit.
-      || (applied.properties.gridDepth ?? 1) !== (model.properties.gridDepth ?? 1)
-      || (applied.properties.dimension ?? '2d') !== (model.properties.dimension ?? '2d')
-      || applied.properties.boundaryTreatment !== model.properties.boundaryTreatment
-      || applied.properties.updateMode !== model.properties.updateMode
-      || applied.properties.asyncScheme !== model.properties.asyncScheme
-      // C4 — compare the RESOLVED engines (cells and agents), not the raw mirror
-      // flags: under `engine: 'auto'` a graph edit can change which engine runs
-      // without touching a flag, and that MUST reinitialise (a soft recompile would
-      // keep the worker on the previous engine's buffers). Against what the worker
-      // was STARTED with, not against `applied`: without the graphics card the same
-      // model resolves to other engines than a moment ago.
-      || workerEngines.current !== enginesKey(model)
-      || !attrsStructurallyEqual(applied.attributes, model.attributes)
-      || variegatedLayoutKey(applied) !== variegatedLayoutKey(model)
-      || applied.neighborhoods !== model.neighborhoods
-      || applied.mappings !== model.mappings
-      // Glyph regions are allocated at init time; changing whether the model
-      // uses setCellGlyph requires re-laying out wasmMemory.
-      || hasGlyphsInModel(applied) !== hasGlyphsInModel(model)
-      // Bond-Graph Agents: toggling the Agents topology allocates / frees the
-      // agent engine; changing the SoA ceilings (maxAgents / maxBonds) resizes
-      // its arrays — both need a full reinit (a soft recompile keeps the stale
-      // store). Live force/bond params (handled via recompile / updateModelAttrs)
-      // do NOT force a reinit.
-      || !!applied.topologyMode?.agents !== !!model.topologyMode?.agents
-      // Toggling the CA-grid topology changes whether the worker builds the
-      // neighbour tables + runs the cell step — a structural reinit.
-      || (applied.topologyMode?.gridCells !== false) !== (model.topologyMode?.gridCells !== false)
-      // C9 / STEP 4 - the optional-field gates decide the agent SoA LAYOUT (which
-      // fields exist and therefore every offset after them), so a change is
-      // structural: a soft recompile would leave the store laid out one way and
-      // the freshly compiled module baking the other.
-      || JSON.stringify(resolveAgentFieldGates(applied)) !== JSON.stringify(resolveAgentFieldGates(model))
-      // C9 / STEP 6 - the motion mode is baked into the WASM force pass + the
-      // resident posCommit shader, so it is structural too.
-      || motionModeCode(applied.centerBased) !== motionModeCode(model.centerBased)
-      || (applied.centerBased?.maxAgents ?? 0) !== (model.centerBased?.maxAgents ?? 0)
-      // Compare the PROFILE-AWARE effective bond stride (STEP 3): the Bonds
-      // capability drops maxBonds to 0 WITHOUT changing `centerBased.maxBonds`, so
-      // toggling Bonds off must still force a full reinit — otherwise a soft
-      // recompile rebuilds the WASM agent module with the new (0) bond layout while
-      // the wasmBacked store keeps its old baked offsets → memory desync. Comparing
-      // `resolveMaxBonds` subsumes the old raw-maxBonds check (it captures both the
-      // config ceiling change AND the capability toggle).
-      || resolveMaxBonds(applied.centerBased) !== resolveMaxBonds(model.centerBased)
-      // P4: the STRUCTURAL REQUEST QUEUE stride IS the shape of the request arrays
-      // (and of the baked WASM / WGSL offsets), so a depth change — or ADDING the
-      // first Form / Break / Rewire Bond node to the graph, which flips the stride
-      // from the byte-identical 1 to D+1 — needs a full reinit, not a soft
-      // recompile (which would leave the store allocated against the old stride).
-      // `bondReqSlotsForModel` subsumes both (it is the one number every side bakes).
-      || bondReqSlotsForModel(applied) !== bondReqSlotsForModel(model)
-      // The Agent Update Mode (sync/async — independent of the grid's updateMode)
-      // changes the attribute-buffer allocation (double- vs single-buffered) in
-      // createAgentStore, so it needs a full reinit too.
-      || (applied.centerBased?.agentUpdateMode ?? 'async') !== (model.centerBased?.agentUpdateMode ?? 'async')
-      // Generic Agent Platform: the AGENT attribute set drives the agent SoA +
-      // the baked agent-WASM memory offsets — adding/removing/retyping one resizes
-      // the store, so it needs a full reinit (a soft recompile keeps the stale SoA).
-      || !attrsStructurallyEqual(applied.agentAttributes ?? [], model.agentAttributes ?? [])
-      // Graph-Rewriting Automata (P2): the BOND attribute set drives the RAGGED
-      // bond regions in the agent memory layout AND the `_bondAttr_<id>` ABI block.
-      // Adding / removing / RETYPING / REORDERING one changes both, so it needs a
-      // full reinit — a soft recompile would re-bake the module against a layout
-      // the live memory doesn't have (the baked-offset corruption class). Order
-      // matters (the regions are appended in list order), and `attrsStructurallyEqual`
-      // is index-wise, so a reorder is caught.
-      || !attrsStructurallyEqual(applied.bondAttributes ?? [], model.bondAttributes ?? [])
-      // Indicators are reserved exactly 8 bytes each in the baked wasmMemory
-      // layout (no headroom), with rngState / order / scratch immediately after.
-      // A soft recompile re-bakes the WASM module against the NEW indicator count
-      // but reuses the OLD-sized wasmMemory → the cachedIndicators view would
-      // overrun into rngState/order and the new module's baked offsets desync. So
-      // a change in the indicator COUNT forces a full reinit (rebuilds the layout
-      // + memory); same-count edits still ride the soft recompile + updateIndicators.
-      // (`engineIndicators`: a category that a rule reads has a place of its own.)
-      || engineIndicators(applied).length !== engineIndicators(model).length
-      // "Skip Isolated Empty Cells": the config drives the baked wasmMemory
-      // layout (the active-list region + the compact nbr tables) AND the step
-      // fn's signature — ANY change forces a full reinit so the module, memory,
-      // and worker active-set can never desync (a soft recompile would re-bake
-      // the module against a layout the live memory doesn't have).
-      || JSON.stringify(applied.properties.skipIsolatedEmpty ?? null) !== JSON.stringify(model.properties.skipIsolatedEmpty ?? null);
+    // `rebuildCauses` decides whether the worker can go on, and says why it cannot. A model that
+    // was just opened starts a new world, also when it needs the same memory as the last one.
+    const causes = applied && workerRef.current ? rebuildCauses(applied, model, workerEngines.current) : [];
+    const needsFullInit = !applied || !workerRef.current || versionChanged || causes.length > 0;
+    const causeTexts = causes.map(cause => cause.text);
 
     // ── LIVE (Phase 3) — the two DEFERRAL gates ─────────────────────────────
     // Both return WITHOUT touching `appliedModelRef`, so the very next run
@@ -9866,13 +9722,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       //    deliberately NOT touched — it also feeds undo/redo, the macro
       //    write-back and the dirty flag, all of which must stay live.
       if (applyPolicyRef.current === 'ondemand') {
-        setRuleState({ status: 'pending', message: 'Edits are waiting to be applied (Ctrl+Enter).' });
+        setRuleState({ status: 'pending', message: 'Edits are waiting to be applied (Ctrl+Enter).', causes: causeTexts });
         return;
       }
       // 2. A STRUCTURAL edit would terminate the worker and re-seed the board.
       //    In Live that must be asked, never done silently mid-run.
       if (needsFullInit) {
-        setRuleState({ status: 'rebuild', message: 'A structural change needs the world rebuilt.' });
+        setRuleState({ status: 'rebuild', message: '', causes: causeTexts });
         return;
       }
     }
@@ -9880,6 +9736,16 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // consumed now. Clearing it here (rather than in the compile reporter) is
     // what lets `reportRuleCompile` refuse to overwrite a live deferral.
     if (liveRef.current) setRuleState(s => (s.status === 'ok' ? s : { status: 'ok', message: '' }));
+
+    // In the background nobody was asked, so it is said afterwards.
+    if (versionChanged) { noticeOwed.current = null; setRebuildNotice(null); }
+    else if (applied && !liveRef.current && !gpuFlipped && causes.some(cause => cause.follows)) {
+      noticeOwed.current ??= { since: applied, engines: workerEngines.current, restarted: false };
+    }
+    if (noticeOwed.current) {
+      if (needsFullInit && generationRef.current > 0) noticeOwed.current.restarted = true;
+      sayRebuildSoon();
+    }
 
     if (needsFullInit) {
       workerRef.current?.terminate();
@@ -16875,13 +16741,12 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             locked={recording}
             ruleStatus={unfinished ? 'stale' : ruleState.status}
             ruleMessage={unfinished ? unfinished.error : ruleState.message}
+            rebuildCauses={(!unfinished && ruleState.causes) || NO_CAUSES}
             onApply={applyLiveChanges}
-            // `resetDefaultMode` is the ONE resolver for what a rebuild puts
-            // back — the prompt must name it, because "re-seed" and "restore the
-            // saved board" are completely different outcomes for the user.
-            rebuildOutcome={resetDefaultMode === 'restore'
-              ? 'the saved board'
-              : 'a fresh seed from the Init Events'}
+            // Not `resetDefaultMode`: a rebuild brings the saved board back whenever it fits.
+            rebuildOutcome={!savedBoard ? 'a fresh seed from the Init Events'
+              : boardFits(savedBoard, model, model.properties.gridWidth, model.properties.gridHeight, is3D ? Math.max(1, model.properties.gridDepth ?? 1) : 1) ? 'the saved board'
+              : 'a fresh seed from the Init Events. The saved board is removed from the model, as its size or boundary is another one'}
             traceLabel={traceChipLabel}
             tracePaused={tracePaused}
             traceLost={traceLost}
