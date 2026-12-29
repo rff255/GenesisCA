@@ -752,6 +752,7 @@ Apply Force"), and not when the user just chose it (a menu, a size, a new attrib
   size, as they did not choose that.
 - **An edit of the board alone** (`onlyBoardDiffers`) moves the baseline and does nothing else. Else On demand would
   let it wait, and the next rebuild would take it for a board that was just loaded, whose size wins.
+- **A full world** (`agentOverflow`, → `agent-engine.md`) comes over the graph too, with a link to its number.
 - **A board that does not fit the bonds** arrives as `boardNote` from the worker and is told once per board.
 
 Tests: `causes` in [verify-agent-settings.mjs](scripts/verify-agent-settings.mjs);

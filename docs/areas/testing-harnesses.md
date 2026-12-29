@@ -1,6 +1,6 @@
 # Verification harnesses (`scripts/*.mjs`)
 
-> Area doc for **GenesisCA**. The project's regression net: 90 Node harnesses that run the SHIPPED
+> Area doc for **GenesisCA**. The project's regression net: 92 Node harnesses that run the SHIPPED
 > modules (esbuild-bundled where needed) rather than re-implementations. Generated from the script
 > headers on 2026-09-06 — regenerate rather than hand-editing when scripts are added.
 >
@@ -59,6 +59,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `verify-kelp-war-machine.mjs` | THE TWO KELP WARS of the library, one as a graph and one as a state diagram, and a plain JS rule agree on every cell after every generation. On a real card: `kelp-war-gpu-page.mjs`. |
 | `verify-agent-webgpu-step.mjs` | ONE WHOLE GENERATION OF THE AGENTS ON WEBGPU — upload, rules, forces, reading back, bonds and divisions, in the real worker on `gpu-on-cpu.mjs`, against JS, WebAssembly and an own calculation. |
 | `verify-async-order.mjs` | THE ROW OF RANDOM NUMBERS IN THE WORKER — which cell comes when, and who draws which number, the same on every engine. |
+| `verify-agent-limit.mjs` | A WORLD THAT IS FULL IS TOLD ONCE — every way to make agents, and bonds without room, in the real worker on JS, WASM and WebGPU: what is said in 100 generations, again after Reset, and nothing while there is room. |
 | `verify-nearby-in-events.mjs` | NEARBY AGENTS OUTSIDE THE AGENTS' STEP — in a Division Event and while painting, both daughters and agents that were moved are found where they are now. |
 | `verify-neighbor-search.mjs` | AGENTS FIND EVERY NEIGHBOR, FOR EVERY RADIUS — Nearby, In View (also its list) and Hemifield (counts and lists), Census, Density, in the real worker on JS, WebAssembly and WebGPU, against a plain loop: a radius per agent, larger and smaller than the bins, negative, not a number, around and outside a torus, 2D and 3D; after a rule moved agents; newborns; colors; the Rule Trace; forces equal to all pairs, and action equal to reaction; the forces after a rule that moved or enlarged agents, against the same step added up by hand (bins, charge, density, hard collision, several rounds of forces and what is near in each, whole batches). Bins of another size give the same result, and a run takes a new size only when it starts (`sizes`). The controls take one thing out per engine. On a real card: `neighbor-search-gpu-page.mjs`. |
 | `verify-search-radii.mjs` | HOW FAR A MODEL'S RULES LOOK FOR AGENTS, as `searchRadii.ts` knows it — where a radius can come from, every node that searches, each event, macros per use, formulas and graphs of a state diagram (also while it has an error), where each search is found; the mark in new files, old files as they were, the number for older apps. |
@@ -171,6 +172,7 @@ the `stepped` with your `reqId` and check that `generation` went up by the count
 |---|---|
 | `wgsl-on-cpu.mjs` | Translates a compute shader to JS, so that Node can run it. It calculates in f64; with `rough` every step is rounded to f32, and divisions and roots are off by as much as a card may be. Use it where a margin for rounding is what is tested. |
 | `gpu-on-cpu.mjs` | A graphics device for Node on top of it, enough for the simulation worker to run whole generations, also whole batches of agents on the card. ⚠ After Reset the agents run on JS until their engine is there again: wait for `agentEngineActive`, or a case about WebGPU says nothing. The same for WebAssembly, which is there some milliseconds later, while the diagnostics already name it: let the JavaScript of the rule throw, as `verify-neighbor-search.mjs` does. Finds what the shader writes and nobody reads back. |
+| `run-model.mjs` | A whole model compiled as the app does it and run by the real worker on JS, WASM or WebGPU (`gpu-on-cpu.mjs`): `load(edits)`, `start(M, model, engine)`, then `reset`, `step(n)`, `state()`, `notes()`. It waits for the engine that was asked for. |
 | `wgsl-names.mjs` | Names a shader uses outside their block, and assignments between unlike types: a driver rejects both, a translation does not notice. |
 | `search-models.mjs` | Small models whose rules look for agents: nodes and wires in a line each, macros, a diagram. |
 | `state-machine-interpreter.mjs`, `model-machine-interpreter.mjs` | What a machine means, written without the compilers. The right answer in the state-machine harnesses, in Node and in the app. |

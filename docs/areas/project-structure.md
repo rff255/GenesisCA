@@ -295,6 +295,8 @@ genesis-ca/
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
 │   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card
+│   ├── verify-agent-limit.mjs       # A full world is told once per start: every way to make agents, the real worker on three engines; source-mutation controls
+│   ├── run-model.mjs                # Shared by harnesses: a whole model run by the real worker on JS, WASM or WebGPU (gpu-on-cpu.mjs)
 │   ├── search-models.mjs             # Shared by both: small models whose rules look for agents
 │   ├── verify-full-lists.mjs         # A list of agents that is full on the card: the real worker goes on in JavaScript, compared with a run there from the start; source-mutation controls; --write <file> for the page
 │   ├── wgsl-names.mjs               # Shared by harnesses: names a WGSL shader uses outside the block that declares them (a real card rejects those; Node cannot tell)

@@ -84,7 +84,7 @@ async function check(entry, engine) {
   // Which bonds go to which one hangs on the last digits of the positions, so it cannot be
   // foretold for the card's shorter numbers.
   let skipped = false;
-  const listen = e => { if (e.data.type === 'error') errors.push(e.data.message); if (e.data.type === 'agentOverflow' && /during division/.test(e.data.message)) skipped = true; };
+  const listen = e => { if (e.data.type === 'error') errors.push(e.data.message); if (e.data.type === 'agentOverflow' && /^There is room for/.test(e.data.message)) skipped = true; };
   worker.addEventListener('message', listen);
   try {
     const { gridWidth: W, gridHeight: H, gridDepth: D } = model.properties;

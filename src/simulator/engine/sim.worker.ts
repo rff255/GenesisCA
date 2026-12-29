@@ -1218,15 +1218,45 @@ let agentPeriodicFns: Array<{ period: number; phase: number; fn: Function }> = [
  *  `runAgentStep` clears the per-step created list at the top + leak-sweeps it after. */
 const spawnCreatedSet = new Set<number>();
 const spawnCreatedList: number[] = [];
+let createRefused = false;
 const agentBehaviourCreate = (bx: number, by: number, bz: number, br: number): number => {
   const s = agentStore; if (!s) return -1;
-  if (s.highWater >= s.maxAgents) return -1;   // overflow ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ -1; downstream Set/Add no-op
+  if (s.highWater >= s.maxAgents) { createRefused = true; return -1; }   // overflow ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ -1; downstream Set/Add no-op
   const id = s.highWater++;
   initAgentSlot(s, id, bx, by, bz || 0, br || cbNum(centerBasedConfig!, 'defaultRadius'), id);
   s.alive[id] = 0;                             // STAGE (un-committed until Add To World)
   spawnCreatedSet.add(id); spawnCreatedList.push(id);
   return id;
 };
+/** What a rule could not do for want of room is said ONCE for each start of the world, as it
+ *  would be said in every generation. A new world, Reset, a loaded board and "clear all agents"
+ *  forget it. The message has no numbers that change, so the same thing is the same text. */
+const toldFull = new Set<string>();
+type AgentLimit = 'maxAgents' | 'maxBonds' | 'bondRequestDepth';
+function tellFull(message: string, setting: AgentLimit): void {
+  if (toldFull.has(message)) return;
+  toldFull.add(message);
+  self.postMessage({ type: 'agentOverflow', message, setting });
+}
+/** The same after an action of the user, who gets an answer every time. */
+const answerFull = (message: string): void => self.postMessage({ type: 'agentOverflow', message, setting: 'maxAgents' satisfies AgentLimit, byHand: true });
+const count = (n: number): string => n.toLocaleString('en-US');
+const fullText = (s: AgentStore): string => `There is room for ${count(s.maxAgents)} agents, and all of it is used. No new agents are made while it is full.`;
+/** Create Agent in a step, a periodic event or the brush never takes the place of an agent that is
+ *  gone. Division, the init event and paste do. */
+function noRoomText(s: AgentStore): string {
+  return s.liveCount >= s.maxAgents ? fullText(s)
+    : `All ${count(s.maxAgents)} places for agents were used, also by agents that are gone now. Create Agent takes a new place each time, so it makes no more agents until a Reset.`;
+}
+const leftOutText = (s: AgentStore, n: number, what: string): string =>
+  `There is room for ${count(s.maxAgents)} agents, and all of it is used. ${n === 1 ? '1 agent was' : `${count(n)} agents were`} not ${what}.`;
+const queueText = (s: AgentStore, who: string): string =>
+  `The bonds of an agent can change ${s.bondReqSlots === 2 ? 'once' : `${s.bondReqSlots - 1} times`} in one step, and ${who} asked for more. The rest is left out.`;
+/** After the rules of a step or an event ran: did Create Agent find no place? */
+function tellIfRefused(s: AgentStore): void {
+  if (createRefused) tellFull(noRoomText(s), 'maxAgents');
+  createRefused = false;
+}
 const agentBehaviourAddToWorld = (id: number): void => {
   const s = agentStore; if (!s) return;
   // Only commit ids THIS step's Create Agent staged (an arbitrary wired id must not
@@ -1570,6 +1600,7 @@ function initAgents(): void {
   // The per-step hash references the OLD store's scratch arrays ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â never hand it
   // to a colour pass built over the fresh store (stale ids up to the old maxAgents).
   currentAgentHash = null;
+  toldFull.clear(); createRefused = false;
   if (!agentsEnabled || !centerBasedConfig) { agentStore = null; agentBehaviourWasmFn = null; agentForcePassWasmFn = null; return; }
   // AW-MEM (PR6a/PR6b-1): back the store on a WebAssembly.Memory (views at baked
   // offsets) when the agent target is 'wasm' (so the WASM behaviour loop reads/
@@ -1703,7 +1734,9 @@ function initAgents(): void {
         specs.push({ x: ox + (i % cols) * spacing, y: oy + Math.floor(i / cols) * spacing, radius: r });
       }
     }
-    seedAgents(agentStore, specs, r);
+    if (seedAgents(agentStore, specs, r).length < seedCount) {
+      tellFull(`Seed count is ${count(seedCount)}, and there is room for ${count(agentStore.maxAgents)} agents. The rest is left out.`, 'maxAgents');
+    }
   }
   clampAgentDt();
 }
@@ -2013,7 +2046,7 @@ function runAgentInit(): void {
       if (r && w && r !== w) for (let i = 0; i < s.highWater; i++) r[i] = w[i]!;
     }
   }
-  if (overflowed) self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached during Init Event (maxAgents=${s.maxAgents}). Some Create Agent calls were skipped.` });
+  if (overflowed) tellFull(fullText(s), 'maxAgents');
 }
 
 /** How a single-agent function (Division Event, Input Mapping) finds nearby agents:
@@ -2247,8 +2280,7 @@ function makeBrushSpawnClosures(s: AgentStore) {
 /** One-shot capacity notice for a brush-driven spawn (the Init Event's message,
  *  reworded for the gesture that caused it). */
 function postAgentOverflow(): void {
-  const s = agentStore;
-  self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached (maxAgents=${s?.maxAgents ?? 0}). Some Create Agent calls in the brush graph were skipped.` });
+  if (agentStore) answerFull(noRoomText(agentStore));
 }
 
 function drainBrushKillRequests(s: AgentStore): number {
@@ -2695,6 +2727,7 @@ function runAgentStep(): void {
   // (still staged at alive=0). freeStagedSlot pushes it to the free-list, where the
   // structural phase (division) or the next Reset reclaims it. The common
   // Create ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ configure ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ Add sequence stages nothing, so this is usually a no-op.
+  tellIfRefused(s);
   for (const id of spawnCreatedList) {
     if (!s.alive[id]) { freeStagedSlot(s, id); continue; }
     // The force pass does not visit a new agent, so the position commit below would
@@ -3841,7 +3874,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
     const rb = await readbackAgentStep(rt, s, gpuMotionMode !== 0);   // x/y (from xNext/yNext) + vx/vy/radius/density/age + attrsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢attrWrite + requests + colours + spawn reconcile + stop
     // Nothing of this generation was used yet: the caller computes it in JavaScript instead.
     if (rb.listFull) { goOnWithoutCard(); return false; }
-    if (rb.spawnOverflow) self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached during a Behavior spawn (maxAgents=${s.maxAgents}). Some Create Agent calls were skipped.` });
+    if (rb.spawnOverflow) tellFull(noRoomText(s), 'maxAgents');
     // Merge the GPU Stop Event into the shared stopFlag (first-match); drainAgentStop
     // in the batch loop reads stopFlag[0] BEFORE the cell step resets it.
     if (rb.agentStop !== 0 && (stopFlag[0] ?? 0) === 0) stopFlag[0] = rb.agentStop;
@@ -3939,7 +3972,7 @@ function runAgentStructuralPhase(): void {
   // invariant harness exercises the shipped code, not a copy; here we only
   // surface the overflow notice.
   if (drainAgentBondRequests(s, lambda)) {
-    self.postMessage({ type: 'agentOverflow', message: `Bond request queue full (depth ${s.bondReqSlots - 1}). Some Form / Break / Rewire Bond requests were dropped this step. Raise "Bond requests / agent / step" under Properties > Agents > Limits and solver.` });
+    tellFull(queueText(s, 'its rule'), 'bondRequestDepth');
   }
 
   // 1b. Death ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â recycle killed agents (breaks all bonds + bumps the epoch).
@@ -3953,7 +3986,7 @@ function runAgentStructuralPhase(): void {
   //     one-shot notice. The divisionEvent graph (if any) reassigns daughter
   //     attributes; collect (mother, daughterA, daughterB) for it.
   const divideEvents: Array<{ mother: number; a: number; b: number; axisX: number; axisY: number }> = [];
-  let divideOverflow = false;
+  let noRoom = false, noBonds = false;
   const outAxis: number[] = [0, 0, 0];
   for (let i = 0; i < hw; i++) {
     if (!alive[i] || !s.divideRequest[i]) continue;
@@ -3969,15 +4002,18 @@ function runAgentStructuralPhase(): void {
     const partition = agentDividePartitions[s.divideRequest[i]! - 1] ?? DEFAULT_DIVIDE_PARTITION;
     s.divideRequest[i] = 0;
     const newId = divideAgent(s, i, axisX, axisY, axisZ, asym, lambda, torus, W, H, D, outAxis, partition);
-    if (newId < 0) { divideOverflow = true; continue; }
+    if (newId < 0) {
+      if (newId === -2) noBonds = true;
+      else if (s.liveCount >= s.maxAgents) noRoom = true;
+      continue;
+    }
     // Stamp the RESOLVED axis (engine eigensolve or the explicit override) onto
     // both daughters so the divisionEvent's `divideAxisZ` buffer reads it (3D).
     if (is3d) { s.divideAxisZ[i] = outAxis[2]!; s.divideAxisZ[newId] = outAxis[2]!; }
     divideEvents.push({ mother: i, a: i, b: newId, axisX: outAxis[0]!, axisY: outAxis[1]! });
   }
-  if (divideOverflow) {
-    self.postMessage({ type: 'agentOverflow', message: `Agent or bond capacity reached during division (maxAgents=${s.maxAgents}, maxBonds=${s.maxBonds}). Some divisions were skipped.` });
-  }
+  if (noRoom) tellFull(fullText(s), 'maxAgents');
+  if (noBonds) tellFull(`There is room for ${s.maxBonds} bond${s.maxBonds === 1 ? '' : 's'} at each agent. An agent whose division needs more does not divide.`, 'maxBonds');
   if (divideEvents.length > 0) {
     runDivisionEvent(divideEvents);
     // 1d. D4 — the SECOND drain: apply the structural requests the DIVISION
@@ -4002,7 +4038,7 @@ function runAgentStructuralPhase(): void {
       // Disambiguated from the step-1 notice (Impact Map §5.7): the same
       // sentence twice in one step reads as a bug, and the two passes have
       // different causes and different fixes.
-      self.postMessage({ type: 'agentOverflow', message: `Bond request queue full during division events (depth ${s.bondReqSlots - 1}). Some Form / Break / Rewire Bond requests issued by the Division Event were dropped this step. Raise "Bond requests / agent / step" under Properties > Agents > Limits and solver.` });
+      tellFull(queueText(s, 'the Division Event'), 'bondRequestDepth');
     }
   }
 
@@ -6647,21 +6683,17 @@ function runAgentPeriodicEvents(): boolean {
   // traced Create Agent records a request and spawns nothing (I2).
   traceDuePeriodicRoots('agent', () => buildAgentInitArgs(s, agentBehaviourCreate, agentBehaviourAddToWorld, s.highWater));
   let ran = false;
-  let overflowed = false;
   for (const p of agentPeriodicFns) {
     if (generation % p.period !== p.phase) continue;
     if (!ran) { spawnCreatedList.length = 0; spawnCreatedSet.clear(); }
     ran = true;
     const seedBase = s.highWater;   // the seedIndexBase value-out, per firing
-    const hwBefore = s.highWater;
     try {
       (p.fn as (...a: unknown[]) => void)(
         ...buildAgentInitArgs(s, agentBehaviourCreate, agentBehaviourAddToWorld, seedBase));
     } catch (e) {
       self.postMessage({ type: 'error', message: '[agents] periodic event failed: ' + ((e instanceof Error) ? e.message : String(e)) });
     }
-    // A Create that returned -1 (the ceiling) leaves highWater pinned at maxAgents.
-    if (s.highWater >= s.maxAgents && hwBefore >= s.maxAgents) overflowed = true;
   }
   if (!ran) return false;
   // Leak sweep: free any Created-but-not-Added slot (still staged at alive=0).
@@ -6675,9 +6707,7 @@ function runAgentPeriodicEvents(): boolean {
   }
   // The CPU store moved — the next GPU dispatch must re-upload it.
   agentGpuUploadPending = true;
-  if (overflowed) {
-    self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached during a Periodic Event (maxAgents=${s.maxAgents}). Some Create Agent calls were skipped.` });
-  }
+  tellIfRefused(s);
   return true;
 }
 
@@ -10451,7 +10481,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         const dr = cbNum(centerBasedConfig, 'defaultRadius');
         const ids = seedAgents(agentStore, msg.agents.map(a => ({ x: a.x, y: a.y, z: a.z, radius: a.radius, lineage: a.lineage })), dr);
         if (ids.length < msg.agents.length) {
-          self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached (maxAgents=${agentStore.maxAgents}). ${msg.agents.length - ids.length} agent(s) not created.` });
+          answerFull(leftOutText(agentStore, msg.agents.length - ids.length, 'added'));
         }
         // PR3 seed config: write the per-attribute initial values onto each new
         // agent (read + write buffers ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â single-buffer, so they alias, but mirror
@@ -10469,7 +10499,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       if (agentStore) {
         const id = allocAgentSlot(agentStore);
         if (id < 0) {
-          self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached (maxAgents=${agentStore.maxAgents}).` });
+          answerFull(leftOutText(agentStore, 1, 'added'));
         } else {
           initAgentSlot(agentStore, id, msg.x, msg.y, msg.z ?? 0, msg.radius ?? cbNum(centerBasedConfig, 'defaultRadius'), id);
           runAgentColorPass();
@@ -10542,6 +10572,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
     case 'clearAgents': {
       activeViewer = msg.activeViewer; syncActiveViewerToMemory();
       if (agentStore) clearAgents(agentStore);
+      toldFull.clear();
       sendColors();
       break;
     }
@@ -10589,7 +10620,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           if (a.sets && a.sets.length > 0) applyAgentSets(s, [id], a.sets);
         }
         if (dropped > 0) {
-          self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached (maxAgents=${s.maxAgents}). ${dropped} agent(s) not pasted.` });
+          answerFull(leftOutText(s, dropped, 'pasted'));
         }
         runAgentColorPass();
       }
@@ -11207,6 +11238,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         try {
           const leftOut = deserializeAgentStore(agentStore, msg.agents);
           self.postMessage({ type: 'boardNote', text: leftOut });
+          toldFull.clear();
           takeSearchReach();
           agentStoreStale = false;
           tryCardAgain();

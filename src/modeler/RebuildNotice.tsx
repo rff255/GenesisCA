@@ -4,9 +4,11 @@ import { getRebuildNotice, setRebuildNotice, subscribeRebuildNotice } from './re
 import styles from './RebuildNotice.module.css';
 
 const SHOWN_MS = 12000;
+/** The rows that are not among those that follow from the rules. */
+const LIMITS = ['maxAgents', 'maxBonds', 'bondRequestDepth'];
 
-/** What an edit of the rules changed about the model as a whole, over the canvas: "Motion
- *  becomes Force, because of Apply Force". It goes by itself, but not under the mouse. */
+/** What the simulator has to say while the Modeler is open, over the canvas: what an edit of the rules
+ *  changed about the model as a whole ("Motion becomes Force, because of Apply Force"), or that the world is full. It goes by itself, but not under the mouse. */
 export function RebuildNotice() {
   const notice = useSyncExternalStore(subscribeRebuildNotice, getRebuildNotice);
   const [held, setHeld] = useState(false);
@@ -26,7 +28,7 @@ export function RebuildNotice() {
         {setting && (
           <button
             type="button" className={styles.link} title="Open Properties, Agents"
-            onClick={() => { openModelerPanel('properties', 'agents'); setTimeout(() => showSetting('agents.rules', setting)); setRebuildNotice(null); }}
+            onClick={() => { openModelerPanel('properties', 'agents'); setTimeout(() => showSetting(LIMITS.includes(setting) ? 'agents.limits' : 'agents.rules', setting)); setRebuildNotice(null); }}
           >Show in Properties ›</button>
         )}
       </div>

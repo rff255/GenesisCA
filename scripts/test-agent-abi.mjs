@@ -698,7 +698,7 @@ function checkInputMapping(label, model, mappingId) {
     '[T4 src] the SECOND drain is gated on the shipped D4 flag');
   ok((worker4.match(/drainAgentBondRequests\(s, lambda\)/g) || []).length === 2,
     '[T4 src] there are exactly TWO drains in the structural phase');
-  ok(/queue full during division events/.test(worker4),
+  ok(/queueText\(s, 'the Division Event'\)/.test(worker4),
     '[T4 src] the second drain overflow notice is disambiguated from the first');
   ok(/buildDivisionArgs\(s, ev\.a, 0, ev\.axisX, ev\.axisY, ev\.b, nearby\)/.test(worker4)
     && /buildDivisionArgs\(s, ev\.b, 1, ev\.axisX, ev\.axisY, ev\.a, nearby\)/.test(worker4),

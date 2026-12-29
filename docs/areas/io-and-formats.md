@@ -90,7 +90,7 @@ Most published CA patterns are written as character art (Life `.`/`O`, Wireworld
 
 ### Flavour A — Agents (`pasteAgents`, an EXISTING message — no new agent seam)
 One CSV row per agent. Each column gets a target (`ignore` / `x,y,z,vx,vy,vz,radius` / an agent attribute / a **vector component** `facing.x`), auto-mapped from the header by normalised name (`Pos X` ≡ `pos_x` ≡ `x`), always overridable. A **vector** agent attribute contributes one target PER COMPONENT keyed by its real `_vx/_vy/_vz` component id (`vectorComponentIds`) — the store never holds a packed vector. **A row with no parseable x AND y is SKIPPED** (an agent without a position is meaningless); every other miss defaults + counts.
-- Replace clears first via `clearAgents`; Append does not. Out-of-bounds positions are wrapped/clamped **by the worker** (`pasteAgents` already does it per `torus`); the dialog only reports the count. Overflow past `maxAgents` surfaces the worker's existing `agentOverflow` notice.
+- Replace clears first via `clearAgents`; Append does not. Out-of-bounds positions are wrapped/clamped **by the worker** (`pasteAgents` already does it per `torus`); the dialog only reports the count. Overflow past `maxAgents` gets an answer from the worker (`agentOverflow`).
 - **Compile-target-agnostic BY CONSTRUCTION**: `pasteAgents` allocates through the engine primitives (`allocAgentSlot`/`initAgentSlot`/`applyAgentSets`) and sits in `AGENT_GPU_DEFER_TYPES` (deferred during a GPU batch + invalidates the resident GPU copy).
 
 ### Flavour B — the CA grid (`importGridValues`, the ONE new worker message)

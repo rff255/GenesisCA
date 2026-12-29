@@ -28,6 +28,8 @@ const FAULTS = [
   [SIM, "{ status: 'rebuild', message: '', causes: causeTexts }", "{ status: 'rebuild', message: '', causes: causeTexts.slice(0, 1) }", ['the question in Live']],
   [ENGINE, 'dst as Float64Array)[i * to + k]', 'dst as Float64Array)[i * from + k]', ['a board with other room']],
   [SIM, 'if (msg.refused) setCompileError(text);', '', ['a board with other room']],
+  [SIM, 'experimentToldRef.current.add(text);', '', ['a full world']],
+  [SIM, 'restarted: false, setting });', 'restarted: false });', ['a full world']],
   [SIM, "else if (!msg.refused) showAgentNotice(text, 'warning', 8000);", '', ['a file and a preset', 'the saved board in Live', 'the exported page']],
   [SIM, 'versionChanged || causes.length > 0', 'causes.length > 0', ['the same file twice']],
   [SIM, 'boardNow && boardFitsModel(boardNow, model) ?', 'boardNow && !boardFitsModel(boardNow, model) ?', ['the saved board in Live', 'another size in Live']],
@@ -402,6 +404,25 @@ async function run(fault, only) {
     const [more, less, few] = [await at(9), await at(2), await at(1)];
     const all = b => b.bonds === 24 && b.partners === was.partners && b.agents === 24 && b.red === '';
     return wrong([[all(more), `room for 9: ${JSON.stringify(more)}`], [all(less), `room for 2: ${JSON.stringify(less)}`], [/are not loaded\. The board has agents with 2 bonds, and the model has room for 1 at each agent\. Raise "Max bonds \/ agent"/.test(few.red), `room for 1: "${few.red}"`]]);
+  });
+  await check('a full world', async () => {
+    const full = file(['push'], { maxAgents: 20 }), g = graph('o');
+    const first = g.node('experiment'), again = g.node('loop', {}, { count: 3 }), reset = g.node('ovResetBoard'), run = g.node('ovRunGenerations', {}, { count: 2 });
+    g.wire('flow', [first, 'do'], again, 'do'); g.wire('flow', [again, 'body'], reset, 'do'); g.wire('flow', [reset, 'next'], run, 'do');
+    const start = () => app.eval(() => window.__simWorker.postMessage({ type: 'reset', activeViewer: '' })).then(() => app.sleep(400));
+    await app.load({ ...full, overseerConfig: { enabled: true }, overseerGraphNodes: g.nodes, overseerGraphEdges: g.edges }); await app.mode('Modeler'); await start();
+    const over = await notice();
+    await button('Show in Properties ›'); await app.sleep(300);
+    const shown = await app.has('css:[data-setting="maxAgents"]');
+    await app.mode('Simulator');
+    // The same text again changes nothing on the page but how long it stays.
+    await app.eval(() => { window.__told = 0; const later = window.setTimeout; window.setTimeout = (f, ms, ...more) => { if (ms === 8000) window.__told++; return later(f, ms, ...more); }; });
+    await start();
+    const toast = await text('[data-notice-severity]');
+    await app.click('Overseer Experiments'); await app.sleep(300); await button('▶ Run Experiment'); await app.sleep(1500);
+    const inRuns = await app.eval(() => window.__told) - 1, ended = (await board()).generation;
+    const what = 'Seed count is 24, and there is room for 20 agents. The rest is left out.';
+    return wrong([[over.includes(what), `over the graph: "${over}"`], [shown, 'the link'], [toast.includes(`${what} “Max agents” is in Properties > Agents > Limits and solver.`), `in the Simulator: "${toast}"`], [inRuns === 1 && ended === 2, `an experiment tells it ${inRuns} times, generation ${ended}`]]);
   });
   await check('the exported page', async () => {
     const { file: board0 } = await bonded(), own = JSON.stringify(file(['push'], {}, { simulationState: board0 }));

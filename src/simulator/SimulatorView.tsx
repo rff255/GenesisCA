@@ -1333,6 +1333,8 @@ const EMPTY_AGENT_RINGS: ReadonlyArray<{ x: number; y: number; z: number; radius
  *  Short enough that the crisp re-attach lands as soon as the user stops. */
 const LAYOUT_RESIZE_SETTLE_MS = 140;
 
+/** The labels in Properties › Agents of what the worker says is full. */
+const AGENT_LIMIT_LABELS: Record<string, string> = { maxAgents: 'Max agents', maxBonds: 'Max bonds / agent', bondRequestDepth: 'Bond requests / agent / step' };
 /** Severity of a transient simulator toast. `warning` is the historical amber
  *  ⚠ (something went wrong, was skipped, or degraded); `info` is the calm blue
  *  ⓘ already used by the end-condition notice (a confirmation or a hint —
@@ -3826,6 +3828,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       },
     });
     overseerRuntimeRef.current = rt;
+    experimentToldRef.current.clear();
     overseerRunningRef.current = true;
     setOverseerRunning(true);
     publishOverseerRunning(true);
@@ -7697,6 +7700,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const agentNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The board that was restored last, and what was said about it. */
   const lastBoardRef = useRef<SimulationState | null>(null);
+  /** What the experiment that runs has already said about a full world. */
+  const experimentToldRef = useRef(new Set<string>());
   const boardToldRef = useRef<{ board: SimulationState | null; text: string } | null>(null);
   const showAgentNotice = useCallback((message: string, severity: NoticeSeverity = 'warning', ms = 3500) => {
     setAgentNotice({ message, severity });
@@ -8267,10 +8272,15 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         else if (!msg.refused) showAgentNotice(text, 'warning', 8000);
       }
     } else if (msg.type === 'agentOverflow') {
-      // Bond-Graph Agents: the worker hit maxAgents/maxBonds during seed or
-      // division. Surface it as a transient toast (does NOT pause). Without
-      // this branch the worker's overflow posts were silently dropped.
-      showAgentNotice(String(msg.message ?? 'Agent capacity reached'));
+      // There was no room for all that the rules, or the user, wanted. The worker says it once for each
+      // start of the world. An experiment starts it for every run, and is told once.
+      const text = String(msg.message), setting = String(msg.setting);
+      if (!msg.byHand && overseerRunningRef.current) {
+        if (experimentToldRef.current.has(text)) return;
+        experimentToldRef.current.add(text);
+      }
+      if (!activeTabRef.current && !liveRef.current) addRebuildNotice({ causes: [text], restarted: false, setting });
+      else showAgentNotice(text + (hideInstructionsPill ? '' : ` “${AGENT_LIMIT_LABELS[setting]}” is in Properties > Agents > Limits and solver.`), 'warning', 8000);
     } else if (msg.type === 'agentState') {
       // Bond-Graph Agents: response to a `getAgentState {id}` inspector request.
       onAgentStateRef.current(msg as unknown as AgentStateResponse);
