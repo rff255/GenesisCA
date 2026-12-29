@@ -4907,7 +4907,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // Live-agent count from the stepped message (snapshot present → snap.liveCount,
   // free mode → the agentLiveCount scalar). Drives the stats chip.
   const agentLiveCountRef = useRef<number>(0);
-  /** Draws the chip again when the number changes without a generation, as after a stroke. */
+  /** Draws the chip again when the number changes without a generation, as after a stroke. Set
+   *  only where the generation is, a few times a second: it draws this whole page. */
   const [, setAgentCount] = useState(0);
   // Last UI-sync value posted (avoid redundant messages). Bound by the SAME
   // UI-SYNC MIRROR INVARIANT as gridUiSyncPostedRef (see its doc comment):
@@ -7909,7 +7910,6 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // else the free-mode scalar (the worker renders the frame GPU-side).
       if (msg.agents !== undefined && (msg.agents as AgentRenderSnapshot | null)) agentLiveCountRef.current = (msg.agents as AgentRenderSnapshot).liveCount;
       else if (typeof msg.agentLiveCount === 'number') agentLiveCountRef.current = msg.agentLiveCount as number;
-      setAgentCount(agentLiveCountRef.current);
       // A1: re-evaluate whether a feature needs live CPU agent state (hover while
       // playing is the common transition the per-frame call catches).
       if (agentDirectRenderActiveRef.current) updateAgentUiSync();
@@ -8000,6 +8000,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         if (now - lastDrawTime.current >= 500) {
           lastDrawTime.current = now;
           setGeneration(gen);
+          setAgentCount(agentLiveCountRef.current);
           lastGenSetTime.current = now;
           // L1: the worker-presented voxel canvas keeps updating on its own (the
           // browser composites it), but WHICH canvas is visible — and whether gl3d
@@ -8019,6 +8020,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         // last one of a run is always shown.
         if (now - lastGenSetTime.current >= 100 || !playingRef.current) {
           setGeneration(gen);
+          setAgentCount(agentLiveCountRef.current);
           lastGenSetTime.current = now;
         }
         // LIVE perf guard — while a node is being DRAGGED in the graph pane,
