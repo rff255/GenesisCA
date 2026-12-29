@@ -19,6 +19,9 @@
 //   trace  -- Rule Trace foretells what the rule will find.
 //   forces -- with agents outside a torus: the forces of all pairs, and nobody pushes who is not
 //             pushed back; the same for hard collision and new bonds.
+//   sizes  -- bins from the rules (`searchBins: 'auto'`): any size finds the same agents, a radius larger
+//             than the world still leaves three bins on a side, and only the start of a run takes a new size
+//             (Reset, a loaded state), not an edited rule. A number in the file stays.
 //   Z      -- NEGATIVE CONTROLS, always run: over a source changed in memory the section named must
 //             fail, on the engine named.
 //
@@ -44,6 +47,7 @@ export { emitAgentForcePassWGSL } from '${VPL}agentWebgpu/forcePass.ts';
 export { bondReqSlotsForModel } from '${VPL}bondRequestQueue.ts';
 export { resolveAgentFieldGates } from '${SRC}model/agentFieldGating.ts';
 export { traceCodesFromCompile } from '${SRC}simulator/engine/traceProtocol.ts';
+export { searchReach } from '${SRC}model/searchRadii.ts';
 export { migrateForHarness } from '${SRC}dev/compileHarness.ts';`;
 
 let bundles = 0;
@@ -131,42 +135,53 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
 /** The rule in JavaScript for the other engines: the worker falls back to it without a word (a WebAssembly module
  *  takes a moment to arrive, and until then the worker already says `wasm`), so here it says one. */
 const NEVER = code => code.replace('{', "{ throw new Error('JavaScript ran instead');");
-/** The worker with this model and these agents (`x`, `y`, `z` and attributes). `engine`: js, wasm or webgpu. */
-async function start(M, spec, engine, agents) {
-  const { said, worker } = M, model = M.migrateForHarness(modelOf(spec)), p = model.properties, torus = p.boundaryTreatment === 'torus';
-  const tell = data => worker.onmessage({ data }), heard = type => said.findLast(m => m.type === type);
+/** What the app sends to start a model, or to go on with an edited one. `js`: what was compiled for JavaScript. */
+function compiled(M, model, spec, engine) {
   const js = M.compileAgentGraph(model.agentGraphNodes, model.agentGraphEdges, model, 0);
   const wasm = engine === 'wasm' && M.compileAgentGraphWasmForModel(model), gpu = engine === 'webgpu' && M.compileAgentGraphWebGPUForModel(model);
   const wrong = js.error ?? (wasm || gpu || {}).error;
   if (wrong) throw new Error(wrong);
-  const extras = M.buildAgentLayoutExtras(model), bonds = spec.set?.maxBonds > 0;
-  said.length = 0;
-  tell({
-    type: 'init', width: p.gridWidth, height: p.gridHeight, depth: p.gridDepth, attributes: [], agentAttributes: model.agentAttributes, bondAttributes: [], neighborhoods: [], boundaryTreatment: p.boundaryTreatment, updateMode: p.updateMode, asyncScheme: p.asyncScheme,
+  const extras = M.buildAgentLayoutExtras(model), p = model.properties;
+  return { js, message: {
+    width: p.gridWidth, height: p.gridHeight, depth: p.gridDepth, attributes: [], agentAttributes: model.agentAttributes, bondAttributes: [], neighborhoods: [], boundaryTreatment: p.boundaryTreatment, updateMode: p.updateMode, asyncScheme: p.asyncScheme,
     stepCode: '', inputColorCodes: [], outputMappingCodes: [], stopMessages: [], activeViewer: '', interactionTables: [], indicators: [], useWasm: false, useWebGPU: false, webgpuStopCheckInterval: 1, hasGlyphs: false, agents: true, gridCells: false,
-    centerBased: model.centerBased, agentBehaviourCode: engine === 'js' ? js.behaviourCode : NEVER(js.behaviourCode), agentOutputMappingCodes: js.outputMappingCodes, agentColorViewer: spec.color ? 'c' : '', agentBondReqSlots: M.bondReqSlotsForModel(model), agentFieldGates: M.resolveAgentFieldGates(model), agentDividePartitions: js.dividePartitions,
+    centerBased: model.centerBased, agentSearchReach: M.searchReach(model), agentBehaviourCode: engine === 'js' ? js.behaviourCode : NEVER(js.behaviourCode), agentOutputMappingCodes: js.outputMappingCodes, agentColorViewer: spec.color ? 'c' : '', agentBondReqSlots: M.bondReqSlotsForModel(model), agentFieldGates: M.resolveAgentFieldGates(model), agentDividePartitions: js.dividePartitions,
     agentUsesDensity: false, agentTarget: engine,
     ...(wasm && { agentWasmBytes: wasm.bytes, agentWasmViewerGuardIds: wasm.viewerGuardIds, agentLayoutExtras: { ...extras, scratchBytes: wasm.layout.scratchBytes }, agentWasmLayoutSig: { maxHashBins: wasm.layout.maxHashBins, totalBytes: wasm.layout.totalBytes, scratchBytes: wasm.layout.scratchBytes } }),
     ...(gpu && {
       agentWebgpuBehaviourShader: gpu.shaderCode, agentWebgpuForceShader: M.emitAgentForcePassWGSL(gpu.layout, gpu.usesForceScatter), agentWebgpuMaxAgents: gpu.layout.maxAgents, agentWebgpuMaxHashBins: gpu.layout.maxHashBins, agentWebgpuLayout: gpu.layout,
       agentWebgpuUsesI32Write: gpu.usesI32Write, agentWebgpuUsage: gpu, agentWebgpuOmShaders: gpu.omShaders ?? [], agentResidencyClean: !gpu.usesStructural && !gpu.usesRadiusWrite,
     }),
-  });
-  const ready = async () => {
+  } };
+}
+/** The worker with this model and these agents (`x`, `y`, `z` and attributes). `engine`: js, wasm or webgpu. */
+async function start(M, spec, engine, agents) {
+  const { said, worker } = M, model = M.migrateForHarness(modelOf(spec)), torus = model.properties.boundaryTreatment === 'torus', bonds = spec.set?.maxBonds > 0;
+  const tell = data => worker.onmessage({ data }), heard = type => said.findLast(m => m.type === type), { js, message } = compiled(M, model, spec, engine);
+  said.length = 0;
+  tell({ type: 'init', ...message });
+  const ready = async (first = false) => {
     for (let t = 0; ; t++) {
       tell({ type: 'getDiagnostics' });
       const runs = heard('diagnostics').engine;
-      if (runs.agents === engine && (engine !== 'wasm' || runs.agentEngineActive === 'wasm') && (engine !== 'webgpu' || heard('agentRuntimeReady'))) return;
+      if (runs.agents === engine && (engine !== 'wasm' || runs.agentEngineActive === 'wasm') && (engine !== 'webgpu' || (first ? heard('agentRuntimeReady') : runs.agentEngineActive === 'webgpu'))) return;
       if (t > 300) throw new Error(`the worker runs ${JSON.stringify(heard('diagnostics').engine)}: ${said.map(m => m.message ?? '').join(' ')}`);
       await pause(5);
     }
   };
-  await ready();
-  tell({ type: 'seedAgents', agents: agents.map(({ x, y, z = 0, radius = 0.5 }) => ({ x, y, z, radius })), activeViewer: '' });
-  const names = Object.keys(agents[0]).filter(k => !['x', 'y', 'z', 'radius'].includes(k));
-  if (names.length > 0) agents.forEach((a, i) => tell({ type: 'paintAgents', ids: [i], sets: names.map(attrId => ({ attrId, value: a[attrId] })), torus, activeViewer: '' }));
+  await ready(true);
+  const seed = () => {
+    tell({ type: 'seedAgents', agents: agents.map(({ x, y, z = 0, radius = 0.5 }) => ({ x, y, z, radius })), activeViewer: '' });
+    const names = Object.keys(agents[0]).filter(k => !['x', 'y', 'z', 'radius'].includes(k));
+    if (names.length > 0) agents.forEach((a, i) => tell({ type: 'paintAgents', ids: [i], sets: names.map(attrId => ({ attrId, value: a[attrId] })), torus, activeViewer: '' }));
+  };
+  seed();
   const it = {
-    M, js, model, tell, heard, engine,
+    M, js, model, tell, heard, engine, seed, ready,
+    /** Go on with an edited rule. */
+    async edit(changed) { said.length = 0; tell({ type: 'recompile', ...compiled(M, M.migrateForHarness(modelOf(changed)), changed, engine).message }); await ready(); },
+    /** The size of the bins of the last generation; 0 when there were none. */
+    bins() { tell({ type: 'getDiagnostics' }); const at = heard('diagnostics').spatialIndex; return at.built ? at.binEdge : 0; },
     async step(count = 1) {
       said.length = 0;
       tell({ type: 'step', count, activeViewer: '', reqId: 1 });
@@ -279,6 +294,44 @@ const sections = {
       const wants = agents.map((a, i) => { Object.assign(now[a.other], { x: a.tx, y: a.ty, z: a.tz }); return around(now, i, a.r, w, x => x); });
       await it.step();
       report(`moves: ${what}, ${engine}`, differs(await it.state(), wants, only));
+    }
+  },
+
+  async sizes(M, report, engines) {
+    // Every agent looks with a radius of its own, which nobody can know before; one search has a number, `far`.
+    const flat = { W: 60, H: 45 }, deep = { W: 30, H: 24, D: 18 };
+    const places = { [60]: crowd(fill(250, 91, [0, 60], [0, 45]), [3, 7, 20]), [30]: crowd(fill(250, 92, [0, 30], [0, 24], [0, 18]), [3, 7, 20]) };
+    const spec = (w, far, set = { searchBins: 'auto' }) => ({ ...w, set: { agentUpdateMode: 'async', ...set }, rule: (g, at) => { lookAround(g, at, ['near', 'nearW', 'view', 'viewW']); g.run(at, 'setAttribute', { attributeId: 'dense' }, { value: [g.node('neighbourDensity', {}, { radius: far }), 'value'] }); } });
+    const wrong = async (it, w, far) => {
+      const agents = places[w.W], F = roundOf(it.engine);
+      return differs(await it.state(), agents.map((a, i) => ({ ...around(agents, i, a.r, w, F), dense: around(agents, i, far, w, F).near })), ['near', 'nearW', 'view', 'viewW', 'dense']);
+    };
+    const size = (it, want) => (Math.abs(it.bins() - want) < 1e-6 ? '' : `bins of ${it.bins()}, want ${want}`);
+    for (const engine of engines) {
+      // The bins fill the torus: 45 / 40 would leave one of them.
+      for (const [what, w, far, want] of [['2D, small', flat, 2, 2], ['2D', flat, 12, 12], ['2D, farther than the world', flat, 200, 15], ['3D', deep, 5, 5], ['3D, farther than the world', deep, 90, 6]]) {
+        const it = await start(M, spec(w, far), engine, places[w.W]);
+        await it.step();
+        report(`sizes: ${what}, ${engine}`, size(it, want) || await wrong(it, w, far));
+      }
+      const it = await start(M, spec(flat, 6), engine, places[60]), bad = [];
+      const check = async (when, far, want) => { await it.step(); const b = size(it, want) || await wrong(it, flat, far); if (b) bad.push(`${when}: ${b}`); };
+      await check('at the start', 6, 6);
+      await it.edit(spec(flat, 12));
+      await check('after an edit', 12, 6);
+      it.tell({ type: 'reset', activeViewer: '' }); await it.ready(); it.seed();
+      await check('after Reset', 12, 12);
+      await it.edit(spec(flat, 3));
+      await check('after another edit', 3, 12);
+      M.said.length = 0; it.tell({ type: 'getState' }); await pause(5);
+      const { agents, ...cells } = it.heard('state');
+      it.tell({ ...cells, type: 'loadState', attributes: cells.attributes ?? {}, agents, activeViewer: '' }); await it.ready(); await pause(20);
+      await check('after a loaded state', 3, 3);
+      report(`sizes: only the start of a run takes a new one, ${engine}`, bad.join('; '));
+
+      const old = await start(M, spec(flat, 12, {}), engine, places[60]);
+      await old.step();
+      report(`sizes: the number of an old file stays, ${engine}`, size(old, 5) || await wrong(old, flat, 12));
     }
   },
 
@@ -492,6 +545,14 @@ const CONTROLS = [
   breaks('forces', 'wasm', 'an agent outside a torus looks around at the edge', WASM, 'em.localGet(torusL);\n    em.ifThenElse(', 'em.i32Const(0);\n    em.ifThenElse('),
   breaks('forces', 'webgpu', 'an agent outside a torus looks around at the edge', WGSL, 'if (torus != 0u) { return', 'if (n == 0u) { return'),
   ...['js', 'wasm', 'webgpu'].flatMap(engine => [
+    { ...breaks('sizes', engine, 'an edited rule moves the bins', WORKER, 'agentSearchReach = rc.agentSearchReach;', '{ agentSearchReach = rc.agentSearchReach; takeSearchReach(); }'), hits: 'only the start' },
+    { ...breaks('sizes', engine, 'a loaded state keeps the bins of the run before', WORKER, 'takeSearchReach();\n          agentStoreStale = false;', 'agentStoreStale = false;'), hits: 'only the start' },
+    { ...breaks('sizes', engine, 'a radius larger than the world leaves no bins', 'engine/agentEngine.ts', 'Math.min(reach, Math.min(W, H, D > 1 ? D : Infinity) / 3)', 'reach + 0 * (W + H + D)'), hits: 'farther' },
+    { ...breaks('sizes', engine, 'an old file gets the size from its rules', WORKER, "centerBasedConfig?.searchBins === 'auto'", 'centerBasedConfig'), hits: 'old file', refused: engine === 'wasm' && 'does not match the worker store layout' },
+  ]),
+  { ...breaks('sizes', 'webgpu', 'whole batches with bins of the usual size', WORKER, 'maxR, agentSearchEdge,', 'maxR, 5,'), hits: '2D, small' },
+  { ...breaks('sizes', 'wasm', 'a memory layout that knows the size', 'engine/agentEngine.ts', "(cfg?.searchBins === 'auto' ? AGENT_HASH_BIN_CAP : undefined)", '(cfg ? undefined : undefined)'), refused: 'does not match the worker store layout' },
+  ...['js', 'wasm', 'webgpu'].flatMap(engine => [
     breaks('after', engine, 'forces with the index of before the rule', WORKER, 'const indexAgain = agentRuleReshapes', 'const indexAgain = false'),
     { ...breaks('after', engine, 'a larger radius does not count as a change', WORKER, '/_agent(?:X|Radius)', '/_agent(?:X)'), hits: 'radii that the rule enlarges, 2D' },
     { ...breaks('after', engine, 'hard collision with bins for the radii of before the rule', WORKER, engine === 'webgpu' ? 'agentBinEdges(s).binEdge, agentHashReserve' : 'agentBinEdges(s).collisionBinEdge', engine === 'webgpu' ? 'binEdge, agentHashReserve' : 'binEdge'), hits: 'hard collision' },
@@ -520,7 +581,11 @@ for (const c of process.argv.includes('--no-controls') ? [] : CONTROLS) {
   if ((ONLY !== null && !`${c.section} ${c.engine} ${c.what}`.includes(ONLY)) || (SECTION && SECTION !== c.section)) continue;
   const hits = [];
   let ran = 0;
-  try { await sections[c.section](await load(c.edits), (name, bad) => { ran++; if (bad && (!c.hits || name.includes(c.hits))) hits.push(`${name} — ${bad}`); }, [c.engine]); } catch (e) { hits.length = 0; hits.push(''); console.log(`      ${e.message}`); }
+  try { await sections[c.section](await load(c.edits), (name, bad) => { ran++; if (bad && (!c.hits || name.includes(c.hits))) hits.push(`${name} — ${bad}`); }, [c.engine]); } catch (e) {
+    hits.length = 0;
+    // `refused`: the app itself notices and does not run the module.
+    if (c.refused && e.message.includes(c.refused)) hits.push(c.refused); else { hits.push(''); console.log(`      ${e.message}`); }
+  }
   const good = hits.length > 0 && hits[0] !== '' && !hits[0].includes('the test itself');
   console.log(`${good ? '  ok ' : 'FAIL '} control, ${c.engine}: ${c.what} ⇒ ${good ? `${hits.length} of ${ran} checks fail` : 'nothing notices'}`);
   if (!good) failed.push(c.what);

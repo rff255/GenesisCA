@@ -121,7 +121,7 @@
     {
       "id": "queryRadius",
       "name": "queryRadius",
-      "description": "Neighbour search radius. Keep ≥ the attractMax range and ≤ 24 (the spatial-hash ceiling) or far pairs stop interacting.",
+      "description": "Neighbour search radius. Keep ≥ the attractMax range or far pairs stop interacting.",
       "type": "float",
       "isModelAttribute": true,
       "defaultValue": "16",

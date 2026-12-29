@@ -71,7 +71,11 @@ const PARTS = {
     try {
       for (let round = 0; round < 3; round++) for (const how of round % 2 ? ['not read back', 'read back'] : ['read back', 'not read back']) {
         // Without: the worker is told that no list can fill. The shader and its flag stay as they are, so the reading is all that differs.
-        Worker.prototype.postMessage = function (m, ...more) { if (how === 'not read back' && m?.agentWebgpuUsage) m.agentWebgpuUsage = { ...m.agentWebgpuUsage, listsCanFill: false }; return post.call(this, m, ...more); };
+        let couldFill = false;
+        Worker.prototype.postMessage = function (m, ...more) {
+          if (m?.agentWebgpuUsage) { couldFill = !!m.agentWebgpuUsage.listsCanFill; if (how === 'not read back') m.agentWebgpuUsage = { ...m.agentWebgpuUsage, listsCanFill: false }; }
+          return post.call(this, m, ...more);
+        };
         const { worker, said } = await on(`Particle Life, ${how}`, model, engine);
         worker.postMessage({ type: 'setRngSeed', seed: 7 });
         const reqId = ++req;
@@ -88,13 +92,12 @@ const PARTS = {
           worker.postMessage({ type: 'setAgentUiSync', on: false });
           const began = performance.now();
           await step(worker, count);
-          const { agentStoreStale } = await ask(worker, { type: '__graphIndicatorStats' }, '__graphIndicatorStats');
           await state(worker);
-          return { each: (performance.now() - began) / count, left: agentStoreStale };
+          return (performance.now() - began) / count;
         };
         await run(Math.ceil(generations / 5));
-        const { each, left } = await run(generations), bad = [...said];
-        if (left !== (how === 'not read back')) bad.push(`the numbers ${left ? 'stayed on the card' : 'were read back'}: this measures something else`);
+        const each = await run(generations), bad = [...said];
+        if (!couldFill) bad.push('no list of this model can fill, so nothing is read back: this measures something else');
         ms[how].push(Math.round(each * 100) / 100);
         out.tell(`cost: ${how}, round ${round + 1}`, bad);
       }

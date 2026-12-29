@@ -1161,7 +1161,9 @@ export function uploadAgentHash(
   const baBase = L.hashBinAgentsBase;
   const used = hash.binStart[nBins]!;
   for (let i = 0; i < used; i++) h[baBase + i] = hash.binAgents[i]!;
-  rt.device.queue.writeBuffer(rt.hashBinsBuf, 0, h.buffer, h.byteOffset, Math.max(4, L.hashLen * 4));
+  // Only what is used: there is room for many more bins than most worlds have.
+  rt.device.queue.writeBuffer(rt.hashBinsBuf, bsBase * 4, h, bsBase, nBins + 1);
+  if (used > 0) rt.device.queue.writeBuffer(rt.hashBinsBuf, baBase * 4, h, baBase, used);
   return true;
 }
 

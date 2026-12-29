@@ -19,8 +19,7 @@
  *     uniform random position → random species → Add To World.
  *
  * Sliders (bounded model attrs): N, forceFactor, repel, friction, queryRadius.
- * NB queryRadius must stay ≤ neighbourQueryRadius (24, the spatial-hash
- * ceiling) and ≥ the attractMax roll range or far pairs stop interacting.
+ * NB queryRadius must stay ≥ the attractMax roll range or far pairs stop interacting.
  *
  * Built programmatically (mirrors gen-boids.mjs). Re-run:
  *   node scripts/gen-particle-life.mjs
@@ -275,7 +274,7 @@ function buildModel(is3d) {
     slider('forceFactor', 'forceFactor', 'Overall force gain.', 'float', 0.05, 0.01, 1),
     slider('repel', 'repel', 'Strength of the short-range repulsion core (below each pair’s min radius).', 'float', 1.5, 0, 3),
     slider('friction', 'friction', 'Velocity keep-fraction per step (1 = frictionless, 0 = full stop).', 'float', 0.8, 0, 0.99),
-    slider('queryRadius', 'queryRadius', 'Neighbour search radius. Keep ≥ the attractMax range and ≤ 24 (the spatial-hash ceiling) or far pairs stop interacting.', 'float', 16, 4, 24),
+    slider('queryRadius', 'queryRadius', 'Neighbour search radius. Keep ≥ the attractMax range or far pairs stop interacting.', 'float', 16, 4, 24),
     tableAttr('rules', 'rules', 'Attraction (+) / repulsion (−) per species pair — THE Particle Life matrix. Asymmetric: rules[A][B] is the force ON an A FROM a B.', RULES_FLAT,
       { seed: RULES_SEED, density: 1, rangeMin: -1, rangeMax: 1 }),
     tableAttr('attractMin', 'attractMin', 'Per-pair repulsion-core radius (below it the pair always repels).', MIN_FLAT,

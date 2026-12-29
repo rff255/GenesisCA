@@ -151,7 +151,7 @@ import type { BondRequestOp, BondRequestVerb } from '../bondRequestEmitJS';
 import { dividePartitionCode, assignDividePartitionCodes } from '../dividePartition';
 import { encodeAttrValue } from '../../../../model/attrValueEncoding';
 import {
-  computeAgentMemoryLayout, computeAgentMaxHashBins, AGENT_NEARBY_SCRATCH_SLOTS,
+  computeAgentMemoryLayout, computeAgentMaxHashBins, fixedHashReserve, AGENT_NEARBY_SCRATCH_SLOTS,
   type AgentAttrSpec, type AgentMemoryLayout, type AgentLayoutExtras,
   agentAttrKind, bondAttrKind, agentOctreeNodeReserve,
 } from '../../../../simulator/engine/agentEngine';
@@ -6356,7 +6356,7 @@ export function agentMaxHashBinsForModel(model: CAModel): number {
   const range = (cfg?.interactionRange as number) ?? 1.5;
   const dr = (cfg?.defaultRadius as number) ?? 0.5;
   const nq = (cfg?.neighbourQueryRadius as number) ?? 5;
-  return computeAgentMaxHashBins(W, H, D, range, dr, nq);
+  return fixedHashReserve(cfg) ?? computeAgentMaxHashBins(W, H, D, range, dr, nq);
 }
 
 /** The model-attribute keys (colour attrs expand to id_r/id_g/id_b/id_a via the

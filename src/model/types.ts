@@ -1599,10 +1599,13 @@ export interface CenterBasedConfig {
    *  — when absent (legacy files) it falls back to the old `!customForcesOnly`
    *  semantics, reproducing every existing model with NO migration. */
   useBondingPhysics?: boolean;
-  /** The radius (cell units) Get Nearby Agents queries are expected to use. It
-   *  sizes the spatial-hash bins, which decides only the speed: a search finds
-   *  everybody within ANY radius (agentHashWalk.ts). Bins about as large as the
-   *  usual radius are fastest. */
+  /** What sizes the bins of the spatial hash. 'auto': the largest radius that the
+   *  rules look with (searchRadii.ts). Absent, as in every file from before it:
+   *  the number in `neighbourQueryRadius`, so that a seeded run repeats. The size
+   *  decides only the speed: a search finds everybody within ANY radius. */
+  searchBins?: 'auto';
+  /** The size of the bins in a file without `searchBins`. With it this is only
+   *  written into the file, for older apps, which found nobody beyond it. */
   neighbourQueryRadius?: number;
   // --- Seeding (Reset + seed-brush defaults) ---
   /** Agents seeded on Reset (0 = the author seeds via the brush / Init Event). */

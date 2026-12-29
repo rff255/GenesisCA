@@ -2054,10 +2054,6 @@ export function GraphEditorInner() {
   changeScopeRef.current = changeScope;
   /** A diagram is always one step below the rules, wherever it is opened from. */
   const openDiagram = useCallback((attrId: string) => changeScope(() => ['root', diagramScopeId(attrId)]), [changeScope]);
-  useEffect(() => {
-    setOpenScope((graph, scope) => { setActiveGraph(graph); changeScope(() => scope); });
-    return () => setOpenScope(null);
-  }, [setActiveGraph, changeScope]);
 
   // =========================================================================
   // RULE TRACE (P8) — THE CANVAS FOLLOWS THE CURSOR
@@ -6258,14 +6254,21 @@ export function GraphEditorInner() {
   const showAllAttributes = useShowAllAttributes();
   const openGraph = useCallback((defId: string) => changeScope(prev => [...prev, defId]), [changeScope]);
   const leaveScope = useCallback(() => changeScope(prev => (prev.length > 1 ? prev.slice(0, -1) : prev)), [changeScope]);
-  /** Go to a node of the rules, selected and in view: once the canvas has loaded them. */
-  const showNode = useCallback((nodeId: string) => {
-    changeScope(() => ['root']);
+  /** Go to a node, selected and in view: once the canvas has loaded its graph. */
+  const showNode = useCallback((nodeId: string, scope: string[] = ['root']) => {
+    changeScope(() => scope);
     setTimeout(() => {
       setNodes(nds => nds.map(n => (!!n.selected === (n.id === nodeId) ? n : { ...n, selected: n.id === nodeId })));
       void rfInstance.current?.fitView({ nodes: [{ id: nodeId }], maxZoom: 1, duration: 200 });
     }, 120);
   }, [changeScope, setNodes]);
+  useEffect(() => {
+    setOpenScope((graph, scope, nodeId) => {
+      setActiveGraph(graph);
+      if (nodeId) showNode(nodeId, scope); else changeScope(() => scope);
+    });
+    return () => setOpenScope(null);
+  }, [setActiveGraph, changeScope, showNode]);
 
   /** "Agents rules › ◉ Type › Red cell: while here": each part goes there. */
   const path = liveScope.map((scopeId, i) => {

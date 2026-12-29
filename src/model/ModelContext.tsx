@@ -33,7 +33,7 @@ import type {
 } from './types';
 import { DEFAULT_MODEL, EMPTY_MODEL } from './defaultModel';
 import { deepEqualPlain, graphWriteIsNoop } from './graphEquality';
-import { defaultCenterBasedConfig } from './centerBased';
+import { centerBasedOfOldFile, defaultCenterBasedConfig } from './centerBased';
 import { planTagOptionsEdit, type TagOptionsEdit } from './tagOptions';
 import { applyIndicatorOptionsEdit, applyTableValueListEdit, applyTagOptionsEdit, followParamOptions } from './tagOptionCascade';
 import { defaultAgentCapabilities, migrateAgentCapabilities } from './agentCapabilities';
@@ -1126,7 +1126,7 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       // third id-space). Absent in every pre-P2 file → empty, so nothing about the
       // store layout, the ABI or the emitted code changes for a legacy model.
       if (!m.bondAttributes) m.bondAttributes = [];
-      if (m.topologyMode.agents && !m.centerBased) m.centerBased = defaultCenterBasedConfig();
+      if (m.topologyMode.agents && !m.centerBased) m.centerBased = centerBasedOfOldFile();
       for (const n of m.neighborhoods) { n.margin ??= 2; n.includeCentralCell ??= false; }
       for (const a of m.attributes) {
         if (a.type === 'tag' && !a.tagOptions) a.tagOptions = [];

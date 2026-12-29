@@ -39,6 +39,7 @@ import { subAttrInfo } from '../modeler/vpl/compiler/subAttribute';
 import { resolveAxes, buildLookupTablePayload, normalizeLookupTablePayload } from '../modeler/vpl/compiler/variegation';
 import { encodeAttrValue } from '../model/attrValueEncoding';
 import { computeDefaultModelAttrs } from '../model/modelAttrDefaults';
+import { binReach } from '../model/searchRadii';
 import { cellAttrsOf, agentAttrsOf, bondAttrsOf, cellFieldAttrsOf, modelAttrSlotKeys } from '../model/attributeScope';
 import {
   resolveMaxBonds, resolveBondRequestDepth, effectiveAgentDt, cbNum,
@@ -670,7 +671,7 @@ function sectionAgents(model: CAModel): string {
     ['maxBonds / agent', String(maxBonds) + (maxBonds === 0 ? '  (no bond store allocated)' : '')],
     ['bond request depth', String(resolveBondRequestDepth(cfg))],
     ['force iterations / gen', String(layoutIterationsOf(cfg))],
-    ['neighbor query radius', num(cbNum(cfg, 'neighbourQueryRadius'))],
+    ['search radius (bins)', `${num(binReach(model))}  (${cfg?.searchBins === 'auto' ? 'the largest of the rules' : 'the number in the file'}; only about speed)`],
     ['interaction range', num(cbNum(cfg, 'interactionRange')) + ' x contact distance'],
     ['repulsion mu_R', num(cbNum(cfg, 'repulsionStiffness'))],
     ['adhesion mu_A', num(cbNum(cfg, 'adhesionStiffness'))],
@@ -681,7 +682,7 @@ function sectionAgents(model: CAModel): string {
         ? `, Barnes-Hut theta = ${num(chargeThetaOf(cfg))}${Number.isFinite(chargeGlobalMaxDistOf(cfg)) ? `, cutoff ${num(chargeGlobalMaxDistOf(cfg))}` : ' (unbounded)'}`
         : `, cutoff = ${num(chargeMaxDistOf(cfg))}`)]);
   }
-  rows.push(['spatial hash bin edge', `max(interactionRange*2*maxRadius, neighbourQueryRadius${charge ? `, ${num(chargeBinEdgeOf(cfg))}` : ''})`]);
+  rows.push(['spatial hash bin edge', `max(interactionRange*2*maxRadius, searchRadius${charge ? `, ${num(chargeBinEdgeOf(cfg))}` : ''})`]);
 
   const lines: string[] = [
     'Agents are off-lattice bodies with continuous positions, held in a parallel',
@@ -939,7 +940,7 @@ function sectionAgentDriver(model: CAModel): string {
   L.push('  //    + binAgents[] grouped by bin). ONCE per generation, before the behavior,');
   L.push('  //    so the rule\'s neighbor queries and the force pass share it.');
   L.push('  //      maxR    = max(defaultRadius, max radius over live agents)');
-  L.push(`  //      binEdge = max(interactionRange*2*maxR, neighbourQueryRadius${charge && !usesGlobalCharge(cfg) ? ', chargeMaxDist' : ''})`);
+  L.push(`  //      binEdge = max(interactionRange*2*maxR, searchRadius${charge && !usesGlobalCharge(cfg) ? ', chargeMaxDist' : ''})`);
   L.push('  //    A neighbor query of the rule walks every bin within its radius, so it is');
   L.push('  //    right for any radius; the size of the bins only decides how fast it is.');
   L.push(`  //    The force pass sweeps the ${stencil} bins around the agent, so the bin edge MUST`);
@@ -1045,7 +1046,7 @@ function sectionAgentDriver(model: CAModel): string {
     L.push('  // once — so it is ORDER-INDEPENDENT:');
     L.push('  //     if (0 < d < s_ij)  corr_i -= 0.5 * (s_ij - d)/d * (p_j - p_i)');
     L.push('  // then p += corr, wrapped/clamped as above. Its hash uses the UN-widened edge');
-    L.push('  // max(interactionRange*2*maxR, neighbourQueryRadius) — contact distance only.');
+    L.push('  // max(interactionRange*2*maxR, searchRadius) — contact distance only.');
   }
   L.push('');
   L.push('  // ---- STRUCTURAL PHASE — ONCE per generation, on the SETTLED state ----');

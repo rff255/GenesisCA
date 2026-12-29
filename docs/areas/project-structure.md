@@ -59,7 +59,8 @@ genesis-ca/
 │   │   │   ├── PropertiesDiagnosticsTab.tsx # Diagnostics: the read-only Compatibility + Generation Pipeline readouts (+ Copy) and the per-agent footprint
 │   │   │   ├── IndicatorsPanelContent.tsx # Indicators tab (its OWN left-bar panel): the IndicatorsPanelSection list + End Conditions; master-detail
 │   │   │   ├── EndConditionsSection.tsx  # End Conditions (max generations + indicator conditions), extracted verbatim from the old Properties panel
-│   │   │   ├── AgentCapabilitiesSection.tsx # Agent Capability Profiles: the preset picker + capability rows, EACH OWNING ITS TUNING KNOBS (Collision → μ_R + interaction range / positional iterations; Adhesion checkbox → μ_A; Bonds=Physics → λ + rest length + auto-bond + form/break; Growth → rate; Sensing → neighbour query radius; Charge → its knobs) (rendered by Properties › Agents › Capability profile; the footprint readout lives in Diagnostics)
+│   │   │   ├── AgentSearchRow.tsx     # The row "Neighbor search": the largest radius of the rules, a link to it, the warning when it is slow
+│   │   │   ├── AgentCapabilitiesSection.tsx # Agent Capability Profiles: the preset picker + capability rows, EACH OWNING ITS TUNING KNOBS (Collision → μ_R + interaction range / positional iterations; Adhesion checkbox → μ_A; Bonds=Physics → λ + rest length + auto-bond + form/break; Growth → rate; Charge → its knobs) (rendered by Properties › Agents › Capability profile; the footprint readout lives in Diagnostics)
 │   │   │   ├── AttributesPanelContent.tsx
 │   │   │   ├── NeighborhoodsPanelContent.tsx  # (3D: renders Neighborhood3DEditor; 2D: Neighborhood2DParametric + the hand-editing grid)
 │   │   │   ├── Neighborhood3DEditor.tsx   # 3D Grid CA: parametric + slice-stack neighbourhood editor
@@ -243,6 +244,7 @@ genesis-ca/
 │   │   ├── fileOperations.ts         # .gcaproj save/load/download + .gcastate serialization
 │   │   ├── agentTypeRemovalMigration.ts # Strips the removed built-in agent `type` from legacy files (setAgentType nodes, createAgent _port_type, behaviourStep myType edges); wired into LOAD_MODEL + macroImport + the dev harness
 │   │   ├── schema.ts
+│   │   ├── searchRadii.ts            # How far the rules look for agents, and where: every search with its radius, for the bins, the row in Properties and the drawn vision
 │   │   └── types.ts                  # TypeScript types for CAModel (incl. CAModel.agentMappings — linked A→C views of the agent population)
 │   ├── export/
 │   │   └── exportPresentation.ts     # Presentation .html builder (fetch template + inject model + download)
@@ -274,6 +276,9 @@ genesis-ca/
 │   ├── verify-nearby-in-events.mjs   # Nearby agents asked for in a Division Event and an agent Input Mapping: the real worker against a loop over all agents, JS + WASM, sync/async, 2D/3D, torus/bounded; source-mutation controls
 │   ├── verify-neighbor-search.mjs    # Agents find every neighbor for every radius: the real worker on JS / WASM / WebGPU against a plain loop, bins of every size, torus, moves, births, colors, trace, forces (also after a rule moved agents); source-mutation controls per engine; --write <file> for the page
 │   ├── neighbor-search-gpu-page.mjs  # On a real card, in a page of the dev server, one sitting: the search, full lists, and what reading back costs Particle Life
+│   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
+│   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
+│   ├── search-models.mjs             # Shared by both: small models whose rules look for agents
 │   ├── verify-full-lists.mjs         # A list of agents that is full on the card: the real worker goes on in JavaScript, compared with a run there from the start; source-mutation controls; --write <file> for the page
 │   ├── wgsl-names.mjs               # Shared by harnesses: names a WGSL shader uses outside the block that declares them (a real card rejects those; Node cannot tell)
 │   ├── verify-agent-webgpu-step.mjs # One whole generation of the agents on WebGPU: the real worker on a device in memory (gpu-on-cpu.mjs), JS / WASM / WebGPU against own values, 2D/3D; source-mutation controls

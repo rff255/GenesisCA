@@ -5,6 +5,7 @@ import type {
 } from './types';
 import { packNI, INVALID_NI } from '../modeler/vpl/compiler/niCodec';
 import { withResolvedEngine } from './engineResolution';
+import { centerBasedForFile } from './searchRadii';
 
 /** Wave A.6: migrate one v1 NeighborIndex value (slot-index string) to a
  *  v2 packed (dr, dc) i32 string using the attribute's neighborhood hint.
@@ -204,7 +205,8 @@ export function serializeModel(model: CAModel): string {
   // (which knows only the flags) opens the file and runs the same engine.
   // Identity for every explicit choice — the flags already match.
   // 'all': the same file from every computer, with or without a graphics card.
-  return stringifyCompact(withResolvedEngine(model, 'all'));
+  // The size of the bins too, for apps from before `searchBins`: only here, never in the open model.
+  return stringifyCompact(withResolvedEngine({ ...model, centerBased: centerBasedForFile(model) }, 'all'));
 }
 
 export function modelFilename(model: CAModel): string {

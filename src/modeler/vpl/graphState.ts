@@ -185,8 +185,9 @@ export const diagramScopeId = (attributeId: string): string => DIAGRAM_PREFIX + 
 export const diagramOfScope = (scopeId: string | undefined): string | undefined =>
   (scopeId?.startsWith(DIAGRAM_PREFIX) ? scopeId.slice(DIAGRAM_PREFIX.length) : undefined);
 
-/** Set by the mounted graph editor: go to a scope of a graph, from anywhere in the app. */
-export let openScope: ((graph: ActiveGraphKind, scope: string[]) => void) | null = null;
+/** Set by the mounted graph editor: go to a scope of a graph, from anywhere in the app, and
+ *  to one node in it if given (selected and in view). */
+export let openScope: ((graph: ActiveGraphKind, scope: string[], nodeId?: string) => void) | null = null;
 export function setOpenScope(fn: typeof openScope): void { openScope = fn; }
 
 /** Record the open graph for undo. For a click inside a node that changes it: the editor

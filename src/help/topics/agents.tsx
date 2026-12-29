@@ -214,7 +214,11 @@ export const motion: Topic = {
       Lists of agents can be worked with: <Node type="filterAgents" agents />, <Node type="joinAgents" agents />, <Node type="pickRandomAgent" agents />. <Node type="getAgentsAttribute" agents /> reads one
       attribute of all of them, ready to be added up or counted.
     </p>
-    <Tip><Ui>Neighbor query radius</Ui> is only about speed: every neighbor is found, whatever radius you use. It is fastest when set to about the largest radius in your rules.</Tip>
+    <p>
+      Every neighbor is found, whatever radius you use. In Properties, <Ui>Agents</Ui>, the row <Ui>Neighbor search</Ui> under <Ui>Sensing</Ui> says how far your rules look at most. It is only to read: click the
+      name in it to see the node or the arrow, and change the radius there. “At the start” means that the radius comes from a model attribute, which can change during a run. “Calculated while running”
+      means that your rules work it out, so it is not known before.
+    </p>
 
     <H at="physics">Forces that come built in</H>
     <table>

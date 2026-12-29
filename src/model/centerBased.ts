@@ -29,7 +29,7 @@ export const CENTER_BASED_DEFAULTS = {
                              // overdamped (tissue); ~0.9 = flocking inertia; 0.999 (the
                              // clamp) ~= frictionless. See the doc comment in types.ts.
   maxSpeed: 0.0,             // 0 = uncapped
-  neighbourQueryRadius: 5.0, // the size of the spatial-hash bins: only speed, a search is right for every radius
+  neighbourQueryRadius: 5.0, // the size of the spatial-hash bins when no rule names a radius (see `searchBins`)
   seedCount: 0,
   defaultRadius: 0.5,        // → contact distance 1.0 between two default agents
   growthRate: 0.02,          // radius units per step toward targetRadius
@@ -68,7 +68,15 @@ export function defaultCenterBasedConfig(): CenterBasedConfig {
     // `resolveEngines`). Existing files keep whatever they stored; the migration
     // deliberately does NOT flip them to 'auto'.
     agentTarget: 'auto',
+    searchBins: 'auto',
   };
+}
+
+/** The settings of a file that has agents but none of these: as a new model, but with the
+ *  bins it always had. */
+export function centerBasedOfOldFile(): CenterBasedConfig {
+  const { searchBins: _new, ...cfg } = defaultCenterBasedConfig();
+  return cfg;
 }
 
 /** Resolve the "use bonding physics" master toggle. When true, the engine runs the

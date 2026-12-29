@@ -88,7 +88,7 @@ import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY } from
 import { resolveKeyLabels, resolveAxes, isMultiAxisTable } from '../variegation';
 import { AGENT_GPU_ARRAY_CAP, computeAgentWebGPULayout, type AgentWebGPULayout } from './layout';
 import { resolveMaxBonds, usesEngineSprings, usesGlobalCharge } from '../../../../model/centerBased';
-import { agentOctreeNodeReserve, DEFAULT_AGENT_COLOR } from '../../../../simulator/engine/agentEngine';
+import { agentOctreeNodeReserve, DEFAULT_AGENT_COLOR, fixedHashReserve } from '../../../../simulator/engine/agentEngine';
 import { resolveAgentFieldGates } from '../../../../model/agentFieldGating';
 import { encodeAttrValue } from '../../../../model/attrValueEncoding';
 import { wiresOf } from '../wiresOf';
@@ -4940,5 +4940,5 @@ function agentMaxHashBinsForModelGPU(model: CAModel): number {
   // nz the reserve undersizes the 3×3×3 hash and every step overflows → JS
   // fallback (the 3D-field-bridge bug). 2D (D=1) → nz=1 → byte-identical reserve.
   const nz = D > 1 ? Math.max(1, Math.floor(D / minEdge)) : 1;
-  return Math.min(1 << 20, nx * ny * nz);
+  return fixedHashReserve(cfg) ?? Math.min(1 << 20, nx * ny * nz);
 }

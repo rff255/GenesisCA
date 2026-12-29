@@ -1008,6 +1008,9 @@
   cursor: pointer;
 }
 .linkBtn:hover { text-decoration: underline; }
+/* A value beside its label that is only to read: it wraps, the label does not shrink. */
+.readOut { flex: 100 1 0; min-width: 0; text-align: right; font-size: var(--font-xs); line-height: 1.4; }
+.readOut .linkBtn { font-size: inherit; }
 
 /* --- Palette hidden-nodes notice ------------------------------------------ */
 .paletteNotice {

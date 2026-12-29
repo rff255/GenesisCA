@@ -13,6 +13,8 @@ import {
   type CenterBasedNumericKey,
 } from '../../model/centerBased';
 import { NumberField } from '../vpl/widgets/InlineWidgets';
+import { AgentSearchRow } from './AgentSearchRow';
+import { agentSearches } from '../../model/searchRadii';
 import { Segmented, FieldRow, Hint, SubLabel, CheckRow, SubBlock } from './propertiesWidgets';
 import styles from './PanelContent.module.css';
 
@@ -303,13 +305,7 @@ export function AgentCapabilitiesSection({
             return (
               <div key={k}>
                 <CheckRow checked={!!profile.sensing} onChange={on => edit('sensing', on)} label={label} title={rowTitle(row)} />
-                {profile.sensing && (
-                  <SubBlock>
-                    <FieldRow label="Neighbor query radius" title="Only about speed: the agents are sorted into boxes of at least this size. A search finds everybody within its radius, also when that is larger, and is fastest when the two are about the same.">
-                      {NF('neighbourQueryRadius', { min: 1, step: 0.5 })}
-                    </FieldRow>
-                  </SubBlock>
-                )}
+                {agentSearches(model).length > 0 && <SubBlock><AgentSearchRow model={model} /></SubBlock>}
               </div>
             );
           }

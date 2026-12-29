@@ -17,6 +17,7 @@
 
 - PWA / Offline Support (installable app + Tauri scaffold)
 - CSV Import — agents from rows, or the CA grid from a table (branch `improvements`, 2026-07-29)
+- The size of the bins in a file — `centerBased.searchBins`
 - Reset restores the saved board — `ModelProperties.resetRestoresBoard` (branch `tasks_batch_2026_08`)
 
 ---
@@ -126,6 +127,18 @@ Both affordances MOVED out of the brush panels (they were duplicated across the 
 
 ### Not built (deferred, sketch in the plan doc §7)
 The Overseer pairing (`ovLoadAgentsCsv` over a session-scoped named CSV store) — seams named there; deferred to keep a verified feature stable. **Export: no bond export** (an agents CSV carries no bonds or sprite state, exactly as the agent clipboard doesn't), and no whole-VOLUME 3D grid export (one layer per file, the import's mirror).
+
+---
+
+## The size of the bins in a file — `centerBased.searchBins`
+
+What it means for a run: `agent-engine.md`, *THE SIZE OF THE BINS COMES FROM THE RULES*.
+
+- **A new model has `searchBins: 'auto'`** (`defaultCenterBasedConfig`); the size follows its rules.
+- **A file without it keeps its `neighbourQueryRadius`**, and is saved as it was. `LOAD_MODEL` gives an old file that has no
+  agent settings at all `centerBasedOfOldFile()`, the defaults without the mark. Never fill the mark in on load.
+- **For apps from before the mark**, `serializeModel` writes the current reach into `neighbourQueryRadius` of a marked model
+  (`centerBasedForFile`). They need it to find everybody. Only the file has it: the open model does not, and nothing here reads it when the mark is there.
 
 ---
 

@@ -325,6 +325,17 @@ export function computeAgentMaxHashBins(
   return Math.min(AGENT_HASH_BIN_CAP, nx * ny * nz);
 }
 
+/** Room for as many bins as there can ever be, when their size follows the rules: a
+ *  layout that knew the size would have to change with every edit of a radius.
+ *  Undefined: the size is the number in the file, and so is the room. */
+export const fixedHashReserve = (cfg: CenterBasedConfig | undefined | null): number | undefined =>
+  (cfg?.searchBins === 'auto' ? AGENT_HASH_BIN_CAP : undefined);
+
+/** The size of the bins for searches of this reach. At most a third of the shortest side:
+ *  with fewer than three bins on a side there is no index at all. */
+export const searchBinEdge = (reach: number, W: number, H: number, D: number): number =>
+  Math.min(reach, Math.min(W, H, D > 1 ? D : Infinity) / 3); // `side / (side / 3)` is 3 for every whole side, also rounded
+
 /** C9 / STEP 4 — the OPTIONAL per-agent f64 fields, each keyed by its gate. A
  *  gated-OFF field is omitted from the layout entirely (no offset, no bytes) and
  *  its store array is ZERO-LENGTH — on which `a[i] = v` is a silent no-op, so

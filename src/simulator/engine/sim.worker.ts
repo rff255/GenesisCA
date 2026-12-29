@@ -45,7 +45,7 @@ import {
   buildAgentOctree,
   resolvePositionalCollisions,
   formBond, breakBond, bondSlotIndex, setBondFields, drainAgentBondRequests, sweepStaleBonds, divideAgent,
-  primeAgentAttrWrite, swapAgentAttrs, computeAgentMaxHashBins, AGENT_HASH_BIN_CAP,
+  primeAgentAttrWrite, swapAgentAttrs, computeAgentMaxHashBins, fixedHashReserve, searchBinEdge, AGENT_HASH_BIN_CAP,
   type AgentStore, type AgentSeedSpec, type AgentStatePayload, type AgentAttrSpec, type SpatialHash, type AgentOctree,
   type AgentLayoutExtras,
 } from './agentEngine';
@@ -266,6 +266,8 @@ interface InitMsg {
    *  costs nothing (the agent loop is the only simulation). */
   gridCells?: boolean;
   centerBased?: CenterBasedConfig;
+  /** How far the rules look for agents (`searchReach`): the size of the bins from the next start of a run on. */
+  agentSearchReach?: number;
   /** Compiled agent rule-graph functions (Bond-Graph Agents, JS-only v1).
    *  `behaviourFn` runs once per agent each generation; division/bond fns land
    *  in later PRs. Absent ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ agents are inert (seed + render only). */
@@ -430,7 +432,7 @@ interface PaintManualMsg {
   activeViewer: string;
 }
 interface ResetMsg { type: 'reset'; activeViewer: string; reqId?: number }
-interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmMinPages?: number; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentUsesField?: boolean; agentUsesDensity?: boolean; ruleUse?: RuleUse; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
+interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmMinPages?: number; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentSearchReach?: number; agentUsesField?: boolean; agentUsesDensity?: boolean; ruleUse?: RuleUse; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
 interface UpdateLookupTableMsg {
   type: 'updateLookupTable';
   attrId: string;
@@ -1258,6 +1260,12 @@ let currentAgentHash: SpatialHash | null = null;
  *  buildSpatialHash coarsens its bin edge to fit this, so the per-step hash cost
  *  is bounded regardless of the world size. Set in initAgents from the LIVE dims. */
 let agentHashReserve = AGENT_HASH_BIN_CAP;
+/** How far the rules look for agents, and the size of the bins that the running run got from it. */
+let agentSearchReach = 0, agentSearchEdge = 0;
+/** Only where a run starts (also from a loaded state): neither a slider nor an edited rule moves the bins under a run. */
+function takeSearchReach(): void {
+  agentSearchEdge = centerBasedConfig?.searchBins === 'auto' ? searchBinEdge(agentSearchReach, width, height, depth) : cbNum(centerBasedConfig, 'neighbourQueryRadius');
+}
 /** C11 — the agent spatial index's LAST decision, read only by the
  *  `getDiagnostics` reply. `buildSpatialHash` returns null for a world it cannot
  *  tile at the bin edge (under 3 bins on some axis) or for a bounded world with
@@ -1611,11 +1619,12 @@ function initAgents(): void {
   // instantiateAgentWasmIfNeeded asserts the layout lockstep before
   // instantiating), so it equals the WASM-baked reserve. Computed for ALL targets (the JS path also caps its per-step bin
   // count via buildSpatialHash, so a big grid never slows the JS agent loop).
-  agentHashReserve = computeAgentMaxHashBins(
+  takeSearchReach();
+  agentHashReserve = fixedHashReserve(centerBasedConfig) ?? computeAgentMaxHashBins(
     width, height, depth,
     cbNum(centerBasedConfig, 'interactionRange'),
     cbNum(centerBasedConfig, 'defaultRadius'),
-    cbNum(centerBasedConfig, 'neighbourQueryRadius'),
+    agentSearchEdge,
   );
   const agentMaxHashBins = wantWasmBacked ? agentHashReserve : 0;
   // FULL-COVERAGE: the layout extras the WASM module compiled against (model attrs
@@ -2042,7 +2051,7 @@ function agentBinEdges(s: AgentStore): { collisionBinEdge: number; binEdge: numb
   const cfg = centerBasedConfig;
   let maxR = cbNum(cfg, 'defaultRadius');
   for (let i = 0; i < s.highWater; i++) if (s.alive[i] && s.radius[i]! > maxR) maxR = s.radius[i]!;
-  const collisionBinEdge = Math.max(cbNum(cfg, 'interactionRange') * 2 * maxR, cbNum(cfg, 'neighbourQueryRadius'));
+  const collisionBinEdge = Math.max(cbNum(cfg, 'interactionRange') * 2 * maxR, agentSearchEdge);
   // THE TRAP: the charge cutoff MUST join this max, or the 3×3(×3) stencil does not
   // reach as far as the charge force claims to and every pair beyond one bin is
   // silently dropped — plausible-looking, wrong physics, no error. `chargeBinEdgeOf`
@@ -3552,7 +3561,7 @@ async function runAgentBatchResident(count: number, bumpGeneration: boolean = tr
     for (let i = 0; i < hw; i++) if (s.alive[i] && s.radius[i]! > maxR) maxR = s.radius[i]!;
     const hp = computeResidentHashParams(
       width, height, depth,
-      cbNum(cfg, 'interactionRange'), maxR, cbNum(cfg, 'neighbourQueryRadius'),
+      cbNum(cfg, 'interactionRange'), maxR, agentSearchEdge,
       rt.layout.maxHashBins,
       // THE TRAP, resident path: the charge cutoff must widen the bin edge or the
       // 3×3(×3) stencil silently truncates the force. 0 when charge is off.
@@ -8560,6 +8569,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       agentUsesDensity = msg.agentUsesDensity ?? true;
       agentGraphResidencyClean = !!msg.agentResidencyClean;
       centerBasedConfig = msg.centerBased ?? null;
+      agentSearchReach = msg.agentSearchReach ?? 0;
       checkLegacyPhysicsFlags();   // C6 (P5) — one-time per worker
       agentColorViewer = msg.agentColorViewer || '';
       hasAgentSprites = !!msg.agentHasSprites;
@@ -9518,6 +9528,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       {
         const rc = msg as RecompileMsg;
         if (rc.centerBased) centerBasedConfig = rc.centerBased;
+        if (rc.agentSearchReach !== undefined) agentSearchReach = rc.agentSearchReach;
         checkLegacyPhysicsFlags();   // C6 (P5) — one-time per worker
         if (rc.agentUsesField !== undefined) agentUsesField = !!rc.agentUsesField;
         if (rc.agentUsesDensity !== undefined) agentUsesDensity = !!rc.agentUsesDensity;
@@ -11222,6 +11233,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       if (msg.agents && agentStore) {
         try {
           deserializeAgentStore(agentStore, msg.agents);
+          takeSearchReach();
           agentStoreStale = false;
           tryCardAgain();
           runAgentColorPass();

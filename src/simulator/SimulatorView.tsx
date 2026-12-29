@@ -117,6 +117,7 @@ import {
 import { InputParamsPanel } from './InputParamsPanel';
 import { decodeAttrValue } from '../model/attrValueEncoding';
 import { cbNum } from '../model/centerBased';
+import { agentSearches, searchReach } from '../model/searchRadii';
 import { resolveAgentProfile } from '../model/agentCapabilities';
 import { useListReorder } from '../modeler/panels/useListReorder';
 import styles from './SimulatorView.module.css';
@@ -2265,6 +2266,9 @@ const HoverCoordsChip = memo(function HoverCoordsChip() {
 // computes exactly the same thing, only slower. So rows are green/grey, never
 // red, and the section carries that sentence as its footnote.
 
+/** The nodes that look only in front of the agent, with the half angle they start with. */
+const FOV_HALF_ANGLES: Readonly<Record<string, number>> = { getAgentsInView: 60, senseHemifield: 90 };
+
 const ENGINE_SHORT: Record<string, string> = {
   js: 'Debug / Reference (JS)', wasm: 'WebAssembly', webgpu: 'WebGPU',
   'webgpu-failed': 'WebGPU (did not start)',
@@ -2404,7 +2408,7 @@ const DiagnosticsPopover = memo(function DiagnosticsPopover({ diag, demotions, g
               ? 'this model has no agent layer'
               : spatialIndex.built
                 ? undefined
-                : `every neighbor query is running all-pairs — ${spatialIndex.reason ?? 'the hash could not be built'}. The bin edge is the LARGEST of interaction range x 2 x radius, Neighbor Query Radius and the charge cutoff; lowering whichever dominates lets the hash build.`
+                : `every neighbor query is running all-pairs — ${spatialIndex.reason ?? 'the hash could not be built'}. The bins are as large as the LARGEST of interaction range x 2 x radius, the radius of the neighbor search and the charge cutoff; lowering whichever dominates lets the index be built.`
           }
         />
       )}
@@ -2723,39 +2727,24 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // the worker falls back to JS where it can, or surfaces an error).
   const gridWebgpuStatusRef = useRef<'pending' | 'ready' | 'failed'>('pending');
   // FOV sensing nodes (Get Agents In View / Sense Hemifield) in the agent graph
-  // (top-level + macro internals) — feeds the vision-cone display. halfAngle /
-  // headingSource come from config; the radius is the inline widget value when
-  // the port is UNWIRED, else the neighbourQueryRadius fallback (a wired radius
-  // isn't knowable at render time). `tint` is the node's optional DISPLAY-ONLY
+  // (macros and state diagrams included) — feeds the vision-cone display. halfAngle /
+  // headingSource come from config. A radius that is calculated while running is
+  // not known here, and nothing is drawn for it; one from a model attribute follows
+  // its slider. `tint` is the node's optional DISPLAY-ONLY
   // `visionColor` (#rrggbb) as an "r,g,b" string; null ⇒ the automatic palette.
   const visionCones = useMemo(() => {
-    if (!model.topologyMode?.agents) return [];
-    const out: Array<{ halfAngleDeg: number; radius: number; tint: string | null }> = [];
-    const fallbackR = cbNum(model.centerBased, 'neighbourQueryRadius');
-    const scan = (
-      nodes: typeof model.agentGraphNodes,
-      edges: typeof model.agentGraphEdges,
-    ) => {
-      for (const n of nodes ?? []) {
-        const d = n.data as { nodeType?: string; config?: Record<string, unknown> } | undefined;
-        const t = d?.nodeType;
-        if (t !== 'getAgentsInView' && t !== 'senseHemifield') continue;
-        const cfg = d?.config ?? {};
-        let deg = Number(cfg.halfAngle ?? (t === 'senseHemifield' ? 90 : 60));
-        if (!Number.isFinite(deg)) deg = t === 'senseHemifield' ? 90 : 60;
-        const radiusWired = (edges ?? []).some(e => e.target === n.id && e.targetHandle === 'input_value_radius');
-        const inlineR = Number(cfg._port_radius ?? 5);
-        const r = radiusWired ? fallbackR : (Number.isFinite(inlineR) && inlineR > 0 ? inlineR : 5);
-        const vc = cfg.visionColor;
-        const tint = typeof vc === 'string' && /^#[0-9a-fA-F]{6}$/.test(vc)
-          ? (() => { const c = hexToRgba(vc); return `${c.r},${c.g},${c.b}`; })()
-          : null;
-        out.push({ halfAngleDeg: Math.max(0, deg), radius: Math.max(0.1, r), tint });
-      }
-    };
-    scan(model.agentGraphNodes, model.agentGraphEdges);
-    for (const m of model.macroDefs ?? []) scan(m.nodes, m.edges);
-    return out;
+    const out = new Map<string, { halfAngleDeg: number; radius: number; attributeId?: string; tint: string | null }>();
+    for (const { nodeType, radius, attributeId, config, place } of agentSearches(model)) {
+      if (!FOV_HALF_ANGLES[nodeType] || radius === undefined) continue;
+      const deg = Number(config.halfAngle ?? FOV_HALF_ANGLES[nodeType]);
+      const vc = config.visionColor;
+      const c = typeof vc === 'string' && /^#[0-9a-fA-F]{6}$/.test(vc) ? hexToRgba(vc) : null;
+      // A macro that is used twice with the same radius looks once.
+      out.set(`${place.graphs[place.graphs.length - 1]} ${place.node} ${attributeId ?? radius}`, {
+        halfAngleDeg: Math.max(0, Number.isFinite(deg) ? deg : FOV_HALF_ANGLES[nodeType]!), radius, attributeId, tint: c && `${c.r},${c.g},${c.b}`,
+      });
+    }
+    return [...out.values()];
   }, [model]);
   const visionConesRef = useRef(visionCones);
   visionConesRef.current = visionCones;
@@ -7568,10 +7557,11 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             ctx.lineWidth = 1;
             const half = (Math.min(cone.halfAngleDeg, 180) * Math.PI) / 180;
             const omniAngle = cone.halfAngleDeg >= 180;
+            const radius = Math.abs((cone.attributeId !== undefined ? runtimeModelAttrsLatest.current[cone.attributeId] : undefined) ?? cone.radius);
             for (const id of ids) {
               if (id >= snap.highWater || !snap.alive[id]) continue;
               const sx2 = ox + snap.x[id]! * scale, sy2 = oy + snap.y[id]! * scale;
-              const rr = cone.radius * scale;
+              const rr = radius * scale;
               const vx2 = snap.vx?.[id] ?? 0, vy2 = snap.vy?.[id] ?? 0;
               const omni = omniAngle || (vx2 * vx2 + vy2 * vy2) < 1e-12;
               ctx.beginPath();
@@ -9281,6 +9271,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // existing grid model). Mutually with `agents` it can't be all-false (reducer).
       gridCells: model.topologyMode?.gridCells !== false,
       centerBased: model.centerBased,
+      agentSearchReach: searchReach(model),
       agentBehaviourCode: agentResult.behaviourCode,
       agentInitCode: agentResult.initCode,
       agentPeriodicCodes: agentResult.periodicCodes,
@@ -10214,6 +10205,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       agentUsesDivisionSibling: agentUsesDivisionSibling(model),
       agentUsesDivisionRequests: agentUsesDivisionRequests(model),
         centerBased: model.centerBased,
+        agentSearchReach: searchReach(model),
         // PR5 (C-D1): re-detect on a graph-only edit (field nodes added/removed).
         agentUsesField: agentUsesField(),
         agentUsesDensity: agentUsesDensity(),
@@ -18346,7 +18338,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               <div>
                 <div style={{ fontSize: '0.6rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>Vision</div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.66rem' }}
-                  title="Show the FOV sensing cones (Get Agents In View / Sense Hemifield) as translucent wedges. Inspected = the inspected/edited/hovered agent; All = every agent (capped at 1500). Heading uses the agent's velocity; a zero heading or a half-angle of 180 or more draws the full sensing circle. Facing/wired heading sources are approximated by the velocity heading; a wired Radius input falls back to the Neighbor Query Radius.">
+                  title="Show the FOV sensing cones (Get Agents In View / Sense Hemifield) as translucent wedges. Inspected = the inspected/edited/hovered agent; All = every agent (capped at 1500). Heading uses the agent's velocity; a zero heading or a half-angle of 180 or more draws the full sensing circle. Facing/wired heading sources are approximated by the velocity heading; a radius from a model attribute follows its slider, and one that is calculated while running is not drawn.">
                   <span style={{ color: 'var(--color-text-muted)', flex: '0 0 auto' }}>Show vision</span>
                   <select value={showVision} onChange={e => setShowVision(e.target.value as 'off' | 'inspected' | 'all')}
                     style={{ flex: 1, minWidth: 0, fontSize: '0.64rem' }}>

@@ -65,6 +65,7 @@ An arrow to a **group** arrives at the group's start state (`initialStateId`, el
 
 `withStateMachines` ([stateMachines.ts](src/modeler/vpl/compiler/stateMachines.ts)) rewrites a graph BEFORE `expandMacros`, in all six front-ends. **No engine knows about state machines**, so JS, WebAssembly and WebGPU, cells and agents, 2D and 3D, synchronous and asynchronous all follow. Nothing generated is ever saved.
 
+- **One exception, on purpose:** how far rules look for agents ([searchRadii.ts](src/model/searchRadii.ts)) reads diagrams as drawn. With an error in it a diagram becomes no nodes at all, and the size of the bins would jump while somebody types. It decides nothing but speed and a text.
 - ⚠ **Anything that looks inside a graph before it is compiled must look at `stateMachineView(model)`** ([graphScans.ts](src/modeler/vpl/compiler/graphScans.ts)), or it misses what a machine contains (capabilities, engine choice, density, division, the bond queue, geometry taint, glyphs).
 - Lowering a lowered model changes nothing. Keep it so: Diagnostics does it, and it once froze the window.
 - Each owned graph is placed exactly ONCE. A check of a group is not copied into every state: WebGPU has few neighbour lists, and code size stays linear.

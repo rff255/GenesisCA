@@ -18,9 +18,9 @@ import styles from './PanelContent.module.css';
  * Bond-Graph Agents layer is on (the shell hides the tab otherwise).
  *
  * The Capability profile comes first and OWNS every physics knob: collision
- * stiffness, adhesion, springs, auto-bond, growth and the neighbour query radius
- * are revealed under the capability row that makes them live (see
- * AgentCapabilitiesSection). What is left here is what applies to EVERY agent
+ * stiffness, adhesion, springs, auto-bond and growth are revealed under the
+ * capability row that makes them live (see AgentCapabilitiesSection). How far the
+ * rules look for agents is shown there too, only to read (AgentSearchRow). What is left here is what applies to EVERY agent
  * model regardless of profile — the population and the integrator — plus the
  * numerical solver knobs under Advanced. The engine + update mode live in
  * Execution.

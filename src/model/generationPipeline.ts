@@ -59,6 +59,7 @@ import { agentGraphReadsEngineDensity } from '../modeler/vpl/compiler/densityExp
 import { analyzeGeometryTaint } from '../modeler/vpl/compiler/geometryTaint';
 import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 import { ruleUse } from '../modeler/vpl/compiler/graphScans';
+import { binReach } from './searchRadii';
 import { planRuleMeasures } from '../simulator/engine/ruleValues';
 
 // ---------------------------------------------------------------------------
@@ -364,6 +365,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
     const usesDensity = agentGraphReadsEngineDensity(model);
     // The neighbour scan runs when ANY of its three consumers do — the worker's
     // own `doScan = doForce || agentUsesDensity || doCharge`.
+    const bins = binReach(model);
     const scan = softCollision || usesBondingPhysics(cfg) || usesDensity || chargeCutoff;
 
     push({
@@ -375,7 +377,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
     push({
       id: 'agent.spatialHash', title: 'Build spatial hash', owner: 'engine', tempo: 'generation',
       active: true,
-      detail: `neighbor queries, fastest around radius ${num(cbNum(cfg, 'neighbourQueryRadius'))}${
+      detail: `${bins > 0 ? `neighbor queries, fastest around radius ${num(bins)}` : 'which agents are near each other'}${
         scan && chargeCutoff ? ` (widened to the charge cutoff ${num(chargeMaxDistOf(cfg))})` : ''
       } · O(N), not O(N²)${
         (scan || chargeGlobal) && hasAny(content.agent, 'setAgentPosition', 'setAgentRadius') ? ' · again after your rule, which moves or resizes agents' : ''}${
