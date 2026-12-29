@@ -188,7 +188,7 @@ export const motion: Topic = {
       </tbody>
     </table>
     <Tip>
-      <b>They get faster and faster, or stop at once?</b> That is <Ui>Momentum (friction)</Ui>. At 0, an agent stops as soon as nobody pushes. At 0.9 it glides on for a while, good for
+      <b>They get faster and faster, or stop at once?</b> That is <Ui>Momentum</Ui>. At 0, an agent stops as soon as nobody pushes. At 0.9 it glides on for a while, good for
       flocks. At 0.999 it hardly ever stops.
     </Tip>
 
@@ -228,8 +228,8 @@ export const motion: Topic = {
     </table>
     <More title="A network that collapses into a blob">
       <ul>
-        <li>Switch on <b>Charge</b>. If it is still cramped, make <Ui>Charge strength</Ui> more negative first (−10 instead of −3). That costs nothing, while a larger <Ui>Charge cutoff</Ui> costs time, most of all in 3D.</li>
-        <li>For large networks set <Ui>Charge range</Ui> to Global: everyone pushes everyone, however far, with distant groups taken together. A smaller <Ui>Accuracy θ</Ui> is more exact and slower.</li>
+        <li>Switch on <b>Charge</b>. If it is still cramped, make its <Ui>Strength</Ui> more negative first (−10 instead of −3). That costs nothing, while a larger <Ui>Cutoff</Ui> costs time, most of all in 3D.</li>
+        <li>For large networks set its <Ui>Reach</Ui> to Global: everyone pushes everyone, however far, with distant groups taken together. A smaller <Ui>Group size</Ui> is more exact and slower.</li>
         <li>Give it room: a world of about √(number of agents) × 1.5 × the length of a bond on each side.</li>
         <li>Give it time: raise <Ui>Layout iterations</Ui>, which lets the forces work several times per generation, or let the rule run only now and then with <Node type="periodicStep" agents />.</li>
         <li>Widening <Ui>Interaction range</Ui> does not help. That only looks further, it does not push further.</li>
@@ -251,15 +251,15 @@ export const bonds: Topic = {
     <Pic id="bonds-tissue" alt="A few cells grow and divide again and again and stay joined, until they are a large tissue. Their colors go from green in the middle to red at the edge." side>
       <Model>Morphogenesis - Differential Tissue</Model>: cells divide and stay joined.
     </Pic>
-    <p>In Capabilities, choose for <Ui>Bonds</Ui>:</p>
+    <p>There are <Ui>Bonds</Ui> as soon as a rule uses them. In Properties, Agents you can add springs:</p>
     <table>
       <tbody>
-        <tr><td><Ui>Data (edges)</Ui></td><td>Links that only say who belongs to whom.</td></tr>
-        <tr><td><Ui>Physics (springs)</Ui></td><td>They also pull: <Ui>Bond rest length</Ui> is the length they want to have, <Ui>Bond stiffness λ</Ui> how strongly.</td></tr>
+        <tr><td>Without <Ui>Springs</Ui></td><td>Links that only say who belongs to whom.</td></tr>
+        <tr><td>With <Ui>Springs</Ui></td><td>They also pull, as strongly as their <Ui>Stiffness</Ui>. The length they want to have is the <Ui>Rest Length</Ui> of Form Bond, or the distance at which the two agents touch.</td></tr>
       </tbody>
     </table>
     <H at="make">Make and break them</H>
-    <p>The simplest way: <Ui>Auto-bond by distance</Ui>. Agents that come close are joined, and separated when they are far apart. Or let the rule do it:</p>
+    <p>The simplest way: <Ui>Bond by distance</Ui>. Agents that come close are joined, and separated when they are far apart. Or let the rule do it:</p>
     <table>
       <tbody>
         <tr><td><Node type="formBond" agents /> <Node type="breakBond" agents /></td><td>Between me and another. With the first input, also between two others.</td></tr>

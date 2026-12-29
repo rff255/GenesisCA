@@ -23,7 +23,7 @@ export const PROPERTIES_TAB_LABEL: Record<PropertiesTab, string> = {
 export const PROPERTIES_TAB_TITLE: Record<PropertiesTab, string> = {
   setup: 'What this model is — its layers, grid and extensions. The switches here decide which graphs, panels and nodes exist.',
   execution: 'How it runs — reproducibility, engines, update modes and performance options.',
-  agents: 'How agents behave — the capability profile (each capability with its own knobs), population and motion.',
+  agents: 'How agents behave — what your rules use, the physics you add to it, and how agents start.',
   diagnostics: 'What will actually run — read-only readouts computed from the same checks the compilers enforce.',
 };
 
@@ -83,9 +83,22 @@ function writeCollapsed(id: string, collapsed: boolean) {
   } catch { /* storage unavailable — session-only collapse */ }
 }
 
-export function Section({ id, title, bare = false, action, children }: {
+/** Open a section and bring one of its rows (`data-setting`) into view, with the focus on it. */
+export function showSetting(section: string, row: string): void {
+  window.dispatchEvent(new CustomEvent(SHOW_SECTION_EVENT, { detail: section }));
+  setTimeout(() => {
+    const at = document.querySelector<HTMLElement>(`[data-setting="${row}"]`);
+    at?.scrollIntoView({ block: 'center' });
+    at?.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true });
+  });
+}
+const SHOW_SECTION_EVENT = 'genesis-show-section';
+
+export function Section({ id, title, bare = false, startsClosed = false, action, children }: {
   id: string;
   title: string;
+  /** Closed until somebody opens it; then that is what is kept. */
+  startsClosed?: boolean;
   /** bare: no own `.section` wrapper — the child brings its own section chrome. */
   bare?: boolean;
   /** Optional right-aligned control in the title row (the Copy buttons on the
@@ -94,8 +107,13 @@ export function Section({ id, title, bare = false, action, children }: {
   action?: ReactNode;
   children: ReactNode;
 }) {
-  const [collapsed, setCollapsed] = useState(() => readCollapsedSet().has(id));
-  const toggle = () => setCollapsed(c => { writeCollapsed(id, !c); return !c; });
+  const [collapsed, setCollapsed] = useState(() => readCollapsedSet().has(id) !== startsClosed);
+  const toggle = () => setCollapsed(c => { writeCollapsed(id, !c !== startsClosed); return !c; });
+  useEffect(() => {
+    const show = (e: Event) => { if ((e as CustomEvent<string>).detail === id) { writeCollapsed(id, startsClosed); setCollapsed(false); } };
+    window.addEventListener(SHOW_SECTION_EVENT, show);
+    return () => window.removeEventListener(SHOW_SECTION_EVENT, show);
+  }, [id, startsClosed]);
   const titleRow = (
     <div
       className={`${styles.sectionTitle} ${styles.sectionTitleCollapsible}`}

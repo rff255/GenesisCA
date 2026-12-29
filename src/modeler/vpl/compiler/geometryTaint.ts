@@ -370,9 +370,9 @@ export function analyzeGeometryTaint(model: CAModel): GeometryTaintResult {
   if (autoBondActive) {
     addWitness({
       via: 'engine-config',
-      summary: 'Auto-bond forms and breaks bonds BY DISTANCE — the topology your rule reads is built from where agents sit.',
+      summary: 'Bond by distance forms and breaks bonds BY DISTANCE — the topology your rule reads is built from where agents sit.',
       steps: [{
-        nodeId: '', nodeType: 'engine:autoBond', label: 'Auto-bond by distance',
+        nodeId: '', nodeType: 'engine:autoBond', label: 'Bond by distance',
         sourceKind: 'the engine bonds agents that come within '
           + `${cbNum(cfg, 'formDistance')}×contact and breaks past ${cbNum(cfg, 'breakDistance')}×contact`,
         sinkKind: 'changes the bond graph',

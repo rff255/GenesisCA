@@ -55,12 +55,13 @@ genesis-ca/
 │   │   │   ├── propertiesWidgets.tsx     # The Properties primitives (SubTabs, Section, Segmented, ToggleCard, FieldRow, Advanced, Badge, Callout, CopyButton…) + the `genesis-open-modeler-panel` event
 │   │   │   ├── PropertiesSetupTab.tsx    # Setup: Layers (Grid Cells / Bond-Graph Agents cards) · Space (dimension / size / boundary — ONE frame shared by the cell lattice AND the agent world, so it is ungated) · Extensions (Variegated / Overseer / GIS cards)
 │   │   │   ├── PropertiesExecutionTab.tsx # Execution: Reproducibility · Grid engine (update mode + Engine segment, Debug JS + stop-check under Advanced) · Agent engine · Performance · Reset (only when the model carries a saved board)
-│   │   │   ├── PropertiesAgentsTab.tsx   # Agents (only while the layer is on): Capability profile (each row owns its knobs) · Population (Max bonds greyed under Bonds=Off) · Motion (rows greyed per Motion mode) · Advanced (layout iterations, bond request depth)
+│   │   │   ├── PropertiesAgentsTab.tsx   # Agents (only while the layer is on): what the rules use (AgentRulesSection) · physics you can add · how they move · start · limits and solver; a number is there while the engine reads it
 │   │   │   ├── PropertiesDiagnosticsTab.tsx # Diagnostics: the read-only Compatibility + Generation Pipeline readouts (+ Copy) and the per-agent footprint
 │   │   │   ├── IndicatorsPanelContent.tsx # Indicators tab (its OWN left-bar panel): the IndicatorsPanelSection list + End Conditions; master-detail
 │   │   │   ├── EndConditionsSection.tsx  # End Conditions (max generations + indicator conditions), extracted verbatim from the old Properties panel
 │   │   │   ├── AgentSearchRow.tsx     # The row "Neighbor search": the largest radius of the rules, a link to it, the warning when it is slow
-│   │   │   ├── AgentCapabilitiesSection.tsx # Agent Capability Profiles: the preset picker + capability rows, EACH OWNING ITS TUNING KNOBS (Collision → μ_R + interaction range / positional iterations; Adhesion checkbox → μ_A; Bonds=Physics → λ + rest length + auto-bond + form/break; Growth → rate; Charge → its knobs) (rendered by Properties › Agents › Capability profile; the footprint readout lives in Diagnostics)
+│   │   │   ├── AgentRulesSection.tsx  # "What your rules use": motion, neighbor search, bonds, growth and the rest, each with the node it comes from, and what does nothing because of a value by hand
+│   │   │   ├── RuleLink.tsx           # A link to the node or arrow that a setting comes from, and going there
 │   │   │   ├── AttributesPanelContent.tsx
 │   │   │   ├── NeighborhoodsPanelContent.tsx  # (3D: renders Neighborhood3DEditor; 2D: Neighborhood2DParametric + the hand-editing grid)
 │   │   │   ├── Neighborhood3DEditor.tsx   # 3D Grid CA: parametric + slice-stack neighbourhood editor
@@ -243,10 +244,12 @@ genesis-ca/
 │   │   ├── useGpuHere.ts             # The same for React components
 │   │   ├── agentCapabilities.ts      # What each agent node needs; a stored profile completed and made to fit; the bytes per agent
 │   │   ├── agentSettings.ts          # The settings of the agents that follow from the rules, with the reasons; settled for compilers and worker; to and from a file
+│   │   ├── agentEffects.ts           # What does nothing because of a value by hand, and which numbers of the agents the engine reads
 │   │   ├── fileOperations.ts         # .gcaproj save/load/download + .gcastate serialization
 │   │   ├── agentTypeRemovalMigration.ts # Strips the removed built-in agent `type` from legacy files (setAgentType nodes, createAgent _port_type, behaviourStep myType edges); wired into LOAD_MODEL + macroImport + the dev harness
 │   │   ├── schema.ts
 │   │   ├── ruleScan.ts               # What the agents' rules run: every node that some event runs, and where the user finds it; diagrams as drawn, macros for each use
+│   │   ├── ruleNames.ts              # What a node, an arrow or physics is called in a sentence
 │   │   ├── searchRadii.ts            # How far the rules look for agents, and where: every search with its radius, for the bins, the row in Properties and the drawn vision
 │   │   └── types.ts                  # TypeScript types for CAModel (incl. CAModel.agentMappings — linked A→C views of the agent population)
 │   ├── export/
@@ -280,6 +283,7 @@ genesis-ca/
 │   ├── verify-neighbor-search.mjs    # Agents find every neighbor for every radius: the real worker on JS / WASM / WebGPU against a plain loop, bins of every size, torus, moves, births, colors, trace, forces (also after a rule moved agents); source-mutation controls per engine; --write <file> for the page
 │   ├── neighbor-search-gpu-page.mjs  # On a real card, in a page of the dev server, one sitting: the search, full lists, and what reading back costs Particle Life
 │   ├── verify-agent-settings.mjs     # The settings of the agents that follow from the rules (agentSettings.ts), by hand and in files; source-mutation controls
+│   ├── verify-agent-effects.mjs      # Which numbers of the agents change a run, against the list the panel shows (agentEffects.ts); source-mutation controls
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
 │   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card

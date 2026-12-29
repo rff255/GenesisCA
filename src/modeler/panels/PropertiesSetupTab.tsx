@@ -62,7 +62,7 @@ export function PropertiesSetupTab({ onOpenAgentsTab }: { onOpenAgentsTab: () =>
           unlocks={<>the <b>Agents</b> graph (the pill above the canvas) · the <b>Agents</b> tab of this panel · Agent Attributes, Views and Sprites · the agent node catalog</>}
         >
           <div className={styles.rowSplit}>
-            <span className={`${styles.rowLabel} ${styles.rowLabelMuted}`}>Capability profile (each capability with its knobs), population and motion</span>
+            <span className={`${styles.rowLabel} ${styles.rowLabelMuted}`}>What your rules use, physics, and how agents start</span>
             <LinkButton onClick={onOpenAgentsTab} title="Open the Agents tab of this panel">Open Agents tab ›</LinkButton>
           </div>
         </ToggleCard>

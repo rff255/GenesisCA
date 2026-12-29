@@ -440,7 +440,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
       id: 'agent.springs', title: 'Bond springs', owner: 'engine', tempo: 'generation',
       group: 'forces', active: springs && bonds > 0, capability: 'Bonds = Physics',
       detail: springs && bonds > 0
-        ? `λ = ${num(cbNum(cfg, 'bondStiffness'))} · rest length ${num(cbNum(cfg, 'bondRestLength'))}`
+        ? `λ = ${num(cbNum(cfg, 'bondStiffness'))} · at rest where the agents touch, unless Form Bond gives a length`
         : undefined,
     });
     push({
@@ -497,8 +497,8 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
       detail: 'runs once per daughter, per division',
     });
     push({
-      id: 'structural.autoBond', title: 'Auto-bond by distance', owner: 'engine', tempo: 'generation',
-      group: 'structural', active: autoBond, capability: 'Auto-bond with Bonds = Physics',
+      id: 'structural.autoBond', title: 'Bond by distance', owner: 'engine', tempo: 'generation',
+      group: 'structural', active: autoBond, capability: 'Springs, Bond by distance',
       detail: autoBond
         ? `form within ${num(cbNum(cfg, 'formDistance'))}×contact · break past ${num(cbNum(cfg, 'breakDistance'))}×contact`
         : undefined,

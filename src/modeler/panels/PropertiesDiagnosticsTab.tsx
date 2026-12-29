@@ -366,7 +366,7 @@ function FootprintBlock({ model }: { model: CAModel }) {
           <span className={styles.rowLabelMuted}>{g.bytes} B</span>
         </div>
       ))}
-      <Hint>Follows the capability profile: the engine allocates only the field groups the profile (or a node the graph uses) needs.</Hint>
+      <Hint>The engine only makes room for what your rules and the physics use.</Hint>
     </div>
   );
 }

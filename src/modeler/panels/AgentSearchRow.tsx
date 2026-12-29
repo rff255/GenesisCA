@@ -1,15 +1,11 @@
-import { arrowName, ownedGraphName } from '../../model/stateMachine';
 import { agentSearches, furthestSearch, type AgentSearch } from '../../model/searchRadii';
 import { resolveEngines } from '../../model/engineResolution';
-import { attributeOf, rulesOf } from '../../model/diagramEdits';
 import { cbNum } from '../../model/centerBased';
 import type { CAModel } from '../../model/types';
-import { getLiveShown } from '../../live/liveState';
-import { select } from '../stateMachine/diagramSelection';
 import { is3dModel } from '../vpl/compiler/compile';
-import { diagramScopeId, openScope } from '../vpl/graphState';
-import { getNodeDef } from '../vpl/nodes/registry';
-import { FieldRow, Hint, LinkButton, openModelerPanel } from './propertiesWidgets';
+import { FieldRow, Hint, LinkButton } from './propertiesWidgets';
+import { partName, partText, type RulePart } from '../../model/ruleNames';
+import { openPart } from './RuleLink';
 import styles from './PanelContent.module.css';
 
 /**
@@ -30,7 +26,7 @@ export function AgentSearchRow({ model }: { model: CAModel }) {
         label="Neighbor search"
         title={[
           'How far the rules look for agents, at most. A search finds everybody within its radius, whatever it is. To change it, change the rule.',
-          others > 0 && all.map(s => `• ${radiusText(s)}: ${placeText(model, s)}`).join('\n'),
+          others > 0 && all.map(s => `• ${radiusText(s)}: ${searchText(model, s)}`).join('\n'),
           cfg?.searchBins === 'auto'
             ? 'For speed the agents are sorted into boxes about as large as the largest radius. A new size takes effect at the next Reset.'
             : `For speed the agents are sorted into boxes of ${num(cbNum(cfg, 'neighbourQueryRadius'))}, the size this file came with. It never changes what is found.`,
@@ -38,8 +34,8 @@ export function AgentSearchRow({ model }: { model: CAModel }) {
       >
         <span className={styles.readOut}>
           {radiusText(shown)}{shown.radius === undefined ? ', in ' : shown.attributeId ? ', from ' : ' from '}
-          <LinkButton onClick={() => openSearch(model, shown)} title={`Show it: ${placeText(model, shown)}`}>
-            {shown.attributeId ? attributeName(model, shown.attributeId) : nodeText(model, shown)} ›
+          <LinkButton onClick={() => openPart(model, shown.place)} title={`Show it: ${searchText(model, shown)}`}>
+            {shown.attributeId ? attributeName(model, shown.attributeId) : partName(model, part(shown))} ›
           </LinkButton>
           {others > 0 && ` and ${others} more`}
         </span>
@@ -47,7 +43,7 @@ export function AgentSearchRow({ model }: { model: CAModel }) {
       {costly && (
         <Hint warn>
           ⚠ Slow: with {cbNum(cfg, 'maxAgents').toLocaleString('en-US')} agents, each one looks at about {costly.others.toLocaleString('en-US')} others.{' '}
-          <LinkButton onClick={() => openSearch(model, costly.search)} title={placeText(model, costly.search)}>Show the search ›</LinkButton>
+          <LinkButton onClick={() => openPart(model, costly.search.place)} title={searchText(model, costly.search)}>Show the search ›</LinkButton>
         </Hint>
       )}
     </>
@@ -59,32 +55,9 @@ const attributeName = (model: CAModel, id: string): string => model.attributes.f
 const radiusText = (s: AgentSearch): string =>
   (s.radius === undefined ? 'calculated while running' : s.attributeId ? `${num(s.radius)} at the start` : num(s.radius));
 
-/** A formula has no node: its arrow. */
-const nodeText = (model: CAModel, { place, nodeType }: AgentSearch): string => {
-  const attr = place.arrow ? attributeOf(model, place.diagram!) : undefined, arrow = attr?.diagram?.arrows.find(a => a.id === place.arrow);
-  return arrow ? `the arrow ${arrowName(attr!, arrow)}` : getNodeDef(nodeType)?.label ?? nodeType;
-};
-/** "Get Nearby Agents, in Type › Red cell: while here › My macro". */
-function placeText(model: CAModel, s: AgentSearch): string {
-  const { diagram, graphs } = s.place, attr = diagram ? attributeOf(model, diagram) : undefined;
-  const path = [attr?.name, ...graphs.map(id => {
-    const def = model.macroDefs?.find(d => d.id === id);
-    return def?.owner && attr ? ownedGraphName(attr, def.owner) : def?.name;
-  })].filter(Boolean);
-  const from = s.attributeId ? `, radius from ${attributeName(model, s.attributeId)}` : '';
-  return `${nodeText(model, s)}${from}${path.length > 0 ? `, in ${path.join(' › ')}` : ''}`;
-}
-
-/** Go to it: the graph it is in, with the node or the arrow selected and in view. */
-function openSearch(model: CAModel, { place: { diagram, arrow, graphs, node } }: AgentSearch): void {
-  const open = (): void => {
-    openScope?.(diagram ? rulesOf(model, diagram) : 'agents', ['root', ...(diagram ? [diagramScopeId(diagram)] : []), ...graphs], node);
-    if (diagram && arrow) select(diagram, [arrow], { reveal: true });
-  };
-  if (!getLiveShown()) { open(); return; }
-  openModelerPanel(null); // as `openDiagram` does: half a window has no room for both
-  setTimeout(open);
-}
+const part = ({ nodeType, place }: AgentSearch): RulePart => ({ node: nodeType, place });
+const searchText = (model: CAModel, s: AgentSearch): string =>
+  partText(model, part(s), s.attributeId ? `, radius from ${attributeName(model, s.attributeId)}` : '');
 
 /** Looking at one agent takes about so long, in ns: measured with a simple rule. */
 const LOOK_NS = { js: 25, wasm: 25, webgpu: 1.6 };

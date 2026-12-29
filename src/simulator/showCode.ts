@@ -667,7 +667,7 @@ function sectionAgents(model: CAModel): string {
     ['momentum', num(cbNum(cfg, 'momentum'))],
     ['maxSpeed', cbNum(cfg, 'maxSpeed') > 0 ? num(cbNum(cfg, 'maxSpeed')) : 'uncapped'],
     ['collision', collisionMode(cfg) + (usesPositionalCollision(cfg) ? `  (${cbNum(cfg, 'positionalIterations')} Jacobi sweeps)` : '')],
-    ['bond springs', usesEngineSprings(cfg) ? `on (stiffness ${num(cbNum(cfg, 'bondStiffness'))}, rest length ${num(cbNum(cfg, 'bondRestLength'))})` : 'off'],
+    ['bond springs', usesEngineSprings(cfg) ? `on (stiffness ${num(cbNum(cfg, 'bondStiffness'))}, rest length = the contact distance; Form Bond can give both)` : 'off'],
     ['growth ramp', usesEngineGrowth(cfg) ? `on (rate ${num(cbNum(cfg, 'growthRate'))})` : 'off'],
     ['maxBonds / agent', String(maxBonds) + (maxBonds === 0 ? '  (no bond store allocated)' : '')],
     ['bond request depth', String(resolveBondRequestDepth(cfg))],
@@ -1011,7 +1011,7 @@ function sectionAgentDriver(model: CAModel): string {
     L.push('        d = |p_j - p_i|;' + (torus ? '                       // same minimum-image fold' : ''));
     L.push('        F += (bondStiffness[i*maxBonds+k] * (d - bondRestLength[i*maxBonds+k]) / d) * (p_j - p_i);');
     L.push(`        // i.e. lambda * (l - L) * rhat, with PER-BOND lambda and L (form-time defaults:`);
-    L.push(`        // lambda = ${num(cbNum(cfg, 'bondStiffness'))}, L = ${num(cbNum(cfg, 'bondRestLength'))}; a rest length of 0 means "the pair's contact distance").`);
+    L.push(`        // lambda = ${num(cbNum(cfg, 'bondStiffness'))}, L = the pair's contact distance; Form Bond can give both).`);
   }
   if (motionIntegrates(cfg)) {
     L.push('      // INTEGRATE');

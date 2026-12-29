@@ -36,7 +36,7 @@ const FORCE_NODES: ReadonlySet<string> = new Set(['applyForce', 'applyForceToAge
 const BOND_NODES: ReadonlySet<string> = new Set([
   'formBond', 'breakBond', 'rewireBond', 'transferBond', 'forEachBond', 'getBondedAgents', 'getBondDegree', 'getCurvature', 'getBondAttribute', 'setBondAttribute',
 ]);
-const FIELD_NODES: ReadonlySet<string> = new Set(['sampleField', 'fieldGradient', 'readCellsUnder', 'affectCellsUnder', 'secreteToField']);
+export const FIELD_NODES: ReadonlySet<string> = new Set(['sampleField', 'fieldGradient', 'readCellsUnder', 'affectCellsUnder', 'secreteToField']);
 
 const isForce = ({ type }: RunningNode): boolean => FORCE_NODES.has(type);
 const setsVelocity = ({ type }: RunningNode): boolean => type === 'setVelocity';
@@ -54,27 +54,32 @@ export interface AgentSettingsOfModel {
   growth: AgentSetting<boolean>;
   /** Only the rules decide it. */
   age: AgentSetting<boolean>;
+  /** What pushes and pulls agents, and what gives them a velocity. */
+  forces: AgentReason[];
+  velocity: AgentReason[];
 }
 
+/** The nodes that run and use something. */
+export const because = (model: CAModel, uses: (n: RunningNode) => boolean): AgentReason[] =>
+  runningNodes(model).filter(uses).map(n => ({ node: n.type, place: n.place }));
+
 function settle(model: CAModel, choices: AgentChoices): AgentSettingsOfModel {
-  const nodes = runningNodes(model);
-  const because = (uses: (n: RunningNode) => boolean): AgentReason[] => nodes.filter(uses).map(n => ({ node: n.type, place: n.place }));
   const physics = (on: Partial<Record<Extract<AgentReason, { physics: unknown }>['physics'], boolean>>): AgentReason[] =>
     (['collision', 'attraction', 'charge', 'springs'] as const).filter(p => on[p]).map(p => ({ physics: p }));
   const setting = <T,>(automatic: T, reasons: AgentReason[], hand: T | undefined): AgentSetting<T> =>
     ({ value: hand ?? automatic, automatic, byHand: hand !== undefined, reasons });
 
-  const bondReasons = [...because(usesBonds), ...physics({ springs: choices.springs })];
+  const bondReasons = [...because(model, usesBonds), ...physics({ springs: choices.springs })];
   const kind = (on: boolean): BondsMode => (!on ? 'off' : choices.springs ? 'physics' : 'data');
   const bonds = setting(kind(bondReasons.length > 0), bondReasons, choices.bonds === undefined ? undefined : kind(choices.bonds));
 
   // Positional collision moves agents apart after the step, whatever moves them.
-  const forces = [...because(isForce), ...physics({ collision: choices.collision === 'soft', attraction: choices.attraction, charge: choices.charge, springs: bonds.value === 'physics' })];
-  const velocity = because(setsVelocity);
+  const forces = [...because(model, isForce), ...physics({ collision: choices.collision === 'soft', attraction: choices.attraction, charge: choices.charge, springs: bonds.value === 'physics' })];
+  const velocity = because(model, setsVelocity);
   const motion = setting<MotionMode>(forces.length > 0 ? 'force' : velocity.length > 0 ? 'velocity' : 'static', forces.length > 0 ? forces : velocity, choices.motion);
 
-  const growth = because(usesGrowth), age = because(usesAge);
-  return { motion, bonds, growth: setting(growth.length > 0, growth, choices.growth), age: setting(age.length > 0, age, undefined) };
+  const growth = because(model, usesGrowth), age = because(model, usesAge);
+  return { motion, bonds, growth: setting(growth.length > 0, growth, choices.growth), age: setting(age.length > 0, age, undefined), forces, velocity };
 }
 
 /** What the settings of the agents are, and why. */

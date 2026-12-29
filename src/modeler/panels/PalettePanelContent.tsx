@@ -409,10 +409,10 @@ export const PalettePanelContent = forwardRef<PaletteHandle, PalettePanelContent
         onKeyDown={onSearchKeyDown}
       />
       {hiddenBySetup.total > 0 && (
-        <div className={panelStyles.paletteNotice} title="The palette only lists nodes this model can run. The Properties › Setup tab decides which layers and extensions are on — and therefore which node families exist; the Agents capability profile gates the agent nodes.">
+        <div className={panelStyles.paletteNotice} title="The palette only lists nodes this model can run. The Properties › Setup tab decides which layers and extensions are on — and therefore which node families exist; and some agent nodes are hidden while Motion, Bonds or Growth is set by hand in Properties › Agents.">
           <span style={{ flex: 1 }}>
             {hiddenBySetup.total} node{hiddenBySetup.total === 1 ? '' : 's'} hidden by this model’s setup
-            {hiddenBySetup.capability > 0 && hiddenBySetup.capability === hiddenBySetup.total ? ' (capability profile)' : ''}
+            {hiddenBySetup.capability > 0 && hiddenBySetup.capability === hiddenBySetup.total ? ' (set by hand in Agents)' : ''}
           </span>
           <button
             type="button"

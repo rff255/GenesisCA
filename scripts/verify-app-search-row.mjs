@@ -19,8 +19,8 @@ if (pictures) mkdirSync(pictures, { recursive: true });
 
 /** The faults of the controls, one run for all: [file, from, to, the checks that must then fail]. */
 const FAULTS = [
-  ['src/modeler/panels/AgentSearchRow.tsx', '...graphs], node);', '...graphs]);', ['an old file', 'a macro', 'an action of a diagram', 'in Live']],
-  ['src/modeler/panels/AgentSearchRow.tsx', 'select(diagram, [arrow], { reveal: true });', 'void select;', ['an arrow']],
+  ['src/modeler/panels/RuleLink.tsx', '...graphs], node);', '...graphs]);', ['an old file', 'a macro', 'an action of a diagram', 'in Live']],
+  ['src/modeler/panels/RuleLink.tsx', 'select(diagram, [arrow], { reveal: true });', 'void select;', ['an arrow']],
   ['src/modeler/panels/AgentSearchRow.tsx', '> SLOW_NS', '> 1e30', ['a large one']],
 ];
 

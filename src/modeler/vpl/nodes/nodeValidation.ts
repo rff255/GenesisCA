@@ -1017,10 +1017,10 @@ export function detectMisplacedNode(nodeId: string, model: CAModel): string[] {
  *  palette's "N nodes are hidden by this model's setup" notice. Computed by
  *  DIFFING `isNodeAvailable` under the current model against the same model
  *  with every gate opened (both layers, Variegated Cells, the Overseer, async
- *  update mode, the full agent profile + charge), so it can never name a node
+ *  update mode, nothing of the agents fixed by hand), so it can never name a node
  *  the graph KIND itself excludes (a lattice node on the Agents graph is hidden
- *  under both models). `capability` counts the subset that only the agent
- *  capability profile hides, so the notice can send the user to the right tab.
+ *  under both models). `capability` counts those that only a setting
+ *  of the agents hides, fixed by hand, so the notice can send the user to the right tab.
  *  Pure and cheap (a few hundred defs × two gate calls); memoise on the model. */
 export function countNodesHiddenBySetup(model: CAModel): { total: number; capability: number } {
   const maximal: CAModel = {

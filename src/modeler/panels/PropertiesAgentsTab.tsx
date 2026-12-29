@@ -1,193 +1,204 @@
-import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { useModel } from '../../model/ModelContext';
-import { NumberField } from '../vpl/widgets/InlineWidgets';
+import type { AgentChoices, CenterBasedConfig } from '../../model/types';
 import {
-  cbNum, resolveMaxBonds, effectiveAgentDt, BOND_REQUEST_DEPTH_MAX,
-  layoutIterationsOf, MAX_LAYOUT_ITERATIONS,
+  BOND_REQUEST_DEPTH_MAX, cbNum, CENTER_BASED_DEFAULTS, chargeMaxDistOf, chargeRangeOf, chargeThetaOf,
+  effectiveAgentDt, layoutIterationsOf, MAX_CHARGE_THETA, MAX_LAYOUT_ITERATIONS, MIN_CHARGE_THETA,
 } from '../../model/centerBased';
-import type { CenterBasedNumericKey } from '../../model/centerBased';
-import { settingsOf } from '../../model/agentSettings';
-import { AgentCapabilitiesSection } from './AgentCapabilitiesSection';
-import {
-  Section, Segmented, Field, FieldRow, Hint, SubLabel, Advanced,
-} from './propertiesWidgets';
+import { countsInRange, hiddenStiffness, numbersInUse } from '../../model/agentEffects';
+import { agentSettings, settingsOf } from '../../model/agentSettings';
+import { NumberField } from '../vpl/widgets/InlineWidgets';
+import { AgentRulesSection, MOTION_TEXT, type NumberRow } from './AgentRulesSection';
+import { CheckRow, Field, FieldRow, Hint, LinkButton, Section, Segmented, SubBlock } from './propertiesWidgets';
 import styles from './PanelContent.module.css';
 
 /**
- * Properties › Agents — "how do agents behave?". Rendered only while the
- * Bond-Graph Agents layer is on (the shell hides the tab otherwise).
- *
- * What follows from the rules and the physics come first, each with its own numbers
- * (AgentCapabilitiesSection), and how far the rules look for agents (AgentSearchRow). What is
- * left here applies to every agent model: the population, the integrator, and the numerical
- * knobs under Advanced. The engine + update mode live in Execution.
- *
- * The doctrine throughout: an enabled control must do something. A row the
- * current profile makes inert is greyed IN PLACE with the reason on its tooltip
- * (the control that revives it is one section up), never hidden.
+ * Properties › Agents, while the model has agents: what the rules use (AgentRulesSection), the
+ * physics one can add to them, how agents move, how they start, and limits. A number is there
+ * while the engine reads it (`numbersInUse`), below what it belongs to.
  */
 export function PropertiesAgentsTab() {
   const { model, updateCenterBased } = useModel();
-  // Settled: what runs, also where it follows from the rules.
-  const cb = settingsOf(model);
-  const motion = cb?.agentCapabilities.motion ?? 'force';
-  const integrates = motion !== 'static';
-  const forces = motion === 'force';
-  // Seed Pattern = None ⇒ the Reset seeding is off entirely, so Seed Count has
-  // nothing to act on. Absent ⇒ 'compact', matching the engine's default.
-  const seedPattern = cb?.seedPattern ?? 'compact';
-  const seedingOff = seedPattern === 'none';
-  const [advOpen, setAdvOpen] = useState(false);
-  const eff = effectiveAgentDt(cb);
-  const bondStore = resolveMaxBonds(cb);
-  const bondsCapOn = cb?.agentCapabilities.bonds !== 'off';
-  const maxBondsInert = !bondsCapOn && cbNum(cb, 'maxBonds') > 0;
-
-  const num = (k: CenterBasedNumericKey) => cbNum(cb, k);
-  const NF = (k: CenterBasedNumericKey, opts?: { min?: number; max?: number; step?: number; integer?: boolean; disabled?: boolean }) => (
-    <NumberField
-      className={`${styles.numberInput} ${styles.numSmall}`}
-      value={num(k)}
-      min={opts?.min}
-      max={opts?.max}
-      step={opts?.step}
-      integer={opts?.integer}
-      disabled={opts?.disabled}
-      onNumber={n => updateCenterBased({ [k]: n })}
-    />
+  const cfg = settingsOf(model), choices = model.centerBased?.choices ?? {}, used = numbersInUse(model);
+  const { motion, bonds } = agentSettings(model), force = motion.value === 'force';
+  const choose = (changes: AgentChoices, more: Partial<CenterBasedConfig> = {}) =>
+    updateCenterBased({ ...more, choices: without({ ...choices, ...changes }) });
+  const row: NumberRow = (k, label, title, limits) => used.has(k) && (
+    <div data-setting={k}>
+      <FieldRow label={label} title={title}>
+        <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={cbNum(cfg, k as 'maxAgents')} onNumber={n => updateCenterBased({ [k]: n })} {...limits} />
+      </FieldRow>
+    </div>
   );
+  const own = (label: string, title: string, field: ReactNode) => <FieldRow label={label} title={title}>{field}</FieldRow>;
+  const small = `${styles.numberInput} ${styles.numSmall}`;
 
-  const staticReason = 'Motion is Static — the engine never moves positions, so the integrator does not run. Only Set Agent Position moves an agent.';
-  const velocityReason = 'Motion is Velocity — the graph sets the velocity directly and the engine adds it to the position; momentum, Δt and drag apply only under Motion = Force.';
-  const integratorMuted = !forces;
-  const integratorReason = !integrates ? staticReason : velocityReason;
+  /** A kind of physics that starts with a strength of 0 would do nothing. */
+  const strength = (k: keyof typeof START, on: boolean): Partial<CenterBasedConfig> => (on && cbNum(cfg, k) === 0 ? { [k]: START[k] } : {});
+  const collision = choices.collision ?? 'off', noForces = motion.byHand && !force;
+  const why = `Motion is set by hand to ${MOTION_TEXT[motion.value]}, where nothing pushes or pulls. Set it to Automatic or Force to use this.`;
+  const idle = (on: boolean) => on && !force && <Hint warn>⚠ Without effect: Motion is set by hand to {MOTION_TEXT[motion.value]}.</Hint>;
+  const noBonds = bonds.byHand && bonds.value === 'off';
+  const range = chargeRangeOf(cfg), pattern = cfg?.seedPattern ?? 'compact', noSeeds = pattern === 'none';
+  const step = effectiveAgentDt(cfg), hidden = hiddenStiffness(model), stiff = (['repulsionStiffness', 'bondStiffness'] as const).filter(k => cbNum(cfg, k) > 0);
 
   return (
     <>
-      <Section id="agents.profile" title="Capability profile">
-        <AgentCapabilitiesSection model={model} updateCenterBased={updateCenterBased} />
+      <AgentRulesSection model={model} choose={choose} row={row} />
+
+      <Section id="agents.physics" title="Physics you can add">
+        <div className={styles.fieldGroup}>
+          <div data-setting="collision">
+            <FieldRow label="Collision" title={'What happens when agents overlap.\n\n• Soft: a force pushes them apart.\n• Hard: they are moved apart at the end of the step, so they hardly overlap.'}>
+              <select
+                className={`${styles.selectInput} ${styles.selectSmall}`} aria-label="Collision" value={collision}
+                onChange={e => { const v = e.target.value; choose({ collision: v === 'soft' || v === 'positional' ? v : undefined }, strength('repulsionStiffness', v === 'soft')); }}
+              >
+                <option value="off">Off</option>
+                <option value="soft" disabled={noForces && collision !== 'soft'} title={noForces ? why : undefined}>Soft</option>
+                <option value="positional">Hard</option>
+              </select>
+            </FieldRow>
+            {idle(collision === 'soft')}
+            <SubBlock>
+              {row('repulsionStiffness', 'Repulsion', 'How strongly agents that overlap push each other apart.', { min: 0, step: 0.1 })}
+              {!choices.attraction && !countsInRange(model) && row('interactionRange', 'Interaction range', 'Below 1, only agents that overlap by more push each other apart.', { min: 1, step: 0.1 })}
+              {row('positionalIterations', 'Rounds', 'How often agents are moved apart in each step. More rounds leave less overlap in a crowd.', { min: 1, max: 16, integer: true, step: 1 })}
+            </SubBlock>
+          </div>
+
+          <div data-setting="attraction">
+            <CheckRow
+              checked={!!choices.attraction} disabled={!choices.attraction && noForces} label="Attraction"
+              onChange={on => choose({ attraction: on }, strength('adhesionStiffness', on))}
+              title={!choices.attraction && noForces ? why : 'Agents that touch stick together. Agents with a bond are not affected.'}
+            />
+            {idle(!!choices.attraction)}
+            {choices.attraction && (
+              <SubBlock>
+                {row('adhesionStiffness', 'Strength', 'How strongly agents that touch stick together.', { min: 0, step: 0.1 })}
+                {row('interactionRange', 'Interaction range', `How far it reaches, as a multiple of the distance at which two agents touch.${countsInRange(model) ? ' Neighbor Density without a radius counts within the same range.' : ''}`, { min: 1, step: 0.1 })}
+              </SubBlock>
+            )}
+          </div>
+
+          <div data-setting="charge">
+            <CheckRow
+              checked={!!choices.charge} disabled={!choices.charge && noForces} label="Charge"
+              onChange={on => choose({ charge: on }, strength('chargeStrength', on))}
+              title={!choices.charge && noForces ? why : 'All agents push or pull each other over a distance, for example to spread out a graph.'}
+            />
+            {idle(!!choices.charge)}
+            {choices.charge && force && (
+              <SubBlock>
+                {own('Reach', 'Cutoff: only agents that are closer than the cutoff. Global: all agents. Those far away are taken together in groups, which is a bit less exact but always gives the same result.',
+                  <select className={`${styles.selectInput} ${styles.selectSmall}`} aria-label="Reach of the charge" value={range} onChange={e => updateCenterBased({ chargeRange: e.target.value === 'global' ? 'global' : 'cutoff' })}>
+                    <option value="cutoff">Cutoff</option>
+                    <option value="global">Global</option>
+                  </select>)}
+                {row('chargeStrength', 'Strength', 'Below 0 agents push each other away, above 0 they pull. f = k·(1/(1+d²) − 1/(1+cutoff²))·d', { step: 0.5 })}
+                {own('Cutoff', range === 'global'
+                  ? 'Agents farther apart than this do not count. Empty: all agents count.'
+                  : 'Agents farther apart than this do not count. A larger one costs more time in each step; Global is for a graph that grows beyond it. Clear the field for the default.',
+                <NumberField
+                  className={small} min={0} step={1} placeholder={range === 'global' ? 'none' : undefined}
+                  value={range === 'global' ? cfg?.chargeMaxDist || undefined : chargeMaxDistOf(cfg)}
+                  onNumber={n => updateCenterBased({ chargeMaxDist: n })} onClear={() => updateCenterBased({ chargeMaxDist: undefined })}
+                />)}
+                {range === 'global' && own('Group size', 'How large a group may be compared to its distance (θ). Smaller is more exact and slower. Clear the field for the default.',
+                  <NumberField className={small} value={chargeThetaOf(cfg)} onNumber={n => updateCenterBased({ chargeTheta: n })} onClear={() => updateCenterBased({ chargeTheta: undefined })} min={MIN_CHARGE_THETA} max={MAX_CHARGE_THETA} step={0.1} />)}
+              </SubBlock>
+            )}
+          </div>
+
+          <div data-setting="springs">
+            <CheckRow
+              checked={!!choices.springs} disabled={!choices.springs && noBonds} label="Springs"
+              onChange={on => choose({ springs: on }, strength('bondStiffness', on))}
+              title={!choices.springs && noBonds
+                ? 'Bonds are set by hand to None. Set them to Automatic or On to use this.'
+                : 'Bonded agents hold each other at a distance. Without springs, a bond is only a connection that rules can use.'}
+            />
+            {choices.springs && (noBonds
+              ? <Hint warn>⚠ Without effect: Bonds are set by hand to None.</Hint>
+              : !force && <Hint warn>⚠ They pull nothing: Motion is set by hand to {MOTION_TEXT[motion.value]}.</Hint>)}
+            {choices.springs && !noBonds && (
+              <SubBlock>
+                {row('bondStiffness', 'Stiffness', 'How strongly a stretched or pressed bond pulls back. A bond that Form Bond makes can have its own. The rest length comes from Form Bond, or is the distance at which the two agents touch.', { min: 0, step: 0.1 })}
+                <CheckRow
+                  checked={!!model.centerBased?.autoBond} onChange={on => updateCenterBased({ autoBond: on })} label="Bond by distance"
+                  title="Agents that come close enough get a bond, and it breaks when they are too far apart. No rule is needed for that."
+                />
+                {row('formDistance', 'Bond closer than', 'As a multiple of the distance at which the two agents touch.', { min: 1, step: 0.05 })}
+                {row('breakDistance', 'Break beyond', 'As a multiple of the distance at which the two agents touch. Larger than the one above, or bonds would come and go.', { min: 1, step: 0.05 })}
+              </SubBlock>
+            )}
+          </div>
+        </div>
       </Section>
 
-      <Section id="agents.population" title="Population">
+      {motion.value !== 'static' && (
+        <Section id="agents.motion" title="How they move">
+          <div className={styles.fieldGroup}>
+            {row('momentum', 'Momentum', 'How much of its velocity an agent keeps in each step: 0 stops it at once, 0.9 lets it glide, 0.999 is nearly without friction. If agents get faster and faster, lower it.', { min: 0, max: 0.999, step: 0.05 })}
+            {row('maxSpeed', 'Max speed', 'No agent moves farther in one step. 0 is no limit.', { min: 0, step: 0.1 })}
+            {row('timeStep', 'Time step', `How much a force changes in one step. More than ${short(step.bound)} is not stable with the stiffness of this model, so that is the most that is used.`, { min: 0.001, step: 0.05 })}
+            {used.has('timeStep') && step.clamped && (
+              <Hint>
+                {short(step.dt)} is used, the most that is stable with {stiff.map(k => `${STIFF[k].name} ${short(cbNum(cfg, k))}`).join(' and ')}.
+                {hidden.map(k => <span key={k}> {STIFF[k].name} counts although {STIFF[k].of} off. <LinkButton onClick={() => updateCenterBased({ [k]: 0 })} title={`Set ${STIFF[k].name} to 0`}>Leave it out</LinkButton></span>)}
+              </Hint>
+            )}
+            {row('drag', 'Drag', 'How hard it is to push an agent: a force changes its velocity by force × time step / drag.', { min: 0.01, step: 0.1 })}
+          </div>
+        </Section>
+      )}
+
+      <Section id="agents.start" title="Start" startsClosed>
         <div className={styles.fieldGroup}>
-          <SubLabel>Capacity</SubLabel>
-          <FieldRow label="Max agents" title="Over-allocated ceiling; overflow rejects (never wraps). Changing it re-inits the engine.">
-            {NF('maxAgents', { min: 1, integer: true })}
-          </FieldRow>
-          {/* Greyed while there are no bonds: a rule or the row above brings them. */}
-          <FieldRow
-            label="Max bonds / agent"
-            muted={maxBondsInert}
-            title={maxBondsInert
-              ? 'This model has no bonds. A rule that uses them, or Bonds above, switches them on.'
-              : 'Per-agent bond capacity in memory. Changing it starts the simulation again.'}
-          >
-            {NF('maxBonds', { min: 0, integer: true, disabled: maxBondsInert })}
-          </FieldRow>
-          {bondsCapOn && bondStore === 0 && (
-            <Hint warn>Bonds are on, but with room for none — set Max bonds / agent to 1 or more.</Hint>
-          )}
-          <SubLabel>Seeding</SubLabel>
-          <Field label="Seed pattern" title="How the Reset population is laid out. Compact = a centered packed blob (the tissue start). Scatter = uniformly random across the world (flocking / chemotaxis). None = no automatic seeding — spawn via the Agent Init Event or the Add brush; Reset leaves the world empty.">
+          <Field label="Seed pattern" title="Where Reset puts the first agents.">
             <Segmented
               ariaLabel="Seed pattern"
-              value={seedPattern}
-              onChange={v => updateCenterBased({ seedPattern: v as 'compact' | 'scatter' | 'none' })}
+              value={pattern}
+              onChange={v => updateCenterBased({ seedPattern: v })}
               options={[
-                { value: 'compact', label: 'Compact', title: 'Centered packed blob — the morphogenesis / tissue start.' },
-                { value: 'scatter', label: 'Scatter', title: 'Uniformly random across the world — dispersed flocking / chemotaxis populations.' },
-                { value: 'none', label: 'None', title: 'No automatic seeding — spawn via the Agent Init Event or the Add brush. Reset leaves the world empty.' },
+                { value: 'compact', label: 'Compact', title: 'Close together in the middle.' },
+                { value: 'scatter', label: 'Scatter', title: 'At random places in the whole world.' },
+                { value: 'none', label: 'None', title: 'None. The Agent Init Event or the brush makes them.' },
               ]}
             />
           </Field>
-          {/* Seed Count is INERT under Seed Pattern = None, and the segment that
-              makes it live is the adjacent control — so it is DISABLED IN PLACE
-              with the reason in its tooltip, never hidden. */}
-          <FieldRow
-            label="Seed count"
-            muted={seedingOff}
-            title={seedingOff ? 'Seed pattern is None — no agents are laid down on Reset. Pick Compact or Scatter to use this count.' : 'Agents laid down on Reset (0 = seed via the brush).'}
-          >
-            {NF('seedCount', { min: 0, integer: true, disabled: seedingOff })}
+          <FieldRow label="Seed count" muted={noSeeds} title={noSeeds ? 'Seed pattern is None, so Reset makes no agents. Choose Compact or Scatter to use this number.' : 'How many agents there are after Reset.'}>
+            <NumberField className={small} value={cbNum(cfg, 'seedCount')} min={0} integer disabled={noSeeds} onNumber={n => updateCenterBased({ seedCount: n })} />
           </FieldRow>
-          <FieldRow label="Default radius" title="Radius of seeded agents — and of the Add brush and Create Agent.">
-            {NF('defaultRadius', { min: 0.01, step: 0.1 })}
-          </FieldRow>
+          {row('defaultRadius', 'Default radius', 'The radius of these agents, and of those that the brush adds.', { min: 0.01, step: 0.1 })}
         </div>
       </Section>
 
-      <Section id="agents.motion" title="Motion">
+      <Section id="agents.limits" title="Limits and solver" startsClosed>
         <div className={styles.fieldGroup}>
-          {/* The integrator. Which of these rows the engine reads depends on the
-              Motion capability: Force reads all of them, Velocity only the speed
-              cap, Static none. Inert rows are greyed in place with the reason —
-              the Motion segment that revives them is one section up. */}
-          {!integrates && <Hint>Motion is Static — nothing below runs. Agents move only when the rule calls Set Agent Position.</Hint>}
-          {integrates && !forces && <Hint>Motion is Velocity — the graph-set velocity is added to the position each step. Only the speed cap applies.</Hint>}
-          <FieldRow
-            label="Momentum (friction)"
-            muted={integratorMuted}
-            title={integratorMuted ? integratorReason : 'Velocity retained per step — THIS is the friction / damping control. Below 1 the velocity decays geometrically, so a constant force settles at the finite terminal speed (Δt/η)·F / (1 − momentum): 0 = fully overdamped (tissue), ~0.9 = flocking inertia, 0.999 (the cap) ≈ frictionless. Agents that accelerate forever mean momentum is too close to 1 — lower it.'}
-          >
-            {NF('momentum', { min: 0, max: 0.999, step: 0.05, disabled: integratorMuted })}
-          </FieldRow>
-          <FieldRow
-            label="Max speed"
-            muted={!integrates}
-            title={!integrates ? staticReason : 'Per-step speed cap (0 = uncapped). Applies under Force and Velocity motion alike.'}
-          >
-            {NF('maxSpeed', { min: 0, step: 0.1, disabled: !integrates })}
-          </FieldRow>
-          <FieldRow
-            label="Time step Δt"
-            muted={integratorMuted}
-            title={integratorMuted ? integratorReason : 'Integration step. Auto-clamped against the stability bound Δt ≤ 0.2 / (Repulsion μ + Bond λ) — the same helper the engine\'s clamp uses.'}
-          >
-            {NF('timeStep', { min: 0.001, step: 0.05, disabled: integratorMuted })}
-          </FieldRow>
-          {/* C1 (P4) — no silent resolution: when the stability bound actually
-              REDUCES Δt, show the number the engine runs and why. Only meaningful
-              under Force motion (the only mode that integrates Δt). */}
-          {forces && (eff.clamped
-            ? <Hint warn>→ effective Δt <b>{Number(eff.dt.toPrecision(4))}</b> — clamped from {eff.requested} for stability (μ_eff = {Number(eff.muEff.toPrecision(4))})</Hint>
-            : <Hint>Stability bound {Number(eff.bound.toPrecision(4))} — not binding.</Hint>)}
-          <FieldRow
-            label="Drag η"
-            muted={integratorMuted}
-            title={integratorMuted ? integratorReason : 'Overdamped drag (scales force → velocity).'}
-          >
-            {NF('drag', { min: 0.01, step: 0.1, disabled: integratorMuted })}
-          </FieldRow>
+          {row('maxAgents', 'Max agents', 'There is room for this many. When it is full, no new agents are made, and a message says so. A new number starts the simulation again.', { min: 1, integer: true })}
+          {row('maxBonds', 'Max bonds / agent', 'There is room for this many bonds at each agent. A new number starts the simulation again.', { min: 1, integer: true })}
+          {row('bondRequestDepth', 'Bond requests / agent / step', 'How many bonds the rule of one agent can make, break or move in one step. When it is more, the rest is left out, and a message says so. A new number starts the simulation again.', { min: 1, max: BOND_REQUEST_DEPTH_MAX, integer: true })}
+          {used.has('layoutIterations') && own('Layout iterations', force
+            ? 'How often agents are moved in each generation. More rounds bring a graph or a tissue to rest sooner. Rules, age, growth, bonds, division and death still happen once.'
+            : 'How often the velocity is added to the position in each generation. Rules, age, growth, bonds, division and death still happen once.',
+          <NumberField className={small} value={layoutIterationsOf(cfg)} onNumber={n => updateCenterBased({ layoutIterations: n })} min={1} max={MAX_LAYOUT_ITERATIONS} integer step={1} />)}
         </div>
       </Section>
-
-      <Advanced open={advOpen} onToggle={() => setAdvOpen(o => !o)} title="Solver and queue knobs — numerical, never semantic">
-        {/* Solver relaxation — an ENGINE knob, not a capability and not a graph
-            node: how many times the force integrator runs per generation. Age,
-            growth and the structural phase still advance exactly ONCE. */}
-        <FieldRow
-          label="Layout iterations"
-          muted={!forces}
-          title={!forces
-            ? integratorReason
-            : 'Force-pass runs per generation (1 = one pass, the default). Purely numerical relaxation: age, growth and the structural phase (bond form/break/rewire, division, death) still advance exactly ONCE per generation. A rule\'s own cadence belongs in the graph, as an Agent Periodic Step.'}
-        >
-          <NumberField
-            className={`${styles.numberInput} ${styles.numSmall}`}
-            value={layoutIterationsOf(cb)}
-            onNumber={n => updateCenterBased({ layoutIterations: n })}
-            min={1} max={MAX_LAYOUT_ITERATIONS} integer step={1}
-            disabled={!forces}
-          />
-        </FieldRow>
-        {/* GRA P4 — the per-agent structural-request QUEUE depth. Only
-            meaningful once a bond store exists. */}
-        {bondStore > 0 && (
-          <FieldRow label="Bond requests / agent / step" title="How many Form / Break / Rewire Bond ops one agent may issue in ONE step — graph rewrites (triangle split, edge swap) need several at once. Ops past this are rejected whole with a notice. Changing it re-inits the engine.">
-            {NF('bondRequestDepth', { min: 1, max: BOND_REQUEST_DEPTH_MAX, integer: true })}
-          </FieldRow>
-        )}
-      </Advanced>
     </>
   );
+}
+
+const short = (n: number): string => String(Number(n.toPrecision(3)));
+const START = { repulsionStiffness: CENTER_BASED_DEFAULTS.repulsionStiffness, adhesionStiffness: 0.4, bondStiffness: CENTER_BASED_DEFAULTS.bondStiffness, chargeStrength: CENTER_BASED_DEFAULTS.chargeStrength };
+const STIFF = { repulsionStiffness: { name: 'Repulsion', of: 'Collision is' }, bondStiffness: { name: 'Bond stiffness', of: 'Springs are' } };
+
+/** Only what is chosen: automatic and off are not there. */
+function without(choices: AgentChoices): AgentChoices {
+  const { collision, charge, attraction, springs, motion, bonds, growth } = choices;
+  return {
+    ...(collision ? { collision } : {}), ...(charge ? { charge } : {}), ...(attraction ? { attraction } : {}), ...(springs ? { springs } : {}),
+    ...(motion ? { motion } : {}), ...(bonds === undefined ? {} : { bonds }), ...(growth === undefined ? {} : { growth }),
+  };
 }
