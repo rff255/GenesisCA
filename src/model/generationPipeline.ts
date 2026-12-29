@@ -13,7 +13,7 @@
 
 import type { AgentSettings, CAModel } from './types';
 import { agentSettings, because, settingsOf, FIELD_NODES, type AgentReason } from './agentSettings';
-import { countedInRange, lowNumbers, withoutEffect, type LowNumber, type Why } from './agentEffects';
+import { countedInRange, lowNumbers, stoppedBy, withoutEffect, type LowNumber, type Why } from './agentEffects';
 import { agentMotionMode } from './agentFieldGating';
 import {
   cbNum, chargeGlobalMaxDistOf, chargeMaxDistOf, chargeStrengthOf, chargeThetaOf, effectiveAgentDt, layoutIterationsOf,
@@ -206,7 +206,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
 
   function describeAgents(): void {
     const { motion, bonds, growth, age, forces, velocity } = agentSettings(model), choices = model.centerBased?.choices ?? {};
-    const low = lowNumbers(model), lost = withoutEffect(model), room = resolveMaxBonds(cfg), charge = usesCharge(cfg), global = usesGlobalCharge(cfg);
+    const low = lowNumbers(model), lost = withoutEffect(model), charge = usesCharge(cfg), global = usesGlobalCharge(cfg);
     const sync = cfg?.agentUpdateMode === 'sync', N = (k: Parameters<typeof cbNum>[1]): string => num(cbNum(cfg, k));
     const count = countedInRange(model);
     const presentation = ((t): boolean => t.applicable && t.presentational)(analyzeGeometryTaint(model));
@@ -217,9 +217,8 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
       const why = off ? [off] : idle.filter(w => !!w);
       engine(id, title, 'generation', { ...rest, why, state: off ? 'off' : why.length > 0 ? 'idle' : 'on', reasons: off ? [] : rest.reasons ?? [] });
     };
-    const noForce: Why | false = motion.byHand && motion.value !== 'force' && { byHand: 'motion' };
+    const { forces: noForce, bonds: noBonds } = stoppedBy(model);
     const lowIs = (...what: LowNumber[]): Why | undefined => { const is = Object.values(low).find(l => what.includes(l)); return is && { low: is }; };
-    const noBonds: Why | undefined = bonds.value === 'off' && bonds.byHand ? { byHand: 'bonds' } : bonds.value !== 'off' && room < 1 ? { low: 'maxBonds' } : undefined;
     const uses = (...types: string[]): AgentReason[] => because(model, n => types.includes(n.type));
     const physics = (...on: ('collision' | 'attraction' | 'charge')[]): AgentReason[] =>
       on.filter(p => (p === 'collision' ? choices.collision : choices[p])).map(p => ({ physics: p }));

@@ -4,7 +4,7 @@
 // bonds that meet a model with other room for them. What the settings are is held by
 // verify-agent-settings.mjs, and which numbers are shown by verify-agent-effects.mjs.
 //
-//   node scripts/verify-app-agent-settings.mjs [--run]    (--run: without the controls)
+//   node scripts/verify-app-agent-settings.mjs [--run] [--only="the notice"]    (--run: without the controls)
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -12,10 +12,13 @@ import { startApp } from './help/app.mjs';
 import { panel } from './help/panels.mjs';
 import { graph, modelOf, STEP } from './search-models.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), SIM = 'src/simulator/SimulatorView.tsx', CAUSES = 'src/simulator/rebuildCauses.ts', ENGINE = 'src/simulator/engine/agentEngine.ts';
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), ROWS = 'src/modeler/panels/AgentSettingRows.tsx', SIM = 'src/simulator/SimulatorView.tsx', CAUSES = 'src/simulator/rebuildCauses.ts', ENGINE = 'src/simulator/engine/agentEngine.ts';
 /** The faults of the controls, one run for each: [file, from, to, the checks that must then fail]. */
 const FAULTS = [
-  ['src/modeler/panels/AgentRulesSection.tsx', 'lost.motion.length > 0', 'lost.motion.length > 99', ['fixed by hand']],
+  [ROWS, 'lost.motion.length > 0', 'lost.motion.length > 99', ['fixed by hand']],
+  [ROWS, '{is && !SAID_ABOVE.has(is)', '{false && is && !SAID_ABOVE.has(is)', ['a strength of 0']],
+  [ROWS, '<Numbers of="agent.softCollision" />', '<Numbers of="agent.softCollision" /><Numbers of="agent.attraction" />', ['a strength of 0']],
+  ['src/modeler/panels/propertiesWidgets.tsx', '[data-section="${section}"] ', '', ['a strength of 0']],
   [CAUSES, 'follows: !chosen });', 'follows: true });', ['no notice']],
   [CAUSES, "Motion becomes ${MOTION_NAME[to]}", 'It becomes ${MOTION_NAME[to]}', ['the notice', 'undo and redo', 'the question in Live']],
   [SIM, 'noticeOwed.current ??= {', 'noticeOwed.current = {', ['no notice']],
@@ -139,6 +142,28 @@ async function run(fault, only) {
       [/Set by hand\. Automatic would be On\./.test(bonds) && /Without effect because of this: Form Bond ›/.test(bonds), `Bonds: "${bonds}"`],
       [/Set by hand, the same as automatic now\. It stays if the rules change\./.test(same) && !/⚠|would be/.test(same), `the same: "${same}"`],
       [/No rule moves the agents yet/.test(back) && choices === '{"bonds":false}', `back: "${back}", ${choices}`]]);
+  });
+  await check('a strength of 0', async () => {
+    // Every number that can be 0 and then does nothing says so in its own row, and each number is there once.
+    await app.load(file(['push', 'tie'])); await agentsTab();
+    await edit('(m, c) => ({ ...m, centerBased: { ...m.centerBased, ...c } })', { repulsionStiffness: 0, adhesionStiffness: 0, interactionRange: 1, chargeStrength: 0, bondStiffness: 0, choices: { collision: 'soft', attraction: true, charge: true, springs: true } });
+    const says = async () => Object.fromEntries(await Promise.all(['repulsionStiffness', 'adhesionStiffness', 'interactionRange', 'chargeStrength', 'bondStiffness'].map(async k => [k, /⚠ (.*)$/.exec(await row(k))?.[1] ?? ''])));
+    const zero = await says(), twice = await app.eval(() => { const all = [...document.querySelectorAll('[data-setting]')].map(e => e.dataset.setting); return all.filter((x, i) => all.indexOf(x) !== i).join(); });
+    await app.eval(css => { const i = document.querySelector(css); i.focus(); i.select(); }, '[data-setting="repulsionStiffness"] input'); await app.type('2'); await app.sleep(300);
+    const raised = (await says()).repulsionStiffness;
+    // A link goes to the row in its own panel, although another part of the screen has one of the same name.
+    await app.eval(() => { const other = document.createElement('div'); other.dataset.setting = 'collision'; other.innerHTML = '<input id="elsewhere">'; document.body.prepend(other); });
+    await choose('Collision', 'soft'); await draw('steer'); await app.sleep(300);
+    await app.eval(() => [...document.querySelectorAll('[data-setting="motion"] button')].find(b => b.textContent.startsWith('Collision')).click()); await app.sleep(300);
+    const focus = await app.eval(() => document.activeElement.getAttribute('aria-label') ?? document.activeElement.id);
+    await app.eval(() => document.getElementById('elsewhere').parentElement.remove());
+    // Without forces: springs pull nothing, but Bond by distance still makes bonds.
+    await choose('Motion', 'static');
+    const still = [await row('attraction'), await row('springs')];
+    return wrong([
+      [/^A Repulsion of 0/.test(zero.repulsionStiffness) && /^A Strength of 0 holds/.test(zero.adhesionStiffness) && /^Attraction begins/.test(zero.interactionRange) && /^A Strength of 0 pushes/.test(zero.chargeStrength) && /the bonds pull nothing/.test(zero.bondStiffness), JSON.stringify(zero)],
+      [raised === '', `raised: "${raised}"`], [twice === '', `twice: ${twice}`], [focus === 'Collision', `the link goes to "${focus}"`],
+      [/Without effect: Motion is set by hand to Static/.test(still[0]) && /They pull nothing: Motion is set by hand to Static/.test(still[1]) && /Bond by distance/.test(still[1]), still.join(' | ')]]);
   });
   await check('the notice', async () => {
     await app.load(file(['steer'], { momentum: 0 })); await app.mode('Simulator'); await app.sleep(300); await step(5);
@@ -392,9 +417,10 @@ async function run(fault, only) {
   return results;
 }
 
-let problems = Object.values(await run(null)).filter(Boolean).length;
+const only = process.argv.find(a => a.startsWith('--only='))?.slice(7), chosen = only ? FAULTS.filter(f => f[3].includes(only)).map(f => [...f.slice(0, 3), [only]]) : FAULTS;
+let problems = Object.values(await run(null, only && [only])).filter(Boolean).length;
 // Two at a time: each one is a browser and a dev server.
-if (!process.argv.includes('--run')) for (let i = 0; i < FAULTS.length; i += 2) await Promise.all(FAULTS.slice(i, i + 2).map(async fault => {
+if (!process.argv.includes('--run')) for (let i = 0; i < chosen.length; i += 2) await Promise.all(chosen.slice(i, i + 2).map(async fault => {
   const results = await run(fault, fault[3]);
   for (const name of fault[3]) {
     if (!results[name]) problems++;

@@ -10,6 +10,7 @@
 //   lost    -- what does nothing because of a value set by hand, against a list written by hand
 //   uses    -- what else the rules use
 //   steps   -- a step of the pipeline that is on changes the run when it is taken away, an idle one does not
+//   owners  -- each number in use belongs to a step that reads it, and the panel shows each step's numbers once
 //   rounds  -- growth and age are the same with one round and with three
 //   Z       -- NEGATIVE CONTROLS, always run.
 //
@@ -28,7 +29,7 @@ export { compileAgentGraph } from '${VPL}compile.ts';
 export { bondReqSlotsForModel } from '${VPL}bondRequestQueue.ts';
 export { agentGraphReadsEngineDensity } from '${VPL}densityExpand.ts';
 export { resolveAgentFieldGates } from './src/model/agentFieldGating.ts';
-export { numbersInUse, hiddenStiffness, withoutEffect, otherUses } from './src/model/agentEffects.ts';
+export { numbersInUse, ownerOf, lowNumbers, hiddenStiffness, withoutEffect, otherUses } from './src/model/agentEffects.ts';
 export { withAgentSettings } from './src/model/agentSettings.ts';
 export { whyText } from './src/model/ruleNames.ts';
 export { describeGenerationPipeline } from './src/model/generationPipeline.ts';
@@ -214,6 +215,31 @@ async function steps(M, only) {
   if (!only) bad.push(...[...all, 'agent.positional on', 'structural.autoBond on', 'structural.autoBond idle'].filter(x => !seen.has(x)).map(x => `no model has ${x}`));
   return bad;
 }
+function owners(M) {
+  const bad = [], seen = new Set(), panel = ['AgentSettingRows', 'AgentRulesSection', 'PropertiesAgentsTab'].map(f => readFileSync(join(ROOT, 'src/modeler/panels', `${f}.tsx`), 'utf8')).join('');
+  const shown = [...panel.matchAll(/<Numbers of="([^"]+)"/g)].map(m => m[1]);
+  for (const m of [...MODELS, ...STEP_MODELS]) {
+    const model = make(m), low = M.lowNumbers(model), list = new Map(M.describeGenerationPipeline(model).map(p => [p.id, p]));
+    for (const k of M.numbersInUse(model)) {
+      const id = M.ownerOf(k, model), p = list.get(id);
+      seen.add(id);
+      if (shown.filter(x => x === id).length !== 1) bad.push(`the panel shows the numbers of ${id} ${shown.filter(x => x === id).length} times`);
+      if (id === 'forces' || (id === 'start.agents' && k === 'defaultRadius')) continue; // the group; the brush uses the radius too
+      if (!p || p.state === 'off') bad.push(`${m[0]}: ${k} belongs to ${id}, which is not in the model`);
+      // Below something idle there is only the number that makes it idle, and says so.
+      else if (p.state === 'idle' && !p.why.every(w => 'low' in w && Object.values(low).includes(w.low))) bad.push(`${m[0]}: ${k} stands below ${id}, which does nothing: ${p.why.map(w => M.whyText(model, w))}`);
+    }
+  }
+  for (const id of shown) if (!seen.has(id)) bad.push(`no model has numbers of ${id}`);
+  // By hand: where the two numbers with more than one reader stand.
+  const at = (k, ...m) => M.ownerOf(k, make(['', ...m])), want = (what, got, step) => { if (got !== step) bad.push(`${what}: ${got}`); };
+  want('range with attraction', at('interactionRange', rules(count), { attraction: true }), 'agent.attraction');
+  want('range with attraction that is stopped', at('interactionRange', rules(count), { attraction: true, motion: 'velocity' }), 'agent.count');
+  want('range below 1', at('interactionRange', rules(crowd), { collision: 'soft' }, { interactionRange: 0.8 }), 'agent.softCollision');
+  want('stiffness with springs', at('bondStiffness', rules(tie, split), { springs: true }), 'agent.springs');
+  want('stiffness with springs that are stopped', at('bondStiffness', rules(tie, split), { springs: true, motion: 'velocity' }), 'structural.divide');
+  return [...new Set(bad)];
+}
 async function rounds(M) {
   const old = ({ g, then }) => then('setAttribute', { attributeId: 'n' }, { value: [g.node('getAge'), 'value'] });
   const bad = [], after = async layoutIterations => JSON.parse(await run(M, make(['', rules(swell, old, push), {}, { layoutIterations }]), 4)); // before they have grown to the end
@@ -272,14 +298,16 @@ const CONTROLS = [
   ['step', null, [EFFECTS, "choices?.collision === 'positional' ?", 'false ?'], /hard collision: names repulsionStiffness although Collision is off/],
   ['step', null, [EFFECTS, '!choices?.springs ?', 'true ?'], /springs that wait for bonds: names bondStiffness although Springs are off/],
   ['lost', null, [EFFECTS, "...(motion.value === 'static' ? velocity : [])", ''], /static, with all of it/],
-  ['steps', ['all physics, velocity by hand'], ['src/model/generationPipeline.ts', "motion.byHand && motion.value !== 'force' && { byHand: 'motion' };", 'false;'], /agent.charge is on, and the run is the same/],
+  ['steps', ['all physics, velocity by hand'], [EFFECTS, "motion.byHand && motion.value !== 'force' ? { byHand: 'motion' } : undefined", 'undefined'], /agent.charge is on, and the run is the same/],
   ['steps', ['only attraction, strength 0'], [EFFECTS, "low('adhesionStiffness', 'adhesionStiffness');", ''], /agent.attraction is on, and the run is the same/],
   ['steps', ['springs 0, a bond with its own'], [EFFECTS, "own ? 'someBondStiffness'", "false ? 'someBondStiffness'"], /agent.springs is idle, and the run is another/],
   ['steps', ['attraction with a range of 1'], [EFFECTS, "low('interactionRange', 'attractionRange', 1)", "low('interactionRange', 'attractionRange')"], /agent.attraction is on/],
+  ['owners', null, [EFFECTS, "return force && usesBondingPhysics(cfg) ? 'agent.attraction'", "return usesBondingPhysics(cfg) ? 'agent.attraction'"], /range with attraction that is stopped/],
+  ['owners', null, [EFFECTS, "return force && cfg.agentCapabilities.bonds === 'physics' ?", 'return true ?'], /bondStiffness belongs to agent.springs, which is not in the model/],
   ['rounds', null, ['src/simulator/engine/sim.worker.ts', 'const growthIter = growthRate / layoutIters;', 'const growthIter = growthRate;'], /grow more/],
   ['uses', null, [EFFECTS, "by('killAgent')", "by('kill')"], /death: nothing/],
 ];
-const CHECKS = { numbers, step, lost, uses, steps, rounds };
+const CHECKS = { numbers, step, lost, uses, steps, owners, rounds };
 
 let problems = 0;
 const M = await load();

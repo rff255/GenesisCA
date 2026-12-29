@@ -216,7 +216,7 @@ function models(M) {
 const CHECKS = { cases, order, events, diagrams, models };
 const PIPE = 'src/model/generationPipeline.ts', SCAN = 'src/model/ruleScan.ts';
 const CONTROLS = [
-  ['cases', [PIPE, "motion.byHand && motion.value !== 'force' && { byHand: 'motion' };", 'false;'], /static by hand, with all physics: agent.charge is on/],
+  ['cases', ['src/model/agentEffects.ts', "motion.byHand && motion.value !== 'force' ? { byHand: 'motion' } : undefined", 'undefined'], /static by hand, with all physics: agent.charge is on/],
   ['cases', [PIPE, "rounds = agentMotionMode(settingsOf(model)) === 'static' ? 1 : ", 'rounds = '], /"static"}: 3 rounds/],
   ['cases', [PIPE, "resolveEngines(model).grid.resolved === 'webgpu'", 'false'], /skipping on WebGPU: cell.sparse is on/],
   ['cases', [PIPE, 'planRuleMeasures(engineIndicators(model)', 'planRuleMeasures(model.indicators ?? []'], /one value of an indicator: indicators.rules is off/],

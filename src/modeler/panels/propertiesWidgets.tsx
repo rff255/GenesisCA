@@ -87,7 +87,7 @@ function writeCollapsed(id: string, collapsed: boolean) {
 export function showSetting(section: string, row: string): void {
   window.dispatchEvent(new CustomEvent(SHOW_SECTION_EVENT, { detail: section }));
   setTimeout(() => {
-    const at = document.querySelector<HTMLElement>(`[data-setting="${row}"]`);
+    const at = document.querySelector<HTMLElement>(`[data-section="${section}"] [data-setting="${row}"]`);
     at?.scrollIntoView({ block: 'center' });
     at?.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true });
   });
@@ -127,7 +127,7 @@ export function Section({ id, title, bare = false, startsClosed = false, action,
   );
   const body = <div style={collapsed ? { display: 'none' } : undefined}>{children}</div>;
   if (bare) return <>{titleRow}{body}</>;
-  return <div className={styles.section}>{titleRow}{body}</div>;
+  return <div className={styles.section} data-section={id}>{titleRow}{body}</div>;
 }
 
 // --- Copy-to-clipboard action -------------------------------------------------

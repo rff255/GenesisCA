@@ -63,6 +63,7 @@ genesis-ca/
 │   │   │   ├── EndConditionsSection.tsx  # End Conditions (max generations + indicator conditions), extracted verbatim from the old Properties panel
 │   │   │   ├── AgentSearchRow.tsx     # The row "Neighbor search": the largest radius of the rules, a link to it, the warning when it is slow
 │   │   │   ├── AgentRulesSection.tsx  # "What your rules use": motion, neighbor search, bonds, growth and the rest, each with the node it comes from, and what does nothing because of a value by hand
+│   │   │   ├── AgentSettingRows.tsx   # The settings of the agents as rows: motion, bonds, growth, each kind of physics, the first agents, and the numbers of one step of the generation
 │   │   │   ├── RuleLink.tsx           # A link to the node or arrow that a setting comes from, and going there
 │   │   │   ├── AttributesPanelContent.tsx
 │   │   │   ├── NeighborhoodsPanelContent.tsx  # (3D: renders Neighborhood3DEditor; 2D: Neighborhood2DParametric + the hand-editing grid)
@@ -247,7 +248,7 @@ genesis-ca/
 │   │   ├── useGpuHere.ts             # The same for React components
 │   │   ├── agentCapabilities.ts      # What each agent node needs; a stored profile completed and made to fit; the bytes per agent
 │   │   ├── agentSettings.ts          # The settings of the agents that follow from the rules, with the reasons; settled for compilers and worker; to and from a file
-│   │   ├── agentEffects.ts           # What does nothing because of a value by hand or a strength of 0, and which numbers of the agents the engine reads
+│   │   ├── agentEffects.ts           # What does nothing because of a value by hand or a strength of 0, which numbers of the agents the engine reads, and the step each belongs to
 │   │   ├── fileOperations.ts         # .gcaproj save/load/download + .gcastate serialization
 │   │   ├── agentTypeRemovalMigration.ts # Strips the removed built-in agent `type` from legacy files (setAgentType nodes, createAgent _port_type, behaviourStep myType edges); wired into LOAD_MODEL + macroImport + the dev harness
 │   │   ├── schema.ts

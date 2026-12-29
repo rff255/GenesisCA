@@ -98,6 +98,34 @@ export function numbersInUse(model: CAModel): ReadonlySet<AgentNumber> {
   return used;
 }
 
+/** The step of a generation that a number belongs to, by its id in generationPipeline.ts;
+ *  `forces` is the group of the rounds. */
+export type NumberOwner = 'start.room' | 'start.agents' | 'forces' | 'agent.count' | 'agent.charge' | 'agent.softCollision' | 'agent.attraction' | 'agent.springs'
+  | 'agent.integrate' | 'agent.growth' | 'agent.positional' | 'structural.divide' | 'structural.autoBond';
+const OWNER: Record<Exclude<AgentNumber, 'interactionRange' | 'bondStiffness'>, NumberOwner> = {
+  maxAgents: 'start.room', maxBonds: 'start.room', bondRequestDepth: 'start.room', seedCount: 'start.agents', defaultRadius: 'start.agents', layoutIterations: 'forces',
+  momentum: 'agent.integrate', maxSpeed: 'agent.integrate', timeStep: 'agent.integrate', drag: 'agent.integrate', growthRate: 'agent.growth',
+  repulsionStiffness: 'agent.softCollision', positionalIterations: 'agent.positional', adhesionStiffness: 'agent.attraction',
+  chargeStrength: 'agent.charge', chargeMaxDist: 'agent.charge', chargeTheta: 'agent.charge', formDistance: 'structural.autoBond', breakDistance: 'structural.autoBond',
+};
+/** Where a number in use is shown, once: below what reads it. Two of them have more than one reader,
+ *  and never stand below physics that does nothing. */
+export function ownerOf(number: AgentNumber, model: CAModel): NumberOwner {
+  if (number !== 'interactionRange' && number !== 'bondStiffness') return OWNER[number];
+  const cfg = settingsOf(model), force = cfg?.agentCapabilities.motion === 'force';
+  if (number === 'bondStiffness') return force && cfg.agentCapabilities.bonds === 'physics' ? 'agent.springs' : 'structural.divide';
+  return force && usesBondingPhysics(cfg) ? 'agent.attraction' : countsInRange(model) ? 'agent.count' : 'agent.softCollision';
+}
+
+/** What keeps physics that is on from working: every force, or everything about bonds. */
+export function stoppedBy(model: CAModel): { forces?: Why; bonds?: Why } {
+  const { motion, bonds } = agentSettings(model);
+  return {
+    forces: motion.byHand && motion.value !== 'force' ? { byHand: 'motion' } : undefined,
+    bonds: bonds.value === 'off' ? (bonds.byHand ? { byHand: 'bonds' } : undefined) : resolveMaxBonds(settingsOf(model)) < 1 ? { low: 'maxBonds' } : undefined,
+  };
+}
+
 /** What counts the agents within the interaction range: Neighbor Density without a radius. */
 export const countedInRange = (model: CAModel): AgentReason[] => because(model, ({ type, config, from }) =>
   type === 'neighbourDensity' && !from(DENSITY_RADIUS_HANDLE) && !densityRadiusInlineActive(config));

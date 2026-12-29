@@ -48,7 +48,7 @@ export default [
     },
   },
   {
-    id: 'agent-capabilities', shows: [CAPS], size: [1200, 1500],
+    id: 'agent-capabilities', shows: [CAPS, 'src/modeler/panels/AgentSettingRows.tsx'], size: [1200, 1500],
     async run(app) {
       await app.load('Morphogenesis - Growing Tissue');
       await panel(app, 'Properties');
