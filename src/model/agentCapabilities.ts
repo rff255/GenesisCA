@@ -1,21 +1,9 @@
-// ===========================================================================
-// Agent Capability Profiles — presets, the mode-aware dependency graph, the
-// node→capability requirement table, the usage-aware migration inference, and
-// the per-agent footprint estimate. The SINGLE source of truth consumed at the
-// three enforcement gates (UI auto-enable, node palette/badge gating, migration
-// inference) + the Properties footprint readout.
-//
-// v1 (STEP 0/1) is EDITOR-SURFACE ONLY: nothing here changes the SoA layout or
-// the engine step — it drives which palette nodes / Behaviour-Step ports /
-// Edit-panel rows appear, and estimates the per-agent footprint a tighter
-// profile WOULD save. Phase 2 (STEP 3+) binds `computeAgentMemoryLayout` to the
-// profile using the SAME field groups this estimate enumerates.
-// ===========================================================================
+// The PROFILE of the agents (`AgentCapabilities`): which node needs what, how the profile of an
+// old or partial file is completed, and what an agent takes in memory. What the profile of a
+// model IS follows from its rules: agentSettings.ts.
 
-import type {
-  AgentCapabilities, BondsMode, CAModel, GraphNode, MotionMode,
-} from './types';
-import { resolveMaxBonds, cbNum, usesBondingPhysics } from './centerBased';
+import type { AgentCapabilities, AgentSettingsInFile, CAModel, GraphNode, SettledModel } from './types';
+import { attractionInFile, cbNum, resolveMaxBonds } from './centerBased';
 import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 
 // ---------------------------------------------------------------------------
@@ -35,10 +23,7 @@ interface CapReq {
   label: string;
   /** True when the profile already satisfies this requirement. */
   satisfied: (p: AgentCapabilities) => boolean;
-  /** Mutate the profile so `satisfied` becomes true (migration usage-widening).
-   *  Only sets the DIRECT capability — transitive deps are closed afterwards by
-   *  `computeCapabilityClosure`. Widening can only ADD capabilities, so it is
-   *  always behaviour-preserving (STEP 1 is editor-only; the SoA never shrinks). */
+  /** Make it so, for `completeProfile`. */
   widen: (p: AgentCapabilities) => void;
 }
 
@@ -144,12 +129,7 @@ export function nodeSatisfiesCapabilities(nodeType: string, profile: AgentCapabi
   return key === null || CAP_REQS[key].satisfied(profile);
 }
 
-// ---------------------------------------------------------------------------
-// Dependency closure — auto-enable hard prerequisites (mirrors how enabling
-// bonding physics already bumps maxBonds off 0). Idempotent; run after every
-// toggle edit and after migration widening.
-// ---------------------------------------------------------------------------
-
+/** A profile that fits together: what needs something else switches it on. For files. */
 export function computeCapabilityClosure(input: AgentCapabilities): AgentCapabilities {
   const p: AgentCapabilities = { ...input };
   // Iterate to a small fixpoint (deps are shallow; two passes always converge).
@@ -181,202 +161,18 @@ export function computeCapabilityClosure(input: AgentCapabilities): AgentCapabil
   return p;
 }
 
-/** Apply a single capability edit from the Properties panel, cascading the
- *  REMOVAL of hard prerequisites (turning Body off also drops Growth/Division/
- *  Collision; dropping Motion below Force demotes physics bonds / soft collision),
- *  then re-closing hard-dep ADDITIONS. So a toggle always lands the profile in a
- *  consistent state (the picker flips to Custom when it stops matching a preset). */
-export function applyCapabilityEdit<K extends keyof AgentCapabilities>(
-  profile: AgentCapabilities, key: K, value: AgentCapabilities[K],
-): AgentCapabilities {
-  const p: AgentCapabilities = { ...profile };
-  (p as unknown as Record<string, unknown>)[key as string] = value;
-  // Removal cascades — a closure only ADDS, so drop dependents explicitly here.
-  if (key === 'body' && value === false) { p.growth = false; p.division = false; p.collision = 'off'; }
-  if (key === 'motion' && value !== 'force') {
-    if (p.bonds === 'physics') p.bonds = 'data';
-    p.autoBond = false;
-    if (p.collision === 'soft') p.collision = 'off';
-    p.charge = 'off';   // charge is a force — it cannot survive dropping below Motion=Force
-    // Birth has no row (HIDDEN_CAP_ROWS_V1): kept on, it would turn Static into Velocity with nothing to switch off.
-    if (value === 'static') p.populationBirth = false;
-  }
-  if (key === 'bonds' && value !== 'physics') p.autoBond = false;
-  return computeCapabilityClosure(p);
-}
-
-// ---------------------------------------------------------------------------
-// C1 (P4 — "no silent resolution") — WHY a capability is on.
-//
-// Ticking Collision = Soft silently turns Body + Motion = Force on. The panel
-// showed the result with no cause. These helpers DERIVE the cause from
-// `computeCapabilityClosure` itself — never a hand-written dependency table —
-// so a future edit to the closure updates the annotations for free.
-// ---------------------------------------------------------------------------
-
-/** The all-off baseline every driver probe starts from. Deliberately NOT run
- *  through the closure: it must be the true zero so a probe's closure delta is
- *  attributable entirely to the ONE capability the probe sets. */
-function offCapabilityBaseline(): AgentCapabilities {
-  return {
-    motion: 'static', body: false, collision: 'off', charge: 'off', bonds: 'off',
-    autoBond: false, growth: false, division: false, lifespan: false,
-    populationBirth: false, populationDeath: false, sensing: false,
-    sensingHeadingSource: 'velocity', orientation: false, fieldCoupling: false,
-    appearance: false,
-  };
-}
-
-/** Ranks the ordered (3-state) capability values so "did the closure RAISE it?"
- *  is decidable for modes as well as booleans. Anything unlisted is boolean. */
-function capStrength(profile: AgentCapabilities, key: keyof AgentCapabilities): number {
-  const v = profile[key] as unknown;
-  if (key === 'motion') return v === 'force' ? 2 : v === 'velocity' ? 1 : 0;
-  if (key === 'bonds') return v === 'physics' ? 2 : v === 'data' ? 1 : 0;
-  if (key === 'collision') return v === 'positional' ? 2 : v === 'soft' ? 1 : 0;
-  if (key === 'charge') return v === 'on' ? 1 : 0;
-  if (key === 'sensingHeadingSource') return v === 'velocity' ? 0 : 1;
-  return v === true ? 1 : 0;
-}
-
-/** The capability rows a driver probe may report (the ones the panel renders +
- *  motion, which is its own segmented control). `sensingHeadingSource` and
- *  `appearance` are excluded as drivers: the first is a sub-choice of Sensing,
- *  the second gates nothing structural. */
-const CLOSURE_PROBE_KEYS: ReadonlyArray<keyof AgentCapabilities> = [
-  'motion', 'body', 'collision', 'charge', 'bonds', 'autoBond', 'growth',
-  'division', 'lifespan', 'populationBirth', 'populationDeath', 'sensing',
-  'orientation', 'fieldCoupling', 'sensingHeadingSource',
-];
-
-/** For each capability that is ON in `profile`, which OTHER enabled capabilities
- *  FORCE it on (via `computeCapabilityClosure`). Derivation: close a baseline
- *  containing ONLY capability J at the profile's value and see which other keys
- *  the closure raised — those are J's hard requirements. Inverting that gives,
- *  per row, its drivers.
- *
- *  The result drives the Properties "(required by X)" annotations, so a row the
- *  user cannot meaningfully turn off says so, and names what is holding it. */
-export function capabilityClosureDrivers(
-  profile: AgentCapabilities,
-): Partial<Record<keyof AgentCapabilities, Array<keyof AgentCapabilities>>> {
-  const out: Partial<Record<keyof AgentCapabilities, Array<keyof AgentCapabilities>>> = {};
-  for (const driver of CLOSURE_PROBE_KEYS) {
-    // Only an ENABLED capability can be forcing anything.
-    if (capStrength(profile, driver) === 0) continue;
-    const probe = offCapabilityBaseline();
-    (probe as unknown as Record<string, unknown>)[driver as string] = profile[driver];
-    const closed = computeCapabilityClosure(probe);
-    for (const forced of CLOSURE_PROBE_KEYS) {
-      if (forced === driver) continue;
-      // The closure raised `forced` above the baseline AND the live profile has
-      // it at least that strong ⇒ this driver is (one reason) it is on.
-      if (capStrength(closed, forced) > 0 && capStrength(profile, forced) >= capStrength(closed, forced)) {
-        (out[forced] ??= []).push(driver);
-      }
-    }
-  }
-  return out;
-}
-
-/** Human label for a capability row — reads `AGENT_CAPABILITY_ROWS` (declared
- *  below) so the annotation and the row it names can never disagree; falls back
- *  to the key for the few non-row capabilities (motion). */
-export function capabilityRowLabel(key: keyof AgentCapabilities): string {
-  const row = AGENT_CAPABILITY_ROWS.find(r => r.key === key);
-  if (row) return row.label;
-  if (key === 'motion') return 'Motion';
-  if (key === 'sensingHeadingSource') return 'FOV heading source';
-  return String(key);
-}
-
-// ---------------------------------------------------------------------------
-// Presets — named paradigm profiles. `Full` ≡ `Morphogenesis` (deep-equal).
-// ---------------------------------------------------------------------------
-
-export type AgentPresetKey =
-  | 'particle' | 'boids' | 'vivarium' | 'morphogenesis' | 'socialGraph' | 'caOnAgents';
-
-function preset(
-  motion: MotionMode, body: boolean, collision: AgentCapabilities['collision'], bonds: BondsMode,
-  extra: Partial<AgentCapabilities>,
-): AgentCapabilities {
-  return computeCapabilityClosure({
-    motion, body, collision, bonds, charge: 'off',
-    autoBond: false, growth: false, division: false, lifespan: false,
-    populationBirth: false, populationDeath: false, sensing: false,
-    sensingHeadingSource: 'velocity', orientation: false, fieldCoupling: false,
-    appearance: true,
-    ...extra,
-  });
-}
-
-export const AGENT_PRESETS: Record<AgentPresetKey, AgentCapabilities> = {
-  particle: preset('force', true, 'soft', 'off', { populationDeath: true }),
-  boids: preset('force', true, 'off', 'off', { sensing: true, orientation: true }),
-  vivarium: preset('force', true, 'soft', 'off', {
-    division: true, lifespan: true, populationBirth: true, populationDeath: true,
-    sensing: true, orientation: true,
-  }),
-  morphogenesis: preset('force', true, 'soft', 'physics', {
-    autoBond: true, growth: true, division: true, lifespan: true,
-    populationBirth: true, populationDeath: true, sensing: true, fieldCoupling: true,
-  }),
-  socialGraph: preset('static', false, 'off', 'data', {}),
-  caOnAgents: preset('static', true, 'off', 'off', { sensing: true }),
+/** Everything on. */
+export const FULL_AGENT_PROFILE: AgentCapabilities = {
+  motion: 'force', body: true, collision: 'soft', bonds: 'physics', charge: 'off',
+  autoBond: true, growth: true, division: true, lifespan: true,
+  populationBirth: true, populationDeath: true, sensing: true,
+  sensingHeadingSource: 'velocity', orientation: false, fieldCoupling: true,
+  appearance: true,
 };
 
-/** `Full` is the everything-on paradigm — identical to Morphogenesis (a STEP 1
- *  gate: `Full` deep-equals `Morphogenesis`). Exposed as its own name for the
- *  migration "legacy ⇒ Full" base + the docs. */
-export const FULL_AGENT_PROFILE: AgentCapabilities = AGENT_PRESETS.morphogenesis;
-
-export interface AgentPresetMeta { key: AgentPresetKey; label: string; description: string }
-export const AGENT_PRESET_META: AgentPresetMeta[] = [
-  { key: 'particle', label: 'Particle System', description: 'Force-driven points with soft-sphere collision — N-body / SPH-lite physics. No bonds, growth, or division.' },
-  { key: 'boids', label: 'Boids / Flocking', description: 'Sensing + steering forces + facing. Cohesion / separation / alignment over nearby agents.' },
-  { key: 'vivarium', label: 'Vivarium / Ecology', description: 'Sensing creatures that age, reproduce (division), and die — a living ecology with population dynamics.' },
-  { key: 'morphogenesis', label: 'Morphogenesis / Cells', description: 'The full soft-body cell: bonded, growing, dividing tissue coupled to a morphogen field. Everything on.' },
-  { key: 'socialGraph', label: 'Social Network / Graph', description: 'Static nodes joined by data-only edges (traverse + render, no springs). No radius, force, or division.' },
-  { key: 'caOnAgents', label: 'CA on Agents', description: 'A fixed lattice of static agents running a totalistic rule via nearby-agent sensing.' },
-];
-
-/** The friendly default a freshly-enabled Agents topology starts from (a
- *  paradigm, not the heavyweight everything-on). The user re-picks from the
- *  Properties preset row. */
-export function defaultAgentCapabilities(): AgentCapabilities {
-  return { ...AGENT_PRESETS.boids };
-}
-
-function profilesEqual(a: AgentCapabilities, b: AgentCapabilities): boolean {
-  return a.motion === b.motion && a.body === b.body && a.collision === b.collision
-    && a.charge === b.charge
-    && a.bonds === b.bonds && a.autoBond === b.autoBond && a.growth === b.growth
-    && a.division === b.division && a.lifespan === b.lifespan
-    && a.populationBirth === b.populationBirth && a.populationDeath === b.populationDeath
-    && a.sensing === b.sensing && a.sensingHeadingSource === b.sensingHeadingSource
-    && a.orientation === b.orientation && a.fieldCoupling === b.fieldCoupling
-    && a.appearance === b.appearance;
-}
-
-/** Which named preset a profile matches, or `'custom'`. `Full` maps to
- *  `morphogenesis` (they are deep-equal). */
-export function matchAgentPreset(profile: AgentCapabilities): AgentPresetKey | 'custom' {
-  const p = computeCapabilityClosure(profile);
-  for (const meta of AGENT_PRESET_META) {
-    if (profilesEqual(p, AGENT_PRESETS[meta.key])) return meta.key;
-  }
-  return 'custom';
-}
-
-// ---------------------------------------------------------------------------
-// Migration inference — config base widened by a graph-usage scan. The scan can
-// only ADD capabilities, so it is always behaviour-preserving. Explicit profile
-// on the config wins.
-// ---------------------------------------------------------------------------
-
 function scanUsedRequirements(model: CAModel): Set<AgentCapKey> {
-  model = stateMachineView(model);
+  // Without its settings, which are not known yet: this is asked in order to know them.
+  model = stateMachineView({ ...model, centerBased: undefined });
   const used = new Set<AgentCapKey>();
   const scan = (nodes: GraphNode[] | undefined) => {
     for (const n of nodes ?? []) {
@@ -395,164 +191,33 @@ function scanUsedRequirements(model: CAModel): Set<AgentCapKey> {
   return used;
 }
 
-/** Infer the Agent Capability Profile for a model without an explicit one.
- *
- *  A MINIMAL honest base (everything off · static motion · appearance on) widened
- *  by two safe signals: (a) ENGINE-driven capabilities that have no node — bonding
- *  physics (soft-sphere collision + growth + auto-bond, from `usesBondingPhysics`);
- *  (b) the agent-graph's actual node usage (via the SAME requirement table the gate
- *  uses). Then Body is turned on for any MOVING model (a moving agent has extent),
- *  and the profile is dependency-closed.
- *
- *  KEY PROPERTY: widening only ADDS, and the node-usage widen uses the same table
- *  as `nodeSatisfiesCapabilities`, so the inferred profile can NEVER hide a node
- *  the graph uses — provably behaviour-preserving (v1 is editor-only anyway). This
- *  is tighter (more honest) than the handoff's config-base-Full approach while
- *  keeping the same safety guarantee — a maxBonds>0 model that never touches bonds
- *  no longer shows the whole morphogenesis palette. */
-export function inferAgentProfile(model: CAModel): AgentCapabilities {
-  const explicit = model.centerBased?.agentCapabilities;
-  if (explicit) return computeCapabilityClosure(explicit);
-  const cfg = model.centerBased;
+/** The profile of a file, complete and without contradictions. What the file does not say
+ *  is taken from the physics flags of old files and from the nodes in the graph, which gives
+ *  what such a file always ran with. */
+export function completeProfile(model: CAModel, cfg: AgentSettingsInFile): AgentCapabilities {
+  const attraction = attractionInFile(cfg);
   const p: AgentCapabilities = {
-    // `charge` is net-new (L1), so NO legacy file can have used it: the inference
-    // has no signal to widen on and must always land on 'off' — which is what keeps
-    // every pre-L1 model byte-identical on all three targets.
     motion: 'static', body: false, collision: 'off', bonds: 'off', charge: 'off',
     autoBond: false, growth: false, division: false, lifespan: false,
     populationBirth: false, populationDeath: false, sensing: false,
     sensingHeadingSource: 'velocity', orientation: false, fieldCoupling: false,
     appearance: true,
   };
-  // (a) Engine-physics signal — the soft-sphere collision (+ auto-bond springs)
-  //     run with no node, so a bonding-physics config implies those capabilities.
-  if (usesBondingPhysics(cfg)) {
+  // The old "bonding physics" was collision, and springs and growth where there was something for them.
+  if (attraction) {
     p.collision = 'soft'; p.body = true; p.motion = 'force';
-    if (cfg?.autoBond) { p.bonds = 'physics'; p.autoBond = true; }
+    if (cfg.autoBond) { p.bonds = 'physics'; p.autoBond = true; }
   }
-  // (b) Node usage.
   for (const key of scanUsedRequirements(model)) CAP_REQS[key].widen(p);
-  // (c) Byte-identity for the DECOUPLED physics gates (usesEngineSprings /
-  //     usesEngineGrowth). The legacy `usesBondingPhysics` bundle ran bond SPRINGS
-  //     on ANY bond + the growth RAMP whenever growthRate>0. The decoupled engine
-  //     now gates springs on `bonds==='physics'` and the ramp on the `growth`
-  //     capability, so the inferred profile must widen those to true wherever the
-  //     old bundle was active — else a migrated bonding file would silently lose
-  //     springs (a manual Form-Bond graph infers bonds='data') or growth. Only
-  //     ADDS capabilities, so it stays behaviour-preserving.
-  if (usesBondingPhysics(cfg)) {
+  if (attraction) {
     if (p.bonds !== 'off') p.bonds = 'physics';
     if (cbNum(cfg, 'growthRate') > 0) p.growth = true;
   }
-  // A moving agent has physical extent (renders as a disc, collides) — keep Body
-  // on so the Radius surface stays available. Only a truly static graph/data model
-  // (Social Graph) drops it.
   if (p.motion !== 'static') p.body = true;
-  return computeCapabilityClosure(p);
+  return computeCapabilityClosure({ ...computeCapabilityClosure(p), ...cfg.agentCapabilities });
 }
 
-/** LOAD_MODEL migration: seed an explicit Agent Capability Profile on an agent
- *  model that has none, via the usage-widened inference (so legacy files load
- *  with an honest, behaviour-preserving profile and every gate is thereafter
- *  O(1)). No-op for non-agent models.
- *  Mutates + returns the model (mirrors the other `migrate*` helpers).
- *
- *  C6 (P5): a profile that IS present is COMPLETED rather than passed through
- *  untouched. A hand-edited file can carry a PARTIAL profile (say
- *  `{ motion: 'force' }`), which is truthy — so the old early return let it
- *  through, and `collisionMode`, which falls back per-FIELD, then silently
- *  resolved that model's collision from the legacy flags. Worse, saving wrote the
- *  partial profile straight back, so "re-save to bake the profile" would not have
- *  fixed it.
- *
- *  The gaps are filled from the SAME inference the fully-absent case uses (the
- *  legacy flags + the node-usage scan), with the explicit keys winning — so the
- *  completed profile resolves exactly the way the legacy arms would have. That
- *  makes this BEHAVIOUR-PRESERVING by construction, not by measurement: for a
- *  complete profile every inferred key is overwritten, and the only key the
- *  shipped library omits is the net-new `charge`, which inference sets to `'off'`
- *  — already what `usesCharge` (strict `=== 'on'`, no fallback) resolves. */
-export function migrateAgentCapabilities(model: CAModel): CAModel {
-  if (!model.topologyMode?.agents || !model.centerBased) return model;
-  const caps = model.centerBased.agentCapabilities;
-  let next: AgentCapabilities;
-  if (!caps) {
-    next = inferAgentProfile(model);
-  } else {
-    // `inferAgentProfile` short-circuits on an explicit profile, so infer against a
-    // shallow clone WITHOUT one to get the from-scratch baseline to fill from.
-    const bare = { ...model, centerBased: { ...model.centerBased, agentCapabilities: undefined } };
-    next = computeCapabilityClosure({ ...inferAgentProfile(bare), ...caps });
-  }
-  model.centerBased = { ...model.centerBased, agentCapabilities: next };
-  return model;
-}
-
-/** The resolved profile used by every gate. O(1) when the config carries an
- *  explicit profile (the common case after LOAD_MODEL migration / enable-seed);
- *  otherwise infers it. A non-agent model has no profile — callers gate on
- *  `model.topologyMode?.agents` first. */
-export function resolveAgentProfile(model: CAModel): AgentCapabilities {
-  return inferAgentProfile(model);
-}
-
-// ---------------------------------------------------------------------------
-// Capability metadata for the Properties panel — label, one-line description,
-// the palette nodes a capability unlocks, and its hard prerequisites (for the
-// "requires X" hint). Rendered as progressive-disclosure rows.
-// ---------------------------------------------------------------------------
-
-/** The capability fields that are plain booleans (rendered as a checkbox in the
- *  Properties panel). `motion`/`collision`/`bonds` are modes (segmented control /
- *  select); `sensingHeadingSource` is advanced (not surfaced in v1). */
-export type BoolCapKey =
-  | 'body' | 'autoBond' | 'growth' | 'division' | 'lifespan'
-  | 'populationBirth' | 'populationDeath' | 'sensing' | 'orientation'
-  | 'fieldCoupling' | 'appearance';
-
-export interface CapabilityRowMeta {
-  /** Which profile field this row edits (a boolean toggle, or a mode key). */
-  key: keyof AgentCapabilities;
-  label: string;
-  description: string;
-  /** Human "requires …" hint (hard deps). */
-  requires?: string;
-}
-
-export const AGENT_CAPABILITY_ROWS: CapabilityRowMeta[] = [
-  { key: 'body', label: 'Body / Extent', description: 'A radius surface, rendered as a disc/sphere. Unlocks Get / Set Agent Radius.' },
-  { key: 'collision', label: 'Collision', description: 'Volume exclusion. Soft-sphere = a springy repulsion force (transient overlap; tune Repulsion Stiffness; needs Motion=Force). Positional = a rigid no-overlap constraint (billiard-ball; works under any Motion). Unlocks Neighbor Density.', requires: 'Body' },
-  { key: 'charge', label: 'Charge (long-range)', description: 'A repulsive 1/(1+d²) pair force with a finite cutoff — the only force with reach beyond contact distance, so it is what holds a grown bond graph OPEN instead of letting it collapse into a jammed blob. Tune Charge Strength (negative = repulsive) + Cutoff.', requires: 'Motion = Force' },
-  { key: 'bonds', label: 'Bonds', description: 'Connectivity edges (Data — no forces) or spring physics (Physics — needs Motion=Force). Unlocks Form/Break Bond, For Each Bond, Get Bonded Agents.' },
-  { key: 'autoBond', label: 'Auto-bond', description: 'Engine forms/breaks bonds by proximity (hysteresis).', requires: 'Bonds = Physics' },
-  { key: 'growth', label: 'Growth', description: 'Radius ramps toward a target radius each step. Unlocks Set Target Radius.', requires: 'Body' },
-  { key: 'division', label: 'Division', description: 'Structural-phase split along the tension (or spread) axis. Unlocks Divide Agent + the Division Event root.', requires: 'Body' },
-  { key: 'lifespan', label: 'Lifespan', description: 'Per-agent age auto-increments. Unlocks Get Age.' },
-  { key: 'populationBirth', label: 'Population — Birth', description: 'Creating agents while the model runs (eggs, projectiles, offspring). It unlocks nothing: Create Agent and Add Agent To World work in every agent model.' },
-  { key: 'populationDeath', label: 'Population — Death', description: 'Kill agents mid-step. Unlocks Kill Agent.' },
-  { key: 'sensing', label: 'Sensing', description: 'The spatial hash + neighbor queries. Unlocks Get Nearby Agents + Get Agents In View (directional vision cone).' },
-  { key: 'orientation', label: 'Orientation / Facing', description: 'A stored per-agent facing (heading source for FOV + sprite rotation).' },
-  { key: 'fieldCoupling', label: 'Field Coupling', description: 'The agent ⇄ cell-grid morphogen bridge. Unlocks Sample Field, Field Gradient, Read / Affect Cells Under, Secrete To Field.', requires: 'a cell attribute with Agent access' },
-];
-
-/** Capability rows HIDDEN from the Properties panel because they gate nothing:
- *  Population birth, as every agent model may use Create Agent + Add Agent To World.
- *  Exposing a toggle that unlocks nothing is exactly the "unfinished feature
- *  exposed" the honest-core contract forbids. The rows/schema/presets stay intact
- *  (so a preset that sets these matches + the footprint counts them); only the
- *  Properties render is filtered. */
-export const HIDDEN_CAP_ROWS_V1: ReadonlySet<keyof AgentCapabilities> = new Set([
-  'populationBirth',
-  // 'orientation' un-hidden: it now gates the FOV `facing` heading source (Get
-  // Agents In View / Sense Hemifield read a stored vector facing attribute).
-]);
-
-// ---------------------------------------------------------------------------
-// Per-agent footprint estimate — the "cost of generality" readout. Enumerates
-// the SAME field groups Phase 2's `computeAgentMemoryLayout(profile)` will gate,
-// so the estimate and the real allocation stay consistent. v1 is a display-only
-// what-if (the real engine still allocates the full struct until STEP 3).
-// ---------------------------------------------------------------------------
+// --- what an agent takes in memory: an estimate for Diagnostics ------------------
 
 export interface FootprintGroup { label: string; bytes: number; core?: boolean }
 export interface AgentFootprint { bytesPerAgent: number; is3d: boolean; groups: FootprintGroup[] }
@@ -564,9 +229,9 @@ function is3dAgentModel(model: CAModel): boolean {
 /** Estimate the per-agent SoA byte footprint of a profile (core + enabled groups
  *  + user agent attributes), for the model's dimension. Bound to the Properties
  *  readout so the user sees a social-graph agent shrink vs a morphogenesis one. */
-export function estimateAgentFootprint(profile: AgentCapabilities, model: CAModel): AgentFootprint {
+export function estimateAgentFootprint(model: SettledModel): AgentFootprint {
   const is3d = is3dAgentModel(model);
-  const p = computeCapabilityClosure(profile);
+  const p = model.centerBased?.agentCapabilities ?? FULL_AGENT_PROFILE;
   const maxBonds = resolveMaxBonds(model.centerBased);
   const groups: FootprintGroup[] = [];
   const F = is3d ? 8 : 0; // extra f64 per 3D-only field
@@ -606,6 +271,3 @@ function attrKindBytesOf(type: string): number {
   if (type === 'integer' || type === 'tag' || type === 'neighborIndex') return 4;
   return 8;
 }
-
-// Re-export for callers that want the raw resolver.
-export { cbNum };

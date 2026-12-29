@@ -48,6 +48,7 @@ export { compileAgentGraphWebGPUForModel } from './src/modeler/vpl/compiler/agen
 export { compileAgentGraphWasmForModel, instantiateAgentWasm, buildAgentLayoutExtras } from './src/modeler/vpl/compiler/agentWasm/compile.ts';
 export { buildAgentAbiArgs } from './src/modeler/vpl/compiler/agentAbi.ts';
 export { createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents, formBond, divideAgent } from './src/simulator/engine/agentEngine.ts';
+export { settingsOf } from './src/model/agentSettings.ts';
 export { expandVectorAttributes } from './src/modeler/vpl/compiler/vectorAttr.ts';
 export { ownersMatch, subAttrInfo } from './src/modeler/vpl/compiler/subAttribute.ts';
 `;
@@ -160,7 +161,7 @@ async function playCells(M, model, all, ids, want) {
 }
 
 async function playAgents(M, model, all, ids, want) {
-  const { gridWidth: W, gridHeight: H, gridDepth: D } = model.properties, cfg = model.centerBased, sync = cfg.agentUpdateMode === 'sync', total = W * H * D;
+  const { gridWidth: W, gridHeight: H, gridDepth: D } = model.properties, cfg = M.settingsOf(model), sync = cfg.agentUpdateMode === 'sync', total = W * H * D;
   const wasm = M.compileAgentGraphWasmForModel(model), js = M.compileAgentGraph(model.agentGraphNodes, model.agentGraphEdges, model, 0);
   if (wasm.error || wasm.bytes.length === 0) return `WASM: ${wasm.error}`;
   if (js.error || !js.behaviourCode) return `JS: ${js.error}`;

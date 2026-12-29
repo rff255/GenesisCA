@@ -114,6 +114,7 @@
 // ===========================================================================
 
 import type { CAModel, GraphEdge, GraphNode } from '../../../model/types';
+import { settingsOf } from '../../../model/agentSettings';
 import { cbNum, resolveMaxBonds, usesEngineGrowth, usesEngineSprings } from '../../../model/centerBased';
 import { dividePartitionFromConfig } from './dividePartition';
 import { expandMacros } from './macroExpand';
@@ -349,6 +350,7 @@ export function analyzeGeometryTaint(model: CAModel): GeometryTaintResult {
     return { applicable: false, presentational: false, witnesses: [] };
   }
 
+  const cfg = settingsOf(model);
   model = stateMachineView(model);
 
   const witnesses: TaintPath[] = [];
@@ -357,8 +359,6 @@ export function analyzeGeometryTaint(model: CAModel): GeometryTaintResult {
     if (witnesses.some(x => x.summary === w.summary)) return;
     witnesses.push(w);
   };
-
-  const cfg = model.centerBased;
 
   // -------------------------------------------------------------------------
   // 1. ENGINE-GEOMETRIC CONFIG — geometry → topology with no wire to follow.

@@ -34,13 +34,10 @@ export const ApplyForceToAgentNode: NodeTypeDef = {
   hiddenPorts: (_config, model) => (is3dModelLike(model) ? [] : ['fz']),
   defaultConfig: {},
   compile: (_nodeId, _config, inputs, _boundary, ctx) => {
+    // An event that runs once has no forces, and they start at zero in every step anyway.
+    if (!agentRootHasSelf(ctx?.agentRoot)) return '';
     const id = `((${inputs['agentId'] || '-1'}) | 0)`;
-    // Live-agent guard (behaviour + division). In the Init Event `highWater`/`_alive`
-    // aren't in scope (a force written in init is zeroed before the first step anyway),
-    // so range-only there — mirrors the by-id setters.
-    const guard = !agentRootHasSelf(ctx?.agentRoot)
-      ? `__af >= 0 && __af < _agentMaxAgents`
-      : `__af >= 0 && __af < highWater && _alive[__af]`;
+    const guard = '__af >= 0 && __af < highWater && _alive[__af]';
     const z = ctx?.is3d ? ` _agentForceZ[__af] += ${inputs['fz'] || '0'};` : '';
     return `{ const __af = ${id}; if (${guard}) { _agentForceX[__af] += ${inputs['fx'] || '0'}; _agentForceY[__af] += ${inputs['fy'] || '0'};${z} } }\n`;
   },

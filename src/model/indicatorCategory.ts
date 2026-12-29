@@ -1,6 +1,6 @@
 import type { CAModel, Indicator } from './types';
-import { linkedAttributeOf, type WithAttributes } from './indicatorSource';
-import { resolveMaxBonds } from './centerBased';
+import { linkedAttributeOf } from './indicatorSource';
+import { offeredMaxBonds } from './agentSettings';
 import { indicatorIsFrequencyShaped, indicatorScalarBlocker } from './indicatorValue';
 import { degreeHistogramKeys } from '../simulator/engine/graphMetrics';
 
@@ -13,9 +13,9 @@ import { degreeHistogramKeys } from '../simulator/engine/graphMetrics';
 
 /** What a category of `ind` can be: one of a list, or any whole number. Undefined: `ind`
  *  does not count values apart, or its groups are only known while it runs (Decimal). */
-export function categoryChoice(ind: Indicator, model: WithAttributes & Pick<CAModel, 'centerBased'>): string[] | 'number' | undefined {
+export function categoryChoice(ind: Indicator, model: CAModel): string[] | 'number' | undefined {
   if (!indicatorIsFrequencyShaped(ind)) return undefined;
-  if (ind.kind === 'graph') return degreeHistogramKeys(resolveMaxBonds(model.centerBased));
+  if (ind.kind === 'graph') return degreeHistogramKeys(offeredMaxBonds(model));
   const attr = linkedAttributeOf(ind, model);
   if (attr?.type === 'bool') return ['true', 'false'];
   if (attr?.type === 'tag') return attr.tagOptions ?? [];
@@ -23,7 +23,7 @@ export function categoryChoice(ind: Indicator, model: WithAttributes & Pick<CAMo
 }
 
 /** Why a rule cannot read this choice as one number, or null. For after the name. */
-export function indicatorReadBlocker(ind: Indicator, category: unknown, model: WithAttributes & Pick<CAModel, 'centerBased'>): string | null {
+export function indicatorReadBlocker(ind: Indicator, category: unknown, model: CAModel): string | null {
   const choice = categoryChoice(ind, model);
   if (!choice) {
     const blocker = indicatorScalarBlocker(ind);

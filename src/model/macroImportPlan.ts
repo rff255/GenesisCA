@@ -9,7 +9,7 @@ import type {
 import { REFERENCE_KEYS, collectMacroReferences, defsWithDiagramsOf, resolveElement } from './macroReferences';
 import { cloneMacroWithFreshIds } from './macroImport';
 import { remapNestedMacroRefs } from '../modeler/vpl/graphClipboard';
-import { resolveMaxBonds } from './centerBased';
+import { offeredProfile } from './agentSettings';
 import { freshElementIds, ownedByCopy, renamedDiagram, type ElementIds, type Renaming } from './machineCopy';
 import { repairDiagrams } from './repairDiagrams';
 import { newId, optionsIn } from './stateMachine';
@@ -262,9 +262,9 @@ export function candidateDetail(space: ElementSpace, el: ReferenceElement): stri
 function inertWarningFor(model: CAModel, space: ElementSpace): string | undefined {
   switch (space) {
     case 'bondAttributes':
-      return resolveMaxBonds(model.centerBased) > 0
+      return offeredProfile(model).bonds !== 'off'
         ? undefined
-        : 'inert until the Bonds capability is on (Properties › Agents › Capability profile)';
+        : 'without effect until bonds are switched on in Properties › Agents';
     case 'agentAttributes':
     case 'agentMappings':
     case 'agentVariables':

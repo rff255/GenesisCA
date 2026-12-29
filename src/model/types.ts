@@ -1367,21 +1367,7 @@ export interface TopologyMode {
   agents: boolean;
 }
 
-// ===========================================================================
-// Agent Capability Profiles — an opt-in decomposition of the agent engine so a
-// model declares only the capabilities it needs. The profile is the single
-// source of truth from which the editor surface derives: which palette nodes /
-// Behaviour-Step ports / Edit-panel rows appear, and (Phase 2+) which SoA field
-// groups + engine-step passes are allocated. See `model/agentCapabilities.ts`
-// for the presets, dependency graph, migration inference, and footprint helper.
-//
-// v1 (STEP 0/1) is EDITOR-SURFACE ONLY: `motion`/`body` are always-allocated in
-// the engine regardless of their toggle (there is no `Static` integrator path
-// yet — SoA-gating them is a later XL milestone), so toggling them only
-// palette-/port-gates. Everything above the honest core (Bonds, Collision,
-// Growth, Division, Lifespan, Population, Orientation, Sensing, Field coupling,
-// Appearance) is a genuine capability.
-// ===========================================================================
+// --- What agents can do ------------------------------------------------------
 
 /** How an agent moves. `static` = writes go direct (no integrator); `velocity`
  *  = `pos += v·dt`; `force` = `v = inertia·v + (dt/η)·F; pos += v`. v1 always
@@ -1417,10 +1403,8 @@ export type ChargeRange = 'cutoff' | 'global';
  *  Motion=Force. `off` (the default) is byte-identical to the pre-charge engine. */
 export type ChargeMode = 'off' | 'on';
 
-/** The declared capability set for a model's agents — the Agent Capability
- *  Profile. Additive on `CenterBasedConfig.agentCapabilities`; absent ⇒ a
- *  config-aware, usage-widened inference (`inferAgentProfile`) that reproduces
- *  the file's current behaviour, so legacy `.gcaproj` load byte-identically. */
+/** What the agents can do, as the engines read it (`AgentSettings`) and as a file has it. In the
+ *  open model it is calculated from the rules (agentSettings.ts). */
 export interface AgentCapabilities {
   /** Motion mode. v1: always-allocated; toggle = palette/port gate only. */
   motion: MotionMode;
@@ -1462,6 +1446,44 @@ export interface AgentCapabilities {
   appearance: boolean;
 }
 
+/** What the user decides about the agents and no rule can tell. */
+export interface AgentChoices {
+  collision?: 'soft' | 'positional';
+  charge?: boolean;
+  /** Agents that touch stick together (`adhesionStiffness`). */
+  attraction?: boolean;
+  /** Bonds pull like springs. Without them they are plain edges. */
+  springs?: boolean;
+  /** Fixed by hand, in place of what the rules give. */
+  motion?: MotionMode;
+  bonds?: boolean;
+  growth?: boolean;
+}
+
+/** The settings as the compilers and the worker read them: nothing is left to the rules.
+ *  Only `withAgentSettings` (agentSettings.ts) makes them. What takes settings and not a model
+ *  asks for this type, so that `tsc` finds whoever passes unsettled ones. */
+export interface AgentSettings extends CenterBasedConfig {
+  agentCapabilities: AgentCapabilities;
+  /** Attraction. */
+  useBondingPhysics: boolean;
+}
+export type SettledModel = CAModel & { centerBased?: AgentSettings };
+
+/** The settings as a file has them: the settled ones, so that an older app runs the same, and
+ *  which of them are by hand. A file from before `byHand`, or one that a script made, can lack
+ *  any of it. */
+export interface AgentSettingsInFile extends Omit<CenterBasedConfig, 'choices'> {
+  agentCapabilities?: Partial<AgentCapabilities>;
+  useBondingPhysics?: boolean;
+  /** Before `useBondingPhysics`, and its opposite. */
+  customForcesOnly?: boolean;
+  byHand?: AgentSettingName[];
+  /** Springs that are on while bonds are fixed to none, which the profile cannot say. */
+  springs?: boolean;
+}
+export type AgentSettingName = 'motion' | 'bonds' | 'growth';
+
 /** Bond-Graph Agents (center-based off-lattice cells) configuration.
  *
  *  Present on a model whose `topologyMode.agents` is on (seeded by the reducer
@@ -1498,7 +1520,7 @@ export interface CenterBasedConfig {
   // --- Force integrator (engine-owned soft-sphere; all live-tunable) ---
   /** Repulsion stiffness μ_R (volume exclusion). */
   repulsionStiffness?: number;
-  /** Free-agent adhesion stiffness μ_A (0 = cohesion comes from bonds only). */
+  /** Attraction μ_A between agents that touch (0 = cohesion comes from bonds only). */
   adhesionStiffness?: number;
   /** Interaction cutoff as a multiple of the contact distance (`r_max / s`). */
   interactionRange?: number;
@@ -1582,23 +1604,6 @@ export interface CenterBasedConfig {
    *  for that generation). Each one looks for neighbors at the places of now: the
    *  spatial hash and the octree of the global charge are made again before it. */
   layoutIterations?: number;
-  /** When true, the engine's built-in soft-sphere repulsion/adhesion is OFF —
-   *  ALL motion comes from the graph's Apply Force (pure custom-force models
-   *  like boids). LEGACY: superseded by `useBondingPhysics` (the inverse master
-   *  toggle). Read only as the back-compat fallback in `usesBondingPhysics()`
-   *  when `useBondingPhysics` is absent — so old `.gcaproj` files load unchanged. */
-  customForcesOnly?: boolean;
-  /** Master "use bonding physics" toggle (the inverse of `customForcesOnly`).
-   *  When ON, the full center-based engine runs: soft-sphere repulsion/adhesion +
-   *  bond springs + the growth ramp + auto-bond. When OFF, NONE of those engine
-   *  forces apply — agents move only by graph-authored Apply Force / Set Velocity
-   *  (+ explicit division/death/Form-Bond nodes), the "agents that have nothing to
-   *  do with bonds" case. DEFAULT OFF for a freshly-enabled Agents topology (so
-   *  enabling agents no longer silently turns on growth/repulsion/adhesion).
-   *  Resolved via `usesBondingPhysics(cfg) = useBondingPhysics ?? !customForcesOnly`
-   *  — when absent (legacy files) it falls back to the old `!customForcesOnly`
-   *  semantics, reproducing every existing model with NO migration. */
-  useBondingPhysics?: boolean;
   /** What sizes the bins of the spatial hash. 'auto': the largest radius that the
    *  rules look with (searchRadii.ts). Absent, as in every file from before it:
    *  the number in `neighbourQueryRadius`, so that a seeded run repeats. The size
@@ -1669,16 +1674,9 @@ export interface CenterBasedConfig {
    *    are snapshot-integrated in BOTH modes (the force law reads one position
    *    snapshot); this flag governs the ATTRIBUTE read/write visibility. */
   agentUpdateMode?: 'sync' | 'async';
-  /** Agent Capability Profile — the declared set of enabled capabilities (Motion,
-   *  Body, Collision, Bonds, Growth, Division, Lifespan, Population, Sensing,
-   *  Orientation, Field coupling, Appearance). Drives the editor surface (palette
-   *  nodes / Behaviour-Step ports / Edit-panel rows) and, from Phase 2, the SoA
-   *  layout + engine-step composition. Absent ⇒ a config-aware, usage-widened
-   *  inference (`inferAgentProfile` in `model/agentCapabilities.ts`) that
-   *  reproduces the file's current behaviour — so legacy `.gcaproj` load
-   *  byte-identically. Seeded to a friendly default when the Agents topology is
-   *  first enabled. */
-  agentCapabilities?: AgentCapabilities;
+  /** Which physics is on, and what somebody fixed by hand. What is not here follows from
+   *  the rules (agentSettings.ts). */
+  choices?: AgentChoices;
 }
 
 /** Complete CA model definition */

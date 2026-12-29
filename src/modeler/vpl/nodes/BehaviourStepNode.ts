@@ -1,6 +1,6 @@
 import type { NodeTypeDef } from '../types';
 import { is3dModelLike } from '../compiler/niCodec';
-import { resolveAgentProfile } from '../../../model/agentCapabilities';
+import { offeredProfile } from '../../../model/agentSettings';
 
 /** Behavior Step — the agent-world per-agent update entry point (Bond-Graph
  *  Agents). The agent analogue of the lattice `Generation Step`: the compiler
@@ -43,24 +43,15 @@ export const BehaviourStepNode: NodeTypeDef = {
     { id: 'myBondDegree', label: 'Bond Degree', kind: 'output', category: 'value', dataType: 'integer' },
     { id: 'myAge', label: 'Age', kind: 'output', category: 'value', dataType: 'integer' },
   ],
-  // Ports gate on the model's dimension AND its Agent Capability Profile:
-  //   - myZ exists only in a 3D-agent model (the compiler emits no _agentZ decode
-  //     / `_v<id>_myZ` preamble in 2D — that emit is compile-side).
-  //   - myRadius/myArea (Body), myBondDegree (Bonds), myAge (Lifespan) are hidden
-  //     when their capability is off (UI-only — the compiler still emits the
-  //     preamble, so an existing wire keeps working; the badge is informational).
+  // myZ exists only in 3D (the compiler has no _agentZ in 2D). Bond Degree is hidden while
+  // bonds are fixed to none by hand; a wire that is there keeps working and reads 0.
   hiddenPorts: (_config, model) => {
     const hidden: string[] = [];
     // `myVolume` is (4/3)πr³ — a 3D quantity, so it exists only in a 3D world.
     // (`myArea` exists in BOTH dimensions, but MEANS the dimension's own extent:
     // πr² disc in 2D, 4πr² sphere surface in 3D — see the compiler's areaExpr.)
     if (!is3dModelLike(model)) hidden.push('myZ', 'myVolume');
-    if (model?.topologyMode?.agents) {
-      const p = resolveAgentProfile(model);
-      if (!p.body) hidden.push('myRadius', 'myArea', 'myVolume');
-      if (p.bonds === 'off') hidden.push('myBondDegree');
-      if (!p.lifespan) hidden.push('myAge');
-    }
+    if (model?.topologyMode?.agents && offeredProfile(model).bonds === 'off') hidden.push('myBondDegree');
     return hidden;
   },
   defaultConfig: {},

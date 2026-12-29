@@ -328,7 +328,7 @@ export function enginesKey(model: CAModel): string {
  *
  *  Returns the SAME object reference when nothing changes, so memoisation and
  *  effect dependency arrays are untouched for every existing model. */
-export function withResolvedEngine(model: CAModel, gpu = gpuHere()): CAModel {
+export function withResolvedEngine<M extends CAModel>(model: M, gpu = gpuHere()): M {
   const r = resolveEngines(model, gpu);
   const flags = engineFlags(r.grid.compiled);
   const gridStale = !!model.properties.useWasm !== flags.useWasm
@@ -338,10 +338,9 @@ export function withResolvedEngine(model: CAModel, gpu = gpuHere()): CAModel {
   // 'js' (writing 'js' back would add a field to every legacy file for no reason).
   const agentStale = !!r.agents && r.agents.selected !== r.agents.compiled && !!model.centerBased;
   if (!gridStale && !agentStale) return model;
-  const out: CAModel = { ...model };
-  if (gridStale) out.properties = { ...model.properties, ...flags };
-  if (agentStale && model.centerBased) {
-    out.centerBased = { ...model.centerBased, agentTarget: r.agents!.compiled };
-  }
-  return out;
+  return {
+    ...model,
+    ...(gridStale ? { properties: { ...model.properties, ...flags } } : {}),
+    ...(agentStale ? { centerBased: { ...model.centerBased, agentTarget: r.agents!.compiled } } : {}),
+  };
 }

@@ -11,9 +11,11 @@ import { startApp } from './help/app.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), RUNNING = 'src/simulator/runningModel.ts';
 /** The faults of the controls, one run for each: [file, from, to, the checks that must then fail]. */
+// "An arrow in Live" is not on the first two lists: the agents' settings are read from the diagram as drawn,
+// so an arrow with an error asks for nothing new, and Live keeps the old code there by itself.
 const FAULTS = [
-  [RUNNING, 'const held = error', "const held = error === 'never'", ['an arrow in Live', 'an arrow in the background', 'other edits meanwhile', 'Reset meanwhile', 'the other layer']],
-  [RUNNING, 'm.topologyMode?.agents ? compileAgents(m).error', "m.topologyMode?.agents ? ''", ['an arrow in Live', 'an arrow in the background']],
+  [RUNNING, 'const held = error', "const held = error === 'never'", ['an arrow in the background', 'other edits meanwhile', 'Reset meanwhile', 'the other layer']],
+  [RUNNING, 'm.topologyMode?.agents ? compileAgents(m).error', "m.topologyMode?.agents ? ''", ['an arrow in the background']],
   [RUNNING, 'if (good.current) good.current = {', 'if (!good.current) good.current = {', ['a table meanwhile']],
   [RUNNING, 'good.current?.version === modelVersion', 'good.current', ['a file with an error']],
   ['src/simulator/SimulatorView.tsx', "ruleStatus={unfinished ? 'stale' : ruleState.status}", 'ruleStatus={ruleState.status}', ['an arrow in Live', 'a question that waits']],

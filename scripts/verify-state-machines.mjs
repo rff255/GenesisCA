@@ -70,7 +70,8 @@ export { resolveAgentFieldGates } from './src/model/agentFieldGating.ts';
 export { gridWebgpuBlockers, resolveEngines } from './src/model/engineResolution.ts';
 export { describeGenerationPipeline } from './src/model/generationPipeline.ts';
 export { diagnoseTargets } from './src/model/targetDiagnosis.ts';
-export { inferAgentProfile } from './src/model/agentCapabilities.ts';
+export { completeProfile } from './src/model/agentCapabilities.ts';
+export { settingsOf } from './src/model/agentSettings.ts';
 export { agentGraphReadsEngineDensity } from './src/modeler/vpl/compiler/densityExpand.ts';
 export { dividePartitionTableForModel } from './src/modeler/vpl/compiler/dividePartition.ts';
 export { agentGraphUsesBondRequests } from './src/modeler/vpl/compiler/bondRequestQueue.ts';
@@ -1233,8 +1234,10 @@ function scanRows(M) {
   const nearbyInput = { kind: 'formula', expression: 'n > 1', inputs: [{ name: 'n', kind: 'agentCount', among: 'nearby', radius: '2' }] };
   return [
     ['resolveAgentFieldGates', agent, 'setAgentSprite', {}, m => M.resolveAgentFieldGates(m)],
-    ['inferAgentProfile', agent, 'killAgent', {}, m => M.inferAgentProfile(m)],
-    ['inferAgentProfile, a formula', agent, 'getBondedAgents', {}, m => M.inferAgentProfile(m), { kind: 'formula', expression: 'n > 1', inputs: [{ name: 'n', kind: 'agentCount', among: 'bonded' }] }],
+    ['completeProfile', agent, 'killAgent', {}, m => M.completeProfile(m, m.centerBased)],
+    ['completeProfile, a formula', agent, 'getBondedAgents', {}, m => M.completeProfile(m, m.centerBased), { kind: 'formula', expression: 'n > 1', inputs: [{ name: 'n', kind: 'agentCount', among: 'bonded' }] }],
+    ['settingsOf', agent, 'killAgent', {}, m => M.settingsOf(m)],
+    ['settingsOf, a formula', agent, 'getBondedAgents', {}, m => M.settingsOf(m), { kind: 'formula', expression: 'n > 1', inputs: [{ name: 'n', kind: 'agentCount', among: 'bonded' }] }],
     ['agentGraphReadsEngineDensity', agent, 'divideAgent', { partition: 'tension' }, m => M.agentGraphReadsEngineDensity(m)],
     ['dividePartitionTableForModel', agent, 'divideAgent', { partition: 'alternate' }, m => M.dividePartitionTableForModel(m)],
     ['agentGraphUsesBondRequests', agent, 'breakBond', {}, m => M.agentGraphUsesBondRequests(m)],
@@ -1971,9 +1974,8 @@ const CONTROLS = [
   breaks('the order of the arrows is not the one the user made', 'J', ['rest.findIndex(a => a.id === beforeId) : rest.length', 'rest.findIndex(a => a.id === beforeId) : 0', 'src/model/diagramEdits.ts']),
   // One per scan that follows macros from the nodes that use them. (Those that look into
   // every macro of the model see an owned graph without the view.)
-  breaks('scan blind: agentFieldGating', 'E resolveAgentFieldGates', [VIEW, '', 'src/model/agentFieldGating.ts']),
-  breaks('scan blind: agentCapabilities', 'E inferAgentProfile', [VIEW, '', 'src/model/agentCapabilities.ts']),
-  breaks('scan blind: densityExpand', 'E agentGraphReadsEngineDensity', [VIEW, '', 'src/modeler/vpl/compiler/densityExpand.ts']),
+  breaks('scan blind: ruleScan', 'E resolveAgentFieldGates', ["if (type === 'runStateMachine') machine(", "if (type === 'nothing') machine(", 'src/model/ruleScan.ts']),
+  breaks('scan blind: agentCapabilities', 'E completeProfile', ['  model = stateMachineView({ ...model, centerBased: undefined });\n', '', 'src/model/agentCapabilities.ts']),
   breaks('scan blind: engineResolution', 'E gridWebgpuBlockers', [VIEW, '', 'src/model/engineResolution.ts']),
   breaks('scan blind: generationPipeline', 'E describeGenerationPipeline', [VIEW, '', 'src/model/generationPipeline.ts']),
   breaks('scan blind: targetDiagnosis', 'E diagnoseTargets', [VIEW, '', 'src/model/targetDiagnosis.ts']),

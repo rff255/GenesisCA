@@ -76,10 +76,12 @@ function baseModel(over = {}) {
 
 /** An agents model with a configurable capability profile + config. */
 function agentModel(caps = {}, cfg = {}, agentNodes = [node('b1', 'behaviourStep')]) {
-  return baseModel({
+  return M.migrateForHarness(baseModel({
     topologyMode: { gridCells: false, agents: true },
     graphNodes: [],
     agentGraphNodes: agentNodes,
+    // Every other node is run by the first: a loose one counts for nothing.
+    agentGraphEdges: agentNodes.slice(1).map(n => ({ id: `e_${n.id}`, source: agentNodes[0].id, target: n.id, sourceHandle: 'output_flow_do', targetHandle: 'input_flow_do' })),
     centerBased: {
       enabled: true, maxAgents: 500, maxBonds: 8,
       worldWidth: 100, worldHeight: 100,
@@ -92,7 +94,7 @@ function agentModel(caps = {}, cfg = {}, agentNodes = [node('b1', 'behaviourStep
       },
       ...cfg,
     },
-  });
+  }));
 }
 
 // ---------------------------------------------------------------------------

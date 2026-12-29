@@ -29,8 +29,9 @@
 //   C capacity        — a resource bound with a NUMBER (blocker, number stated)
 // ===========================================================================
 
-import type { CAModel, CenterBasedConfig, EngineChoice, EngineId, GraphNode, ReproducibilityContract } from './types';
+import type { CAModel, EngineChoice, EngineId, GraphNode, ReproducibilityContract } from './types';
 import type { NodeConfig } from '../modeler/vpl/types';
+import { settingsOf } from './agentSettings';
 import { resolveMaxBonds } from './centerBased';
 import { resolveEngines, gridWebgpuBlockers, NO_GPU, noGpuForGrid } from './engineResolution';
 import { gpuHere } from './gpuAvailability';
@@ -362,7 +363,7 @@ function webgpuAgentFundamentals(model: CAModel): Reason[] {
 
 /** `saved`: the model with its state machines, not yet turned into nodes. */
 function diagnoseAgents(model: CAModel, saved: CAModel): LayerDiagnosis {
-  const cfg: CenterBasedConfig | undefined = model.centerBased;
+  const cfg = settingsOf(model);
   // C4 — selected / requested / resolved all come from the one resolver.
   const res = resolveEngines(model).agents!;
 
@@ -519,7 +520,7 @@ function residencyFactsFromModel(model: CAModel): ResidencyGraphFacts {
     usesField,
     hasAgentAccessibleField: cellFieldAttrsOf(model).length > 0,
     usesSpawn, usesStop, usesIndicators, cellsReadGraph, agentsCounted, usesSpriteWrite, usesPeriodicEvents, hasStopMessages,
-    bondSlots: resolveMaxBonds(model.centerBased),
+    bondSlots: resolveMaxBonds(settingsOf(model)),
   };
 }
 

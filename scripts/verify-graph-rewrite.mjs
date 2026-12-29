@@ -1641,6 +1641,14 @@ const allInvariants = (st) => {
   return checkHandshake(g) ?? checkNoDangling(g) ?? checkCapacity(g) ?? checkBondSymmetry(g);
 };
 
+// Every node is run by a step: what no event runs reserves nothing.
+const wire = (source, target) => ({ id: `${source}_${target}`, source, target, sourceHandle: 'output_flow_do', targetHandle: 'input_flow_do' });
+const run = (nodes, macroDefs = []) => ({ attributes: [], agentGraphNodes: [{ id: 's', data: { nodeType: 'behaviourStep' } }, ...nodes], agentGraphEdges: nodes.map(n => wire('s', n.id)), macroDefs, centerBased: { maxBonds: 4, agentCapabilities: AGENT_CAPS({ bonds: 'data' }) }, topologyMode: { agents: true } });
+const inside = id => ({ inputs: [], outputs: [], exposedInputs: [{ portId: 'do', kind: 'input', category: 'flow', internalNodeId: id, internalPortId: 'do' }], exposedOutputs: [], nodes: [], edges: [] });
+const instance = macroDefId => ({ id: `i_${macroDefId}`, data: { nodeType: 'macro', config: { macroDefId } } });
+const def = (id, inner) => ({ ...inside(inner.id), id, name: id, nodes: [{ id: 'in', data: { nodeType: 'macroInput', config: {} } }, { ...inner, data: { config: {}, ...inner.data } }], edges: [wire('in', inner.id)] });
+const inTwoMacros = nodeType => [def('outer', instance('m')), def('m', { id: 'a', data: { nodeType } })];
+
 function tierG() {
   section('TIER G — P4: the request queue + the atomic Rewire verb');
 
@@ -1650,15 +1658,13 @@ function tierG() {
     ok(resolveBondRequestDepth({ bondRequestDepth: 0 }) === 1
       && resolveBondRequestDepth({ bondRequestDepth: 1000 }) === 64,
       'the depth clamps to [1, 64]');
-    const noVerb = { agentGraphNodes: [{ id: 'a', data: { nodeType: 'formBondX' } }], centerBased: {}, topologyMode: { agents: true } };
-    ok(bondReqSlotsForModel(noVerb) === 1,
+    ok(bondReqSlotsForModel(run([{ id: 'a', data: { nodeType: 'formBondX' } }])) === 1,
       'a graph with NO queue verb keeps 1 slot (the pre-P4 shape ⇒ byte-identical layout)');
-    const withVerb = { agentGraphNodes: [{ id: 'a', data: { nodeType: 'rewireBond' } }], centerBased: {}, topologyMode: { agents: true } };
-    ok(bondReqSlotsForModel(withVerb) === 9, 'a graph WITH a queue verb reserves depth + the overflow bucket');
-    const instance = macroDefId => ({ id: `i_${macroDefId}`, data: { nodeType: 'macro', config: { macroDefId } } });
-    const inMacro = { agentGraphNodes: [instance('outer')], macroDefs: [{ id: 'outer', nodes: [instance('m')] }, { id: 'm', nodes: [{ id: 'a', data: { nodeType: 'breakBond' } }] }], centerBased: {}, topologyMode: { agents: true } };
-    ok(agentGraphUsesBondRequests(inMacro), 'a verb inside a MACRO definition still reserves the queue (macros expand at compile time)');
-    ok(!agentGraphUsesBondRequests({ ...inMacro, agentGraphNodes: [] }), 'a definition that is placed nowhere reserves nothing');
+    ok(bondReqSlotsForModel(run([{ id: 'a', data: { nodeType: 'rewireBond' } }])) === 9, 'a graph WITH a queue verb reserves depth + the overflow bucket');
+    const loose = run([{ id: 'a', data: { nodeType: 'rewireBond' } }]);
+    ok(bondReqSlotsForModel({ ...loose, agentGraphEdges: [] }) === 1, '… but not when no event runs it');
+    ok(agentGraphUsesBondRequests(run([instance('outer')], inTwoMacros('breakBond'))), 'a verb inside a MACRO definition still reserves the queue (macros expand at compile time)');
+    ok(!agentGraphUsesBondRequests(run([], inTwoMacros('breakBond'))), 'a definition that is placed nowhere reserves nothing');
   }
 
   // --- 1. I5 — a full queue applies EXACTLY the depth and rejects the rest WHOLE
@@ -2468,19 +2474,6 @@ function tierH() {
         'D2: …and on NEITHER in a 2D model (hiddenPorts)');
       ok(outs('behaviourStep', m3).includes('myArea') && outs('behaviourStep', m2).includes('myArea'),
         'D2: NEG — Area is offered in BOTH dimensions (its VALUE differs per dimension, see the myArea tier), so the check above is about Volume alone');
-      // Volume follows Area into the Body capability's bucket. NB the profile is
-      // USAGE-WIDENED (`resolveAgentProfile` -> `inferAgentProfile`), so the model
-      // must carry no body-implying node — a Divide Agent alone widens body back
-      // on via the closure — hence the bare behaviourStep graph here.
-      const noBody = {
-        ...m3,
-        agentGraphNodes: [{ id: 'bs', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'behaviourStep', config: {} } }],
-        agentGraphEdges: [],
-        centerBased: { ...m3.centerBased, agentCapabilities: { ...m3.centerBased.agentCapabilities, body: false, division: false, growth: false, collision: 'off' } },
-      };
-      const nb = outs('behaviourStep', noBody);
-      ok(!nb.includes('myVolume') && !nb.includes('myArea'),
-        'D2: Volume follows Area — both hidden when the Body capability is off', nb.join(','));
     }
 
     // (f) `myArea` — the agent's EXTENT in the model's OWN dimension: the DISC
@@ -2781,10 +2774,10 @@ function tierJ() {
       'formBond is a queue verb (so the layout reserves the queue for it)');
     ok(!BOND_REQUEST_NODE_TYPES.has('formBondBetween'),
       'the retired formBondBetween node type is gone from the queue-verb set');
-    const only = { agentGraphNodes: [{ id: 'a', data: { nodeType: 'formBond' } }], centerBased: {}, topologyMode: { agents: true } };
+    const only = run([{ id: 'a', data: { nodeType: 'formBond' } }]);
     ok(bondReqSlotsForModel(only) === 9,
       'a graph whose ONLY verb is Form Bond still reserves depth + the overflow bucket');
-    const inMacro = { agentGraphNodes: [{ id: 'i', data: { nodeType: 'macro', config: { macroDefId: 'm' } } }], macroDefs: [{ id: 'm', nodes: [{ id: 'a', data: { nodeType: 'formBond' } }] }], centerBased: {}, topologyMode: { agents: true } };
+    const inMacro = run([instance('outer')], inTwoMacros('formBond'));
     ok(agentGraphUsesBondRequests(inMacro), 'a Form Bond inside a MACRO definition reserves the queue too');
     ok(BOND_REQ_BETWEEN_SIGN === -1, 'the op-kind marker is the break lane SIGN');
   }
@@ -3913,10 +3906,10 @@ function tierN() {
   {
     ok(BOND_REQUEST_NODE_TYPES.has('transferBond'),
       'transferBond is a queue verb (so the layout reserves the queue for it)');
-    const only = { agentGraphNodes: [{ id: 'a', data: { nodeType: 'transferBond' } }], centerBased: {}, topologyMode: { agents: true } };
+    const only = run([{ id: 'a', data: { nodeType: 'transferBond' } }]);
     ok(bondReqSlotsForModel(only) === 9,
       'a graph whose ONLY verb is Transfer still reserves depth + the overflow bucket');
-    const inMacro = { agentGraphNodes: [{ id: 'i', data: { nodeType: 'macro', config: { macroDefId: 'm' } } }], macroDefs: [{ id: 'm', nodes: [{ id: 'a', data: { nodeType: 'transferBond' } }] }], centerBased: {}, topologyMode: { agents: true } };
+    const inMacro = run([instance('outer')], inTwoMacros('transferBond'));
     ok(agentGraphUsesBondRequests(inMacro), 'a Transfer inside a MACRO definition reserves the queue too');
     ok(BOND_REQ_TRANSFER_SIGN === -1, 'the op-kind marker is the FORM lane SIGN');
   }
@@ -4923,7 +4916,7 @@ function tierP() {
     ok(BOND_REQUEST_NODE_TYPES.has('breakBond'),
       'breakBond is a queue verb (so the layout reserves the queue for it)');
     ok(BOND_REQ_BREAK_BETWEEN_SIGN === -1, 'the op-kind marker is BOTH lane SIGNS');
-    const only = { agentGraphNodes: [{ id: 'a', data: { nodeType: 'breakBond' } }], centerBased: {}, topologyMode: { agents: true } };
+    const only = run([{ id: 'a', data: { nodeType: 'breakBond' } }]);
     ok(bondReqSlotsForModel(only) === 9,
       'a graph whose ONLY verb is Break Bond reserves depth + the overflow bucket');
   }

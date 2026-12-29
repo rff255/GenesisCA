@@ -14,7 +14,7 @@
 // `wasm.bytesJoined` is `Array.from(bytes).join(',')` so two compiles can be
 // string-compared for byte equality.
 
-import type { CAModel } from '../model/types';
+import type { CAModel, SettledModel } from '../model/types';
 import { migrateColorInterpolationNodes } from '../model/colorScaleMigration';
 import { migrateTagConstantNodes } from '../model/tagConstantMigration';
 import { migrateMoveSelfToNeighborNodes } from '../model/moveSelfToNeighborMigration';
@@ -27,7 +27,7 @@ import { migrateFormBondBetween } from '../model/formBondBetweenMigration';
 import { migrateSetAgentAttribute } from '../model/setAgentAttributeMigration';
 import { migrateSetAgentsAttribute } from '../model/setAgentsAttributeMigration';
 import { migrateGetRandomRange } from '../model/getRandomRangeMigration';
-import { migrateAgentCapabilities } from '../model/agentCapabilities';
+import { withAgentSettings, withLoadedSettings } from '../model/agentSettings';
 import { migrateEngineField } from '../model/engineFieldMigration';
 import { migrateReproducibilityField } from '../model/reproducibilityMigration';
 import { compileGraph, compileAgentGraph } from '../modeler/vpl/compiler/compile';
@@ -229,8 +229,8 @@ export function compileAll(model: CAModel): CompileAllResult {
 
 /** Apply the same additive LOAD_MODEL migration guards the reducer applies, so
  *  a raw library `.gcaproj` JSON compiles identically to one loaded through the
- *  app (`scripts/test-harness-load.mjs` compares the two). Mutates + returns the model. */
-export function migrateForHarness(m: CAModel): CAModel {
+ *  app (`scripts/test-harness-load.mjs` compares the two), and settles its agents. Mutates + returns the model. */
+export function migrateForHarness(m: CAModel): SettledModel {
   m.graphNodes ||= [];
   m.graphEdges ||= [];
   m.overseerGraphNodes ||= [];
@@ -268,9 +268,8 @@ export function migrateForHarness(m: CAModel): CAModel {
   m = migrateGetRandomRange(m);
   m = migrateAgentAttributeSplit(m);
   m = migrateVariableScopeSplit(m);
-  // Agent Capability Profiles: seed an explicit profile via the usage-widened
-  // inference (mirrors LOAD_MODEL) so the audit + parity harness see it.
-  m = migrateAgentCapabilities(m);
+  // The settings of the agents (mirrors LOAD_MODEL).
+  m = withLoadedSettings(m);
   // C4 (P1): seed an explicit `properties.engine` from the legacy flags
   // (mirrors LOAD_MODEL). Byte-identical by construction — the mapping is the
   // explicit equivalent of what the file already does.
@@ -278,5 +277,6 @@ export function migrateForHarness(m: CAModel): CAModel {
   // C5 (P10): seed the declared reproducibility contract (mirrors LOAD_MODEL).
   // Records what the file already does — it never changes a resolved engine.
   m = migrateReproducibilityField(m);
-  return m;
+  // Settled, as the worker has it: scripts hand its settings to the engine.
+  return withAgentSettings(m);
 }

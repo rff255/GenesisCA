@@ -66,7 +66,8 @@ function samePickRects(a: Record<string, PickRect>, b: Record<string, PickRect>)
 }
 import { useModel } from '../../model/ModelContext';
 import { countMacroInstances } from '../../model/macroImport';
-import { cellAttrsOf, bondAttrsOf } from '../../model/attributeScope';
+import { cellAttrsOf } from '../../model/attributeScope';
+import { offeredBondAttrs, offeredMaxBonds } from '../../model/agentSettings';
 import { vectorPortDims } from './compiler/vectorAttr';
 import { is3dModelLike } from './compiler/niCodec';
 import { MULTI_ATTR_TYPES, multiAttrExtraCount, buildExtraSlotPorts } from './compiler/multiAttrExpand';
@@ -83,7 +84,6 @@ import { useListReorder } from '../panels/useListReorder';
 import { buildCensusPorts, censusAttributes } from './compiler/censusExpand';
 import { buildBondAttrPorts } from './bondAttrPorts';
 import { isGraphFrequencyMetric, degreeHistogramKeys, type GraphMetric } from '../../simulator/engine/graphMetrics';
-import { resolveMaxBonds } from '../../model/centerBased';
 import { applyLookupAxisPorts } from './nodes/LookupInteractionNode';
 import { buildInputParamPorts, isInputMappingRoot } from '../../model/inputMappingParams';
 import {
@@ -2291,7 +2291,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
             so false → A and true → B). */}
         {nodeData.nodeType === 'divideAgent' && (() => {
           const mode = (nodeData.config.partition as string) || 'tension';
-          const partAttr = bondAttrsOf(model).find(a => a.id === nodeData.config.partitionAttributeId);
+          const partAttr = offeredBondAttrs(model).find(a => a.id === nodeData.config.partitionAttributeId);
           return (
             <>
               <select data-ctl-key="partition"
@@ -3306,7 +3306,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
           // ARE design-time known (degree 0..maxBonds), so offer them as a list.
           const graphCats = sel?.kind === 'graph'
             && isGraphFrequencyMetric((sel.graphMetric ?? 'nodeCount') as GraphMetric)
-            ? degreeHistogramKeys(resolveMaxBonds(model.centerBased))
+            ? degreeHistogramKeys(offeredMaxBonds(model))
             : null;
           const isFreq = (sel?.kind === 'linked' && (sel.linkedAggregation ?? 'frequency') === 'frequency')
             || graphCats !== null;

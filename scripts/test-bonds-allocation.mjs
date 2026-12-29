@@ -14,7 +14,6 @@ const ep = join(ROOT, 'scripts', '__ba_entry.ts');
 writeFileSync(ep, `
 export { createAgentStore } from '../src/simulator/engine/agentEngine.ts';
 export { resolveMaxBonds } from '../src/model/centerBased.ts';
-export { resolveAgentProfile } from '../src/model/agentCapabilities.ts';
 export { migrateForHarness } from '../src/dev/compileHarness.ts';
 export { agentAttrsOf } from '../src/model/attributeScope.ts';
 `);
@@ -27,7 +26,7 @@ for (const f of readdirSync(P).filter(x => x.endsWith('.gcaproj'))) {
   const raw = JSON.parse(readFileSync(join(P, f), 'utf8'));
   if (!raw?.topologyMode?.agents) continue;
   const model = m.migrateForHarness(raw);
-  const prof = m.resolveAgentProfile(model);
+  const prof = model.centerBased.agentCapabilities;
   const cfgMB = Math.max(0, Math.floor(model.centerBased?.maxBonds ?? 0));
   const effMB = m.resolveMaxBonds(model.centerBased);
   const specs = m.agentAttrsOf(model).map(a => ({ id: a.id, type: a.type, defaultValue: 0 }));
@@ -40,17 +39,11 @@ for (const f of readdirSync(P).filter(x => x.endsWith('.gcaproj'))) {
   if (!okEff || !okStore) { fail++; console.log(`  ✗ ${f}: bonds=${prof.bonds} cfgMB=${cfgMB} effMB=${effMB} bondBytes=${bondBytes}`); }
 }
 
-// Safety-net regression (self-review): a profile that reads bonds='off' but whose
-// config turns on the legacy "Use bonding physics" + "Auto-bond" checkboxes must
-// STILL allocate the bond store (else auto-bonding silently never fires). A
-// collision-only physics config (no auto-bond) keeps the memory win.
 const R = m.resolveMaxBonds;
 const cases = [
-  { cfg: { agentCapabilities: { bonds: 'off' }, maxBonds: 8, useBondingPhysics: true, autoBond: true }, expect: 8, why: 'bonds=off + useBondingPhysics + autoBond => store allocated (no silent auto-bond failure)' },
-  { cfg: { agentCapabilities: { bonds: 'off' }, maxBonds: 8, useBondingPhysics: true, autoBond: false }, expect: 0, why: 'bonds=off + physics-collision-only (no autoBond) => memory win kept' },
-  { cfg: { agentCapabilities: { bonds: 'off' }, maxBonds: 8, customForcesOnly: true, autoBond: false }, expect: 0, why: 'bonds=off + pure custom forces => memory win kept' },
-  { cfg: { agentCapabilities: { bonds: 'physics' }, maxBonds: 8, useBondingPhysics: true, autoBond: true }, expect: 8, why: 'bonds=physics => store allocated' },
-  { cfg: { agentCapabilities: { bonds: 'data' }, maxBonds: 8 }, expect: 8, why: 'bonds=data (edges) => store allocated' },
+  { cfg: { agentCapabilities: { bonds: 'off' }, maxBonds: 8 }, expect: 0, why: 'no bonds => no store, whatever the ceiling says' },
+  { cfg: { agentCapabilities: { bonds: 'physics' }, maxBonds: 8 }, expect: 8, why: 'springs => store allocated' },
+  { cfg: { agentCapabilities: { bonds: 'data' }, maxBonds: 8 }, expect: 8, why: 'plain edges => store allocated' },
 ];
 for (const c of cases) {
   const got = R(c.cfg);

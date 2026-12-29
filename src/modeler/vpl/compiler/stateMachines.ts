@@ -1,6 +1,7 @@
 import type {
   Attribute, CAModel, DiagramArrow, DiagramInput, DiagramTest, GraphEdge, GraphNode, MacroDef, MacroOwner, Variable,
 } from '../../../model/types';
+import { withAgentSettings } from '../../../model/agentSettings';
 import { rulesOf } from '../../../model/diagramEdits';
 import { arrivalOption, arrowName, elementName, groupPath, HOOK_NAMES, optionsIn, ownedDef } from '../../../model/stateMachine';
 import { expandMacros } from './macroExpand';
@@ -1041,7 +1042,8 @@ export function withStateMachines(
   nodes: GraphNode[], edges: GraphEdge[], model: CAModel, kind: MachineGraphKind,
 ): StateMachineResult {
   const k = KEYS[kind];
-  const given = model[k.nodes] === nodes && model[k.edges] === edges ? model : { ...model, [k.nodes]: nodes, [k.edges]: edges };
+  // The settings of the agents follow from the rules as drawn, so they are settled before.
+  const given = withAgentSettings(model[k.nodes] === nodes && model[k.edges] === edges ? model : { ...model, [k.nodes]: nodes, [k.edges]: edges });
   const own = lower(given, kind);
   if (own.error) return { nodes, edges, model, error: own.error };
   // The passes and layouts ask the model about BOTH graphs.
@@ -1063,8 +1065,8 @@ export function stateMachineView<T extends object | null | undefined>(model: T):
   const parts = partsOf(m);
   const known = views.get(m);
   if (known && known.parts.every((p, i) => p === parts[i])) return known.view as unknown as T;
-  const lowered = lower(lower(m, 'cells').model, 'agents').model;
-  const view = readCategoriesFrom(categoryIndicators(lowered), lowered);
+  const drawn = withAgentSettings(m), lowered = lower(lower(drawn, 'cells').model, 'agents').model;
+  const read = readCategoriesFrom(categoryIndicators(lowered), lowered), view = read === drawn ? m : read;
   views.set(m, { parts, view });
   return view as unknown as T;
 }

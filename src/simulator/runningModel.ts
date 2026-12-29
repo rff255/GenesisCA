@@ -8,16 +8,17 @@
 // A model that was just loaded has nothing from before. With an error in it, it runs as it is:
 // a layer whose rules have the error does nothing.
 import { useCallback, useMemo, useRef } from 'react';
+import { withAgentSettings } from '../model/agentSettings';
 import { withResolvedEngine } from '../model/engineResolution';
 import { gpuHere, type GpuHere } from '../model/gpuAvailability';
 import { applyToModel, useModel, type ModelContextValue } from '../model/ModelContext';
-import type { CAModel } from '../model/types';
+import type { CAModel, SettledModel } from '../model/types';
 import { compileAgentGraph, compileGraph, type CompileResult } from '../modeler/vpl/compiler/compile';
 
 type AgentCompileResult = ReturnType<typeof compileAgentGraph>;
 
-const perModel = <T,>(make: (model: CAModel) => T): ((model: CAModel) => T) => {
-  const kept = new WeakMap<CAModel, { it: T }>();
+const perModel = <T, M extends CAModel = CAModel>(make: (model: M) => T): ((model: M) => T) => {
+  const kept = new WeakMap<M, { it: T }>();
   return model => {
     let hit = kept.get(model);
     if (!hit) kept.set(model, hit = { it: make(model) });
@@ -32,7 +33,7 @@ const perModel = <T,>(make: (model: CAModel) => T): ((model: CAModel) => T) => {
 // every point the model is handed to the compile/sim pipeline — applying it
 // per-site risks the worker's neighbor tables and the compiled `nSz_<nbr>`
 // desyncing. Returns the same model reference when no neighborhood uses it.
-function withEffectiveNeighborhoods(model: CAModel): CAModel {
+function withEffectiveNeighborhoods(model: SettledModel): SettledModel {
   if (!model.neighborhoods.some(n => n.includeCentralCell)) return model;
   return {
     ...model,
@@ -58,11 +59,14 @@ function withEffectiveNeighborhoods(model: CAModel): CAModel {
   };
 }
 
-const pipelineModel = (gpu: GpuHere) => perModel(model => withResolvedEngine(withEffectiveNeighborhoods(model), gpu));
-const pipelineModels: Record<GpuHere, (model: CAModel) => CAModel> = { all: pipelineModel('all'), agents: pipelineModel('agents'), none: pipelineModel('none') };
+const pipelineModel = (gpu: GpuHere) => {
+  const of = perModel<SettledModel, SettledModel>(model => withResolvedEngine(withEffectiveNeighborhoods(model), gpu));
+  return (model: CAModel): SettledModel => of(withAgentSettings(model));
+};
+const pipelineModels: Record<GpuHere, (model: CAModel) => SettledModel> = { all: pipelineModel('all'), agents: pipelineModel('agents'), none: pipelineModel('none') };
 
 /** The model as the compilers and the worker get it. */
-export const withPipelineModel = (model: CAModel): CAModel => pipelineModels[gpuHere()](model);
+export const withPipelineModel = (model: CAModel): SettledModel => pipelineModels[gpuHere()](model);
 
 const failed = (e: unknown): string => `Compile failed: ${String((e as Error)?.message || e)}`;
 
@@ -90,7 +94,7 @@ export function ruleErrorOf(model: CAModel): string {
 }
 
 export interface RunningModel extends Pick<ModelContextValue, 'modelVersion' | 'addPreset' | 'duplicatePreset' | 'deletePreset' | 'updatePreset' | 'reorderPresets' | 'setSimulationState' | 'updateProperties' | 'updateAttribute' | 'updateIndicator'> {
-  model: CAModel;
+  model: SettledModel;
   /** The edited model and its error, while an earlier one runs instead of it. */
   unfinished: { model: CAModel; error: string } | null;
 }
@@ -107,7 +111,7 @@ export function useRunningModel(): RunningModel {
   // Presets and the saved board are no part of the rules.
   const { presets, simulationState } = edited, rules = held ?? edited;
   const model = useMemo(
-    () => (rules.presets === presets && rules.simulationState === simulationState ? rules : { ...rules, presets, simulationState }),
+    () => withAgentSettings(rules.presets === presets && rules.simulationState === simulationState ? rules : { ...rules, presets, simulationState }),
     [rules, presets, simulationState],
   );
 

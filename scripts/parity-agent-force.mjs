@@ -31,7 +31,9 @@ const mod = await import(pathToFileURL(outPath).href);
 const { createAgentStore, seedAgents, buildSpatialHash, compileAgentGraphWasm, instantiateAgentWasm, computeAgentMaxHashBins, buildAgentOctree, agentOctreeNodeReserve } = mod;
 
 const W = 40, H = 40;
+const PLAIN = { motion: 'force', body: true, collision: 'soft', charge: 'off', bonds: 'physics' };
 const baseCfg = {
+  agentCapabilities: PLAIN,
   enabled: true, maxAgents: 200, maxBonds: 0,
   worldWidth: W, worldHeight: H, worldDepth: 1,
   repulsionStiffness: 2.0, adhesionStiffness: 1.5, interactionRange: 1.5,
@@ -299,7 +301,7 @@ async function runCombo(name, bonding, doCollision, doDensity = true, opts = {})
     // can only agree if the feature is actually wired end to end.
     centerBased: {
       ...cfg,
-      agentCapabilities: (charge.doCharge || charge.doChargeTree) ? { motion: 'force', charge: 'on' } : undefined,
+      agentCapabilities: { ...PLAIN, charge: charge.doCharge || charge.doChargeTree ? 'on' : 'off' },
       // C10 - `chargeRange: 'global'` is what makes `buildAgentLayoutExtras` reserve
       // the tree regions AND `emitForcePass` emit the traversal instead of the pair
       // term, so the module and this harness's JS mirror can only agree if the whole
@@ -636,11 +638,11 @@ console.log('\nL1 structural:');
   const sOff = createAgentStore(cfg, [], { wasmBacked: true, maxHashBins }); sOff.worldDepth = 1; sOff.dt = cfg.timeStep;
   const sOn = createAgentStore(cfg, [], { wasmBacked: true, maxHashBins }); sOn.worldDepth = 1; sOn.dt = cfg.timeStep;
   const sGl = createAgentStore(cfg, [], { wasmBacked: true, maxHashBins, layoutExtras: { chargeTreeNodes: agentOctreeNodeReserve(cfg.maxAgents) } }); sGl.worldDepth = 1; sGl.dt = cfg.timeStep;
-  const rOff = compileAgentGraphWasm(agentGraphNodes, agentGraphEdges, model(undefined), sOff.layout);
-  const rOn = compileAgentGraphWasm(agentGraphNodes, agentGraphEdges, model({ motion: 'force', charge: 'on' }), sOn.layout);
+  const rOff = compileAgentGraphWasm(agentGraphNodes, agentGraphEdges, model(PLAIN), sOff.layout);
+  const rOn = compileAgentGraphWasm(agentGraphNodes, agentGraphEdges, model({ ...PLAIN, charge: 'on' }), sOn.layout);
   // C10 — the GLOBAL module declares a THIRD arity (32). `model()` only sets the
   // capability, so the range rides on the config object below.
-  const globalModel = model({ motion: 'force', charge: 'on' });
+  const globalModel = model({ ...PLAIN, charge: 'on' });
   globalModel.centerBased = { ...globalModel.centerBased, chargeRange: 'global', chargeTheta: 0.9 };
   const rGl = compileAgentGraphWasm(agentGraphNodes, agentGraphEdges, globalModel, sGl.layout);
   checks++;

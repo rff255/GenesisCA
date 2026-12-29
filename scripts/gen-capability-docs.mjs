@@ -43,7 +43,7 @@ const OUT = join(ROOT, 'src', 'help', 'capabilityMatrix.gen.ts');
 // write a temp entry into scripts/ (so its relative ../src specifiers resolve),
 // esbuild-bundle it, dynamic-import the bundle by file URL (required on Windows).
 const ENTRY = `
-export { AGENT_NODE_REQUIREMENT, capReqLabel, AGENT_CAPABILITY_ROWS, capabilityRowLabel } from '../src/model/agentCapabilities.ts';
+export { AGENT_NODE_REQUIREMENT, capReqLabel } from '../src/model/agentCapabilities.ts';
 export { getAllNodeDefs } from '../src/modeler/vpl/nodes/registry.ts';
 export { AGENT_WASM_SUPPORTED_TYPES, AGENT_WASM_CPU_ROOT_TYPES } from '../src/modeler/vpl/compiler/agentWasm/compile.ts';
 export { AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS } from '../src/modeler/vpl/compiler/agentWebgpu/compile.ts';
@@ -66,7 +66,7 @@ const m = await import(pathToFileURL(outPath).href);
 rmSync(entryPath, { force: true });
 
 const {
-  AGENT_NODE_REQUIREMENT, capReqLabel, AGENT_CAPABILITY_ROWS, capabilityRowLabel,
+  AGENT_NODE_REQUIREMENT, capReqLabel,
   getAllNodeDefs,
   AGENT_WASM_SUPPORTED_TYPES, AGENT_WASM_CPU_ROOT_TYPES,
   AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS, AGENT_GPU_ARRAY_CAP,
@@ -233,16 +233,6 @@ const counts = {
   agentGapsWebgpu: agentRows.filter((r) => r.webgpuStatus === 'no').length,
 };
 
-// --- capability rows (the Properties panel's own list, in ITS order) --------
-// AGENT_CAPABILITY_ROWS entries carry their own metadata; take only what the
-// docs need so a future field added there cannot silently widen this module.
-const capabilityRows = AGENT_CAPABILITY_ROWS.map((r) => ({
-  key: r.key,
-  label: capabilityRowLabel(r.key),
-  description: r.description ?? '',
-  requires: r.requires ?? '',
-}));
-
 // ---------------------------------------------------------------------------
 const J = (v) => JSON.stringify(v, null, 2);
 const source = `// =============================================================================
@@ -310,11 +300,6 @@ export const CAPACITY_LIMITS: CapacityLimit[] = ${J(limits)};
 
 /** Node counts, so prose never hard-codes a number that can rot. */
 export const NODE_COUNTS = ${J(counts)} as const;
-
-/** The agent capability rows, in the order the Properties panel lists them. */
-export const AGENT_CAPABILITY_LIST: Array<{
-  key: string; label: string; description: string; requires: string;
-}> = ${J(capabilityRows)};
 `;
 
 const wanted = source.replace(/\r\n/g, '\n');

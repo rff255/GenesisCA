@@ -17,6 +17,7 @@
 
 - PWA / Offline Support (installable app + Tauri scaffold)
 - CSV Import — agents from rows, or the CA grid from a table (branch `improvements`, 2026-07-29)
+- The settings of the agents in a file
 - The size of the bins in a file — `centerBased.searchBins`
 - Reset restores the saved board — `ModelProperties.resetRestoresBoard` (branch `tasks_batch_2026_08`)
 
@@ -129,6 +130,9 @@ Both affordances MOVED out of the brush panels (they were duplicated across the 
 The Overseer pairing (`ovLoadAgentsCsv` over a session-scoped named CSV store) — seams named there; deferred to keep a verified feature stable. **Export: no bond export** (an agents CSV carries no bonds or sprite state, exactly as the agent clipboard doesn't), and no whole-VOLUME 3D grid export (one layer per file, the import's mirror).
 
 ---
+
+## The settings of the agents in a file
+The open model holds only what no rule can tell (`centerBased.choices`). A file has the settled values too, for apps that do not know this: `agentCapabilities`, `useBondingPhysics`, and `byHand`, which says which of motion, bonds and growth somebody fixed. `serializeModel` writes them (`centerBasedForFile`), LOAD_MODEL takes them back (`withLoadedSettings`). Loading and saving without a change gives the same text the second time. A file with springs chosen and bonds fixed to none has `springs: true`, which its profile cannot say. → `agent-capabilities.md` § *THE SETTINGS FOLLOW FROM THE RULES*.
 
 ## The size of the bins in a file — `centerBased.searchBins`
 

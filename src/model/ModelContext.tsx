@@ -36,7 +36,7 @@ import { deepEqualPlain, graphWriteIsNoop } from './graphEquality';
 import { centerBasedOfOldFile, defaultCenterBasedConfig } from './centerBased';
 import { planTagOptionsEdit, type TagOptionsEdit } from './tagOptions';
 import { applyIndicatorOptionsEdit, applyTableValueListEdit, applyTagOptionsEdit, followParamOptions } from './tagOptionCascade';
-import { defaultAgentCapabilities, migrateAgentCapabilities } from './agentCapabilities';
+import { withLoadedSettings } from './agentSettings';
 import { followTypeChange, removeAttribute } from './attributeCascade';
 import { clearDeletedId, patchAllEdges, patchAllNodes } from './modelPatch';
 import { isInputMappingRoot, removedRootPortIds } from './inputMappingParams';
@@ -1214,11 +1214,9 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       // Move agent-referenced cell variables into the agent variable set (so the
       // agent loop's Get/Set Variable resolve). No-op for non-agent + already-split.
       m = migrateVariableScopeSplit(m);
-      // Agent Capability Profiles: seed an explicit profile on an agent model that
-      // has none, via the usage-widened inference (legacy files load with an honest,
-      // behaviour-preserving profile). MUST run AFTER the agent-attribute/variable
-      // splits (the inference scans the agent graph node types). No-op otherwise.
-      m = migrateAgentCapabilities(m);
+      // The settings of the agents: the choices, and what is by hand. After the splits above,
+      // as it reads the agents' rules.
+      m = withLoadedSettings(m);
       // C4 (P1): seed an EXPLICIT `properties.engine` from the legacy
       // useWebGPU/useWasm flags. A legacy file gets the explicit equivalent of
       // what it already does — it never becomes 'auto' — so its behaviour and
@@ -1477,12 +1475,6 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
       if (next.agents) {
         if (!model.centerBased) model.centerBased = defaultCenterBasedConfig();
         else if (!model.centerBased.enabled) model.centerBased = { ...model.centerBased, enabled: true };
-        // Agent Capability Profile Ã¢â‚¬â€ seed a friendly paradigm default (Boids) the
-        // first time Agents is enabled, so the editor surface + Properties preset
-        // row have an explicit profile to reflect (the user re-picks from there).
-        if (!model.centerBased.agentCapabilities) {
-          model.centerBased = { ...model.centerBased, agentCapabilities: defaultAgentCapabilities() };
-        }
         if (!model.agentGraphNodes) model.agentGraphNodes = [];
         if (!model.agentGraphEdges) model.agentGraphEdges = [];
       } else if (model.centerBased?.enabled) {

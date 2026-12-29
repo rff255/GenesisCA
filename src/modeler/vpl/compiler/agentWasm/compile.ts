@@ -65,6 +65,7 @@
 // in-memory hash by the SAME walk the JS emit uses (../agentHashWalk.ts).
 // ===========================================================================
 
+import { settingsOf } from '../../../../model/agentSettings';
 import type { GraphNode, GraphEdge, CAModel } from '../../../../model/types';
 import { agentAttrsOf } from '../../../../model/attributeScope';
 import { modelAttrSlotKeys } from '../../../../model/attributeScope';
@@ -6229,12 +6230,12 @@ export function compileAgentGraphWasm(
   // L1 — the charge param block is APPENDED only for a model that uses charge, so
   // a charge-off module keeps its exact pre-charge type section + arity (the
   // byte-identity gate). Indices 0..25 are unaffected either way.
-  const chargeOn = usesCharge(model.centerBased);
+  const chargeOn = usesCharge(settingsOf(model));
   // C10 — GLOBAL charge appends a second block and swaps WHICH charge code the
   // emitter produces: the tree traversal INSTEAD of the cutoff pair term (never
   // both — that would double-count the force). `doCharge: -1` is what tells
   // `emitForcePass` to omit the pair term even though its param slot still exists.
-  const chargeGlobal = usesGlobalCharge(model.centerBased);
+  const chargeGlobal = usesGlobalCharge(settingsOf(model));
   const forceParams = forcePassParamsFor(chargeOn, chargeGlobal);
   const fpEm = new WasmEmitter(forceParams.length);
   const FP: ForcePassParamIdx = {
@@ -6255,8 +6256,8 @@ export function compileAgentGraphWasm(
     // same numbers without a variant because `l² < Infinity` is always true and
     // `x − 0 === x` bit-exactly — the two therefore still agree bit-for-bit.
     emitForcePass(
-      fpEm, agentLayout, is3d, FP, FMOD_FUNC_IDX, motionModeCode(model.centerBased),
-      chargeGlobal && Number.isFinite(chargeParamsOf(model.centerBased).chargeMaxD2),
+      fpEm, agentLayout, is3d, FP, FMOD_FUNC_IDX, motionModeCode(settingsOf(model)),
+      chargeGlobal && Number.isFinite(chargeParamsOf(settingsOf(model)).chargeMaxD2),
     );
     forceBody = fpEm.buildBody();
   } catch (e) {
@@ -6348,7 +6349,7 @@ export async function instantiateAgentWasm(
  *  dimensions + the force config — the worker builds the SAME bound so its
  *  layout matches the compiled module's. */
 export function agentMaxHashBinsForModel(model: CAModel): number {
-  const cfg = model.centerBased;
+  const cfg = settingsOf(model);
   const is3d = is3dModel(model);
   const W = (model.properties.gridWidth as number) || 100;
   const H = (model.properties.gridHeight as number) || 100;
@@ -6422,7 +6423,7 @@ export function buildAgentLayoutExtras(model: CAModel): AgentLayoutExtras {
     // C10 / P11a — the Barnes–Hut octree node reserve, ONLY for a model that runs
     // the GLOBAL charge law. 0 otherwise ⇒ the tree regions reserve zero bytes ⇒
     // every cutoff/charge-off model's layout (and therefore WASM bytes) unchanged.
-    chargeTreeNodes: usesGlobalCharge(model.centerBased) ? agentOctreeNodeReserve(maxAgents) : 0,
+    chargeTreeNodes: usesGlobalCharge(settingsOf(model)) ? agentOctreeNodeReserve(maxAgents) : 0,
   };
 }
 
@@ -6430,7 +6431,7 @@ export function buildAgentLayoutExtras(model: CAModel): AgentLayoutExtras {
  *  center-based config + cell-attr specs, then compile. Mirrors how the worker
  *  builds the layout via `createAgentStore({ wasmBacked: true, layoutExtras })`. */
 export function compileAgentGraphWasmForModel(model: CAModel): AgentWasmResult {
-  const cfg = model.centerBased;
+  const cfg = settingsOf(model);
   if (!cfg) return { bytes: new Uint8Array(), pages: 1, layout: computeAgentMemoryLayout(1, 1, []), supportedTypes: [], viewerGuardIds: [], error: 'No centerBased config.' };
   // Generic Agent Platform: the agent SoA + the baked memory offsets are keyed by
   // the AGENT attribute set (agentAttrsOf), the SAME ordered list the worker's

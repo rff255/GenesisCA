@@ -49,9 +49,9 @@
  *    SAME arrays), so every existing model compiles byte-identically.
  */
 
-import type { CAModel, GraphNode, GraphEdge, MacroDef } from '../../../model/types';
+import type { CAModel, GraphNode, GraphEdge } from '../../../model/types';
 import type { TraceOriginMap } from './traceOrigin';
-import { stateMachineView } from './stateMachines';
+import { runningNodes } from '../../../model/ruleScan';
 
 /** The optional Radius input port on `neighbourDensity`. */
 export const DENSITY_RADIUS_PORT = 'radius';
@@ -97,37 +97,12 @@ export function densityRadiusActive(
  * away, so nothing would read the reduction and running the scan for it would be
  * exactly the dead scan P1 removed.
  *
- * Macro-aware (the compilers flatten macros up front), and each macroDef is
- * scanned against ITS OWN edges — a Radius fed from a `macroInput` is a real edge
- * inside that def, so it reads as wired.
+ * The rules are read as they are drawn (ruleScan.ts), so the memory of a run does not
+ * change with an error in a state diagram.
  */
 export function agentGraphReadsEngineDensity(model: CAModel): boolean {
-  if (!model.topologyMode?.agents) return false;
-  model = stateMachineView(model);
-  const macroDefs: MacroDef[] = model.macroDefs ?? [];
-  const seen = new Set<string>();
-  const scan = (nodes: ReadonlyArray<GraphNode> | undefined, edges: ReadonlyArray<GraphEdge> | undefined): boolean => {
-    const es = edges ?? [];
-    for (const n of nodes ?? []) {
-      const t = n.data?.nodeType as string | undefined;
-      if (!t) continue;
-      if (t === 'divideAgent') return true;
-      if (t === 'neighbourDensity') {
-        if (!densityRadiusActive(n.id, n.data?.config as Record<string, unknown> | undefined, es)) return true;
-        continue;
-      }
-      if (t === 'macro') {
-        const defId = (n.data?.config as Record<string, unknown> | undefined)?.['macroDefId'] as string | undefined;
-        if (defId && !seen.has(defId)) {
-          seen.add(defId);
-          const def = macroDefs.find(d => d.id === defId);
-          if (def && scan(def.nodes as ReadonlyArray<GraphNode>, def.edges as ReadonlyArray<GraphEdge>)) return true;
-        }
-      }
-    }
-    return false;
-  };
-  return scan(model.agentGraphNodes, model.agentGraphEdges);
+  return !!model.topologyMode?.agents && runningNodes(model).some(({ type, config, from }) => type === 'divideAgent'
+    || (type === 'neighbourDensity' && !from(DENSITY_RADIUS_HANDLE) && !densityRadiusInlineActive(config)));
 }
 
 /** Lower every ACTIVE-radius `neighbourDensity` into Get Nearby Agents → Array

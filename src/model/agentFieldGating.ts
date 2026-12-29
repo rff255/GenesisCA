@@ -27,19 +27,15 @@
 // === undefined`), `agentWebgpu/compile.ts` (`layout.f32Base[f] === undefined`)
 // and the `ctx.agentGates` checks in the JS node emitters.
 //
-// THE GATES ARE USAGE-WIDENED, never capability-only: `hiddenPorts` + the palette
-// gate are cosmetic (the amber badge is informational, non-blocking), so a placed
-// `Get Age` keeps compiling with Lifespan off. Gating on the capability alone
-// would drop a field a live node reads. Every predicate below is
-// `capability OR usage`, and the usage half uses the SAME macro-aware scan the
-// existing `agentUsesDensity` / `agentUsesField` flags use.
+// THE GATES FOLLOW FROM THE RULES AS THEY ARE DRAWN (ruleScan.ts), so an error in a state
+// diagram, which leaves the compilers without its nodes, changes no memory.
 // ===========================================================================
 
-import type { CAModel, CenterBasedConfig, GraphNode, GraphEdge, MotionMode } from './types';
-import { resolveAgentProfile } from './agentCapabilities';
+import type { AgentSettings, CAModel, MotionMode } from './types';
+import { settingsOf } from './agentSettings';
 import { usesEngineGrowth, usesSoftCollision, usesBondingPhysics, usesCharge } from './centerBased';
+import { runningNodes } from './ruleScan';
 import { agentGraphReadsEngineDensity } from '../modeler/vpl/compiler/densityExpand';
-import { stateMachineView } from '../modeler/vpl/compiler/stateMachines';
 
 /** Which OPTIONAL per-agent SoA field groups this model allocates. `true` = the
  *  field exists (today's behaviour); `false` = it is a zero-length array and its
@@ -80,70 +76,24 @@ export function normalizeFieldGates(g?: Partial<AgentFieldGates> | null): AgentF
   };
 }
 
-// ---------------------------------------------------------------------------
-// Macro-aware agent-graph scan (the `agentUsesDensity` shape). The agent
-// compilers flatten macros up front, so a capability-implying node inside a macro
-// is just as live as a top-level one — missing it would drop a field the compiled
-// code reads.
-// ---------------------------------------------------------------------------
-
-interface GraphScan { types: Set<string>; sourceHandles: Set<string> }
-
-function scanAgentGraph(model: CAModel): GraphScan {
-  model = stateMachineView(model);
-  const types = new Set<string>();
-  const sourceHandles = new Set<string>();
-  const seen = new Set<string>();
-  const macroDefs = model.macroDefs ?? [];
-  const walk = (nodes?: GraphNode[], edges?: GraphEdge[]): void => {
-    for (const e of edges ?? []) if (e.sourceHandle) sourceHandles.add(e.sourceHandle);
-    for (const n of nodes ?? []) {
-      const t = n.data?.nodeType as string | undefined;
-      if (!t) continue;
-      types.add(t);
-      if (t === 'macro') {
-        const defId = (n.data?.config as Record<string, unknown> | undefined)?.macroDefId as string | undefined;
-        if (defId && !seen.has(defId)) {
-          seen.add(defId);
-          const def = macroDefs.find(d => d.id === defId);
-          if (def) walk(def.nodes as GraphNode[], def.edges as GraphEdge[]);
-        }
-      }
-    }
-  };
-  walk(model.agentGraphNodes, model.agentGraphEdges);
-  return { types, sourceHandles };
-}
-
-/** Is any edge sourced from a port whose id ENDS with `suffix`? Handle ids are
- *  `output_<category>_<portId>`, so a suffix match names the port without
- *  hard-coding the prefix convention. */
-function anyPortWired(scan: GraphScan, suffix: string): boolean {
-  for (const h of scan.sourceHandles) if (h.endsWith(suffix)) return true;
-  return false;
-}
-
 /** THE resolver. Capability OR usage, per group. A NON-agent model resolves to
  *  all-on (nothing allocates an agent store anyway) so no caller has to special-case it. */
 export function resolveAgentFieldGates(model: CAModel): AgentFieldGates {
   if (!model.topologyMode?.agents) return ALL_FIELD_GATES_ON;
-  const cfg = model.centerBased;
-  const p = resolveAgentProfile(model);
-  const scan = scanAgentGraph(model);
+  const cfg = settingsOf(model);
+  const runs = (type: string): boolean => runningNodes(model).some(n => n.type === type);
 
   // SPRITES — the model carries sprite assets, or the graph sets one. (The
   // worker's own `hasAgentSprites` is the assets half; the node half is what
   // keeps a graph that sets a sprite before the asset is imported honest.)
-  const sprites = (model.sprites?.length ?? 0) > 0 || scan.types.has('setAgentSprite');
+  const sprites = (model.sprites?.length ?? 0) > 0 || runs('setAgentSprite');
 
-  // LIFESPAN — the capability, a Get Age node, or a WIRED `behaviourStep.myAge`.
-  const age = !!p.lifespan || scan.types.has('getAge') || anyPortWired(scan, 'myAge');
+  // AGE — a Get Age node, or a wired Age of the Behavior Step (agentSettings.ts).
+  const age = !!cfg?.agentCapabilities.lifespan;
 
-  // GROWTH — the resolved engine ramp (`usesEngineGrowth`, the same resolver the
-  // force pass and the pipeline panel read), the capability, or a node that
-  // WRITES the target radius (`setAgentRadius` writes radius AND targetRadius).
-  const targetRadius = !!p.growth || usesEngineGrowth(cfg)
-    || scan.types.has('setTargetRadius') || scan.types.has('setAgentRadius');
+  // GROWTH — the engine's ramp, and the nodes that WRITE the target radius
+  // (`setAgentRadius` writes radius AND targetRadius), also with growth off by hand.
+  const targetRadius = usesEngineGrowth(cfg) || runs('setTargetRadius') || runs('setAgentRadius');
 
   // DENSITY — deliberately THE NEIGHBOUR-SCAN PREDICATE. The scan is the field's
   // only writer and runs iff `bonding || softCollision || densityConsumer ||
@@ -167,8 +117,8 @@ export function resolveAgentFieldGates(model: CAModel): AgentFieldGates {
 
 /** The resolved motion mode. Absent profile ⇒ `'force'` (the historical engine),
  *  which is what keeps every legacy / pre-C9 call site byte-identical. */
-export function agentMotionMode(cfg?: CenterBasedConfig | null): MotionMode {
-  return cfg?.agentCapabilities?.motion ?? 'force';
+export function agentMotionMode(cfg?: AgentSettings | null): MotionMode {
+  return cfg?.agentCapabilities.motion ?? 'force';
 }
 
 /** Does the engine move positions at all this model? `'static'` ⇒ NO: the force
@@ -179,7 +129,7 @@ export function agentMotionMode(cfg?: CenterBasedConfig | null): MotionMode {
  *  pass while KEEPING `swapPositions` reverts every graph position write, because
  *  the commit copies the stale `xNext` over `x`. The two must be skipped together
  *  — which is why this is one predicate consulted by both sites. */
-export function motionIntegrates(cfg?: CenterBasedConfig | null): boolean {
+export function motionIntegrates(cfg?: AgentSettings | null): boolean {
   return agentMotionMode(cfg) !== 'static';
 }
 
@@ -187,13 +137,13 @@ export function motionIntegrates(cfg?: CenterBasedConfig | null): boolean {
  *  `v = momentum·v + (Δt/η)·ΣF` update)? Only under `'force'`. Under `'velocity'`
  *  the integrator still advances `x += v`, so `Set Velocity` produces real motion
  *  and coasts (in force mode a momentum-0 model wipes it the same step). */
-export function motionAppliesForces(cfg?: CenterBasedConfig | null): boolean {
+export function motionAppliesForces(cfg?: AgentSettings | null): boolean {
   return agentMotionMode(cfg) === 'force';
 }
 
 /** The numeric motion mode shipped to the WASM force pass / the WebGPU
  *  ForceControl uniform: 0 = static, 1 = velocity, 2 = force. */
-export function motionModeCode(cfg?: CenterBasedConfig | null): number {
+export function motionModeCode(cfg?: AgentSettings | null): number {
   const m = agentMotionMode(cfg);
   return m === 'static' ? 0 : m === 'velocity' ? 1 : 2;
 }

@@ -405,8 +405,8 @@ async function loadCompilers(mutate) {
       export { resolveEngines } from './src/model/engineResolution.ts';`, resolveDir: ROOT, loader: 'ts' },
     bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'error', absWorkingDir: ROOT,
     plugins: mutate ? [{ name: 'mutate', setup(b) {
-      b.onLoad({ filter: /[\\/]vpl[\\/]compiler[\\/].*\.ts$/ }, args => {
-        if (!args.path.replaceAll('\\', '/').endsWith(`/compiler/${mutate[0]}`)) return undefined;
+      b.onLoad({ filter: /[\\/]src[\\/].*\.ts$/ }, args => {
+        if (!args.path.replaceAll('\\', '/').endsWith(`/${mutate[0]}`)) return undefined;
         const src = readFileSync(args.path, 'utf8');
         const contents = src.replace(mutate[1], () => mutate[2]);
         patched = contents !== src;
@@ -487,7 +487,8 @@ const LEFTOVER_CONTROLS = [
     'const adj = buildAdjacency(nodes, edges); for (const m of model.macroDefs || []) for (const n of m.nodes) adj.nodeMap.set(n.id, n);'],
   ['the generation is counted in any definition', /stepCode/, 'generationUse.ts', 'placedMacroDefs(nodes, model.macroDefs)', `(${EVERY})`],
   ['glyphs are counted in any definition', /wasm\.bytesLen/, 'glyphsUsage.ts', 'placedMacroDefs(model.graphNodes, model.macroDefs)', EVERY],
-  ['bond requests are counted in any definition', /agent\./, 'bondRequestQueue.ts', 'placedMacroDefs(model.agentGraphNodes, model.macroDefs)', EVERY],
+  ['the rules are read in any definition', /agent\./, 'model/ruleScan.ts', '  return found;\n}',
+    "  for (const d of model.macroDefs ?? []) for (const n of d.nodes) found.push({ type: n.data.nodeType, config: n.data.config ?? {}, when: 'often', place: { graphs: [d.id] }, from: () => undefined, feeds: () => true });\n  return found;\n}"],
   ['partitions are counted in any definition', /divisionCode|behaviourCode/, 'dividePartition.ts', 'placedMacroDefs(model.agentGraphNodes, model.macroDefs)', EVERY],
   ['division events are counted in any definition', /divisionCode/, 'divisionUse.ts', 'placedMacroDefs(model.agentGraphNodes, model.macroDefs)', `(${EVERY})`],
 ];

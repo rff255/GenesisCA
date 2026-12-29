@@ -6,7 +6,7 @@ import {
   layoutIterationsOf, MAX_LAYOUT_ITERATIONS,
 } from '../../model/centerBased';
 import type { CenterBasedNumericKey } from '../../model/centerBased';
-import { resolveAgentProfile } from '../../model/agentCapabilities';
+import { settingsOf } from '../../model/agentSettings';
 import { AgentCapabilitiesSection } from './AgentCapabilitiesSection';
 import {
   Section, Segmented, Field, FieldRow, Hint, SubLabel, Advanced,
@@ -17,13 +17,10 @@ import styles from './PanelContent.module.css';
  * Properties › Agents — "how do agents behave?". Rendered only while the
  * Bond-Graph Agents layer is on (the shell hides the tab otherwise).
  *
- * The Capability profile comes first and OWNS every physics knob: collision
- * stiffness, adhesion, springs, auto-bond and growth are revealed under the
- * capability row that makes them live (see AgentCapabilitiesSection). How far the
- * rules look for agents is shown there too, only to read (AgentSearchRow). What is left here is what applies to EVERY agent
- * model regardless of profile — the population and the integrator — plus the
- * numerical solver knobs under Advanced. The engine + update mode live in
- * Execution.
+ * What follows from the rules and the physics come first, each with its own numbers
+ * (AgentCapabilitiesSection), and how far the rules look for agents (AgentSearchRow). What is
+ * left here applies to every agent model: the population, the integrator, and the numerical
+ * knobs under Advanced. The engine + update mode live in Execution.
  *
  * The doctrine throughout: an enabled control must do something. A row the
  * current profile makes inert is greyed IN PLACE with the reason on its tooltip
@@ -31,9 +28,9 @@ import styles from './PanelContent.module.css';
  */
 export function PropertiesAgentsTab() {
   const { model, updateCenterBased } = useModel();
-  const cb = model.centerBased;
-  const profile = resolveAgentProfile(model);
-  const motion = profile.motion;
+  // Settled: what runs, also where it follows from the rules.
+  const cb = settingsOf(model);
+  const motion = cb?.agentCapabilities.motion ?? 'force';
   const integrates = motion !== 'static';
   const forces = motion === 'force';
   // Seed Pattern = None ⇒ the Reset seeding is off entirely, so Seed Count has
@@ -42,11 +39,8 @@ export function PropertiesAgentsTab() {
   const seedingOff = seedPattern === 'none';
   const [advOpen, setAdvOpen] = useState(false);
   const eff = effectiveAgentDt(cb);
-  // The bond store the ENGINE allocates (the resolver every consumer reads) vs
-  // the ceiling the user typed. They differ exactly when the Bonds capability is
-  // Off: the store is then 0 whatever the field says, so the field is inert.
   const bondStore = resolveMaxBonds(cb);
-  const bondsCapOn = profile.bonds !== 'off';
+  const bondsCapOn = cb?.agentCapabilities.bonds !== 'off';
   const maxBondsInert = !bondsCapOn && cbNum(cb, 'maxBonds') > 0;
 
   const num = (k: CenterBasedNumericKey) => cbNum(cb, k);
@@ -63,17 +57,14 @@ export function PropertiesAgentsTab() {
     />
   );
 
-  const staticReason = 'Motion is Static (Capability profile) — the engine never moves positions, so the integrator does not run. Only Set Agent Position moves an agent.';
-  const velocityReason = 'Motion is Velocity (Capability profile) — the graph sets the velocity directly and the engine adds it to the position; momentum, Δt and drag apply only under Motion = Force.';
+  const staticReason = 'Motion is Static — the engine never moves positions, so the integrator does not run. Only Set Agent Position moves an agent.';
+  const velocityReason = 'Motion is Velocity — the graph sets the velocity directly and the engine adds it to the position; momentum, Δt and drag apply only under Motion = Force.';
   const integratorMuted = !forces;
   const integratorReason = !integrates ? staticReason : velocityReason;
 
   return (
     <>
       <Section id="agents.profile" title="Capability profile">
-        {/* The preset picker + capability toggles + each capability's OWN knobs.
-            The editor surface (palette / Behaviour-Step ports / Edit-panel rows)
-            filters to what is on. */}
         <AgentCapabilitiesSection model={model} updateCenterBased={updateCenterBased} />
       </Section>
 
@@ -83,21 +74,18 @@ export function PropertiesAgentsTab() {
           <FieldRow label="Max agents" title="Over-allocated ceiling; overflow rejects (never wraps). Changing it re-inits the engine.">
             {NF('maxAgents', { min: 1, integer: true })}
           </FieldRow>
-          {/* The ceiling is inert while the Bonds capability is Off — the engine
-              resolves the store to 0 whatever is typed here. The control that
-              revives it is the Bonds row in the Capability profile above, so it
-              is greyed in place with that reason, never hidden. */}
+          {/* Greyed while there are no bonds: a rule or the row above brings them. */}
           <FieldRow
             label="Max bonds / agent"
             muted={maxBondsInert}
             title={maxBondsInert
-              ? `The Bonds capability is Off (Capability profile), so no bond store is allocated — the engine resolves this to 0 whatever it says. Set Bonds to Data or Physics to use the ${cbNum(cb, 'maxBonds')} you typed.`
-              : 'Per-agent bond capacity — the bond store is allocated maxAgents × this. 0 = no bonds at all (pure-force / charged-particle models; the store is then not allocated). Changing it re-inits the engine.'}
+              ? 'This model has no bonds. A rule that uses them, or Bonds above, switches them on.'
+              : 'Per-agent bond capacity in memory. Changing it starts the simulation again.'}
           >
             {NF('maxBonds', { min: 0, integer: true, disabled: maxBondsInert })}
           </FieldRow>
           {bondsCapOn && bondStore === 0 && (
-            <Hint warn>Bonds are on but the ceiling is 0, so no bond store exists and nothing can bond — set Max bonds / agent to 1 or more.</Hint>
+            <Hint warn>Bonds are on, but with room for none — set Max bonds / agent to 1 or more.</Hint>
           )}
           <SubLabel>Seeding</SubLabel>
           <Field label="Seed pattern" title="How the Reset population is laid out. Compact = a centered packed blob (the tissue start). Scatter = uniformly random across the world (flocking / chemotaxis). None = no automatic seeding — spawn via the Agent Init Event or the Add brush; Reset leaves the world empty.">

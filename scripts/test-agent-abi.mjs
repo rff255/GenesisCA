@@ -156,7 +156,7 @@ function cmp(label, a, b) {
 
 for (const is3d of [false, true]) {
   for (const hasLT of [false, true]) {
-    const cfg = { maxAgents: 16, maxBonds: 3, timeStep: 0.1, defaultRadius: 0.5 };
+    const cfg = { maxAgents: 16, maxBonds: 3, timeStep: 0.1, defaultRadius: 0.5, agentCapabilities: { bonds: 'data' } };
     const attrSpecs = [{ id: 'energy', type: 'float', defaultValue: 0 }, { id: 'kind', type: 'integer', defaultValue: 0 }];
     const s = createAgentStore(cfg, attrSpecs, { wasmBacked: false });
     s.worldDepth = is3d ? 8 : 1;

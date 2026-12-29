@@ -1,6 +1,5 @@
 import { Fragment } from 'react';
 import { GROUPS } from '../../components/KeyboardShortcutsOverlay';
-import { FULL_AGENT_PROFILE } from '../../model/agentCapabilities';
 import { defaultCenterBasedConfig } from '../../model/centerBased';
 import { EMPTY_MODEL } from '../../model/defaultModel';
 import { describeGenerationPipeline, describePipelineGroups, TEMPO_LABEL } from '../../model/generationPipeline';
@@ -93,7 +92,7 @@ const EVERYTHING: CAModel = {
   topologyMode: { gridCells: true, agents: true },
   graphNodes: ['step', 'initEvent', 'gridInit'].map(t => refNode(t, t)),
   agentGraphNodes: ['behaviourStep', 'agentInit', 'divisionEvent', 'formBond', 'killAgent', 'divideAgent'].map(t => refNode(t, t)),
-  centerBased: { ...defaultCenterBasedConfig(), enabled: true, maxBonds: 8, autoBond: true, growthRate: 0.02, agentUpdateMode: 'sync', agentCapabilities: { ...FULL_AGENT_PROFILE, charge: 'on' } },
+  centerBased: { ...defaultCenterBasedConfig(), enabled: true, maxBonds: 8, autoBond: true, growthRate: 0.02, agentUpdateMode: 'sync', choices: { collision: 'soft', charge: true, springs: true } },
   sprites: [{ id: 'sp', name: 'ref', dataUrl: '', mimeType: 'image/png' }],
   indicators: [{ id: 'ind', name: 'ref', kind: 'linked', dataType: 'integer', defaultValue: '0', accumulationMode: 'per-generation', watched: false }],
   mappings: [refMapping('om')],

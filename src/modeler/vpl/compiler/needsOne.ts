@@ -47,6 +47,8 @@ export const AGENT_SELF_ONLY_TYPES = new Set<string>([
   // The four bond verbs are unconditional for the same reason — the structural
   // REQUEST QUEUE (`_bondBreakReq` / `_bondFormReq`) is loop-only, so a Form or
   // Break Bond with its `agentA` WIRED is just as init-invalid as an unwired one.
+  // The two by-id forces have no force to write to there, so their code is left out.
+  'applyForceToAgent', 'applyForceToAgents',
   'setVelocity', 'applyForce', 'setTargetRadius', 'divideAgent', 'formBond', 'breakBond', 'rewireBond', 'transferBond', 'killAgent',
   // field bridge (sampled/deposited at the SELF position)
   'sampleField', 'fieldGradient', 'readCellsUnder', 'affectCellsUnder', 'secreteToField',

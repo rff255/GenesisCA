@@ -42,7 +42,8 @@
 // and the order).
 // ===========================================================================
 
-import type { CAModel, CenterBasedConfig, GraphNode } from './types';
+import type { AgentSettings, CAModel, GraphNode } from './types';
+import { settingsOf } from './agentSettings';
 import type { NodeConfig } from '../modeler/vpl/types';
 import { agentMotionMode, motionIntegrates, motionAppliesForces } from './agentFieldGating';
 import {
@@ -244,7 +245,7 @@ function num(v: number): string {
  *  `v = 0.9·v + (0.05/1)·ΣF, speed cap 2.0`. The Δt is the EFFECTIVE one (C1's
  *  shared helper — the same value `clampAgentDt` gives the integrator), so a
  *  clamped model shows what actually runs rather than what was typed. */
-export function integrationFormula(cfg: CenterBasedConfig | undefined | null): string {
+export function integrationFormula(cfg: AgentSettings | undefined | null): string {
   // C9 / STEP 6 — the motion mode decides whether there IS an integration.
   const mode = agentMotionMode(cfg);
   if (mode === 'static') return 'nothing moves — positions change only when your graph writes them';
@@ -273,7 +274,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
 
   const gridOn = model.topologyMode?.gridCells !== false;
   const agentsOn = !!model.topologyMode?.agents;
-  const cfg = model.centerBased;
+  const cfg = settingsOf(model);
   const content = graphContent(model);
 
   // =========================================================================
@@ -432,7 +433,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
       id: 'agent.softCollision', title: 'Soft-sphere collision', owner: 'engine', tempo: 'generation',
       group: 'forces', active: softCollision, capability: 'Collision = Soft-sphere',
       detail: softCollision
-        ? `repulsion μ_R = ${num(cbNum(cfg, 'repulsionStiffness'))}${usesBondingPhysics(cfg) ? ` · adhesion μ_A = ${num(cbNum(cfg, 'adhesionStiffness'))}` : ''} · range ${num(cbNum(cfg, 'interactionRange'))}×contact`
+        ? `repulsion μ_R = ${num(cbNum(cfg, 'repulsionStiffness'))}${usesBondingPhysics(cfg) ? ` · attraction μ_A = ${num(cbNum(cfg, 'adhesionStiffness'))}` : ''} · range ${num(cbNum(cfg, 'interactionRange'))}×contact`
         : undefined,
     });
     push({

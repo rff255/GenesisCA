@@ -58,13 +58,9 @@ A measurement for the rules is such a term too: a generation that needs one (`ru
 ### `effectiveAgentDt(cfg)` ([centerBased.ts](src/model/centerBased.ts)) — the Δt clamp, explained
 The Mathias-2020 bound `Δt ← min(Δt_user, 0.2/μ_eff)`, `μ_eff = μ_R + λ`, extracted verbatim from the worker's `clampAgentDt` (which now calls it — same operands, same order, byte-identical engine) and returning `{ requested, dt, muEff, bound, clamped }`. `clamped` is true only when the bound actually REDUCES the value, so a model sitting exactly on the bound reads as unclamped. **Most agent models ARE clamped and never said so** — e.g. Growing Tissue runs 0.0625, not the 0.1 the panel showed (μ_eff = 3.2); Chemotaxis 0.125 from 0.25.
 
-### `capabilityClosureDrivers(profile)` ([agentCapabilities.ts](src/model/agentCapabilities.ts)) — "(required by X)"
-DERIVED from `computeCapabilityClosure`, never a hand-written table: close a baseline containing ONLY capability J at the profile's value and record which OTHER keys the closure raised — those are J's requirements; invert to get each row's drivers. The panel leaves out drivers without a row (`HIDDEN_CAP_ROWS_V1`: Birth), which nobody could switch off; for the same reason choosing Motion *Static* also switches Birth off (`applyCapabilityEdit`), or the closure would turn it into Velocity. `capStrength` ranks the 3-state modes so "did the closure RAISE it?" is decidable for `motion`/`bonds`/`collision` too. Edit the closure and the annotations follow automatically. (Verified: Growing Tissue → `Motion ← Collision, Bonds, Auto-bond`, `Body ← Collision, Growth, Division`, `Bonds ← Auto-bond`.)
-
 ### UI surfaces
 - **Properties → Diagnostics → Compatibility** (`CompatibilityBlock`, now in [PropertiesDiagnosticsTab.tsx](src/modeler/panels/PropertiesDiagnosticsTab.tsx) — it started life in PropertiesPanelContent directly under Execution) — its OWN collapsible `Section id="compatibility"`, a read-only readout kept apart from the settings tabs. Per layer: the requested→resolved line + one row per engine (✓/✗, "running" marker, class-tagged reasons) + a doctrine footer. Memoised on `model` (the agent gates flatten the agent graph).
 - **Effective Δt** — an amber `→ effective Δt … — clamped from … (μ_eff = …)` line under the Time Step row, plus the bound stated when it is NOT binding.
-- **Capability rows** — a `(required by …)` accent suffix + a tooltip naming what to turn off to release the row.
 - **Simulator chip** — amber for EVERY `resolved ≠ requested` state (previously only a failed WebGPU *device*; a compile-gate demotion reached the console only), with a `⚠` suffix and the classified reason in the tooltip.
 - **⧉ Copy** — see "Copying the readouts" below (shared with C2).
 
@@ -243,23 +239,8 @@ C4's migration deliberately never produces `'auto'`, so every shipped file carri
 
 Phase C6 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C6, implementing [PROPOSAL_CLARITY_SIMPLIFICATION.md](docs/PROPOSAL_CLARITY_SIMPLIFICATION.md) **P5** + the **P4** completion; plan + mockup [docs/PLAN_CLARITY_C6.md](docs/PLAN_CLARITY_C6.md)/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** — no resolver's logic or signature changed; the phase adds observation, copy and one message field.
 
-### THE AGENT CAPABILITY PROFILE IS AUTHORITATIVE (P5) — verified, not assumed
-The claim P5 rests on is that engine physics has ONE source. Each half was checked rather than asserted:
-- **LOAD always seeds it.** `LOAD_MODEL` calls `migrateAgentCapabilities` unconditionally, and the earlier guard `if (topologyMode.agents && !centerBased) centerBased = defaultCenterBasedConfig()` guarantees the object it seeds into exists. A non-agent model has no `centerBased` and needs none. The **viewer** goes through the same reducer (`ViewerApp` calls `loadModel`), so an exported presentation is covered too.
-- **SAVE always writes it.** `serializeModel` → `stringifyCompact` is a whole-object walker with **no field picking**; `withResolvedEngine` spreads `centerBased`. So load → save **bakes** the inferred profile into the file (a deliberate one-way bake, not a byte-identical round-trip, for a legacy file).
-- **Nothing in `src/` writes `customForcesOnly`.** It is read exactly ONCE, in `usesBondingPhysics` ([centerBased.ts](src/model/centerBased.ts)). Only the generator scripts still emit it into the shipped fixtures they author — left alone (shipped model configs are deliberate; the field is inert once a profile is present).
-
-**`legacyPhysicsFlagsInEffect(cfg)`** ([centerBased.ts](src/model/centerBased.ts)) is the OBSERVATION seam: true iff a capability-gated resolver actually took its legacy arm. It is the **exact union of the two fallback conditions, derived from the same field tests** — `!agentCapabilities` (what `usesEngineSprings` / `usesEngineGrowth` branch on, per-OBJECT) OR `collision` not one of the three literals (what `collisionMode` branches on, per-FIELD — so a PARTIAL profile trips it too). **`usesBondingPhysics` is deliberately excluded**: it has no capability control, so it is not a fallback — it is the only mechanism (see the removal schedule). The worker calls it once per worker (`checkLegacyPhysicsFlags`, latched, after `centerBasedConfig` is assigned in `init` AND `recompile`) and emits the C3 event *"legacy physics flags in effect — … Re-save the model to bake the profile."* **Only a hand-edited / script-built file can trigger it**; every model loaded through the app is migrated first (asserted per shipped model in the harness).
-
-**LEGACY-READ REMOVAL SCHEDULE** (the P5 commitment, recorded so a later phase can execute it):
-
-| field / arm | status | when it can go |
-|---|---|---|
-| `customForcesOnly` | READ once (`usesBondingPhysics`); **no `src/` write** (gate-asserted) | with the arms below — it has no other reader |
-| the `?? legacy` arms in `collisionMode` / `usesEngineSprings` / `usesEngineGrowth` / `resolveMaxBonds` | fire only for a profileless config, which now announces itself | **one release after** the shipped generators emit `agentCapabilities` (6 of 14 agent models still rely on load-time inference) |
-| `useBondingPhysics` | **NOT on the list** — still the ONLY control for adhesion `μ_A`, which no capability gates | needs an Adhesion capability first |
-
-**Three distinct fallback predicates coexist** in `centerBased.ts` (per-field literal in `collisionMode`; presence-of-object in `usesEngineSprings`/`usesEngineGrowth`; `!== 'off'` on a possibly-undefined field in `resolveMaxBonds`; strict `=== 'on'` with NO fallback in `usesCharge`). C6 does **not** unify them — that would change resolution for partial profiles, and the byte-identity gate forbids it. `legacyPhysicsFlagsInEffect` covers the first two (the ones a whole model can trip); the divergence is recorded here so the removal phase unifies them deliberately.
+### The settings of the agents have ONE source
+The resolvers in [centerBased.ts](src/model/centerBased.ts) read settled settings (`AgentSettings`) and have no fallbacks. A file from before the profile, or with a part of one, is converted once, when it is loaded. The old flags `useBondingPhysics` / `customForcesOnly` are read there and nowhere else. → `agent-capabilities.md` § *THE SETTINGS FOLLOW FROM THE RULES*.
 
 ### Update-mode vocabulary (P5) — the doctrine at the point of choice
 Both radios carry Principle 1's words as a subtitle:
@@ -287,9 +268,6 @@ Both radios carry Principle 1's words as a subtitle:
 
 **Deliberately NOT toasted:** the `webgpuGridFailed` "shader was not produced" arm stays log-only (C3's choice — the compiler already reports that reason through the compile-error path; a second toast would double-report), and **compile-time gate clamps show in the C1 readout only**, per the runbook — they are a property of the model, not an event.
 
-### Gate — [scripts/test-agent-capabilities.mjs](scripts/test-agent-capabilities.mjs) §8 (76 → **197** checks)
-Per shipped agent model: LOAD leaves no legacy arm in effect · SAVE writes AND preserves the profile exactly · the saved file needs no legacy arm · **load→save→load is a fixed point** · **NEG** stripping the profile makes the legacy arms fire again and re-migrating bakes it back. Plus: a PARTIAL profile (no `collision`) still trips the predicate; `null` config does not; and **no `src/` path writes `customForcesOnly`** (comment-skipping line scan). **Both negative controls proven by SOURCE MUTATION**: making `legacyPhysicsFlagsInEffect` always-false → 15 failures naming every NEG check; adding `customForcesOnly:` to `defaultCenterBasedConfig` → the write-guard names the file and line. Run it after any change to the profile lifecycle, the resolvers' fallback arms, or the save path.
-
 ---
 
 ## Archetype-first New Model (P6) + determinism (P7) (C7 — branch `GRA`)
@@ -299,23 +277,22 @@ Phase C7 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICA
 ### P6 — the New Model chooser ([archetypes.ts](src/model/archetypes.ts) + [NewModelDialog.tsx](src/components/NewModelDialog.tsx))
 `File ▾ → New` opens a card grid instead of always producing `EMPTY_MODEL`. A card is a **SEED, not a wizard**: it dispatches ONE `NEW_MODEL` carrying a fully-formed `CAModel` and every field it set stays editable in the panel it belongs to. **No new schema** — `NEW_MODEL` just gained an optional `seed` (absent ⇒ `EMPTY_MODEL`, today's New byte-for-byte), and `newModel(seed?)` carries it.
 
-| Card | Topology | Grid / agent world | Capability profile | Contract |
+| Card | Topology | Grid / agent world | Choices | Contract |
 |---|---|---|---|---|
 | Classic CA (2D) | grid | 2D 100×100 | — | exact |
 | 3D CA | grid | 3D 50×50×50 | — | exact |
-| Particle system | agents | 120×120 · 300 seeded · scatter | `AGENT_PRESETS.particle` | **statistical** |
-| Flocking | agents | 120×120 · 260 seeded · scatter | `AGENT_PRESETS.boids` | **statistical** |
-| Bonded tissue / morphogenesis | agents | 100×100 · 12 · compact · maxBonds 8 · auto-bond | `AGENT_PRESETS.morphogenesis` | exact |
-| Graph automaton (GRA) | agents | 200×200 · 4 · compact · maxBonds 8 · charge on | `GRA_PROFILE` (Custom) | exact |
-| CA on agents | agents | 60×60 · 256 · compact | `AGENT_PRESETS.caOnAgents` | exact |
+| Particle system | agents | 120×120 · 300 seeded · scatter | soft collision | **statistical** |
+| Flocking | agents | 120×120 · 260 seeded · scatter | — | **statistical** |
+| Bonded tissue / morphogenesis | agents | 100×100 · 12 · compact · maxBonds 8 · auto-bond | soft collision, springs | exact |
+| Graph automaton (GRA) | agents | 200×200 · 4 · compact · maxBonds 8 · charge on | soft collision, charge, springs | exact |
+| CA on agents | agents | 60×60 · 256 · compact | — | exact |
 | Empty | grid | 2D 100×100 | — | (absent ⇒ exact) |
 
 Every card also sets `engine: 'auto'` (C4 then resolves + displays the pick — a fresh grid model reads **Auto → WebGPU**). The grid dimensions on an agents card ARE the agent world (the agent frame IS the grid frame 1:1, Decision D-FIELD), so `worldWidth/Height` are seeded to match.
 - **Particle system + Flocking declare `statistical`** (C5): a large interchangeable population is the shape that wants the WebGPU agent target, whose per-agent PCG is seeded once at runtime creation and cannot be pinned by `setRngSeed`. Declaring it up front lets Auto pick the GPU **without a contract violation**.
-- **The GRA card seeds a CUSTOM profile, not `socialGraph`** — a documented deviation from the runbook's suggestion, decided by auditing the shipped flagships. `Cubic GRA` and `SDCA` both run `motion:force · body · collision:soft · bonds:physics · charge:ON · sensing` (and `division:false` — their split is Create Agent + Rewire). `socialGraph` is `static / no body / bonds:data / charge:off`, i.e. **no layout at all**, so a graph seeded from it renders as a pile and the whole L1 charge force is off; no shipped GRA model uses it. `GRA_PROFILE` deep-equals no named preset, so the Properties preset chip reads **Custom** — exactly what those two flagships read today. (Adding a 7th preset was rejected: `AGENT_PRESETS` feeds the Properties picker + `test-agent-capabilities`, and re-labelling two shipped models is outside C7's scope.)
-- **`useBondingPhysics` is DERIVED, never typed in beside the profile** (`collision !== 'off' || bonds === 'physics' || growth`). It is the panel's progressive-disclosure switch while the ENGINE has been profile-driven since the honest-controls pass; seeding the two independently is exactly how they drift. Likewise **`maxBonds` must be seeded for a bonded archetype**: `resolveMaxBonds` returns 0 when the ceiling is 0 EVEN IF the profile says `bonds:'physics'`, so leaving `defaultCenterBasedConfig()`'s 0 would silently give a tissue no bond store.
+- **A card says only what no rule can tell** (`choices`). Motion, bonds and growth follow from the rules that its user will draw. The GRA card has springs and charge, as `Cubic GRA` and `SDCA` do: without them a graph has no layout and lies in a pile. **A card with springs needs `maxBonds`**, or nothing could ever bond.
 - **The unsaved-changes flow is unchanged and the chooser opens AFTER it** ([FileMenu.tsx](src/components/FileMenu.tsx) `handleNew`): the `isDirty` branch still raises the in-app `ConfirmDialog`, whose `onConfirm` now opens the chooser instead of calling `newModel()`. So the destructive confirmation still guards the destructive act, AND cancelling the chooser (Esc / backdrop / Cancel) keeps the current model even though the confirm was already accepted. Ordering it the other way would ask the user to choose something that might then be thrown away.
-- **Gate**: [scripts/test-archetypes.mjs](scripts/test-archetypes.mjs) (201 checks) — `'empty'` IS `EMPTY_MODEL` (object identity + deep-equal); per card the topology/dimension/preset-match/engine/contract; a real volume for 3D; the two silent failures above; every seed survives `migrateForHarness` unchanged and resolves with no contract violation; both C1/C2 panels can describe it. Negative-controlled by SOURCE MUTATION (dropping the tissue bond ceiling → `tissue: bond store allocated (resolveMaxBonds 0)`).
+- **Gate**: [scripts/test-archetypes.mjs](scripts/test-archetypes.mjs) (201 checks) — `'empty'` IS `EMPTY_MODEL` (object identity + deep-equal); per card the topology/dimension/choices/engine/contract; a real volume for 3D; room for bonds; every seed survives `migrateForHarness` unchanged and resolves with no contract violation; both C1/C2 panels can describe it. Negative-controlled by SOURCE MUTATION (dropping the tissue bond ceiling → `tissue: bond store allocated (resolveMaxBonds 0)`).
 
 ### P7 — determinism: every simulation-semantic draw is seeded
 **`nextRandom()`** ([sim.worker.ts](src/simulator/engine/sim.worker.ts), next to `rngState`) draws from the SHARED stream with the exact xorshift32 (13/17/5) the compiled code uses. It replaced `Math.random()` at the three **sim-semantic** worker sites: `initAgents`' **`seedPattern: 'scatter'`** placement (2 draws/agent in 2D, 3 in 3D), `initGrid`'s **`asyncScheme: 'cyclic'`** one-time order shuffle, and `runStep`'s per-step **`random-order` Fisher–Yates + `random-independent`** picks. The async order was the bigger hole: P7's own claim ("Reset reproduces exactly on the CPU engines") is *false for every asynchronous model* while the visit order is unseeded.

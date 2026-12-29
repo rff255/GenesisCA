@@ -31,7 +31,8 @@ import type { CAModel, MacroDef, MacroControl, MacroInterfaceGroup, ControlTarge
 import { getNodeDef } from './nodes/registry';
 import { getEffectivePorts } from './effectivePorts';
 import { getActiveGraphKind, displayNodeLabel } from './graphState';
-import { cellFieldAttrsOf, cellAttrsOf, bondAttrsOf } from '../../model/attributeScope';
+import { cellFieldAttrsOf, cellAttrsOf } from '../../model/attributeScope';
+import { offeredBondAttrs } from '../../model/agentSettings';
 import { censusAttributes } from './compiler/censusExpand';
 import { indicatorScalarBlocker } from '../../model/indicatorValue';
 import { categoryChoice } from '../../model/indicatorCategory';
@@ -1019,9 +1020,9 @@ regElement(['isInState'], 'attributeId',
 regElement(['getAgentsAttribute', 'filterAgents', 'getAgentAttribute'], 'attributeId',
   { label: 'Agent attribute', options: m => idOpts('Agent attribute...', m.agentAttributes ?? []) });
 regElement(['getBondAttribute', 'setBondAttribute'], 'attributeId',
-  { label: 'Bond attribute', options: m => idOpts('Bond attribute...', bondAttrsOf(m)) });
+  { label: 'Bond attribute', options: m => idOpts('Bond attribute...', offeredBondAttrs(m)) });
 regElement(['divideAgent'], 'partitionAttributeId',
-  { label: 'Partition bond attribute', options: m => idOpts('Bond attribute...', bondAttrsOf(m)) });
+  { label: 'Partition bond attribute', options: m => idOpts('Bond attribute...', offeredBondAttrs(m)) });
 regElement(['neighbourCensus'], 'attributeId',
   { label: 'Census attribute', options: m => idOpts('Agent attribute (tag / binary)...', censusAttributes(m)) });
 regElement(['sampleField', 'fieldGradient', 'readCellsUnder', 'affectCellsUnder', 'secreteToField'], 'attributeId',

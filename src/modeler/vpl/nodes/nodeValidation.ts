@@ -2,7 +2,8 @@ import type { NodeConfig, NodeTypeDef } from '../types';
 import { parseHandleId } from '../types';
 import type { CAModel } from '../../../model/types';
 import { cellFieldAttrsOf, BOND_ATTRIBUTE_TYPES } from '../../../model/attributeScope';
-import { agentNodeRequirement, nodeSatisfiesCapabilities, resolveAgentProfile, capReqLabel, FULL_AGENT_PROFILE } from '../../../model/agentCapabilities';
+import { agentNodeRequirement, nodeSatisfiesCapabilities, capReqLabel } from '../../../model/agentCapabilities';
+import { offeredProfile } from '../../../model/agentSettings';
 import { getNodeDef, getAllNodeDefs } from './registry';
 import { defaultCenterBasedConfig } from '../../../model/centerBased';
 import { CURRENT_VIEWER_SENTINEL } from './SetCellLooksNode';
@@ -326,17 +327,9 @@ export function detectMissingConfig(
       } else if (censusOptions(censusAttribute(config, model)).length === 0) {
         issues.push('The chosen tag attribute has no options yet — add some to get count ports');
       }
-      // The capability gate is TYPE-level (Bonds or Sensing), so it cannot tell the
-      // two sources apart. Badge the config-specific mismatch here instead: a
-      // bonded census in a bonds-off model reads an empty 1-ring every step, and a
-      // nearby census with Sensing off reads an empty proximity set.
-      const prof = model.centerBased?.agentCapabilities;
-      if (prof) {
-        if (config.source === 'nearby') {
-          if (!prof.sensing) issues.push('Nearby source needs the Sensing capability (Properties › Agents › Capability profile)');
-        } else if (prof.bonds === 'off') {
-          issues.push('Bonded source needs the Bonds capability (Properties › Agents › Capability profile)');
-        }
+      // A bonded census without bonds finds nobody.
+      if (config.source !== 'nearby' && offeredProfile(model).bonds === 'off') {
+        issues.push('Bonded source needs bonds, which are off in Properties › Agents');
       }
       break;
     }
@@ -808,16 +801,13 @@ export function detectMissingConfig(
     case 'getAgentsInView':
     case 'senseHemifield': {
       // The FOV `facing` heading source reads a stored VECTOR agent attribute (a
-      // direction). Requires a valid vector attr + the Orientation capability
-      // (which represents "this model uses a stored facing").
+      // direction).
       if (config.headingSource === 'facing') {
         const attrId = config.facingAttributeId;
         const attr = typeof attrId === 'string'
           ? (model.agentAttributes ?? []).find(a => a.id === attrId) : undefined;
         if (!attr || attr.type !== 'vector') {
           issues.push('Facing heading source: select a vector agent attribute (the stored direction).');
-        } else if (!resolveAgentProfile(model).orientation) {
-          issues.push('The Facing heading source needs the Orientation capability. Enable it in Properties › Agents › Capability profile.');
         }
       }
       break;
@@ -940,14 +930,11 @@ export function detectCapabilityRequirements(
   if (def.requirements.overseer && !model.overseerConfig?.enabled) {
     issues.push(`"${def.label}" requires the Overseer. Enable it in Properties › Setup › Extensions.`);
   }
-  // Agent Capability Profiles: a bond-graph node whose capability is OFF in the
-  // resolved profile gets an INFORMATIONAL badge (STEP 1 is editor-surface-only —
-  // the compiler still emits unconditionally, so a placed violator keeps working;
-  // the badge guides the user to enable the capability or remove the node).
+  // A node that needs what was fixed to off by hand: it does nothing.
   if (def.requirements.bondGraph && model.topologyMode?.agents) {
     const key = agentNodeRequirement(nodeType);
-    if (key && !nodeSatisfiesCapabilities(nodeType, resolveAgentProfile(model))) {
-      issues.push(`"${def.label}" needs the ${capReqLabel(key)} capability, which is off in this model's capability profile. Enable it in Properties › Agents › Capability profile, or remove the node.`);
+    if (key && !nodeSatisfiesCapabilities(nodeType, offeredProfile(model))) {
+      issues.push(`"${def.label}" needs ${capReqLabel(key)}, which was switched off by hand in Properties › Agents. Change it there, or remove the node.`);
     }
   }
   return issues;
@@ -1042,11 +1029,11 @@ export function countNodesHiddenBySetup(model: CAModel): { total: number; capabi
     topologyMode: { gridCells: true, agents: true },
     variegatedCells: { ...(model.variegatedCells ?? { sourceAttributeId: '', facePalettes: [], facePatterns: [] }), enabled: true },
     overseerConfig: { ...(model.overseerConfig ?? {}), enabled: true },
-    centerBased: { ...defaultCenterBasedConfig(), ...(model.centerBased ?? {}), agentCapabilities: { ...FULL_AGENT_PROFILE, charge: 'on' } },
+    centerBased: { ...defaultCenterBasedConfig(), ...model.centerBased, choices: {} },
   };
   // The capability-only diff: the CURRENT model with only the profile widened.
   const capOnly: CAModel = model.topologyMode?.agents
-    ? { ...model, centerBased: { ...defaultCenterBasedConfig(), ...(model.centerBased ?? {}), agentCapabilities: { ...FULL_AGENT_PROFILE, charge: 'on' } } }
+    ? { ...model, centerBased: { ...defaultCenterBasedConfig(), ...model.centerBased, choices: {} } }
     : model;
   let total = 0;
   let capability = 0;
@@ -1084,11 +1071,8 @@ export function isNodeAvailable(def: NodeTypeDef, model: CAModel): boolean {
   if (def.requirements.bondGraph) {
     if (!model.topologyMode?.agents) return false;
     if (kind !== 'agents') return false;
-    // Agent Capability Profiles: hide a node whose capability is off in the
-    // resolved profile from the palette / quick-add / connection-drop menus, so a
-    // paradigm shows only its relevant nodes. Only reached on the Agents graph
-    // with the topology on ⇒ the profile is explicit (O(1)).
-    if (!nodeSatisfiesCapabilities(def.type, resolveAgentProfile(model))) return false;
+    // What needs something that is fixed to off by hand.
+    if (!nodeSatisfiesCapabilities(def.type, offeredProfile(model))) return false;
   }
   // Overseer nodes: need the feature enabled AND the Overseer sub-tab active.
   // With the feature off (or on any other graph) they are invisible everywhere.

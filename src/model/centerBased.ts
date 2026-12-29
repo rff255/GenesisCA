@@ -1,4 +1,4 @@
-import type { CenterBasedConfig, ChargeRange } from './types';
+import type { AgentSettings, AgentSettingsInFile, CenterBasedConfig, ChargeRange } from './types';
 
 /** Bond-Graph Agents — engine defaults for every live-tunable / ceiling field
  *  on `CenterBasedConfig`. Single source of truth shared by the worker (the
@@ -46,23 +46,16 @@ export const CENTER_BASED_DEFAULTS = {
 
 export type CenterBasedNumericKey = keyof typeof CENTER_BASED_DEFAULTS;
 
-/** A fresh default config (used when the user enables the Agents topology).
- *  `useBondingPhysics: false` is the deliberate NEW default — enabling agents no
- *  longer silently turns on the engine soft-sphere repulsion/adhesion + growth +
- *  auto-bond; the user opts in via the "Use bonding physics" toggle. (Legacy files
- *  that lack the field resolve through `usesBondingPhysics`'s `!customForcesOnly`
- *  fallback, so their behaviour is preserved with no migration.) */
+/** The settings of a model that gets agents: no physics, and the rest follows from its rules. */
 export function defaultCenterBasedConfig(): CenterBasedConfig {
   return {
     enabled: true,
     maxAgents: CENTER_BASED_DEFAULTS.maxAgents,
-    // 0 by default: bonding physics is OFF for a freshly-enabled Agents topology,
-    // so the bond store isn't allocated. Enabling "Use bonding physics" in the
-    // Properties panel bumps this to the engine default if it's still 0.
+    // With bonds that the rules bring, less than 1 counts as the default (agentSettings.ts).
     maxBonds: 0,
     worldWidth: CENTER_BASED_DEFAULTS.worldWidth,
     worldHeight: CENTER_BASED_DEFAULTS.worldHeight,
-    useBondingPhysics: false,
+    choices: {},
     // C4 (P1): a freshly-enabled Agents topology declares an INTENT — Auto picks
     // the fastest agent engine this graph can use (resolved + displayed by
     // `resolveEngines`). Existing files keep whatever they stored; the migration
@@ -74,79 +67,43 @@ export function defaultCenterBasedConfig(): CenterBasedConfig {
 
 /** The settings of a file that has agents but none of these: as a new model, but with the
  *  bins it always had. */
-export function centerBasedOfOldFile(): CenterBasedConfig {
-  const { searchBins: _new, ...cfg } = defaultCenterBasedConfig();
-  return cfg;
+export function centerBasedOfOldFile(): AgentSettingsInFile {
+  const { searchBins: _new, choices: _none, ...cfg } = defaultCenterBasedConfig();
+  return { ...cfg, useBondingPhysics: false };
 }
 
-/** Resolve the "use bonding physics" master toggle. When true, the engine runs the
- *  full center-based soft-sphere + bond springs + growth ramp + auto-bond; when
- *  false, agents move ONLY by graph-authored forces (the custom-force / boids case).
- *  The `?? !customForcesOnly` fallback is the back-compat bridge: a legacy config
- *  that predates `useBondingPhysics` resolves to the old `engineForces =
- *  !customForcesOnly` semantics, so every existing `.gcaproj` keeps its behaviour
- *  with NO migration (absent both ⇒ `!undefined` ⇒ true ⇒ engine physics on, as
- *  before). The worker reads this in `runAgentStep` / `runAgentStructuralPhase`. */
-export function usesBondingPhysics(cfg: CenterBasedConfig | undefined | null): boolean {
-  return cfg?.useBondingPhysics ?? !cfg?.customForcesOnly;
+/** Attraction as a file says it: with `customForcesOnly`, the opposite, before there was
+ *  `useBondingPhysics`, and on when it says neither. */
+export const attractionInFile = (cfg: AgentSettingsInFile | undefined | null): boolean =>
+  cfg?.useBondingPhysics ?? !cfg?.customForcesOnly;
+
+/** Does the engine pull agents that touch together (μ_A)? */
+export function usesBondingPhysics(cfg: AgentSettings | undefined | null): boolean {
+  return !!cfg?.useBondingPhysics;
 }
 
 /** Resolve the collision MODE this model runs — the SINGLE source of truth for the
  *  Collision capability's engine effect. `'soft'` = the soft-sphere repulsion FORCE
  *  (a penalty force added to the integrator); `'positional'` = a hard, no-overlap
  *  POSITION-PROJECTION constraint applied after integration (rigid particles);
- *  `'off'` = neither. Profile-aware, INDEPENDENT of the bonding-physics bundle (so a
- *  pure gas collides without cohesion/springs). Legacy files without a profile fall
- *  back to `usesBondingPhysics ? 'soft' : 'off'`, so they're byte-identical (the
- *  shipped/inferred profiles are only ever `soft`/`off`, never `positional`). */
-export function collisionMode(cfg: CenterBasedConfig | undefined | null): 'off' | 'soft' | 'positional' {
-  const c = cfg?.agentCapabilities?.collision;
-  if (c === 'off' || c === 'soft' || c === 'positional') return c;
-  return usesBondingPhysics(cfg) ? 'soft' : 'off';
+ *  `'off'` = neither. Independent of attraction and springs, so a pure gas collides
+ *  without sticking. */
+export function collisionMode(cfg: AgentSettings | undefined | null): 'off' | 'soft' | 'positional' {
+  return cfg?.agentCapabilities.collision ?? 'off';
 }
 /** Any collision on (soft OR positional). */
-export function usesEngineCollision(cfg: CenterBasedConfig | undefined | null): boolean {
+export function usesEngineCollision(cfg: AgentSettings | undefined | null): boolean {
   return collisionMode(cfg) !== 'off';
 }
 /** The SOFT-sphere repulsion force runs (gates the force-pass `doCollision`). False
  *  for `positional` — the projection replaces the soft force there. */
-export function usesSoftCollision(cfg: CenterBasedConfig | undefined | null): boolean {
+export function usesSoftCollision(cfg: AgentSettings | undefined | null): boolean {
   return collisionMode(cfg) === 'soft';
 }
 /** The hard POSITIONAL projection pass runs (a rigid no-overlap constraint after
  *  integration). Distinct from soft; runs under any Motion (it edits positions). */
-export function usesPositionalCollision(cfg: CenterBasedConfig | undefined | null): boolean {
+export function usesPositionalCollision(cfg: AgentSettings | undefined | null): boolean {
   return collisionMode(cfg) === 'positional';
-}
-
-/** C6 (P5) — OBSERVATION ONLY: did a capability-gated resolver actually fall back
- *  to the legacy physics flags for this config?
- *
- *  The Agent Capability Profile is the authoritative source of engine physics.
- *  `LOAD_MODEL` seeds one on every agent model (`migrateAgentCapabilities` →
- *  `inferAgentProfile`) and `serializeModel` writes `centerBased` verbatim, so a
- *  loaded-then-saved file always carries an explicit profile. The `?? legacy` arms
- *  below therefore only ever decide behaviour for a file that reached the engine
- *  WITHOUT going through the migration — a hand-edited `.gcaproj`, or a config
- *  synthesised by a script.
- *
- *  This predicate is the EXACT UNION of the two fallback conditions above, derived
- *  from the same field tests (never a re-implementation of the rules):
- *    - `usesEngineSprings` / `usesEngineGrowth` take their legacy arm iff the whole
- *      `agentCapabilities` object is absent;
- *    - `collisionMode` takes its legacy arm iff `agentCapabilities.collision` is not
- *      one of the three literals (so a partial profile counts too).
- *  `usesBondingPhysics` (the adhesion μ_A knob) is deliberately EXCLUDED: it has no
- *  capability control at all, so it is not a fallback — it is the only mechanism.
- *  See the "legacy physics flags" removal schedule in CLAUDE.md.
- *
- *  Adding this function changes NOTHING about how any resolver resolves. */
-export function legacyPhysicsFlagsInEffect(cfg: CenterBasedConfig | undefined | null): boolean {
-  if (!cfg) return false;
-  const caps = cfg.agentCapabilities;
-  if (!caps) return true;
-  const c = caps.collision;
-  return !(c === 'off' || c === 'soft' || c === 'positional');
 }
 
 // ---------------------------------------------------------------------------
@@ -161,16 +118,12 @@ export function legacyPhysicsFlagsInEffect(cfg: CenterBasedConfig | undefined | 
 // So a node pushes back only once something is on top of it and a growing bond
 // graph collapses: 99.2 % of nodes ended up with an unrelated node inside contact
 // distance. Widening `interactionRange` does NOT help (it widens the SEARCH, not
-// the force, and past contact the sign flips to adhesion). Charge fixes it.
+// the force, and past contact the sign flips to attraction). Charge fixes it.
 // ---------------------------------------------------------------------------
 
-/** Resolve whether the engine runs the LONG-RANGE CHARGE pair force. Profile-aware
- *  and, unlike the other physics resolvers, it has **no legacy fallback** — charge
- *  is net-new, so a config without the capability (every pre-L1 `.gcaproj`) can only
- *  ever resolve to `false` and stays byte-identical. An explicit-but-partial profile
- *  (JSON that predates the field) reads `undefined !== 'on'` ⇒ off, by construction. */
-export function usesCharge(cfg: CenterBasedConfig | undefined | null): boolean {
-  return cfg?.agentCapabilities?.charge === 'on';
+/** Does the engine run the long-range charge force? */
+export function usesCharge(cfg: AgentSettings | undefined | null): boolean {
+  return cfg?.agentCapabilities.charge === 'on';
 }
 
 /** The charge strength `k` (negative = repulsive). Absent ⇒ the engine default. */
@@ -234,7 +187,7 @@ export function chargeRangeOf(cfg: CenterBasedConfig | undefined | null): Charge
 /** True when the engine runs the GLOBAL (Barnes–Hut) charge law. Requires the
  *  Charge capability itself — the range is a property OF charge, not a substitute
  *  for it, so a charge-off model can never resolve to global. */
-export function usesGlobalCharge(cfg: CenterBasedConfig | undefined | null): boolean {
+export function usesGlobalCharge(cfg: AgentSettings | undefined | null): boolean {
   return usesCharge(cfg) && chargeRangeOf(cfg) === 'global';
 }
 
@@ -268,7 +221,7 @@ export function chargeThetaOf(cfg: CenterBasedConfig | undefined | null): number
  *  LARGER edge only ever yields FEWER bins — so widening can never overflow it.
  *  (The reserve itself must NOT be widened: it is baked into the agent memory
  *  layout, so changing it would shift every offset past the hash region.) */
-export function chargeBinEdgeOf(cfg: CenterBasedConfig | undefined | null): number {
+export function chargeBinEdgeOf(cfg: AgentSettings | undefined | null): number {
   // C10: GLOBAL charge does not ride the stencil at all (the octree carries it),
   // so it must NOT widen the edge — the widening exists solely to make the pair
   // term complete, and in 3D the candidate count grows with the CUBE of the edge.
@@ -303,7 +256,7 @@ export interface ChargeParams {
    *  surfaces fold the identical constant and JS↔WASM bit-parity holds. */
   chargeTheta2: number;
 }
-export function chargeParamsOf(cfg: CenterBasedConfig | undefined | null): ChargeParams {
+export function chargeParamsOf(cfg: AgentSettings | undefined | null): ChargeParams {
   const on = usesCharge(cfg);
   const global = usesGlobalCharge(cfg);
   // The pair term runs for CUTOFF charge only.
@@ -344,34 +297,14 @@ export function layoutIterationsOf(cfg: CenterBasedConfig | undefined | null): n
   return Math.max(1, Math.min(MAX_LAYOUT_ITERATIONS, Math.floor(v)));
 }
 
-/** Resolve whether the engine runs its bond SPRINGS this model. Profile-aware:
- *  the Bonds capability drives it (`physics` = springs on, `data`/`off` = no
- *  springs — Data bonds are connectivity edges only), INDEPENDENTLY of the
- *  bonding-physics bundle. So the Bonds dropdown's Data-vs-Physics choice is a
- *  REAL behavioural distinction, not just a palette relabel. Legacy files without
- *  a profile fall back to `usesBondingPhysics` (byte-identical); the migration
- *  inference widens `bonds→physics` whenever the legacy bundle ran springs, so
- *  migrated files reproduce their old spring behaviour exactly. */
-export function usesEngineSprings(cfg: CenterBasedConfig | undefined | null): boolean {
-  if (cfg?.agentCapabilities) return cfg.agentCapabilities.bonds === 'physics';
-  return usesBondingPhysics(cfg);
+/** Do bonds pull like springs? Without that they are only edges (`'data'`). */
+export function usesEngineSprings(cfg: AgentSettings | undefined | null): boolean {
+  return cfg?.agentCapabilities.bonds === 'physics';
 }
 
-/** Resolve whether the engine runs its growth RAMP (radius → targetRadius) this
- *  model. Profile-aware: the Growth capability drives it, INDEPENDENTLY of the
- *  bonding-physics bundle — so ticking Growth + placing Set Target Radius actually
- *  ramps (previously the ramp was gated on `usesBondingPhysics`, so the node was a
- *  silent no-op without it). Legacy files without a profile fall back to
- *  `usesBondingPhysics` (byte-identical); the migration inference sets `growth`
- *  whenever the legacy bundle ramped (usesBondingPhysics ∧ growthRate>0).
- *  NON-byte-identical edge case (intended, matches NO shipped model): a legacy
- *  file with the engine OFF (`customForcesOnly`/`!useBondingPhysics`) BUT a
- *  positive `growthRate` AND a Set Target Radius node used to FREEZE the ramp
- *  (the node was a silent no-op); the inference now reads `growth=true` from the
- *  node, so it ramps — i.e. the previously-dead node starts working (the fix). */
-export function usesEngineGrowth(cfg: CenterBasedConfig | undefined | null): boolean {
-  if (cfg?.agentCapabilities) return !!cfg.agentCapabilities.growth;
-  return usesBondingPhysics(cfg);
+/** Does the engine grow agents, radius → targetRadius? */
+export function usesEngineGrowth(cfg: AgentSettings | undefined | null): boolean {
+  return !!cfg?.agentCapabilities.growth;
 }
 
 /** Resolve a numeric config field to its value or the engine default. */
@@ -387,28 +320,11 @@ export function cbNum(cfg: CenterBasedConfig | undefined | null, key: CenterBase
  *  charged-particle case — agents with no bonds): the bond regions then collapse
  *  to zero bytes. Floors at 0, NOT 1, so a model that wants no bonds allocates
  *  no bond store. (The WebGPU agent layout already floors at 0 independently.) */
-export function resolveMaxBonds(cfg: CenterBasedConfig | undefined | null): number {
-  // Agent Capability Profiles (STEP 3): the Bonds capability is AUTHORITATIVE for
-  // the ragged bond store. `bonds === 'off'` drops it to zero bytes regardless of
-  // the config's `maxBonds` ceiling — the memory gate, riding the already-tested
-  // maxBonds=0 code path (pure-force models). The profile is inferred + seeded on
-  // load (`migrateAgentCapabilities`), so every model has a consistent value; a
-  // config without a profile (mid-migration / hand-edited) keeps its full ceiling
-  // (a safe superset — the bond store is allocated but unused). Because the bond
-  // arrays are RAGGED (`maxAgents·maxBonds`), the compiled per-agent code loops
-  // `b < bondCount[idx]` (= 0 when no bonds form) and never indexes the 0-length
-  // store, so this is byte-identical output for any model that forms no bonds.
-  //
-  // SAFETY NET (self-review): the store is dropped to 0 only when NO bonds are
-  // intended — the profile's Bonds is off AND the engine's auto-bond won't form
-  // any (`useBondingPhysics` + `autoBond`). Without the auto-bond clause a user who
-  // turns on the legacy "Use bonding physics" + "Auto-bond" checkboxes while the
-  // (separately-edited) profile still reads `bonds: 'off'` would get 0 → auto-bond
-  // SILENTLY never fires. A collision-only physics model (soft-sphere, no auto-bond,
-  // no bond nodes) still gets the memory win (bonds off + autoBond false).
-  const bondsIntended = cfg?.agentCapabilities?.bonds !== 'off'
-    || (usesBondingPhysics(cfg) && !!cfg?.autoBond);
-  if (!bondsIntended) return 0;
+export function resolveMaxBonds(cfg: AgentSettings | undefined | null): number {
+  // Because the bond arrays are RAGGED (`maxAgents·maxBonds`), the compiled per-agent code loops
+  // `b < bondCount[idx]` (= 0 when no bonds form) and never indexes the 0-length store, so
+  // whether it is there makes no difference in the code of a model that forms no bonds.
+  if (cfg?.agentCapabilities.bonds === 'off') return 0;
   return Math.max(0, Math.floor(cbNum(cfg, 'maxBonds')));
 }
 

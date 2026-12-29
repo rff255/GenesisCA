@@ -1,4 +1,4 @@
-import type { CAModel, CenterBasedConfig } from './types';
+import type { CAModel } from './types';
 import { CENTER_BASED_DEFAULTS, cbNum } from './centerBased';
 import { AGENT_SEARCH_TYPES } from '../modeler/vpl/compiler/agentHashWalk';
 import { DENSITY_RADIUS_HANDLE as RADIUS, densityRadiusInlineActive } from '../modeler/vpl/compiler/densityExpand';
@@ -27,6 +27,7 @@ export interface AgentSearch {
 }
 
 function findSearches(model: CAModel): AgentSearch[] {
+  if (!model.topologyMode?.agents) return [];
   const radiusOf = ({ config, from }: RunningNode): Pick<AgentSearch, 'radius' | 'attributeId'> => {
     const wire = from(RADIUS);
     if (!wire?.node) return known(config._port_radius, 5);
@@ -83,10 +84,3 @@ export function searchReach(model: CAModel): number {
 /** What the bins are made for: the reach of the rules, or the number of an old file. */
 export const binReach = (model: CAModel): number =>
   (model.centerBased?.searchBins === 'auto' ? searchReach(model) : cbNum(model.centerBased, 'neighbourQueryRadius'));
-
-/** The settings as they are written into a file. An app from before `searchBins` only finds
- *  what is within the number, so it gets the reach of the rules; this one never reads it. */
-export function centerBasedForFile(model: CAModel): CenterBasedConfig | undefined {
-  const cfg = model.centerBased;
-  return cfg?.searchBins !== 'auto' ? cfg : { ...cfg, neighbourQueryRadius: searchReach(model) || CENTER_BASED_DEFAULTS.neighbourQueryRadius };
-}

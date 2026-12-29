@@ -19,6 +19,7 @@
  *  even on a coincidental id-string clash. */
 
 import type { Attribute, CAModel } from './types';
+import { settingsOf } from './agentSettings';
 import { resolveMaxBonds } from './centerBased';
 
 /** Cell attributes — the lattice CA state + the field substrate. Byte-identical
@@ -45,18 +46,21 @@ export const BOND_ATTRIBUTE_TYPES: readonly string[] = ['bool', 'integer', 'floa
  *  worker's store specs, and the WASM emitters.
  *
  *  TWO filters, and both must be applied EVERYWHERE or the mirrors desync:
- *    1. `resolveMaxBonds(centerBased) === 0` (the Bonds capability off) ⇒ EMPTY —
+ *    1. `resolveMaxBonds(settingsOf(model)) === 0` (no bonds) ⇒ EMPTY —
  *       a bonds-off model has no bond store, so it must allocate zero
  *       bond-attribute bytes and emit no ABI fields.
  *    2. only `BOND_ATTRIBUTE_TYPES` survive — a hand-edited file naming e.g. a
  *       `vector` bond attribute is skipped rather than allocating a shape no
  *       target can read.
- *
- *  (`centerBased.ts` imports nothing from here, so this edge is acyclic.) */
+ */
 export function bondAttrsOf(model: CAModel): Attribute[] {
-  if (resolveMaxBonds(model.centerBased) <= 0) return [];
-  return (model.bondAttributes ?? []).filter(a => BOND_ATTRIBUTE_TYPES.includes(a.type));
+  return resolveMaxBonds(settingsOf(model)) > 0 ? declaredBondAttrs(model) : [];
 }
+
+/** The bond attributes that the model declares, whether or not any bond has memory for them.
+ *  For the editor; everything that compiles or runs needs `bondAttrsOf`. */
+export const declaredBondAttrs = (model: CAModel): Attribute[] =>
+  (model.bondAttributes ?? []).filter(a => BOND_ATTRIBUTE_TYPES.includes(a.type));
 
 /** Cell attributes agents may READ via the field bridge (Sample Field / Field
  *  Gradient / Read Cells Under). Drives the `_field_<id>` channel — threaded only

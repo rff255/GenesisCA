@@ -14,7 +14,7 @@ import { MODEL_ELEMENT_DRAG_MIME } from '../vpl/modelElementDrag';
 import type { ModelElementDragPayload } from '../vpl/modelElementDrag';
 import { setCurrentModelElementDrag, subscribeActiveGraphKind, getActiveGraphKind } from '../vpl/graphState';
 import { typeDisplayName, typeBadgeLabel } from '../../model/typeLabels';
-import { resolveMaxBonds } from '../../model/centerBased';
+import { offeredProfile } from '../../model/agentSettings';
 import { vectorDimsForModel, vectorComponentLabels } from '../vpl/compiler/vectorAttr';
 import { NumberField, InlineNumberInput } from '../vpl/widgets/InlineWidgets';
 import { ownerLabel, siblingsOf } from '../../model/diagramEdits';
@@ -290,9 +290,9 @@ export function AttributesPanelContent({ mode = 'list' }: PanelContentProps = {}
 
   const agentAttrList = model.agentAttributes ?? [];
   // Bond attributes are AGENT-ONLY and meaningless without bonds — the section is
-  // shown on the Agents sub-tab of a model whose Bonds capability is on.
+  // shown on the Agents sub-tab, unless bonds are fixed to none by hand.
   const bondAttrList = model.bondAttributes ?? [];
-  const bondsOn = agentMode && resolveMaxBonds(model.centerBased) > 0;
+  const bondsOn = agentMode && offeredProfile(model).bonds !== 'off';
   // The PRIMARY list (top section): agent attrs on the Agents tab, cell attrs
   // otherwise. The Model Attributes section (below) is shared in both.
   // Those that belong to states follow the shared ones, each under its owner.

@@ -16,10 +16,7 @@ const agents: Partial<CAModel> = {
   agentAttributes: [energy, mood],
   centerBased: {
     ...defaultCenterBasedConfig(), enabled: true, maxBonds: 8,
-    agentCapabilities: {
-      motion: 'force', body: true, collision: 'soft', charge: 'off', bonds: 'physics', autoBond: false, growth: true, division: true, lifespan: true,
-      populationBirth: true, populationDeath: true, sensing: true, orientation: true, sensingHeadingSource: 'velocity', fieldCoupling: true, appearance: true,
-    },
+    choices: { collision: 'soft', springs: true },
   },
 };
 
@@ -224,9 +221,9 @@ export const motion: Topic = {
     <table>
       <tbody>
         <tr><td><Ui>Collision</Ui></td><td>Keeps them apart. <b>Soft-sphere</b>: they push each other softly, like cells. <b>Positional</b>: they never overlap, like billiard balls.</td></tr>
-        <tr><td><Ui>Adhesion</Ui></td><td>Those close by stick a little.</td></tr>
+        <tr><td><Ui>Attraction</Ui></td><td>Those close by stick a little.</td></tr>
         <tr><td><b>Bonds</b> as springs</td><td>See <To topic="bonds">Bonds and networks</To>.</td></tr>
-        <tr><td><Ui>Charge (long-range)</Ui></td><td>All push each other over a distance. This spreads a network out, so that you can see it.</td></tr>
+        <tr><td><Ui>Charge</Ui></td><td>All push each other over a distance. This spreads a network out, so that you can see it.</td></tr>
       </tbody>
     </table>
     <More title="A network that collapses into a blob">

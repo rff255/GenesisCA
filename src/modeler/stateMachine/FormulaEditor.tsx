@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ArrowCheck, Attribute, CAModel, DiagramArrow, DiagramInput, DiagramTest, Indicator } from '../../model/types';
 import { isThere, setCheck, siblingsOf, subjectOf, type Subject } from '../../model/diagramEdits';
 import { automaticName, changeInput, firstCondition, inputText, OPERATORS, renameInput, unusedInputs, wordProblem } from '../../model/diagramText';
-import { resolveMaxBonds } from '../../model/centerBased';
+import { offeredProfile } from '../../model/agentSettings';
 import { categoryChoice, indicatorReadBlocker } from '../../model/indicatorCategory';
 import { formulaProblem } from '../vpl/compiler/stateMachines';
 import { NumberField } from '../vpl/widgets/InlineWidgets';
@@ -109,7 +109,7 @@ function kindsFor(model: CAModel, subject: Subject): Array<{ kind: Kind; text: s
     { kind: 'random', text: 'Random number' },
     ...(subject === 'model' ? [] : subject === 'agent' ? [
       { kind: 'agentCount' as const, text: 'Count of nearby agents' },
-      { kind: 'bonded' as const, text: 'Count of bonded agents', off: resolveMaxBonds(model.centerBased) > 0 ? undefined : model.centerBased?.agentCapabilities?.bonds === 'off' ? 'bonds are off' : 'Max bonds is 0' },
+      { kind: 'bonded' as const, text: 'Count of bonded agents', off: offeredProfile(model).bonds === 'off' ? 'bonds are off in Properties' : undefined },
     ] : [{ kind: 'neighborCount' as const, text: 'Count of neighbors', off: model.neighborhoods.length ? undefined : 'there is no neighborhood' }]),
     { kind: 'state', text: 'Is in state' },
   ];

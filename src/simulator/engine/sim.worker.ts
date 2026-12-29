@@ -29,12 +29,12 @@ import { subAttrInfo, ownersMatch } from '../../modeler/vpl/compiler/subAttribut
 import { hashBinOf } from './hashBin';
 import { buildActiveOffsets, createActiveSet, rebuildActiveSet, applyTransition, compactActiveSet, type ActiveSet } from './activeSet';
 import { packNI, packNI3 } from '../../modeler/vpl/compiler/niCodec';
-import type { Attribute, CenterBasedConfig, SkipIsolatedEmptyConfig } from '../../model/types';
+import type { AgentSettings, Attribute, SkipIsolatedEmptyConfig } from '../../model/types';
 import type { RuleUse } from '../../modeler/vpl/compiler/graphScans';
 import { measureCells, planRuleMeasures, RuleSums, type RuleMeasure } from './ruleValues';
 import { countAlong, countLinked } from './linkedCounts';
 import { linkedSource } from '../../model/indicatorSource';
-import { cbNum, usesBondingPhysics, usesSoftCollision, usesPositionalCollision, usesEngineSprings, usesEngineGrowth, chargeBinEdgeOf, chargeParamsOf, usesGlobalCharge, layoutIterationsOf, effectiveAgentDt, legacyPhysicsFlagsInEffect } from '../../model/centerBased';
+import { cbNum, usesBondingPhysics, usesSoftCollision, usesPositionalCollision, usesEngineSprings, usesEngineGrowth, chargeBinEdgeOf, chargeParamsOf, usesGlobalCharge, layoutIterationsOf, effectiveAgentDt } from '../../model/centerBased';
 import { normalizeFieldGates, ALL_FIELD_GATES_ON, motionModeCode, type AgentFieldGates } from '../../model/agentFieldGating';
 // C1 — the MODEL-derivable half of residency eligibility, shared with the
 // Properties compatibility readout so the engine and the explanation agree.
@@ -265,7 +265,7 @@ interface InitMsg {
    *  the worker skips the cell step + the neighbour-index tables so a large grid
    *  costs nothing (the agent loop is the only simulation). */
   gridCells?: boolean;
-  centerBased?: CenterBasedConfig;
+  centerBased?: AgentSettings;
   /** How far the rules look for agents (`searchReach`): the size of the bins from the next start of a run on. */
   agentSearchReach?: number;
   /** Compiled agent rule-graph functions (Bond-Graph Agents, JS-only v1).
@@ -432,7 +432,7 @@ interface PaintManualMsg {
   activeViewer: string;
 }
 interface ResetMsg { type: 'reset'; activeViewer: string; reqId?: number }
-interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmMinPages?: number; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentSearchReach?: number; agentUsesField?: boolean; agentUsesDensity?: boolean; ruleUse?: RuleUse; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
+interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmMinPages?: number; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: AgentSettings; agentSearchReach?: number; agentUsesField?: boolean; agentUsesDensity?: boolean; ruleUse?: RuleUse; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
 interface UpdateLookupTableMsg {
   type: 'updateLookupTable';
   attrId: string;
@@ -927,25 +927,6 @@ setSharedGpuLostHandler(why => {
   self.postMessage({ type: 'agentRenderStatus', active: false });
 });
 
-/** C6 (P5) — announce ONCE per worker that this model reached the engine without
- *  an Agent Capability Profile, so the legacy `customForcesOnly` /
- *  `useBondingPhysics` flags decided its physics. Every model loaded through the
- *  app is migrated (`LOAD_MODEL` → `migrateAgentCapabilities`) and re-saved with an
- *  explicit profile, so this only fires for a hand-edited / script-built file.
- *  Pure observation — `legacyPhysicsFlagsInEffect` reads the same fields the
- *  resolvers branch on and changes no resolution. */
-let legacyPhysicsNoticeSent = false;
-function checkLegacyPhysicsFlags(): void {
-  if (legacyPhysicsNoticeSent) return;
-  if (!agentsEnabled || !legacyPhysicsFlagsInEffect(centerBasedConfig)) return;
-  legacyPhysicsNoticeSent = true;
-  postFallback(
-    '[agents] legacy physics flags in effect — this model has no Agent Capability Profile, '
-    + 'so collision / bond springs / growth are resolved from the old customForcesOnly / '
-    + 'useBondingPhysics fields. Re-save the model to bake the profile.',
-  );
-}
-
 /** "Skip Isolated Empty Cells" observability — the live active-cell count.
  *  `undefined` = the feature is off. `-1` = configured but NOT engaged (invalid
  *  config / excluded combination / the WebGPU target, whose GPU dispatch runs the
@@ -1217,7 +1198,7 @@ let agentGraphResidencyClean = false;
  *  init / reset / loadState) — the next resident batch re-uploads the SoA;
  *  otherwise the batch runs on the GPU-resident state with ZERO uploads. */
 let agentGpuUploadPending = true;
-let centerBasedConfig: CenterBasedConfig | null = null;
+let centerBasedConfig: AgentSettings | null = null;
 /** Compiled agent behaviour function (runs once per agent each generation).
  *  Null until the agent compile path ships it (PR-A2.5/A3). */
 let agentBehaviourFn: Function | null = null;
@@ -2516,12 +2497,7 @@ function runAgentStep(): void {
   const s = agentStore;
   if (!s) return;
   const cfg = centerBasedConfig;
-  // "Use bonding physics" master toggle (req 10): when OFF, the engine applies NO
-  // built-in forces ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â no soft-sphere repulsion/adhesion, no bond springs, no growth
-  // ramp, no auto-bond ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â so agents move only by graph-authored Apply Force / Set
-  // Velocity. Resolved with the customForcesOnly back-compat fallback so legacy
-  // files are byte-identical (their bonding-physics models keep all four; their
-  // custom-force models never used springs/growth/auto-bond anyway).
+  // Attraction, a choice of its own. Collision, springs and growth have theirs below.
   // C9 / STEP 6 -- THE MOTION MODE. `force` (the default, and every legacy file)
   // is the historical engine, byte-for-byte. `velocity` integrates the velocity
   // the graph SET but seeds no engine forces. `static` moves nothing: the force
@@ -2812,7 +2788,7 @@ function runAgentStep(): void {
     }
 
     // Single neighbour pass: graph-authored force (forceX/Y[/Z] from Apply Force) +
-    // soft-sphere repulsion/adhesion (unless customForcesOnly) + bond springs +
+    // soft-sphere repulsion/adhesion (as chosen) + bond springs +
     // density (for next step), integrated into the xNext/yNext[/zNext] double-buffer.
     // Branched on `is3d` ONCE (not per-line): the 2D else-branch is the EXACT
     // current code, verbatim (the grid's literal-verbatim-2D-fast-path lesson ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â a
@@ -3027,7 +3003,7 @@ function runAgentStep(): void {
         let fx = s.forceX[i]!, fy = s.forceY[i]!, dens = 0;
 
         // --- neighbour pass: always counts density; applies soft-sphere force only
-        // when engineForces (customForcesOnly skips the built-in repulsion) ---
+        // when engineForces ---
         if (doScan && hash) {
           const nBinsX = hash.nBinsX, nBinsY = hash.nBinsY;
           const binStart = hash.binStart, binAgents = hash.binAgents;
@@ -3252,7 +3228,7 @@ function runAgentStep(): void {
  *  GPU dispatch sites (the per-gen path and the resident batch) spread into their
  *  `uploadAgentForceControl` call. One helper so the two can never disagree about
  *  whether charge is on or what its constants are. */
-function chargeDispatchFields(cfg: CenterBasedConfig | null): { doCharge: number; chargeK: number; chargeMaxD2: number; chargeMinC: number; chargeGlobal: number; chargeTheta2: number } {
+function chargeDispatchFields(cfg: AgentSettings | null): { doCharge: number; chargeK: number; chargeMaxD2: number; chargeMinC: number; chargeGlobal: number; chargeTheta2: number } {
   const c = chargeParamsOf(cfg);
   // C10 - `chargeGlobal` selects the LAW; `treeNodeCount` is supplied per dispatch
   // by the caller (it depends on the tree actually built + uploaded this step, so
@@ -8570,7 +8546,6 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       agentGraphResidencyClean = !!msg.agentResidencyClean;
       centerBasedConfig = msg.centerBased ?? null;
       agentSearchReach = msg.agentSearchReach ?? 0;
-      checkLegacyPhysicsFlags();   // C6 (P5) — one-time per worker
       agentColorViewer = msg.agentColorViewer || '';
       hasAgentSprites = !!msg.agentHasSprites;
       agentBondReqSlots = Math.max(1, Math.floor(msg.agentBondReqSlots ?? 1));
@@ -9529,7 +9504,6 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         const rc = msg as RecompileMsg;
         if (rc.centerBased) centerBasedConfig = rc.centerBased;
         if (rc.agentSearchReach !== undefined) agentSearchReach = rc.agentSearchReach;
-        checkLegacyPhysicsFlags();   // C6 (P5) — one-time per worker
         if (rc.agentUsesField !== undefined) agentUsesField = !!rc.agentUsesField;
         if (rc.agentUsesDensity !== undefined) agentUsesDensity = !!rc.agentUsesDensity;
         if (rc.ruleUse) { ruleUse = rc.ruleUse; setupRuleUse(indicatorsList); }

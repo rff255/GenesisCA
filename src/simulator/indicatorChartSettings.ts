@@ -1,4 +1,5 @@
 import type { CAModel, Indicator, IndicatorChartSettings } from '../model/types';
+import { settingsOf } from '../model/agentSettings';
 import { resolveMaxBonds } from '../model/centerBased';
 import { linkedAttributeOf } from '../model/indicatorSource';
 import { degreeHistogramKeys, isGraphFrequencyMetric, type GraphMetric } from './engine/graphMetrics';
@@ -20,7 +21,7 @@ export function designTimeSeriesKeys(ind: Indicator, model: CAModel): string[] {
   // unlike numeric linked-frequency buckets).
   if (ind.kind === 'graph') {
     return isGraphFrequencyMetric((ind.graphMetric ?? 'nodeCount') as GraphMetric)
-      ? degreeHistogramKeys(resolveMaxBonds(model.centerBased))
+      ? degreeHistogramKeys(resolveMaxBonds(settingsOf(model)))
       : [SCALAR_SERIES_KEY];
   }
   if (ind.linkedAggregation === 'total') return [SCALAR_SERIES_KEY];

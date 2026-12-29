@@ -241,7 +241,8 @@ genesis-ca/
 │   │   ├── archetypes.ts             # C7 (P6): MODEL_ARCHETYPES + buildArchetypeModel — the New-model seeds (pure)
 │   │   ├── gpuAvailability.ts        # Is there a graphics card for WebGPU on this computer? Asked at the start, corrected by the worker
 │   │   ├── useGpuHere.ts             # The same for React components
-│   │   ├── agentCapabilities.ts      # Agent Capability Profiles: presets + dependency closure + node→capability table + usage-widened migration inference + footprint estimate (the single source of truth)
+│   │   ├── agentCapabilities.ts      # What each agent node needs; a stored profile completed and made to fit; the bytes per agent
+│   │   ├── agentSettings.ts          # The settings of the agents that follow from the rules, with the reasons; settled for compilers and worker; to and from a file
 │   │   ├── fileOperations.ts         # .gcaproj save/load/download + .gcastate serialization
 │   │   ├── agentTypeRemovalMigration.ts # Strips the removed built-in agent `type` from legacy files (setAgentType nodes, createAgent _port_type, behaviourStep myType edges); wired into LOAD_MODEL + macroImport + the dev harness
 │   │   ├── schema.ts
@@ -278,6 +279,7 @@ genesis-ca/
 │   ├── verify-nearby-in-events.mjs   # Nearby agents asked for in a Division Event and an agent Input Mapping: the real worker against a loop over all agents, JS + WASM, sync/async, 2D/3D, torus/bounded; source-mutation controls
 │   ├── verify-neighbor-search.mjs    # Agents find every neighbor for every radius: the real worker on JS / WASM / WebGPU against a plain loop, bins of every size, torus, moves, births, colors, trace, forces (also after a rule moved agents); source-mutation controls per engine; --write <file> for the page
 │   ├── neighbor-search-gpu-page.mjs  # On a real card, in a page of the dev server, one sitting: the search, full lists, and what reading back costs Particle Life
+│   ├── verify-agent-settings.mjs     # The settings of the agents that follow from the rules (agentSettings.ts), by hand and in files; source-mutation controls
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
 │   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card

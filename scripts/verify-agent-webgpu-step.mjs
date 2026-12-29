@@ -302,7 +302,7 @@ const CONTROLS = [
   breaks('across the edge in depth', 'B', FORCE, 'if (bdz > hD) { bdz = bdz - fc.fieldD; }', 'if (false) { }'),
   breaks('no depth in the distance', 'B', FORCE, "' + bdz * bdz'", "''"),
   breaks('two agents on one spot', 'B', FORCE, 'if (bd > 0.0) {', 'if (true) {'),
-  breaks('bonds that only connect pull too', 'B', SHADER, 'usesEngineSprings(model.centerBased) ? maxBonds : 0', 'maxBonds'),
+  breaks('bonds that only connect pull too', 'B', SHADER, 'usesEngineSprings(settingsOf(model)) ? maxBonds : 0', 'maxBonds'),
 ];
 
 async function run(M, only) {

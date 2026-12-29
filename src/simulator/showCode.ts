@@ -49,6 +49,7 @@ import {
   chargeGlobalMaxDistOf, chargeBinEdgeOf, chargeThetaOf, chargeRangeOf,
   layoutIterationsOf,
 } from '../model/centerBased';
+import { settingsOf } from '../model/agentSettings';
 import { agentMotionMode, motionIntegrates, motionAppliesForces, resolveAgentFieldGates } from '../model/agentFieldGating';
 
 // ---------------------------------------------------------------------------
@@ -650,7 +651,7 @@ function sectionVariegation(model: CAModel): string {
 
 function sectionAgents(model: CAModel): string {
   if (!isAgentModel(model)) return '';
-  const cfg = model.centerBased;
+  const cfg = settingsOf(model);
   const dt = effectiveAgentDt(cfg);
   const maxBonds = resolveMaxBonds(cfg);
   const charge = usesCharge(cfg);
@@ -674,7 +675,7 @@ function sectionAgents(model: CAModel): string {
     ['search radius (bins)', `${num(binReach(model))}  (${cfg?.searchBins === 'auto' ? 'the largest of the rules' : 'the number in the file'}; only about speed)`],
     ['interaction range', num(cbNum(cfg, 'interactionRange')) + ' x contact distance'],
     ['repulsion mu_R', num(cbNum(cfg, 'repulsionStiffness'))],
-    ['adhesion mu_A', num(cbNum(cfg, 'adhesionStiffness'))],
+    ['attraction mu_A', num(cbNum(cfg, 'adhesionStiffness'))],
   ];
   if (charge) {
     rows.push(['charge', `k = ${num(chargeStrengthOf(cfg))}, range = ${chargeRangeOf(cfg)}` +
@@ -913,7 +914,7 @@ function sectionDriver(model: CAModel, result: CompileResult): string {
 }
 
 function sectionAgentDriver(model: CAModel): string {
-  const cfg = model.centerBased;
+  const cfg = settingsOf(model);
   const iters = layoutIterationsOf(cfg);
   const soft = usesSoftCollision(cfg);
   const springs = usesEngineSprings(cfg);

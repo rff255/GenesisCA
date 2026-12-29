@@ -1,6 +1,6 @@
 # Verification harnesses (`scripts/*.mjs`)
 
-> Area doc for **GenesisCA**. The project's regression net: 89 Node harnesses that run the SHIPPED
+> Area doc for **GenesisCA**. The project's regression net: 88 Node harnesses that run the SHIPPED
 > modules (esbuild-bundled where needed) rather than re-implementations. Generated from the script
 > headers on 2026-09-06 — regenerate rather than hand-editing when scripts are added.
 >
@@ -62,6 +62,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `verify-nearby-in-events.mjs` | NEARBY AGENTS OUTSIDE THE AGENTS' STEP — in a Division Event and while painting, both daughters and agents that were moved are found where they are now. |
 | `verify-neighbor-search.mjs` | AGENTS FIND EVERY NEIGHBOR, FOR EVERY RADIUS — Nearby, In View (also its list) and Hemifield (counts and lists), Census, Density, in the real worker on JS, WebAssembly and WebGPU, against a plain loop: a radius per agent, larger and smaller than the bins, negative, not a number, around and outside a torus, 2D and 3D; after a rule moved agents; newborns; colors; the Rule Trace; forces equal to all pairs, and action equal to reaction; the forces after a rule that moved or enlarged agents, against the same step added up by hand (bins, charge, density, hard collision, several rounds of forces and what is near in each, whole batches). Bins of another size give the same result, and a run takes a new size only when it starts (`sizes`). The controls take one thing out per engine. On a real card: `neighbor-search-gpu-page.mjs`. |
 | `verify-search-radii.mjs` | HOW FAR A MODEL'S RULES LOOK FOR AGENTS, as `searchRadii.ts` knows it — where a radius can come from, every node that searches, each event, macros per use, formulas and graphs of a state diagram (also while it has an error), where each search is found; the mark in new files, old files as they were, the number for older apps. |
+| `verify-agent-settings.mjs` | WHAT THE SETTINGS OF THE AGENTS FOLLOW FROM, as `agentSettings.ts` knows it — each kind of node that needs force, velocity, bonds, growth or age, and the physics that does; inside a state diagram, also with an error in it; by hand; saved and loaded (the same text the second time), old files with a whole profile, a part of one or none; the included models; what memory it takes. Source-mutation controls. **Run after** changing agentSettings.ts, agentCapabilities.ts, ruleScan.ts or the field gates. |
 | `verify-app-search-row.mjs` | THE ROW *NEIGHBOR SEARCH* IN THE REAL APP, in a browser without a window and without a graphics card — what it says for each kind of model, the warning, and that its link opens the right place and selects the node or arrow, in Live too. `--pictures <folder>` takes a picture of each. |
 | `verify-app-unfinished-rule.mjs` | AN ERROR IN THE RULES DOES NOT COST THE RUN, in the real app, in a browser without a window and without a graphics card — an empty arrow or half a formula, in Live and in the background; nothing reaches the worker meanwhile, whatever else is edited; Reset; one layer with an error; the repair is one step; a table changed in the simulator; a file that comes with an error; Show Code and the Overseer. |
 | `verify-full-lists.mjs` | A LIST OF AGENTS THAT IS FULL ON THE CARD — the worker goes on in JavaScript with the numbers of a run that was there from the start: each node that makes a list, exactly 2,048 and one more, in the first generation, inside and later in a batch, 2D and 3D, the picture and who makes its colors; bonds, events, indicators, stop events and cells beside it; pause, Reset, brush and slider in the middle; the card again after Reset, a loaded state, an edit and in an experiment. Sections run alone (`--section`). |
@@ -97,7 +98,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | script | what it holds |
 |---|---|
 | `test-agent-abi.mjs` | STEP 0 verification for the shared agent-ABI descriptor: prove that |
-| `test-agent-capabilities.mjs` | STEP 1 verification for Agent Capability Profiles: preset closure-stability + |
+| `test-agent-capabilities.mjs` | What each agent node needs, a stored profile that is made to fit, and the bytes per agent. |
 | `test-agent-sprite-webgpu.mjs` | Set Agent Sprite on the WebGPU agent target — verification. |
 | `test-archetypes.mjs` | C7 (P6) — MODEL ARCHETYPE gate. |
 | `test-asc-import.mjs` | Esri ASCII grid (.asc) import / export verification. |

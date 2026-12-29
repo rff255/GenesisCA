@@ -36,7 +36,7 @@ function minPairDist(s, W, H, D, is3d) {
 
 function run(is3d, torus) {
   const W = 30, H = 30, D = is3d ? 30 : 1;
-  const cfg = { maxAgents: 200, worldWidth: W, worldHeight: H, worldDepth: D, defaultRadius: R };
+  const cfg = { maxAgents: 200, worldWidth: W, worldHeight: H, worldDepth: D, defaultRadius: R, agentCapabilities: { bonds: 'off' } };
   const s = createAgentStore(cfg, []); s.worldDepth = D; s.dt = 0.1;
   // seed 48 agents heavily overlapping in a tight blob centred in the world
   let seed = 20240706; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
@@ -70,7 +70,7 @@ run(true, false);
 // not the seed spacing, that separates).
 {
   const W = 30, H = 30;
-  const cfg = { maxAgents: 200, worldWidth: W, worldHeight: H, worldDepth: 1, defaultRadius: R };
+  const cfg = { maxAgents: 200, worldWidth: W, worldHeight: H, worldDepth: 1, defaultRadius: R, agentCapabilities: { bonds: 'off' } };
   const s = createAgentStore(cfg, []); s.worldDepth = 1;
   let seed = 20240706; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   const specs = []; for (let i = 0; i < 48; i++) specs.push({ x: W / 2 + (rnd() - 0.5) * 2, y: H / 2 + (rnd() - 0.5) * 2, radius: R });
@@ -90,7 +90,7 @@ run(true, false);
 // with the same seed must project BIT-IDENTICALLY (no separate WASM impl to drift).
 {
   const W = 30, H = 30, D = 1;
-  const cfg = { maxAgents: 200, worldWidth: W, worldHeight: H, worldDepth: D, defaultRadius: R };
+  const cfg = { maxAgents: 200, worldWidth: W, worldHeight: H, worldDepth: D, defaultRadius: R, agentCapabilities: { bonds: 'off' } };
   const reserve = computeAgentMaxHashBins(W, H, D, 1.5, R, 5.0);
   const mkSeeded = (wasmBacked) => {
     const s = wasmBacked

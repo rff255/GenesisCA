@@ -1,13 +1,12 @@
 import { EMPTY_MODEL } from './defaultModel';
-import { defaultCenterBasedConfig, CENTER_BASED_DEFAULTS } from './centerBased';
-import { AGENT_PRESETS, computeCapabilityClosure } from './agentCapabilities';
-import type { AgentCapabilities, CAModel, CenterBasedConfig, ReproducibilityContract } from './types';
+import { defaultCenterBasedConfig } from './centerBased';
+import type { AgentChoices, CAModel, CenterBasedConfig, ReproducibilityContract } from './types';
 
 /** ---------------------------------------------------------------------------
  *  MODEL ARCHETYPES (C7 / proposal P6) — "navigable by intent".
  *
  *  `File ▾ → New` opens a chooser whose cards each SEED a coherent starting
- *  point: topology + dimension + the agent capability profile + the engine
+ *  point: topology + dimension + the physics of the agents + the engine
  *  intent + the reproducibility contract. Every seeded field is an ordinary
  *  model property the user edits afterwards in the panel it belongs to — this
  *  is a SEED, not a wizard, and it introduces NO new schema.
@@ -31,30 +30,6 @@ export interface ModelArchetype {
   /** Short chips under the description (topology / paradigm / contract). */
   tags: string[];
 }
-
-/** The GRA capability profile, DERIVED FROM THE SHIPPED FLAGSHIPS rather than
- *  from a named preset.
- *
- *  The runbook suggested `AGENT_PRESETS.socialGraph` ("or the closest bonds-data
- *  profile"), but the audit says otherwise: both shipped graph-rewriting models
- *  (`SDCA — Couplers and Decouplers`, and `Cubic GRA` before it was retired
- *  from the library) run
- *  `motion:force · body · collision:soft · bonds:physics · charge:ON · sensing`,
- *  and NOT `division` (their triangle split is Create Agent + Rewire, not Divide
- *  Agent). `socialGraph` is `static / no body / bonds:data / charge:off`, i.e. it
- *  has NO layout at all — a graph seeded from it renders as a pile and the whole
- *  long-range charge force (the thing that unfolds a grown graph) is switched
- *  off. No shipped GRA model uses it.
- *
- *  This profile deep-equals no named preset, so the Properties preset chip reads
- *  "Custom" — which is exactly what the two shipped flagships read today. */
-export const GRA_PROFILE: AgentCapabilities = computeCapabilityClosure({
-  motion: 'force', body: true, collision: 'soft', bonds: 'physics', charge: 'on',
-  autoBond: false, growth: false, division: false, lifespan: false,
-  populationBirth: true, populationDeath: false, sensing: true,
-  sensingHeadingSource: 'velocity', orientation: false, fieldCoupling: false,
-  appearance: true,
-});
 
 export const MODEL_ARCHETYPES: ModelArchetype[] = [
   {
@@ -104,48 +79,45 @@ export const MODEL_ARCHETYPES: ModelArchetype[] = [
  *  bond into, the charge that unfolds a graph). Everything else stays at the
  *  engine defaults so the seeded surface is small and defensible. */
 interface AgentSeed {
-  profile: AgentCapabilities;
+  /** The physics that is on. The rest follows from the rules. */
+  choices: AgentChoices;
   /** Agent world = the grid frame, 1:1 (Decision D-FIELD). */
   world: { w: number; h: number };
   maxAgents: number;
   seedCount: number;
   seedPattern: 'compact' | 'scatter';
   defaultRadius: number;
-  /** Only for bonded archetypes — `resolveMaxBonds` returns 0 when the ceiling is
-   *  0 even if the profile says `bonds: 'physics'`, so a bonded archetype that
-   *  left `defaultCenterBasedConfig()`'s 0 in place would silently have no bond
-   *  store. */
-  maxBonds?: number;
   autoBond?: boolean;
 }
 
 const AGENT_SEEDS: Partial<Record<ArchetypeId, AgentSeed>> = {
   particles: {
-    profile: AGENT_PRESETS.particle,
+    choices: { collision: 'soft' },
     world: { w: 120, h: 120 }, maxAgents: 1000, seedCount: 300,
     seedPattern: 'scatter', defaultRadius: 1,
   },
   flocking: {
-    profile: AGENT_PRESETS.boids,
+    choices: {},
     world: { w: 120, h: 120 }, maxAgents: 600, seedCount: 260,
     seedPattern: 'scatter', defaultRadius: 1,
   },
   tissue: {
-    profile: AGENT_PRESETS.morphogenesis,
+    choices: { collision: 'soft', springs: true },
     world: { w: 100, h: 100 }, maxAgents: 1500, seedCount: 12,
     seedPattern: 'compact', defaultRadius: 1.6,
-    maxBonds: CENTER_BASED_DEFAULTS.maxBonds, autoBond: true,
+    autoBond: true,
   },
   gra: {
-    profile: GRA_PROFILE,
+    // Springs and charge lay the graph out, or it would be a pile.
+    choices: { collision: 'soft', charge: true, springs: true },
     world: { w: 200, h: 200 }, maxAgents: 2000, seedCount: 4,
     seedPattern: 'compact', defaultRadius: 1.5,
     // Auto-bond is deliberately OFF: a GRA forms bonds BY RULE, and forming them
     // by distance instead would fight the rule (and make geometry feed topology).
-    maxBonds: CENTER_BASED_DEFAULTS.maxBonds, autoBond: false,
+    autoBond: false,
   },
   caOnAgents: {
-    profile: AGENT_PRESETS.caOnAgents,
+    choices: {},
     world: { w: 60, h: 60 }, maxAgents: 1040, seedCount: 256,
     seedPattern: 'compact', defaultRadius: 0.45,
   },
@@ -157,15 +129,6 @@ const AGENT_SEEDS: Partial<Record<ArchetypeId, AgentSeed>> = {
  *  creation and so cannot be pinned by `setRngSeed`. Declaring the contract up
  *  front lets C4's Auto pick WebGPU for them WITHOUT a contract violation. */
 const STATISTICAL: ReadonlySet<ArchetypeId> = new Set<ArchetypeId>(['particles', 'flocking']);
-
-/** The Properties panel uses `useBondingPhysics` for progressive disclosure (the
- *  Forces + Bonds rows appear only when it is on), while the ENGINE behaviour has
- *  been profile-driven since the honest-controls pass. Seeding the two
- *  independently is exactly how they drift, so it is DERIVED: any archetype whose
- *  profile turns on engine physics also shows the knobs that tune it. */
-function bondingPhysicsFor(p: AgentCapabilities): boolean {
-  return p.collision !== 'off' || p.bonds === 'physics' || p.growth;
-}
 
 const ARCHETYPE_NAME: Record<ArchetypeId, string> = {
   ca2d: 'Untitled CA',
@@ -230,10 +193,8 @@ export function buildArchetypeModel(id: ArchetypeId): CAModel {
     defaultRadius: seed.defaultRadius,
     worldWidth: seed.world.w,
     worldHeight: seed.world.h,
-    agentCapabilities: { ...seed.profile },
-    useBondingPhysics: bondingPhysicsFor(seed.profile),
+    choices: seed.choices,
   };
-  if (seed.maxBonds !== undefined) cb.maxBonds = seed.maxBonds;
   if (seed.autoBond !== undefined) cb.autoBond = seed.autoBond;
   base.centerBased = cb;
   return base;

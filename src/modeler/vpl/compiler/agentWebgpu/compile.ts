@@ -38,6 +38,7 @@
 // roots stay JS-on-CPU (target-independent).
 // ===========================================================================
 
+import { settingsOf } from '../../../../model/agentSettings';
 import type { Attribute, GraphNode, GraphEdge, CAModel } from '../../../../model/types';
 import type { ValueRef, WgslType } from '../webgpu/compile';
 import { castTo, declareCopy, switchNumber, switchTest, WGSL_F32_MAX } from '../webgpu/compile';
@@ -4873,7 +4874,7 @@ export function agentWebGPUExtrasOf(model: CAModel) {
   // layout's bond stride matches the CPU store + the WASM layout (all via
   // resolveMaxBonds). A direct `centerBased.maxBonds` read here would desync a
   // Bonds=off model (store 0 vs GPU 2).
-  const maxBonds = resolveMaxBonds(model.centerBased);
+  const maxBonds = resolveMaxBonds(settingsOf(model));
   const gridDepth = is3dModel(model) ? Math.max(1, Math.floor((model.properties.gridDepth as number) || 1)) : 1;
   // PX — the agent update mode drives the attribute DOUBLE BUFFER on the GPU, the
   // same general property the CPU targets read (`createAgentStore`'s syncAttrs /
@@ -4894,7 +4895,7 @@ export function agentWebGPUExtrasOf(model: CAModel) {
   // Derived from the SAME `agentOctreeNodeReserve` the CPU store + the WASM layout
   // use, so the uploaded tree and the shader's runs agree by construction. 0 for
   // every other model ⇒ no runs, no bindings, byte-identical shader.
-  const chargeTreeNodes = usesGlobalCharge(model.centerBased)
+  const chargeTreeNodes = usesGlobalCharge(settingsOf(model))
     ? agentOctreeNodeReserve(Math.max(1, Math.floor((model.centerBased?.maxAgents as number) ?? 2000)))
     : 0;
   // C9 / STEP 4 — the SPRITE runs, from the SAME `resolveAgentFieldGates` resolver
@@ -4902,14 +4903,14 @@ export function agentWebGPUExtrasOf(model: CAModel) {
   // documented but unwired because the group had no GPU run at all). Off ⇒ no runs
   // ⇒ the emitter's safety catch drops every sprite facet ⇒ byte-identical shader.
   const sprites = resolveAgentFieldGates(model).sprites;
-  const springSlots = usesEngineSprings(model.centerBased) ? maxBonds : 0;
+  const springSlots = usesEngineSprings(settingsOf(model)) ? maxBonds : 0;
   return { modelAttrKeys, lookupTables, indicatorCount, maxBonds, gridDepth, syncAttrs, bondAttrs, bondReqSlots, chargeTreeNodes, springSlots, sprites };
 }
 
 /** Convenience for the DEV harness: derive the GPU agent layout from a model +
  *  compile. Mirrors `compileAgentGraphWasmForModel`. */
 export function compileAgentGraphWebGPUForModel(model: CAModel): AgentWebGPUResult {
-  const cfg = model.centerBased;
+  const cfg = settingsOf(model);
   const layout = computeAgentWebGPULayout(
     Math.max(1, Math.floor((cfg?.maxAgents as number) ?? 2000)),
     agentMaxHashBinsForModelGPU(model),
@@ -4925,7 +4926,7 @@ export function compileAgentGraphWebGPUForModel(model: CAModel): AgentWebGPUResu
 
 /** The per-model max hash-bin reserve (same bound the WASM path uses). */
 function agentMaxHashBinsForModelGPU(model: CAModel): number {
-  const cfg = model.centerBased;
+  const cfg = settingsOf(model);
   const W = (model.properties.gridWidth as number) || 100;
   const H = (model.properties.gridHeight as number) || 100;
   // The agent world depth IS the grid depth (1:1, B2) — 3D only when is3dModel.

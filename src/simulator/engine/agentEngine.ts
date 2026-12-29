@@ -26,7 +26,7 @@
 // (never wraps — the Amphiphile-NI-poisoning class).
 // ===========================================================================
 
-import type { CenterBasedConfig } from '../../model/types';
+import type { AgentSettings, CenterBasedConfig } from '../../model/types';
 import { normalizeFieldGates, type AgentFieldGates } from '../../model/agentFieldGating';
 import { cbNum, resolveBondRequestDepth, resolveMaxBonds } from '../../model/centerBased';
 import { hashBinOf } from './hashBin';
@@ -640,7 +640,7 @@ export function computeAgentMemoryLayout(
 }
 
 export interface AgentStore {
-  config: CenterBasedConfig;
+  config: AgentSettings;
   maxAgents: number;
   maxBonds: number;
   worldWidth: number;
@@ -860,7 +860,7 @@ export interface CreateAgentStoreOpts {
  *  offsets — so the JS engine code reads them bit-identically while PR6b's WASM
  *  module reads them at fixed offsets. */
 export function createAgentStore(
-  config: CenterBasedConfig,
+  config: AgentSettings,
   attrSpecs: AgentAttrSpec[],
   opts?: CreateAgentStoreOpts,
 ): AgentStore {

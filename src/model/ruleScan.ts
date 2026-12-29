@@ -47,7 +47,6 @@ export interface RunningNode {
 }
 
 function scan(model: CAModel): RunningNode[] {
-  if (!model.topologyMode?.agents) return [];
   const found: RunningNode[] = [];
   const done = new Set<string>();
 
@@ -129,11 +128,16 @@ function scan(model: CAModel): RunningNode[] {
   return found;
 }
 
-const scans = new WeakMap<CAModel, RunningNode[]>();
+const scans = new WeakMap<GraphNode[], { of: unknown[]; list: RunningNode[] }>();
+const NONE: GraphNode[] = [];
 
-/** Everything that the agents' rules run. */
+/** Everything that the agents' rules run, also while the model has no agents. Kept by what it
+ *  is read from, as the same rules come in many copies of a model. */
 export function runningNodes(model: CAModel): RunningNode[] {
-  let list = scans.get(model);
-  if (!list) scans.set(model, list = scan(model));
+  const nodes = model.agentGraphNodes ?? NONE, known = scans.get(nodes);
+  const of = [model.agentGraphEdges, model.macroDefs, model.agentAttributes, model.attributes];
+  if (known && known.of.every((x, i) => x === of[i])) return known.list;
+  const list = scan(model);
+  scans.set(nodes, { of, list });
   return list;
 }

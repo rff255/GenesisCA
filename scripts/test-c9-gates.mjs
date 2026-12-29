@@ -126,7 +126,7 @@ for (let mask = 0; mask < 16; mask++) {
 // 6. a gated-off group's STORE arrays are zero-length, and a write to one is a
 //    silent no-op (the property every engine write site relies on).
 {
-  const cfg = { ...M.defaultCenterBasedConfig(), maxAgents: 8, maxBonds: 0 };
+  const cfg = { ...M.defaultCenterBasedConfig(), maxAgents: 8, maxBonds: 0, agentCapabilities: FULL_OFF };
   const gates = { sprites: false, age: false, targetRadius: false, density: false };
   for (const wasmBacked of [false, true]) {
     const s = M.createAgentStore(cfg, [], { wasmBacked, fieldGates: gates });
@@ -287,7 +287,7 @@ console.log('--- D: every AgentAbiShape builder carries the gates ---');
     ok(/gates\s*:/.test(b), `${rel}: its AgentAbiShape carries \`gates\` (else the param + arg lists desync)`);
   }
   // And the store really exposes the record those sites read.
-  const cfg = { ...M.defaultCenterBasedConfig(), maxAgents: 4, maxBonds: 0 };
+  const cfg = { ...M.defaultCenterBasedConfig(), maxAgents: 4, maxBonds: 0, agentCapabilities: FULL_OFF };
   const st = M.createAgentStore(cfg, [], { wasmBacked: false, fieldGates: { sprites: false, age: false, targetRadius: true, density: true } });
   ok(st.fieldGates && st.fieldGates.age === false && st.fieldGates.targetRadius === true,
     'the store carries the gates it allocated with (what the worker shape builder reads)');

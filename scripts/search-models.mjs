@@ -45,7 +45,7 @@ export const LOOKS = macro('looks', (g, start) => g.use([start, 'do'], g.near([s
 /** Two states and an arrow; `defs`: graphs of the diagram by role. */
 export function machine({ inputs, broken, defs = {} }) {
   const arrow = { id: 'arrow', from: 'a', check: inputs ? { kind: 'formula', expression: 'x > 1', inputs } : { kind: 'graph' }, exits: [{ id: 'exit', to: 'b' }] };
-  const diagram = { states: ['a', 'b'].map((id, k) => ({ id, x: k, y: 0 })), groups: [], arrows: broken ? [arrow, { ...arrow, id: 'lost', check: { kind: 'formula', expression: 'y >', inputs: [] } }] : [arrow] };
+  const diagram = { states: ['a', 'b'].map((id, k) => ({ id, x: k, y: 0 })), groups: [], arrows: broken ? [arrow, { ...arrow, id: 'lost', exits: [{ id: 'lostExit', to: 'b' }], check: { kind: 'formula', expression: 'y >', inputs: [] } }] : [arrow] };
   const at = { check: 'arrow', action: 'exit', enter: 'b', while: 'a', leave: 'a', divided: 'a' };
   const macroDefs = Object.entries(defs).map(([role, radius]) => {
     const g = graph(role), start = g.node('macroInput', {}), end = role === 'check' && g.node('macroOutput', {});

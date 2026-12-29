@@ -12,7 +12,7 @@
 
 import type { PortDef } from './types';
 import type { Attribute, CAModel } from '../../model/types';
-import { bondAttrsOf } from '../../model/attributeScope';
+import { offeredBondAttrs } from '../../model/agentSettings';
 
 /** The node types that expose one input port per bond attribute — every verb that
  *  FORMS a bond, so the new edge's attribute values are authorable at the point it
@@ -25,11 +25,10 @@ const BOND_ATTR_PORT_TYPES = new Set(['formBond', 'rewireBond']);
 export const bondAttrPortId = (attrId: string): string => `bondAttr_${attrId}`;
 
 /** The bond attributes a node's dynamic ports are built from — empty for every
- *  node type that has none, for a non-agent model, and when the Bonds capability
- *  is off (`bondAttrsOf` applies that filter). */
+ *  node type that has none, and while bonds are fixed to none by hand. */
 export function bondAttrPortSource(nodeType: string, model?: CAModel | null): Attribute[] {
   if (!model || !BOND_ATTR_PORT_TYPES.has(nodeType)) return [];
-  return bondAttrsOf(model);
+  return offeredBondAttrs(model);
 }
 
 /** Form Bond's per-bond-attribute initial-value input ports, labelled with the

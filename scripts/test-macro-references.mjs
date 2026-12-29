@@ -417,7 +417,7 @@ function emptyModel() {
     schemaVersion: 1,
     properties: { name: 'Target', dimension: '2d' },
     topologyMode: { gridCells: true, agents: true },
-    centerBased: { maxBonds: 4, agentCapabilities: { bonds: 'physics' } },
+    centerBased: { maxBonds: 4, choices: { springs: true } },
     attributes: [], agentAttributes: [], bondAttributes: [],
     neighborhoods: [], mappings: [], agentMappings: [],
     variables: [], agentVariables: [], indicators: [], sprites: [],
@@ -809,13 +809,13 @@ check('a reference-free macro needs no dialog',
 console.log('\n--- Tier D: capability gating warns, never blocks ---');
 const bare = emptyModel();
 bare.topologyMode = { gridCells: true, agents: false };
-bare.centerBased = { maxBonds: 0 };
+bare.centerBased = { maxBonds: 0, choices: { bonds: false } };
 bare.variegatedCells = { enabled: false, sourceAttributeId: '', facePalettes: [], facePatterns: [] };
 const planGate = M.planImport(roundTripped(), bare);
 check('an agent element warns when the Agents topology is off',
   /Bond-Graph Agents/.test(rowOf(planGate, 'ag_facing')?.inertWarning ?? ''));
-check('a bond attribute warns when Bonds is off',
-  /Bonds capability/.test(rowOf(planGate, 'bond_w')?.inertWarning ?? ''));
+check('a bond attribute warns when bonds are off by hand',
+  /until bonds are switched on/.test(rowOf(planGate, 'bond_w')?.inertWarning ?? ''));
 check('a face palette warns when Variegated Cells is off',
   /Variegated/.test(rowOf(planGate, 'fp1')?.inertWarning ?? ''));
 check('a gated element still IMPORTS (warn, never block)',

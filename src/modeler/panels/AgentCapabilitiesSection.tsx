@@ -1,35 +1,23 @@
 import type { CSSProperties } from 'react';
-import type { CAModel, CenterBasedConfig, AgentCapabilities, CollisionMode, BondsMode, MotionMode } from '../../model/types';
+import type { AgentChoices, AgentSettingName, BondsMode, CAModel, CenterBasedConfig, CollisionMode, MotionMode } from '../../model/types';
 import {
-  AGENT_PRESETS, AGENT_PRESET_META, AGENT_CAPABILITY_ROWS, HIDDEN_CAP_ROWS_V1,
-  resolveAgentProfile, matchAgentPreset, applyCapabilityEdit,
-  capabilityClosureDrivers, capabilityRowLabel,
-  type AgentPresetKey, type BoolCapKey,
-} from '../../model/agentCapabilities';
-import {
-  cbNum, usesBondingPhysics, CENTER_BASED_DEFAULTS,
+  cbNum, CENTER_BASED_DEFAULTS,
   chargeStrengthOf, chargeMaxDistOf, CHARGE_MAX_DIST_REST_MULTIPLE, chargeRangeOf, chargeThetaOf,
   MIN_CHARGE_THETA, MAX_CHARGE_THETA,
   type CenterBasedNumericKey,
 } from '../../model/centerBased';
+import { agentSettings, type AgentReason, type AgentSetting } from '../../model/agentSettings';
+import { getNodeDef } from '../vpl/nodes/registry';
 import { NumberField } from '../vpl/widgets/InlineWidgets';
 import { AgentSearchRow } from './AgentSearchRow';
-import { agentSearches } from '../../model/searchRadii';
-import { Segmented, FieldRow, Hint, SubLabel, CheckRow, SubBlock } from './propertiesWidgets';
+import { Segmented, FieldRow, Hint, LinkButton, SubLabel, CheckRow, SubBlock } from './propertiesWidgets';
 import styles from './PanelContent.module.css';
 
 /**
- * Properties › Agents › Capability profile — the preset picker + one row per
- * capability, and EACH ROW OWNS ITS TUNING KNOBS. The engine reads collision
- * from the profile (`usesSoftCollision`), springs from Bonds = Physics
- * (`usesEngineSprings`), growth from the Growth capability
- * (`usesEngineGrowth`), auto-bond from springs + `cfg.autoBond` — so the
- * stiffness / rest length / growth rate / auto-bond distances are revealed
- * under the capability that makes them live, never behind a separate toggle
- * (a hidden knob that is LIVE is the same defect as a visible knob that is
- * inert). The ONE legacy flag that still drives the engine on its own is
- * `useBondingPhysics`, which today governs only ADHESION (μ_A) — it renders as
- * the Adhesion row, next to Collision, and says so.
+ * Properties › Agents: how agents move, bonds and growth follow from the rules
+ * (agentSettings.ts), and each says why. Choosing another value fixes it by hand; choosing
+ * the one that the rules give follows them again. The physics is a choice of its own. Each
+ * row has the numbers that belong to it, while it is on.
  */
 export function AgentCapabilitiesSection({
   model, updateCenterBased,
@@ -38,12 +26,20 @@ export function AgentCapabilitiesSection({
   updateCenterBased: (changes: Partial<CenterBasedConfig>) => void;
 }) {
   const cb = model.centerBased;
-  const profile = resolveAgentProfile(model);
-  const activePreset = matchAgentPreset(profile);
-  const set = (next: AgentCapabilities) => updateCenterBased({ agentCapabilities: next });
-  const edit = <K extends keyof AgentCapabilities>(key: K, value: AgentCapabilities[K]) =>
-    set(applyCapabilityEdit(profile, key, value));
-  const forceMode = profile.motion === 'force';
+  const choices = cb?.choices ?? {};
+  const { motion, bonds, growth } = agentSettings(model);
+  const forceMode = motion.value === 'force';
+  const choose = (changes: AgentChoices, more: Partial<CenterBasedConfig> = {}) =>
+    updateCenterBased({ ...more, choices: without({ ...choices, ...changes }) });
+  const chooseBonds = (mode: BondsMode) => {
+    const next: AgentChoices = { ...choices, springs: mode === 'physics', bonds: undefined }, on = mode !== 'off';
+    const automatic = agentSettings({ ...model, centerBased: cb && { ...cb, choices: next } }).bonds.automatic !== 'off';
+    choose({ ...next, bonds: on === automatic ? undefined : on }, {
+      // Bonding by distance makes springs.
+      ...(mode === 'physics' ? {} : { autoBond: false }),
+      ...(on && cbNum(cb, 'maxBonds') < 1 ? { maxBonds: CENTER_BASED_DEFAULTS.maxBonds } : {}),
+    });
+  };
   const num = (k: CenterBasedNumericKey) => cbNum(cb, k);
   const NF = (k: CenterBasedNumericKey, opts?: { min?: number; max?: number; step?: number; integer?: boolean }) => (
     <NumberField
@@ -57,265 +53,189 @@ export function AgentCapabilitiesSection({
     />
   );
 
-  // C1 (P4 — no silent resolution): which capabilities were auto-enabled BY the
-  // closure, and by what. DERIVED from `computeCapabilityClosure` itself (probe
-  // each enabled capability in isolation and see what it forces), so this can
-  // never go stale against the real dependency rules.
-  const drivers = capabilityClosureDrivers(profile);
-  const requiredBy = (key: keyof AgentCapabilities) => {
-    // Never name a capability that has no row here: nobody could switch it off.
-    const d = (drivers[key] ?? []).filter(k => !HIDDEN_CAP_ROWS_V1.has(k));
-    if (d.length === 0) return null;
-    return (
-      <span
-        style={{ color: 'var(--color-accent)', fontSize: 'var(--font-3xs)' }}
-        title={`Turned on automatically because ${d.map(capabilityRowLabel).join(' / ')} require${d.length === 1 ? 's' : ''} it. Turning ${d.length === 1 ? 'that' : 'those'} off releases it.`}
-      > (required by {d.map(capabilityRowLabel).join(', ')})</span>
-    );
-  };
-  /** For a row with a select: under it, so that the name keeps its room. */
-  const requiredByLine = (key: keyof AgentCapabilities) => {
-    const text = requiredBy(key);
-    return text && <div style={{ lineHeight: 1.3 }}>{text}</div>;
-  };
-  const rowTitle = (row: { description: string; requires?: string }) =>
-    row.description + (row.requires ? ` Requires ${row.requires}.` : '');
-
-  const presetDesc = activePreset === 'custom'
-    ? 'A custom mix — edit any toggle and the picker stays on Custom.'
-    : (AGENT_PRESET_META.find(m => m.key === activePreset)?.description ?? '');
-
-  const chipStyle = (key: AgentPresetKey | 'custom'): CSSProperties => ({
-    fontSize: 'var(--font-2xs)', padding: '3px 8px', borderRadius: 999,
-    cursor: key === 'custom' ? 'default' : 'pointer',
-    border: `1px solid ${activePreset === key ? 'var(--color-accent)' : 'var(--color-widget-border)'}`,
-    background: activePreset === key ? 'var(--color-accent-soft)' : 'transparent',
-    color: activePreset === key ? 'var(--color-accent)' : 'var(--color-text-secondary)',
-    opacity: key === 'custom' && activePreset !== 'custom' ? 0.4 : 1,
-  });
+  /** Where the value of a setting comes from. */
+  const origin = <T extends string | boolean>(name: AgentSettingName, s: AgentSetting<T>, text: (value: T) => string) => (
+    <Hint>
+      {s.byHand
+        ? <>Set by hand. Automatic would be {text(s.automatic)}{s.reasons.length > 0 && <>, from {reasonsText(s.reasons)}</>}. <LinkButton onClick={() => choose({ [name]: undefined })} title="Follow the rules again">Use automatic</LinkButton></>
+        : s.reasons.length > 0 ? <>Automatic, from {reasonsText(s.reasons)}.</> : 'Automatic: nothing in the rules needs more.'}
+    </Hint>
+  );
 
   const selStyle: CSSProperties = { flex: '0 0 auto', maxWidth: 176 };
-  const softOn = profile.collision === 'soft';
-  const adhesionOn = usesBondingPhysics(cb);
-  const chargeOn = profile.charge === 'on';
+  const collision: CollisionMode = choices.collision ?? 'off', softOn = collision === 'soft';
+  const range = chargeRangeOf(cb), attractionOn = !!choices.attraction, chargeOn = !!choices.charge;
   const rangeRow = (
-    <FieldRow label="Interaction range" title="× contact distance — the pair-force cutoff for repulsion and adhesion. A multiplier, not a distance.">
+    <FieldRow label="Interaction range" title="× contact distance — the pair-force cutoff for repulsion and attraction. A multiplier, not a distance.">
       {NF('interactionRange', { min: 1, step: 0.1 })}
     </FieldRow>
   );
 
   return (
     <div className={styles.fieldGroup}>
-      <div>
-        <SubLabel>Preset</SubLabel>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-          {AGENT_PRESET_META.map(m => (
-            <button key={m.key} type="button" style={chipStyle(m.key)} title={m.description} onClick={() => set({ ...AGENT_PRESETS[m.key] })}>{m.label}</button>
-          ))}
-          <button type="button" style={chipStyle('custom')} disabled title="Any toggle edit that stops matching a preset lands here.">Custom</button>
-        </div>
-        <Hint>{presetDesc}</Hint>
-      </div>
-
       {/* Motion — the integrator. Static skips the force pass AND the position
           commit (Set Agent Position is the only mover); Velocity adds the
           graph-set velocity to the position with no engine force; Force
           accumulates forces into velocity (C9 / STEP 6 shipped all three). */}
       <div>
-        <SubLabel>Motion{requiredBy('motion')}</SubLabel>
+        <SubLabel>Motion</SubLabel>
         <Segmented<MotionMode>
           ariaLabel="Motion mode"
-          value={profile.motion}
-          onChange={mode => edit('motion', mode)}
+          value={motion.value}
+          onChange={mode => choose({ motion: mode === motion.automatic ? undefined : mode })}
           options={[
             { value: 'static', label: 'Static', title: 'The engine never moves positions — only Set Agent Position does. No forces, no velocity integration.' },
             { value: 'velocity', label: 'Velocity', title: 'The graph sets a velocity (Set Velocity) and the engine adds it to the position each step. No engine forces — momentum, Δt and drag do not apply.' },
-            { value: 'force', label: 'Force', title: 'Forces accumulate into velocity: Apply Force plus the engine’s own (collision, adhesion, springs, charge), integrated with momentum, Δt and drag.' },
+            { value: 'force', label: 'Force', title: 'Forces accumulate into velocity: Apply Force plus the engine’s own (collision, attraction, springs, charge), integrated with momentum, Δt and drag.' },
           ]}
         />
         <Hint>
-          {profile.motion === 'static'
+          {motion.value === 'static'
             ? 'Nothing moves on its own — the rule places agents with Set Agent Position.'
-            : profile.motion === 'velocity'
+            : motion.value === 'velocity'
               ? 'The graph-set velocity is added to the position each step; no engine forces.'
               : 'Apply Force + the engine forces integrate into velocity (see the Motion section below).'}
         </Hint>
+        {origin('motion', motion, v => MOTION_TEXT[v])}
       </div>
 
       <div className={styles.fieldGroup}>
-        <SubLabel>Capabilities</SubLabel>
-        {AGENT_CAPABILITY_ROWS.filter(row => !HIDDEN_CAP_ROWS_V1.has(row.key) && row.key !== 'autoBond').map(row => {
-          const k = row.key;
-          const label = <>{row.label}{requiredBy(k)}</>;
-
-          if (k === 'collision') {
-            return (
-              <div key={k}>
-                <FieldRow label={row.label} title={rowTitle(row)}>
-                  <select className={styles.selectInput} style={selStyle} value={profile.collision} onChange={e => edit('collision', e.target.value as CollisionMode)}>
-                    <option value="off">Off</option>
-                    <option value="soft">Soft-sphere (force)</option>
-                    <option value="positional">Positional (hard)</option>
-                  </select>
-                </FieldRow>
-                {requiredByLine(k)}
-                {softOn && (
-                  <SubBlock>
-                    <FieldRow label="Repulsion μ" title="Volume-exclusion stiffness of the soft-sphere force.">{NF('repulsionStiffness', { min: 0, step: 0.1 })}</FieldRow>
-                    {rangeRow}
-                  </SubBlock>
-                )}
-                {profile.collision === 'positional' && (
-                  <SubBlock>
-                    <FieldRow label="Positional iterations" title="Jacobi projection sweeps per step — more = tighter no-overlap packing.">
-                      {NF('positionalIterations', { min: 1, max: 16, integer: true, step: 1 })}
-                    </FieldRow>
-                  </SubBlock>
-                )}
-                {/* Adhesion — the ONE thing the legacy `useBondingPhysics` flag still
-                    governs on its own (no capability covers it yet). An engine
-                    force, so it needs Motion = Force. */}
-                <div style={{ marginTop: 'var(--space-3)' }}>
-                  <CheckRow
-                    checked={adhesionOn}
-                    onChange={on => updateCenterBased({ useBondingPhysics: on })}
-                    label="Adhesion"
-                    disabled={!forceMode}
-                    title={forceMode
-                      ? 'Free-agent stickiness: a short-range attraction between touching agents that are NOT bonded (the μ_A term of the soft-sphere law, between contact distance and Interaction range × contact). No capability governs adhesion yet — this is the legacy “Use bonding physics” flag, which today controls only this.'
-                      : 'Adhesion is an engine force — set Motion to Force to use it.'}
-                  />
-                  {adhesionOn && forceMode && (
-                    <SubBlock>
-                      <FieldRow label="Adhesion μ" title="Free-agent stickiness (0 = cohesion via bonds only).">{NF('adhesionStiffness', { min: 0, step: 0.1 })}</FieldRow>
-                      {!softOn && rangeRow}
-                    </SubBlock>
-                  )}
-                </div>
-              </div>
-            );
-          }
-
-          if (k === 'bonds') {
-            return (
-              <div key={k}>
-                <FieldRow label={row.label} title={rowTitle(row)}>
-                  <select className={styles.selectInput} style={selStyle} value={profile.bonds} onChange={e => {
-                    const v = e.target.value as BondsMode;
-                    const next = applyCapabilityEdit(profile, 'bonds', v);
-                    // Below Physics the engine cannot auto-bond (auto-bond forms
-                    // SPRING bonds), so clear the config flag with the profile's —
-                    // it also lets `resolveMaxBonds` actually drop the store. Turning
-                    // bonds ON with a 0 ceiling would allocate no store (nothing
-                    // could ever bond), so bump it to the engine default then.
-                    const bump = v !== 'off' && (cb?.maxBonds ?? 0) <= 0 ? { maxBonds: CENTER_BASED_DEFAULTS.maxBonds } : {};
-                    updateCenterBased(v === 'physics' ? { agentCapabilities: next, ...bump } : { agentCapabilities: next, autoBond: false, ...bump });
-                  }}>
-                    <option value="off">Off</option>
-                    <option value="data">Data (edges)</option>
-                    <option value="physics">Physics (springs)</option>
-                  </select>
-                </FieldRow>
-                {requiredByLine(k)}
-                {profile.bonds === 'data' && <Hint>Edges only — no spring force. Form / Break Bond, For Each Bond and the bond attributes all work.</Hint>}
-                {profile.bonds === 'physics' && (
-                  <SubBlock>
-                    <FieldRow label="Bond stiffness λ" title="Spring stiffness — the spring force is λ(l − L).">{NF('bondStiffness', { min: 0, step: 0.1 })}</FieldRow>
-                    <FieldRow label="Bond rest length" title="Spring rest length L for new bonds.">{NF('bondRestLength', { min: 0, step: 0.1 })}</FieldRow>
-                    {/* The engine reads `cfg.autoBond` (with springs on); the profile's
-                        `autoBond` is the closure's mirror of it. ONE checkbox writes
-                        BOTH so they cannot drift — the profile row alone used to leave
-                        the engine flag untouched. Shown as the engine's truth. */}
-                    <CheckRow
-                      checked={!!cb?.autoBond}
-                      onChange={on => updateCenterBased({ autoBond: on, agentCapabilities: applyCapabilityEdit(profile, 'autoBond', on) })}
-                      label="Auto-bond by distance"
-                      title="The engine bonds agents within the form distance and breaks bonds past the break distance (hysteresis) — the simplest path to a glued cluster, no Form Bond node needed."
-                    />
-                    {!!cb?.autoBond && (
-                      <SubBlock>
-                        <FieldRow label="Form distance" title="× contact distance — auto-bond within this.">{NF('formDistance', { min: 1, step: 0.05 })}</FieldRow>
-                        <FieldRow label="Break distance" title="× contact distance — auto-bond breaks past this (> form: hysteresis).">{NF('breakDistance', { min: 1, step: 0.05 })}</FieldRow>
-                      </SubBlock>
-                    )}
-                  </SubBlock>
-                )}
-              </div>
-            );
-          }
-
-          if (k === 'charge') {
-            // Long-range charge — a 2-state capability, so a checkbox like every
-            // other boolean row. Its knobs are revealed only when it is on.
-            const range = chargeRangeOf(cb);
-            return (
-              <div key={k}>
-                <CheckRow checked={chargeOn} onChange={on => edit('charge', on ? 'on' : 'off')} label={row.label} title={rowTitle(row)} />
-                {chargeOn && (
-                  <SubBlock>
-                    {/* C10 / P11a — WHICH charge law runs. Cutoff is the L1 pair
-                        force truncated at `chargeMaxDist`; Global drops the cutoff
-                        and sums EVERY pair through a deterministic Barnes–Hut
-                        octree. A different LAW, not a speed-up — the trajectory
-                        differs, and the file records the choice. */}
-                    <FieldRow label="Charge range" title="How far the charge reaches. Cutoff = a finite-range pair force evaluated in the neighbor stencil. Global = every pair interacts, summed with a Barnes–Hut tree (still fully deterministic on the CPU engines).">
-                      <select className={styles.selectInput} style={selStyle} value={range} onChange={e => updateCenterBased({ chargeRange: e.target.value === 'global' ? 'global' : 'cutoff' })}>
-                        <option value="cutoff">Cutoff (hash)</option>
-                        <option value="global">Global (Barnes–Hut)</option>
-                      </select>
-                    </FieldRow>
-                    <FieldRow label="Charge strength" title="k in f = k·(1/(1+d²) − 1/(1+cutoff²))·(pⱼ − pᵢ). NEGATIVE = repulsive (the layout-opening case).">
-                      <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={chargeStrengthOf(cb)} onNumber={n => updateCenterBased({ chargeStrength: n })} step={0.5} />
-                    </FieldRow>
-                    {range === 'cutoff' ? (
-                      <>
-                        <FieldRow label="Charge cutoff" title={`Cutoff distance in world units; also widens the spatial-hash bin edge so the neighbor stencil covers it. Defaults to ${CHARGE_MAX_DIST_REST_MULTIPLE}× the bond rest length (${(CHARGE_MAX_DIST_REST_MULTIPLE * num('bondRestLength')).toFixed(1)}) — clear the field to restore it. A much larger cutoff inflates the layout and costs more per step (in 3D the stencil is a VOLUME, so keep it tight); if a growing graph outruns it, Global is the answer, not a bigger number.`}>
-                          <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={chargeMaxDistOf(cb)} onNumber={n => updateCenterBased({ chargeMaxDist: n })} onClear={() => updateCenterBased({ chargeMaxDist: undefined })} min={0} step={1} />
-                        </FieldRow>
-                        <Hint>Finite reach. A graph that outgrows the cutoff needs Global, not a bigger number.</Hint>
-                      </>
-                    ) : (
-                      <>
-                        <FieldRow label="Accuracy θ" title="Barnes–Hut opening angle. A group of agents is collapsed to one center-of-mass body when extent² < θ²·d². Smaller = more exact and slower. Approximate is not random — the CPU engines stay bit-reproducible, so a fixed seed replays exactly; θ is part of the force law your file records.">
-                          <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={chargeThetaOf(cb)} onNumber={n => updateCenterBased({ chargeTheta: n })} onClear={() => updateCenterBased({ chargeTheta: undefined })} min={MIN_CHARGE_THETA} max={MAX_CHARGE_THETA} step={0.1} />
-                        </FieldRow>
-                        <Hint>Every pair interacts (distant groups by center of mass). GPU residency is off while Global is on — the tree is rebuilt on the CPU each generation.</Hint>
-                      </>
-                    )}
-                  </SubBlock>
-                )}
-              </div>
-            );
-          }
-
-          if (k === 'growth') {
-            return (
-              <div key={k}>
-                <CheckRow checked={!!profile.growth} onChange={on => edit('growth', on)} label={label} title={rowTitle(row)} />
-                {profile.growth && (
-                  <SubBlock>
-                    <FieldRow label="Growth rate" title="Radius units per step toward the target radius (Set Target Radius).">{NF('growthRate', { min: 0, step: 0.01 })}</FieldRow>
-                  </SubBlock>
-                )}
-              </div>
-            );
-          }
-
-          if (k === 'sensing') {
-            return (
-              <div key={k}>
-                <CheckRow checked={!!profile.sensing} onChange={on => edit('sensing', on)} label={label} title={rowTitle(row)} />
-                {agentSearches(model).length > 0 && <SubBlock><AgentSearchRow model={model} /></SubBlock>}
-              </div>
-            );
-          }
-
-          const bk = k as BoolCapKey;
-          return (
-            <CheckRow key={k} checked={!!profile[bk]} onChange={on => edit(bk, on)} label={label} title={rowTitle(row)} />
-          );
-        })}
+        <SubLabel>Physics</SubLabel>
+        <div>
+          <FieldRow label="Collision" title="What happens when agents overlap. Soft-sphere: a force pushes them apart. Positional: they are moved apart at the end of the step, so they never overlap.">
+            <select className={styles.selectInput} style={selStyle} value={collision} onChange={e => choose({ collision: e.target.value === 'soft' || e.target.value === 'positional' ? e.target.value : undefined })}>
+              <option value="off">Off</option>
+              <option value="soft">Soft-sphere (force)</option>
+              <option value="positional">Positional (hard)</option>
+            </select>
+          </FieldRow>
+          {softOn && (
+            <SubBlock>
+              <FieldRow label="Repulsion μ" title="Volume-exclusion stiffness of the soft-sphere force.">{NF('repulsionStiffness', { min: 0, step: 0.1 })}</FieldRow>
+              {rangeRow}
+            </SubBlock>
+          )}
+          {collision === 'positional' && (
+            <SubBlock>
+              <FieldRow label="Positional iterations" title="Jacobi projection sweeps per step — more = tighter no-overlap packing.">
+                {NF('positionalIterations', { min: 1, max: 16, integer: true, step: 1 })}
+              </FieldRow>
+            </SubBlock>
+          )}
+          {/* A force, so it switches Motion to Force, unless that is fixed. */}
+          <div style={{ marginTop: 'var(--space-3)' }}>
+            <CheckRow
+              checked={attractionOn}
+              onChange={on => choose({ attraction: on })}
+              label="Attraction"
+              disabled={!attractionOn && !!choices.motion && !forceMode}
+              title={choices.motion && !forceMode
+                ? 'Attraction is a force, and Motion was set by hand to something without forces. Set Motion to Force to use it.'
+                : 'Agents that touch stick together: a short-range force between contact and Interaction range × contact. Agents with a bond are not affected.'}
+            />
+            {attractionOn && forceMode && (
+              <SubBlock>
+                <FieldRow label="Attraction μ" title="How strongly agents that touch stick together.">{NF('adhesionStiffness', { min: 0, step: 0.1 })}</FieldRow>
+                {!softOn && rangeRow}
+              </SubBlock>
+            )}
+          </div>
+        </div>
+        <div>
+          <FieldRow label="Bonds" title="Lasting connections between two agents. Data: only an edge that the rules can use. Physics: the edge is also a spring.">
+            <select className={styles.selectInput} style={selStyle} value={bonds.value} onChange={e => chooseBonds(e.target.value === 'physics' ? 'physics' : e.target.value === 'data' ? 'data' : 'off')}>
+              <option value="off">Off</option>
+              <option value="data">Data (edges)</option>
+              <option value="physics">Physics (springs)</option>
+            </select>
+          </FieldRow>
+          {origin('bonds', bonds, v => (v === 'off' ? 'no bonds' : 'bonds'))}
+          {bonds.value === 'data' && <Hint>Edges only — no spring force. Form / Break Bond, For Each Bond and the bond attributes all work.</Hint>}
+          {bonds.value === 'physics' && (
+            <SubBlock>
+              <FieldRow label="Bond stiffness λ" title="Spring stiffness — the spring force is λ(l − L).">{NF('bondStiffness', { min: 0, step: 0.1 })}</FieldRow>
+              <FieldRow label="Bond rest length" title="Spring rest length L for new bonds.">{NF('bondRestLength', { min: 0, step: 0.1 })}</FieldRow>
+              <CheckRow
+                checked={!!cb?.autoBond}
+                onChange={on => updateCenterBased({ autoBond: on })}
+                label="Auto-bond by distance"
+                title="The engine bonds agents within the form distance and breaks bonds past the break distance (hysteresis) — the simplest path to a glued cluster, no Form Bond node needed."
+              />
+              {!!cb?.autoBond && (
+                <SubBlock>
+                  <FieldRow label="Form distance" title="× contact distance — auto-bond within this.">{NF('formDistance', { min: 1, step: 0.05 })}</FieldRow>
+                  <FieldRow label="Break distance" title="× contact distance — auto-bond breaks past this (> form: hysteresis).">{NF('breakDistance', { min: 1, step: 0.05 })}</FieldRow>
+                </SubBlock>
+              )}
+            </SubBlock>
+          )}
+        </div>
+        <div>
+          <CheckRow checked={chargeOn} onChange={on => choose({ charge: on })} label="Charge" title="A long-range force between all agents, for example to spread out a graph." />
+          {chargeOn && (
+            <SubBlock>
+              {/* C10 / P11a — WHICH charge law runs. Cutoff is the L1 pair
+                  force truncated at `chargeMaxDist`; Global drops the cutoff
+                  and sums EVERY pair through a deterministic Barnes–Hut
+                  octree. A different LAW, not a speed-up — the trajectory
+                  differs, and the file records the choice. */}
+              <FieldRow label="Charge range" title="How far the charge reaches. Cutoff = a finite-range pair force evaluated in the neighbor stencil. Global = every pair interacts, summed with a Barnes–Hut tree (still fully deterministic on the CPU engines).">
+                <select className={styles.selectInput} style={selStyle} value={range} onChange={e => updateCenterBased({ chargeRange: e.target.value === 'global' ? 'global' : 'cutoff' })}>
+                  <option value="cutoff">Cutoff (hash)</option>
+                  <option value="global">Global (Barnes–Hut)</option>
+                </select>
+              </FieldRow>
+              <FieldRow label="Charge strength" title="k in f = k·(1/(1+d²) − 1/(1+cutoff²))·(pⱼ − pᵢ). NEGATIVE = repulsive (the layout-opening case).">
+                <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={chargeStrengthOf(cb)} onNumber={n => updateCenterBased({ chargeStrength: n })} step={0.5} />
+              </FieldRow>
+              {range === 'cutoff' ? (
+                <>
+                  <FieldRow label="Charge cutoff" title={`Cutoff distance in world units; also widens the spatial-hash bin edge so the neighbor stencil covers it. Defaults to ${CHARGE_MAX_DIST_REST_MULTIPLE}× the bond rest length (${(CHARGE_MAX_DIST_REST_MULTIPLE * num('bondRestLength')).toFixed(1)}) — clear the field to restore it. A much larger cutoff inflates the layout and costs more per step (in 3D the stencil is a VOLUME, so keep it tight); if a growing graph outruns it, Global is the answer, not a bigger number.`}>
+                    <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={chargeMaxDistOf(cb)} onNumber={n => updateCenterBased({ chargeMaxDist: n })} onClear={() => updateCenterBased({ chargeMaxDist: undefined })} min={0} step={1} />
+                  </FieldRow>
+                  <Hint>Finite reach. A graph that outgrows the cutoff needs Global, not a bigger number.</Hint>
+                </>
+              ) : (
+                <>
+                  <FieldRow label="Accuracy θ" title="Barnes–Hut opening angle. A group of agents is collapsed to one center-of-mass body when extent² < θ²·d². Smaller = more exact and slower. Approximate is not random — the CPU engines stay bit-reproducible, so a fixed seed replays exactly; θ is part of the force law your file records.">
+                    <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={chargeThetaOf(cb)} onNumber={n => updateCenterBased({ chargeTheta: n })} onClear={() => updateCenterBased({ chargeTheta: undefined })} min={MIN_CHARGE_THETA} max={MAX_CHARGE_THETA} step={0.1} />
+                  </FieldRow>
+                  <Hint>Every pair interacts (distant groups by center of mass). GPU residency is off while Global is on — the tree is rebuilt on the CPU each generation.</Hint>
+                </>
+              )}
+            </SubBlock>
+          )}
+        </div>
+        <div>
+          <CheckRow checked={growth.value} onChange={on => choose({ growth: on === growth.automatic ? undefined : on })} label="Growth" title="The radius of an agent grows a bit in each step until it is the target radius." />
+          {growth.value && (
+            <SubBlock>
+              <FieldRow label="Growth rate" title="Radius units per step toward the target radius (Set Target Radius).">{NF('growthRate', { min: 0, step: 0.01 })}</FieldRow>
+            </SubBlock>
+          )}
+          {(growth.value || growth.byHand) && origin('growth', growth, v => (v ? 'growth' : 'no growth'))}
+        </div>
+        <AgentSearchRow model={model} />
       </div>
     </div>
   );
+}
+
+const MOTION_TEXT: Record<MotionMode, string> = { force: 'Force', velocity: 'Velocity', static: 'Static' };
+const PHYSICS_TEXT = { collision: 'Collision', attraction: 'Attraction', charge: 'Charge', springs: 'springs' };
+
+/** "Form Bond, Break Bond and 2 more". */
+function reasonsText(reasons: readonly AgentReason[]): string {
+  const names = [...new Set(reasons.map(r => ('physics' in r ? PHYSICS_TEXT[r.physics] : getNodeDef(r.node)?.label ?? r.node)))];
+  if (names.length > 3) return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] ?? '';
+}
+
+/** Only what is chosen: automatic and off are not there. */
+function without(choices: AgentChoices): AgentChoices {
+  const { collision, charge, attraction, springs, motion, bonds, growth } = choices;
+  return {
+    ...(collision ? { collision } : {}), ...(charge ? { charge } : {}), ...(attraction ? { attraction } : {}), ...(springs ? { springs } : {}),
+    ...(motion ? { motion } : {}), ...(bonds === undefined ? {} : { bonds }), ...(growth === undefined ? {} : { growth }),
+  };
 }

@@ -118,7 +118,6 @@ import { InputParamsPanel } from './InputParamsPanel';
 import { decodeAttrValue } from '../model/attrValueEncoding';
 import { cbNum } from '../model/centerBased';
 import { agentSearches, searchReach } from '../model/searchRadii';
-import { resolveAgentProfile } from '../model/agentCapabilities';
 import { useListReorder } from '../modeler/panels/useListReorder';
 import styles from './SimulatorView.module.css';
 
@@ -4090,7 +4089,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // capabilities — Radius only with Body, Velocity only with a moving Motion mode
     // (Position is always shown). Position/velocity/radius are always ALLOCATED in
     // v1, so this is a UI-clarity filter (matches the palette / port gating).
-    const prof = model.topologyMode?.agents ? resolveAgentProfile(model) : null;
+    const prof = model.topologyMode?.agents ? model.centerBased?.agentCapabilities ?? null : null;
     const showRadius = !prof || prof.body;
     const showVel = !prof || prof.motion !== 'static';
     const geom = AGENT_GEOM_ATTR_SPECS
@@ -4105,16 +4104,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       ...(model.agentAttributes ?? []).filter(a => a.type !== 'color' && a.type !== 'lookupTable'),
       ...geom,
     ];
-    // agentGraphNodes/macroDefs are deps because resolveAgentProfile falls back to
-    // inferAgentProfile (which scans them) when the profile isn't explicit — keeps
-    // this in lockstep with the sibling `agentCapProfile` memo.
   }, [model.agentAttributes, model.centerBased, model.topologyMode, model.agentGraphNodes, model.macroDefs, is3D]);
   // ADD (seed) config rows = the agent attributes + the seed geometry row
   // (Radius). Same Body-capability gate as the Edit panel: a model with no body
   // has no radius to set, so the row is HIDDEN rather than shown-and-inert.
   const agentSeedPanelAttrs = useMemo<Attribute[]>(() => {
     const dr = String(cbNum(model.centerBased, 'defaultRadius'));
-    const prof = model.topologyMode?.agents ? resolveAgentProfile(model) : null;
+    const prof = model.topologyMode?.agents ? model.centerBased?.agentCapabilities ?? null : null;
     const showRadius = !prof || prof.body;
     return [
       ...(model.agentAttributes ?? []).filter(a => a.type !== 'color' && a.type !== 'lookupTable'),
@@ -4126,7 +4122,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // Resolved Agent Capability Profile (null for non-agent models) — used to gate
   // the inspector-popover geometry rows to the enabled capabilities.
   const agentCapProfile = useMemo(
-    () => (model.topologyMode?.agents ? resolveAgentProfile(model) : null),
+    () => (model.topologyMode?.agents ? model.centerBased?.agentCapabilities ?? null : null),
     [model.topologyMode, model.centerBased, model.agentGraphNodes, model.macroDefs, model.agentAttributes],
   );
   // Bond-Graph Agents: the live agent render snapshot (from the worker `stepped`

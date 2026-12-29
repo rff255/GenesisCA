@@ -21,7 +21,7 @@
 // is ever an error.
 // ===========================================================================
 
-import type { CenterBasedConfig } from './types';
+import type { AgentSettings } from './types';
 import {
   cbNum, usesEngineGrowth, usesEngineSprings, usesPositionalCollision, usesGlobalCharge,
 } from './centerBased';
@@ -94,7 +94,7 @@ export interface ResidencyBlocker { key: string; text: string }
  *  message) and the UI already computes them for the compile path. Splitting it
  *  this way is what keeps ONE predicate serving both. */
 export function residencyModelBlockers(
-  cfg: CenterBasedConfig | undefined | null,
+  cfg: AgentSettings | undefined | null,
   facts: ResidencyGraphFacts,
 ): ResidencyBlocker[] {
   const out: ResidencyBlocker[] = [];

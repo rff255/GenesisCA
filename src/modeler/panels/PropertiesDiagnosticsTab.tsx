@@ -15,7 +15,8 @@ import {
   analyzeGeometryTaint, PRESENTATION_ONLY_LABEL, PRESENTATION_ONLY_EXPLAINER,
   GEOMETRY_PROMOTED_EXPLAINER,
 } from '../vpl/compiler/geometryTaint';
-import { resolveAgentProfile, estimateAgentFootprint } from '../../model/agentCapabilities';
+import { estimateAgentFootprint } from '../../model/agentCapabilities';
+import { withAgentSettings } from '../../model/agentSettings';
 import { Section, CopyButton, Hint } from './propertiesWidgets';
 import styles from './PanelContent.module.css';
 
@@ -352,7 +353,7 @@ function GenerationPipelineBlock({ model }: { model: CAModel }) {
 
 // --- Per-agent footprint (moved out of the capability section) --------------
 function FootprintBlock({ model }: { model: CAModel }) {
-  const footprint = useMemo(() => estimateAgentFootprint(resolveAgentProfile(model), model), [model]);
+  const footprint = useMemo(() => estimateAgentFootprint(withAgentSettings(model)), [model]);
   return (
     <div className={styles.fieldGroup}>
       <div className={styles.rowSplit}>

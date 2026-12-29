@@ -81,7 +81,6 @@ async function run(broken) {
     says: '16 at the start, from queryRadius ›', warns: '⚠ Slow: with 50,000 agents, each one looks at about 251 others. Show the search ›', more: ['boxes of 24', 'the size this file came with'], goes: { node: NODE } });
   await check('a new model', auto(one(() => 7)), { says: '7 from Get Nearby Agents ›', more: 'at the next Reset', goes: { node: NODE } });
   await check('nothing searches', auto(modelOf(g => g.node(STEP))), { says: null });
-  await check('sensing is off', { ...one(() => 7), centerBased: { ...one(() => 7).centerBased, agentCapabilities: { motion: 'static', body: true, collision: 'off', bonds: 'off', sensing: false } } }, { says: '7 from Get Nearby Agents ›' });
   await check('calculated', auto(one(g => [g.node('getCellAttribute', { attributeId: 'n' }), 'value'])), { says: 'calculated while running, in Get Nearby Agents ›', goes: { node: NODE } });
   await check('a macro', auto(modelOf(g => use(g, [g.use([g.node(STEP), 'do'], g.near(3)), 'next'], 'looks', typed(g, 9)), { macroDefs: [LOOKS] })), { says: '9 from Get Nearby Agents › and 1 more', more: ['• 3: Get Nearby Agents', '• 9: Get Nearby Agents, in looks'], goes: { node: NODE, shows: ['looks'] } });
   await check('an arrow', auto(modelOf(RUN(STEP), machine({ inputs: [NEAR('11')] }))), { says: '11 from the arrow "a → b" ›', goes: { shows: ['The formula can be read'] } });
