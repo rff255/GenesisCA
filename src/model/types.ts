@@ -1481,6 +1481,10 @@ export interface AgentSettingsInFile extends Omit<CenterBasedConfig, 'choices'> 
   byHand?: AgentSettingName[];
   /** Springs that are on while bonds are fixed to none, which the profile cannot say. */
   springs?: boolean;
+  /** The engine that Automatic chose. `agentTarget` says the same, for older apps, which take it
+   *  for a choice by hand. When they differ, somebody has chosen another one there since.
+   *  In the open model `agentTarget` is the choice. */
+  automaticEngine?: EngineChoice;
 }
 export type AgentSettingName = 'motion' | 'bonds' | 'growth';
 

@@ -201,6 +201,8 @@ const sections = {
       if (JSON.stringify(JSON.parse(M.serializeModel(back)).centerBased) !== JSON.stringify(JSON.parse(first).centerBased)) bad.push(['another file', r, choice, cfg]);
     }
     is('saved and loaded, everything is as before, and the file too', bad.slice(0, 3), []);
+    const chosen = agentTarget => { const f = saved(M, auto(nothing, {}, { agentTarget })).centerBased; return [f.agentTarget, f.automaticEngine ?? '', loaded(M, { ...auto(nothing), centerBased: f }).centerBased.agentTarget]; };
+    is('the engine: Automatic stays Automatic, with the one it chose for older apps', ['auto', 'webgpu', 'js'].map(chosen), [['wasm', 'wasm', 'auto'], ['webgpu', '', 'webgpu'], ['js', '', 'js']]);
   },
 
   old(M, is) {
@@ -300,6 +302,7 @@ const sections = {
 const SETTINGS = 'model/agentSettings.ts';
 const breaks = (section, hits, what, file, from, to) => ({ section, hits, what, edits: [{ file, from, to }] });
 const CONTROLS = [
+  breaks('file', 'the engine: Automatic', 'a file does not say that the engine is Automatic', SETTINGS, "{ agentTarget: 'auto' as const }", '{}'),
   breaks('rules', 'forces', 'a force to others is no force', SETTINGS, "'applyForceToAgent', 'applyForceToAgents'", "'x'"),
   breaks('rules', 'physics with forces', 'charge needs no force', SETTINGS, 'charge: choices.charge, springs', 'springs'),
   breaks('rules', 'the outputs of the step', 'an output counts without a use', SETTINGS, "feeds('output_value_myAge')", 'true'),

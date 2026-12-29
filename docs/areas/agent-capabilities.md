@@ -42,7 +42,7 @@ Nobody declares what a model of agents can do. A rule that uses something switch
 |---|---|---|
 | the open model | `CenterBasedConfig` with `choices` (`AgentChoices`): collision, charge, attraction, springs, and `motion` / `bonds` / `growth` only if somebody fixed them by hand | the editor, undo |
 | settled | `AgentSettings`: a value for everything, as `agentCapabilities` and `useBondingPhysics` | compilers, worker, every resolver in `centerBased.ts` |
-| in a file | `AgentSettingsInFile`: the settled values, so that an older app runs the same, plus `byHand` | `.gcaproj` |
+| in a file | `AgentSettingsInFile`: the settled values, so that an older app runs the same, plus `byHand`, and `automaticEngine` when nobody chose the engine | `.gcaproj` |
 
 - **`agentSettings(model)`** says for motion, bonds, growth and age the `value`, what is `automatic`, `byHand`, and the `reasons` (a node with its place, or physics that is on). The panel shows it.
   - *Motion*: Force with a node that applies a force, soft collision, attraction, charge or springs; Velocity with Set Velocity; else Static. Positional collision asks for nothing: it moves agents apart after the step.

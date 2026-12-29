@@ -157,7 +157,7 @@ const NAMES: readonly AgentSettingName[] = ['motion', 'bonds', 'growth'];
  *  on. A different one stays, by hand, so that every file runs as it always did. The rules are
  *  read as drawn, also with an error in them, so a file loads the same way each time. */
 function settingsOfFile(model: CAModel, file: AgentSettingsInFile): CenterBasedConfig {
-  const { agentCapabilities, useBondingPhysics: _a, customForcesOnly: _b, byHand = [], springs: kept, autoBond, ...cfg } = file, raw = agentCapabilities ?? {};
+  const { agentCapabilities, useBondingPhysics: _a, customForcesOnly: _b, byHand = [], springs: kept, automaticEngine, autoBond, ...cfg } = file, raw = agentCapabilities ?? {};
   const stored = completeProfile(model, file), springs = stored.bonds === 'physics' || !!kept;
   const choices: AgentChoices = {
     ...(stored.collision !== 'off' ? { collision: stored.collision } : {}),
@@ -175,7 +175,7 @@ function settingsOfFile(model: CAModel, file: AgentSettingsInFile): CenterBasedC
   else if (stored.growth !== settle(model, choices).growth.automatic) choices.growth = stored.growth;
   if (byHand.includes('motion')) choices.motion = raw.motion ?? stored.motion;
   else if (stored.motion !== settle(model, choices).motion.automatic) choices.motion = stored.motion;
-  return { ...cfg, ...(autoBond === undefined ? {} : { autoBond: autoBond && springs }), choices };
+  return { ...cfg, ...(automaticEngine && automaticEngine === cfg.agentTarget ? { agentTarget: 'auto' as const } : {}), ...(autoBond === undefined ? {} : { autoBond: autoBond && springs }), choices };
 }
 
 /** A model that is being loaded. One that the app made itself has its choices already. */

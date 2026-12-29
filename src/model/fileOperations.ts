@@ -206,7 +206,12 @@ export function serializeModel(model: CAModel): string {
   // Identity for every explicit choice — the flags already match.
   // 'all': the same file from every computer, with or without a graphics card.
   // The settings of the agents too, with a value for each: only here, never in the open model.
-  return stringifyCompact(withResolvedEngine({ ...model, centerBased: centerBasedForFile(model) }, 'all'));
+  const file = withResolvedEngine({ ...model, centerBased: centerBasedForFile(model) }, 'all');
+  // The engine of the agents has no field beside it that says that nobody chose it.
+  if (file.centerBased && model.centerBased?.agentTarget === 'auto') {
+    file.centerBased = { ...file.centerBased, automaticEngine: file.centerBased.agentTarget };
+  }
+  return stringifyCompact(file);
 }
 
 export function modelFilename(model: CAModel): string {

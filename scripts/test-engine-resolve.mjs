@@ -370,6 +370,23 @@ for (const f of ['Game Of Life.gcaproj', 'Amphiphile.gcaproj', 'Boids - Flocking
   m.centerBased.agentTarget = 'auto';
   const saved = JSON.parse(serializeModel(m));
   eq(saved.centerBased.agentTarget, 'webgpu', 'auto agents: the saved target is concrete');
+  // ... and the file says that nobody chose it: opened, it is Automatic again, with everything that follows.
+  const back = migrateForHarness(clone(saved)), engines = (model, gpu) => { const { selected, resolved, reason } = resolveEngines(model, gpu).agents; return { selected, resolved, reason }; };
+  eq(back.centerBased.agentTarget, 'auto', 'auto agents: opened again, the choice is still Automatic');
+  eq('automaticEngine' in back.centerBased, false, 'auto agents: the open model has the choice once');
+  eq(JSON.stringify([engines(back, 'all'), engines(back, 'none')]), JSON.stringify([engines(m, 'all'), engines(m, 'none')]), 'auto agents: the same engines and reasons, with and without a card');
+  eq(engines(back, 'none').resolved, 'wasm', 'auto agents: without a card they run on WebAssembly');
+  eq(serializeModel(back), serializeModel(m), 'auto agents: saved again, the same file');
+  // An older app does not know the field: it runs the engine that is written.
+  const older = clone(saved);
+  delete older.centerBased.automaticEngine;
+  eq(resolveEngines(migrateForHarness(older), 'all').agents.selected, 'webgpu', 'auto agents: an older app reads the engine');
+  // It keeps what it does not know, also when another engine is chosen in it.
+  eq(migrateForHarness({ ...clone(saved), centerBased: { ...saved.centerBased, agentTarget: 'js' } }).centerBased.agentTarget, 'js', 'auto agents: chosen by hand in an older app, it stays by hand');
+  for (const byHand of ['js', 'wasm', 'webgpu']) {
+    const file = JSON.parse(serializeModel({ ...m, centerBased: { ...m.centerBased, agentTarget: byHand } }));
+    eq(JSON.stringify([file.centerBased.agentTarget, 'automaticEngine' in file.centerBased, migrateForHarness(clone(file)).centerBased.agentTarget]), JSON.stringify([byHand, false, byHand]), `${byHand} by hand: the file is as before, and stays by hand`);
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -104,7 +104,7 @@ export async function startApp(url, { card = false } = {}) {
         // WebAssembly, whatever the model asks for: there is no graphics card here.
         if (!asIs) {
           Object.assign(it.properties, { engine: 'wasm', useWasm: true, useWebGPU: false });
-          if (it.centerBased) it.centerBased.agentTarget = 'wasm';
+          if (it.centerBased) { it.centerBased.agentTarget = 'wasm'; delete it.centerBased.automaticEngine; }
         }
         const text = JSON.stringify(it);
         const data = new DataTransfer();

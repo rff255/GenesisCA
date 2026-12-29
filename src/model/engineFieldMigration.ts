@@ -14,7 +14,8 @@
  *
  * `centerBased.agentTarget` is deliberately LEFT ALONE: absent already resolves
  * to `'js'` via `agentTargetOf`, and flipping absent → `'auto'` would silently
- * change which engine an existing agent model runs on.
+ * change which engine an existing agent model runs on. A file that was saved with
+ * Automatic says so (`automaticEngine`, read by `withLoadedSettings`).
  *
  * Idempotent — a model that already carries `engine` is returned unchanged (same
  * object reference), so re-running it (LOAD_MODEL + the dev harness) is free.
