@@ -561,8 +561,22 @@ console.log('\n== agent WASM + WebGPU emit ==');
   check('posCommit bumps the counter from ONE invocation', /if \(i == 0u\) \{ genCounter\[0\] = genCounter\[0\] \+ 1u; \}/.test(posCommit));
   check('the bump runs BEFORE the highWater guard (an empty population still ticks)',
     posCommit.indexOf('genCounter[0] = genCounter[0] + 1u') < posCommit.indexOf('if (i >= hp.highWater)'));
-  check('the resident batch seeds the counter once per batch',
-    /uploadAgentGeneration\(rt, generation\);\s*\r?\n\s*rt\.device\.pushErrorScope/.test(readFileSync(join(ROOT, 'src/simulator/engine/sim.worker.ts'), 'utf8')));
+  // Once in the function of the batch, before the dispatch, and with no loop around it.
+  const seedsOnce = worker => {
+    const from = worker.indexOf('async function runAgentBatchResident('), body = worker.slice(from, worker.indexOf('\n}', from));
+    const seed = 'uploadAgentGeneration(rt, generation);', at = body.indexOf(seed), blocks = [];
+    if (from < 0 || at < 0 || body.indexOf(seed, at + 1) >= 0 || at > body.indexOf('dispatchResidentBatch(rt,')) return false;
+    for (const line of body.slice(0, at).split('\n').map(l => l.replace(/\/\/.*/, ''))) for (const c of line) {
+      if (c === '{') blocks.push(line); else if (c === '}') blocks.pop();
+    }
+    return !blocks.some(line => /\b(for|while|do)\b/.test(line)) && !/\b(for|while)\b/.test(body.slice(body.lastIndexOf('\n', at), at));
+  };
+  const worker = readFileSync(join(ROOT, 'src/simulator/engine/sim.worker.ts'), 'utf8').replaceAll('\r', ''), line = '    uploadAgentGeneration(rt, generation);\n';
+  check('the resident batch seeds the counter once per batch', seedsOnce(worker));
+  check('control: a seeding in a loop, twice, after the dispatch or none at all is noticed', worker.includes(line) && [
+    `    for (let k = 0; k < count; k++) {\n${line}    }\n`, `    for (let k = 0; k < count; k++)${line}`, line + line, '',
+  ].every(other => !seedsOnce(worker.replace(line, other)))
+    && !seedsOnce(worker.replace(line, '').replace(/( {4}dispatchResidentBatch\(rt,.*\n)/, `$1${line}`)));
 }
 
 // ===========================================================================
