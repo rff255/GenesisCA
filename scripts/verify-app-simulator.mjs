@@ -192,7 +192,7 @@ if (process.argv[2] === '--run' || process.argv[2] === '--broken') {
     await say(full);
     await app.sleep(100);
     const without = await notice();
-    return !said.includes(text + offer) ? `the notice says "${said}"` : !/⚠$/.test(marked) ? `no mark: "${marked}"` : /⚠$/.test(after) ? `the mark stays: "${after}"`
+    return !said.includes(text + offer) ? `the notice says "${said}"` : !/ → JS⚠$/.test(marked) ? `the label does not say JavaScript: "${marked}"` : /JS|⚠/.test(after) ? `the mark stays: "${after}"`
       : !without.includes(text) || without.includes(offer) ? `for a model that WebAssembly cannot run: "${without}"` : '';
   });
   await check('half a formula', async () => {

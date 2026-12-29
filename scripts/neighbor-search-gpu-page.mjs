@@ -11,7 +11,7 @@
 //   search -- five models of at most 300 agents: each looks around with a radius of its own, and what it finds is compared
 //             with a plain loop made in Node.
 //   lists  -- eight models of 2,049 to 5,120 agents, in which a list fills or just not: found, places and engine as in Node.
-//   cost   -- Particle Life (50,000 agents), the same generations three times with the numbers read back after every
+//   cost   -- Particle Life as it is included (2,000 agents, 200 generations asked for at once), the same generations three times with the numbers read back after every
 //             batch, as the app does, and three times without, in turn. In milliseconds per generation.
 //
 // Every model goes through File > Load. At the first word of a card that is lost, all stops: `stopped` says where.

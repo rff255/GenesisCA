@@ -2810,7 +2810,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // (`forgetFallbacks`), and what is still wrong is reported again.
   const [runtimeFallbackCount, setRuntimeFallbackCount] = useState(0);
   const runtimeFallbackNow = useRef<Set<string>>(new Set());
-  const forgetFallbacks = useCallback(() => { runtimeFallbackNow.current = new Set(); setRuntimeFallbackCount(0); }, []);
+  /** A list was full on the card: the agents run in JavaScript until the card is tried again. */
+  const [agentsLeftCard, setAgentsLeftCard] = useState(false);
+  const forgetFallbacks = useCallback(() => { runtimeFallbackNow.current = new Set(); setRuntimeFallbackCount(0); setAgentsLeftCard(false); }, []);
   const showAgentNoticeRef = useRef<(message: string, severity?: NoticeSeverity, ms?: number) => void>(() => {});
   const runtimeFallbackSeen = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -8445,6 +8447,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           else showAgentNotice(text);
         }
         setRuntimeFallbackCount(runtimeFallbackNow.current.add(text).size);
+        if (msg.listFull) setAgentsLeftCard(true);
       } else {
         setCompileError(msg.message as string);
       }
@@ -8452,6 +8455,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       if (!msg.listFull) pendingStep.current = false;
     } else if (msg.type === 'fallbackOver') {
       runtimeFallbackNow.current.delete(String(msg.message));
+      setAgentsLeftCard(false);
       setRuntimeFallbackCount(runtimeFallbackNow.current.size);
     } else if (msg.type === 'gpuGone') {
       void onGpuGone(!!msg.lost);
@@ -17049,7 +17053,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
               parts.push(failed ? 'WebGPU✗' : label(wGrid ?? compileTargetInfo.grid.toLowerCase()));
             }
             if (compileTargetInfo.agents) {
-              parts.push(`agents ${label(wAgents ?? compileTargetInfo.agents)}`);
+              parts.push(`agents ${label(wAgents ?? compileTargetInfo.agents)}${agentsLeftCard ? ' → JS' : ''}`);
             }
             const title = (failed
               ? 'WebGPU did not start for this model, so its cells stand still (see the message). Choose another Engine in Properties → Execution, or a smaller grid.'
