@@ -16,6 +16,8 @@ import { MappingsPanelContent } from './panels/MappingsPanelContent';
 import { PalettePanelContent } from './panels/PalettePanelContent';
 import type { PaletteHandle } from './panels/PalettePanelContent';
 import { VariegatedCellsPanelContent } from './panels/VariegatedCellsPanelContent';
+import { PipelineView } from './pipeline/PipelineView';
+import { usePipelineOpen } from './pipeline/pipelineState';
 import { RebuildNotice } from './RebuildNotice';
 import { GraphEditorInner } from './vpl/GraphEditor';
 import { NodeExplorer } from './vpl/NodeExplorer';
@@ -164,7 +166,8 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
   }, [variegatedEnabled, gridCellsOn, activePanel]);
   const dock = useDock(), inDiagram = dock.open;
   const [rightTabs, setRightTabs] = useState<RightTabs>(modelerUiState.rightTabs);
-  const activeRightPanel = shownTab(rightTabs, inDiagram);
+  // The right tabs all act on a canvas. The pipeline is none; what was open comes back with it.
+  const inPipeline = usePipelineOpen(), activeRightPanel = inPipeline ? null : shownTab(rightTabs, inDiagram);
   // Remembered last-opened panels — used by the floating graph-area expand-ears
   // to reopen whatever the user had open before closing it.
   const [lastLeftPanel, setLastLeftPanel] = useState<PanelId>(modelerUiState.lastLeftPanel);
@@ -371,7 +374,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
       if (overlayOwnsKeyboard()) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-        if (isField) return;
+        if (isField || inPipeline) return; // the pipeline is a page of text, for the browser to search
         e.preventDefault();
         openRightPanel('explorer');
         setTimeout(() => explorerRef.current?.focusSearch(), 50);
@@ -395,7 +398,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
         // one step on the viewport. Standing down here (BEFORE the
         // stopImmediatePropagation below) is what lets the simulator's arm run.
         if (live && getLiveFocus() !== 'graph') return;
-        e.preventDefault();
+        if (!inPipeline) e.preventDefault(); // there it scrolls
         // Block the simulator's bubble-phase space-step listener from also
         // running on this keystroke.
         e.stopImmediatePropagation();
@@ -415,7 +418,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
     };
     document.addEventListener('keydown', handler, true);
     return () => document.removeEventListener('keydown', handler, true);
-  }, [activeRightPanel, handleCloseRightPanel, openRightPanel, toggleCanvasFullscreen, live]);
+  }, [activeRightPanel, handleCloseRightPanel, openRightPanel, toggleCanvasFullscreen, live, inPipeline]);
 
   const PanelContent = activePanel ? panelComponents[activePanel] : null;
 
@@ -448,6 +451,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
         <div className={styles.graphArea}>
           <div className={styles.graphEditorSlot}>
             <GraphEditorInner />
+            <PipelineView />
             <RebuildNotice />
           </div>
           {/* RULE TRACE (P5) — the bottom drawer. LIVE ONLY (doctrine HIDE: the
@@ -464,7 +468,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
               &rsaquo;
             </button>
           )}
-          {!activeRightPanel && (
+          {!activeRightPanel && !inPipeline && (
             <button
               className={styles.rightPanelExpandBtn}
               onClick={handleOpenLastRightPanel}
@@ -495,7 +499,7 @@ export function ModelerView({ live = false }: { live?: boolean } = {}) {
             )}
           </PanelShell>
         )}
-        <RightActivityBar activePanel={activeRightPanel} onTogglePanel={handleToggleRightPanel} inDiagram={inDiagram} />
+        {!inPipeline && <RightActivityBar activePanel={activeRightPanel} onTogglePanel={handleToggleRightPanel} inDiagram={inDiagram} />}
       </div>
       </ModelerDetailContext.Provider>
     </ReactFlowProvider>

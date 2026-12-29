@@ -1,4 +1,4 @@
-import { attributeOf } from './diagramEdits';
+import { attributeOf, rulesOf } from './diagramEdits';
 import { arrowName, ownedGraphName } from './stateMachine';
 import type { Fact, LowNumber, Why } from './agentEffects';
 import { agentSettings, type AgentReason } from './agentSettings';
@@ -13,12 +13,12 @@ export interface RulePart { node: string; place: RulePlace }
 /** A formula has no node: its arrow. */
 export function partName(model: CAModel, { place, node }: RulePart): string {
   const attr = place.arrow ? attributeOf(model, place.diagram!) : undefined, arrow = attr?.diagram?.arrows.find(a => a.id === place.arrow);
-  return arrow ? `the arrow ${arrowName(attr!, arrow)}` : nodeName(node);
+  return arrow ? `the arrow ${arrowName(attr!, arrow)}` : nodeName(node, place.diagram ? rulesOf(model, place.diagram) : place.rules ?? 'agents');
 }
-/** As on the canvas of the agents. */
-export function nodeName(type: string): string {
+/** As on the canvas of the cells or of the agents: some nodes have a name for each. */
+export function nodeName(type: string, rules: 'cells' | 'agents'): string {
   const def = getNodeDef(type);
-  return (def?.agentLabel ?? def?.label ?? type).replace(/ \([AC]→[AC]\)$/, '');
+  return ((rules === 'agents' && def?.agentLabel) || def?.label || type).replace(/ \([AC]→[AC]\)$/, '');
 }
 /** "Get Nearby Agents, in Type › Red cell: while here › My macro". `more` goes behind the name. */
 export function partText(model: CAModel, part: RulePart, more = ''): string {
@@ -77,6 +77,13 @@ const PHYSICS_IS_OFF = { collision: 'Collision is off', attraction: 'Attraction 
 
 export const lowText = (what: LowNumber): string => LOW[what];
 
+/** What to add to a rule, where the reason does not name the node. */
+export function whatToAdd(why: Why): string | undefined {
+  if (!('fact' in why)) return undefined;
+  if (why.fact === 'notRead') return `Add ${nodeName('getIndicator', 'cells')} to a rule`;
+  return why.fact === 'noLooking' ? `Add ${nodeName('getNearbyAgents', 'agents')} to a rule, or physics like Collision` : undefined;
+}
+
 /** One sentence without its dot. */
 export function whyText(model: CAModel, why: Why): string {
   if ('low' in why) return LOW[why.low];
@@ -84,7 +91,7 @@ export function whyText(model: CAModel, why: Why): string {
   if ('off' in why) return PHYSICS_IS_OFF[why.off];
   if ('collision' in why) return `Collision is ${why.collision === 'soft' ? 'Soft' : 'Hard'}`;
   if ('nodes' in why) {
-    const names = why.nodes.map(nodeName), all = names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0];
+    const names = why.nodes.map(n => nodeName(n, why.rules ?? 'agents')), all = names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0];
     return why.nodes.every(n => OTHER_EVENTS.has(n) || WHOLE_MODEL_ROOTS.has(n)) ? `There is no ${all}` : `No rule uses ${all}`;
   }
   const { motion } = agentSettings(model);

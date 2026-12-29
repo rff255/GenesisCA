@@ -237,6 +237,7 @@ import { bestMatch, usableFrom } from './quickAddPick';
 import { searchable } from './nodeSearch';
 import { ownedGraphName } from '../../model/stateMachine';
 import { StateDiagramEditor } from '../stateMachine/StateDiagramEditor';
+import { pipelineOpen, setPipeline, usePipelineOpen } from '../pipeline/pipelineState';
 import { setShowAllAttributes, useShowAllAttributes } from '../stateMachine/attributeScope';
 import { innermost, pushSnapshot, setCurrentPlace, travel } from './graphHistory';
 import { attributeOf, dropUntouched } from '../../model/diagramEdits';
@@ -2053,7 +2054,7 @@ export function GraphEditorInner() {
   }, [writeShownGraph]);
   changeScopeRef.current = changeScope;
   /** A diagram is always one step below the rules, wherever it is opened from. */
-  const openDiagram = useCallback((attrId: string) => changeScope(() => ['root', diagramScopeId(attrId)]), [changeScope]);
+  const openDiagram = useCallback((attrId: string) => { setPipeline({ open: false }); changeScope(() => ['root', diagramScopeId(attrId)]); }, [changeScope]);
 
   // =========================================================================
   // RULE TRACE (P8) — THE CANVAS FOLLOWS THE CURSOR
@@ -2137,6 +2138,7 @@ export function GraphEditorInner() {
     const onFocusRequest = (): void => {
       const req = takeTraceFocus();
       if (!req) return;
+      setPipeline({ open: false }); // it asks to see a node
       // Mid-gesture the canvas belongs to the user: a pan under a node being
       // dragged or a wire being pulled would drop it. DROP the request (the
       // cursor still moved; the next step will pan).
@@ -2223,6 +2225,7 @@ export function GraphEditorInner() {
     writeShownGraph();
     const to = travel(way, getModel());
     if (!to) return;
+    if (!to.setting) setPipeline({ open: false });
     restoreModel(to.model);
     setActiveGraphState(to.place.graph);
     setCurrentScope([...to.place.scope]); // a new array: the same place is loaded again too
@@ -3595,8 +3598,8 @@ export function GraphEditorInner() {
     [addNodeAtPosition, importMacro, model.macroDefs],
   );
 
-  /** A diagram covers the canvas: nothing may be added to, or pasted into, what is behind it. */
-  const onDiagram = useCallback(() => !!diagramOfScope(innermost(currentScopeRef.current)), []);
+  /** A diagram or the pipeline covers the canvas: nothing may be added to, or pasted into, what is behind it. */
+  const covered = useCallback(() => pipelineOpen() || !!diagramOfScope(innermost(currentScopeRef.current)), []);
 
   // Register the Spacebar quick-add API (consumed by ModelerView + Palette).
   useEffect(() => {
@@ -3609,13 +3612,13 @@ export function GraphEditorInner() {
           : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
         return rfInstance.current?.screenToFlowPosition(centre) ?? { x: 0, y: 0 };
       },
-      addFromPalette: (payload, pos) => { if (!onDiagram()) spawnPalettePayload(payload, pos); },
+      addFromPalette: (payload, pos) => { if (!covered()) spawnPalettePayload(payload, pos); },
       // Spacebar: open the unified quick-add menu (options + focused search +
       // node list) at the cursor — same menu as a blank-canvas right-click.
       openQuickAddMenu: () => {
         const rf = rfInstance.current;
         const bounds = editorWrapperRef.current?.getBoundingClientRect();
-        if (!rf || !bounds || onDiagram()) return;
+        if (!rf || !bounds || covered()) return;
         const client = lastClientMousePos.current ?? {
           x: bounds.left + bounds.width / 2,
           y: bounds.top + bounds.height / 2,
@@ -3631,7 +3634,7 @@ export function GraphEditorInner() {
       },
     });
     return () => setQuickAddApi(null);
-  }, [spawnPalettePayload, onDiagram]);
+  }, [spawnPalettePayload, covered]);
 
   /** Create a new node AND an edge connecting it to the connection-drop origin.
    *  Used by the connection-drop context menu (drag a link onto empty canvas →
@@ -4467,11 +4470,11 @@ export function GraphEditorInner() {
 
   const onPaletteDragOver = useCallback((e: React.DragEvent) => {
     const types = e.dataTransfer.types;
-    if (onDiagram()) return;
+    if (covered()) return;
     if (!types.includes('application/genesisca-palette') && !types.includes(MODEL_ELEMENT_DRAG_MIME)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
-  }, [onDiagram]);
+  }, [covered]);
 
   const onPaletteDrop = useCallback((e: React.DragEvent) => {
     // Model element drag (Attributes/Neighborhoods/Mappings/Indicators panels)
@@ -5344,7 +5347,7 @@ export function GraphEditorInner() {
       if (mod && e.key === 'z' && e.shiftKey) { handleRedo(); e.preventDefault(); return; }
       if (mod && e.key === 'y') { handleRedo(); e.preventDefault(); return; }
       if (noText) return;
-      if (onDiagram()) return; // the diagram has its own keys
+      if (covered()) return; // the diagram and the pipeline have their own keys
       const clipboardKey = mod && (e.key === 'c' || e.key === 'v' || e.key === 'x');
       if (clipboardKey && getLiveShown() && getLiveFocus() !== 'graph') return;
       if (mod && e.key === 'c') { handleCopy(); e.preventDefault(); }
@@ -5368,7 +5371,7 @@ export function GraphEditorInner() {
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [handleCopy, handlePaste, handleCut, requestDuplicateSelection, handleUndo, handleRedo, organizeIds, onDiagram]);
+  }, [handleCopy, handlePaste, handleCut, requestDuplicateSelection, handleUndo, handleRedo, organizeIds, covered]);
 
   const renameNode = useCallback(async () => {
     if (!contextMenu || contextMenu.target.type !== 'node') return;
@@ -6249,7 +6252,15 @@ export function GraphEditorInner() {
   }, [changeScope]);
 
   // --- state diagrams ---
-  const openDiagramId = diagramOfScope(innermost(liveScope));
+  const openDiagramId = diagramOfScope(innermost(liveScope)), inPipeline = usePipelineOpen();
+  /** A tab over the canvas: what was open in that graph is still there. */
+  const showRules = (graph: ActiveGraphKind): void => {
+    setPipeline({ open: false });
+    if (graph === activeGraphRef.current) return;
+    if (currentScopeRef.current.length > 1) changeScope(() => ['root']);
+    setActiveGraph(graph);
+  };
+  const tabClass = (graph: ActiveGraphKind | 'pipeline'): string => `${styles.graphTab} ${(inPipeline ? 'pipeline' : activeGraph) === graph ? styles.graphTabActive : ''}`;
   const owned = ownedGraph(model, innermost(liveScope));
   const showAllAttributes = useShowAllAttributes();
   const openGraph = useCallback((defId: string) => changeScope(prev => [...prev, defId]), [changeScope]);
@@ -6264,6 +6275,7 @@ export function GraphEditorInner() {
   }, [changeScope, setNodes]);
   useEffect(() => {
     setOpenScope((graph, scope, nodeId) => {
+      setPipeline({ open: false });
       setActiveGraph(graph);
       if (nodeId) showNode(nodeId, scope); else changeScope(() => scope);
     });
@@ -6882,36 +6894,38 @@ export function GraphEditorInner() {
         style={{ display: 'none' }}
         onChange={handleMacroFileSelected}
       />
-      {/* Bond-Graph Agents — Cells / Agents sub-tab strip. Only when the Agents
-          topology is on; pills shown only for CHECKED topologies. Switching at
-          root scope swaps the edited graph; inside a macro it pops to root first
-          (the macro is shared, but the swap targets the root graph). */}
-      {(agentsTopo || overseerOn) && currentScope.length <= 1 && (
+      {/* The graphs that the model has, and the Pipeline tab, which lies over them (PipelineView)
+          with whatever is open below: then the strip is there inside a macro or diagram too. */}
+      {(inPipeline || currentScope.length <= 1) && (
         <div className={styles.graphTabs}>
-          {model.topologyMode?.gridCells && (
+          {gridCellsTopo && (
             <button
-              className={`${styles.graphTab} ${activeGraph === 'cells' ? styles.graphTabActive : ''}`}
-              onClick={() => setActiveGraph('cells')}
+              className={tabClass('cells')}
+              onClick={() => showRules('cells')}
               title="The lattice cellular automaton (the field)"
             >
               <span className={styles.graphTabDot} style={{ background: '#4cc9f0' }} />
               Cells
             </button>
           )}
-          {model.topologyMode?.agents && (
+          {agentsTopo && (
             <button
-              className={`${styles.graphTab} ${activeGraph === 'agents' ? styles.graphTabActive : ''}`}
-              onClick={() => setActiveGraph('agents')}
+              className={tabClass('agents')}
+              onClick={() => showRules('agents')}
               title="The off-lattice agent behavior rule (Bond-Graph Agents)"
             >
               <span className={styles.graphTabDot} style={{ background: '#7e57c2' }} />
               Agents
             </button>
           )}
+          <button className={tabClass('pipeline')} onClick={() => { setContextMenu(null); setPipeline({ open: true }); }} title="What happens in one generation of this model, in order">
+            <span className={styles.graphTabDot} style={{ background: '#9aa0aa' }} />
+            Pipeline
+          </button>
           {overseerOn && (
             <button
-              className={`${styles.graphTab} ${activeGraph === 'overseer' ? styles.graphTabActive : ''}`}
-              onClick={() => setActiveGraph('overseer')}
+              className={tabClass('overseer')}
+              onClick={() => showRules('overseer')}
               title="The experiment orchestration graph (loops over runs, parameter sweeps, statistics)"
             >
               <span className={styles.graphTabDot} style={{ background: '#e8a13a' }} />
@@ -6920,10 +6934,10 @@ export function GraphEditorInner() {
           )}
         </div>
       )}
-      {currentScope.length > 1 && !openDiagramId && (
+      {currentScope.length > 1 && !openDiagramId && !inPipeline && (
         <div className={`${styles.breadcrumb} ${styles.breadcrumbFloating}`}>{path}</div>
       )}
-      {owned && (
+      {owned && !inPipeline && (
         <div className={`${styles.breadcrumb} ${styles.attributeScope}`}>
           <span>{showAllAttributes ? 'Showing all attributes' : `Showing what ${whoHas(owned)}`}</span>
           <button className={styles.breadcrumbItem} onClick={() => setShowAllAttributes(!showAllAttributes)}
@@ -6966,9 +6980,9 @@ export function GraphEditorInner() {
         onEdgeDoubleClick={onEdgeDoubleClick}
         nodeTypes={nodeTypes}
         {...openingView}
-        // Behind a diagram nothing here may answer: React Flow would take the Delete key.
-        deleteKeyCode={openDiagramId ? null : RF_DELETE_KEY_CODES}
-        inert={!!openDiagramId}
+        // Behind a diagram or the pipeline nothing here may answer: React Flow would take the Delete key.
+        deleteKeyCode={openDiagramId || inPipeline ? null : RF_DELETE_KEY_CODES}
+        inert={!!openDiagramId || inPipeline}
         snapToGrid={snapEnabled}
         snapGrid={RF_SNAP_GRID}
         panOnDrag={RF_PAN_ON_DRAG}
@@ -7045,10 +7059,12 @@ export function GraphEditorInner() {
         />
       </ReactFlow>
       {openDiagramId && (
-        <StateDiagramEditor
-          attrId={openDiagramId} path={path} onUp={leaveScope} onShowNode={showNode}
-          onOpen={openGraph}
-        />
+        <div style={{ display: 'contents' }} inert={inPipeline}>
+          <StateDiagramEditor
+            attrId={openDiagramId} path={path} onUp={leaveScope} onShowNode={showNode}
+            onOpen={openGraph}
+          />
+        </div>
       )}
 
       {/* RULE TRACE (P4) — the hover tooltip. Rendered here but PORTALLED to

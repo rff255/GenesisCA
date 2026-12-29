@@ -89,7 +89,7 @@ export function showSetting(section: string, row: string): void {
   setTimeout(() => {
     const at = document.querySelector<HTMLElement>(`[data-section="${section}"] [data-setting="${row}"]`);
     at?.scrollIntoView({ block: 'center' });
-    at?.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true });
+    at?.querySelector<HTMLElement>('input, select, [aria-checked=true]')?.focus({ preventScroll: true });
   });
 }
 const SHOW_SECTION_EVENT = 'genesis-show-section';
@@ -226,7 +226,7 @@ export function Field({ label, title, children, disabled }: {
   label: string; title?: string; children: ReactNode; disabled?: boolean;
 }) {
   return (
-    <div className={styles.field} title={title} style={disabled ? { opacity: 0.5 } : undefined}>
+    <div className={styles.field} data-setting={label} title={title} style={disabled ? { opacity: 0.5 } : undefined}>
       <label className={styles.fieldLabel}>{label}</label>
       {children}
     </div>

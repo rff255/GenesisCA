@@ -224,7 +224,7 @@ but Growing Graphs (graph metrics) has an empty one and pays nothing.
 | A graph metric | one pass over the agents and bonds |
 | A periodic event beside agents on WebGPU | the agents do not stay on the card for a whole batch (`residencyModelBlockers`) |
 
-Diagnostics says all of this: the phase `indicators.rules` in
+The Pipeline tab and Diagnostics say all of this: the phase `indicators.rules` in
 [generationPipeline.ts](src/model/generationPipeline.ts) and the facts `cellsReadGraph`,
 `agentsCounted`, `usesPeriodicEvents` in [targetDiagnosis.ts](src/model/targetDiagnosis.ts).
 

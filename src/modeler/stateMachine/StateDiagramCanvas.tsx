@@ -12,6 +12,7 @@ import {
 } from '../../model/diagramGeometry';
 import { elementName, groupPath, newId } from '../../model/stateMachine';
 import { checkText, shortened } from '../../model/diagramText';
+import { pipelineOpen } from '../pipeline/pipelineState';
 import { getLiveFocus, getLiveShown, setLiveGraphDragging } from '../../live/liveState';
 import { isTypingTarget, overlayOwnsKeyboard } from '../../live/liveKeyboard';
 import { useThemeTokens } from '../../styles/useThemeTokens';
@@ -417,6 +418,7 @@ export function StateDiagramCanvas({ onUp, onEditArrow, onAddExit }: {
   // --- the keyboard ---
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (pipelineOpen()) return; // it covers the diagram
       if (e.defaultPrevented || isTypingTarget() || document.activeElement?.tagName === 'SELECT') return;
       if (getLiveShown() && getLiveFocus() !== 'graph') return;
       if (e.key === 'Escape' && now.current.menu) { setMenu(null); e.preventDefault(); return; }

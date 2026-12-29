@@ -6,6 +6,9 @@
 //   events   -- each event of the node menu has a phase, and each phase of the user an event
 //   diagrams -- which diagrams an event runs, and where the user finds the event
 //   models   -- each included model can be described: a phase that is not on says why
+//   names    -- a node is called as on its own canvas, that of the cells or that of the agents
+//   steps    -- where the Pipeline tab puts each phase (pipelineSteps.ts): once, in the same order; and that a
+//               step that does nothing says what to do about it
 //   Z        -- NEGATIVE CONTROLS, always run.
 //
 // Whether a step that is on does something, and an idle one nothing: verify-agent-effects.mjs.
@@ -21,7 +24,9 @@ import { attribute, graph, macro, machine, modelOf, ofModel, RUN, STEP } from '.
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), dir = mkdtempSync(join(tmpdir(), 'pipeline-'));
 const ENTRY = `export { describeGenerationPipeline, describePipelineGroups, PHASE_OF_EVENT } from './src/model/generationPipeline.ts';
 export { ruleEvents } from './src/model/ruleScan.ts';
-export { whyText } from './src/model/ruleNames.ts';
+export { nodeName, partName, whatToAdd, whyText } from './src/model/ruleNames.ts';
+export { ABOUT, EXPECTED, pipelineParts, stepOfSetting, wayOut } from './src/model/pipelineSteps.ts';
+export { displayNodeLabel, setActiveGraphKind } from './src/modeler/vpl/graphState.ts';
 export { getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
 export { migrateForHarness } from './src/dev/compileHarness.ts';`;
 let bundles = 0;
@@ -90,6 +95,8 @@ const CASES = [
   ['only a density with a radius', modelOf(g => g.wire('flow', [g.node(STEP), 'do'], g.node('setAttribute', { attributeId: 'n' }, { value: [g.node('neighbourDensity', {}, { radius: '4' }), 'value'] }), 'do')), { 'agent.count': 'off: No rule uses Neighbor Density without a radius', 'agent.spatialHash': 'on' }],
   ['no first agents', agents([], {}, { seedPattern: 'none' }), { 'start.agents': 'off: Seed pattern is None' }],
   ['0 first agents', agents([], {}, { seedCount: 0 }), { 'start.agents': 'idle: Seed count is 0' }],
+  ['0 first agents, and a rule that makes them', modelOf(g => g.wire('flow', [g.node('agentInit'), 'do'], g.node('createAgent'), 'do'), { centerBased: { enabled: true, seedCount: 0, choices: {} } }), { 'start.agents': 'off: Seed count is 0', 'init.agent': 'on' }],
+  ['a rule now and then', modelOf(g => g.wire('flow', [g.node('periodicStep', { period: 4 }), 'do'], g.node('killAgent'), 'do')), { 'agent.behaviour': 'on' }, { 'agent.behaviour': 'every 4 generations' }],
   ['a division event without a division', { ...agents([]), agentGraphNodes: (g => { g.wire('flow', [g.node('divisionEvent'), 'do'], g.node('killAgent'), 'do'); return g; })(graph()).nodes, agentGraphEdges: (g => { g.wire('flow', [g.node('divisionEvent'), 'do'], g.node('killAgent'), 'do'); return g; })(graph()).edges }, { 'agent.divisionEvent': 'idle: No rule uses Divide Self', 'agent.behaviour': 'off: There is no Behavior Step or Agent Periodic Step' }],
   ['a sprite without a picture', agents([['setAgentSprite']]), { 'agent.sprites': 'idle: There is no picture in the Sprite Library' }],
   ['a view of an attribute and an event for it', cells(painted, { mappings: [linked] }), { 'color.cells': 'on', 'color.cellsRule': 'on', 'paint.cells': 'off: There is no Input Mapping' }, { 'color.cells': 'By a', 'color.cellsRule': 'By a' }],
@@ -199,10 +206,54 @@ function diagrams(M) {
   if (event?.place.graphs.join() !== 'x' || event.place.node !== e) bad.push(`the event in a macro is at ${JSON.stringify(event?.place)}`);
   return bad;
 }
+function names(M) {
+  const bad = [], both = M.getAllNodeDefs().filter(d => d.agentLabel);
+  for (const def of both) for (const rules of ['cells', 'agents']) {
+    M.setActiveGraphKind(rules);
+    const seen = M.displayNodeLabel(def).replace(/ \([ACM]→[ACM]\)$/, ''), got = M.nodeName(def.type, rules);
+    if (got !== seen) bad.push(`${def.type} is "${got}", and "${seen}" on the canvas of the ${rules}`);
+  }
+  if (both.length < 10) bad.push(`only ${both.length} nodes with two names`);
+  // Set Cell Looks is Set Agent Looks for the agents: in an event of the cells, also in a macro, it has the name of the cells.
+  const cell = cells(g => g.node('macro', { macroDefId: 'x' }), { macroDefs: [macro('x', (g, _start) => g.node('step'))] });
+  const [event] = M.ruleEvents(cell, 'cells'), said = event && M.partName(cell, { node: 'setCellLooks', place: event.place });
+  if (said !== M.nodeName('setCellLooks', 'cells')) bad.push(`a node in a macro of the cells is "${said}"`);
+  return bad;
+}
+const flat = p => [...p.start, ...p.before, ...(p.agents ? [...p.agents.first, ...p.agents.rounds.first, ...p.agents.rounds.added, ...p.agents.rounds.then, ...p.agents.then] : []), ...p.cells ?? [], ...p.picture, ...p.paint];
+function steps(M) {
+  const bad = [];
+  for (const [what, model] of [...CASES.map(([what, model]) => [what, model]), ['cells and agents', BOTH], ...included(M)]) {
+    const phases = M.describeGenerationPipeline(model), parts = M.pipelineParts(phases), there = flat(parts), at = id => phases.findIndex(p => p.id === id);
+    const say = text => bad.push(`${what}: ${text}`);
+    if (there.some((s, i) => i > 0 && at(s.phase.id) <= at(there[i - 1].phase.id))) say(`another order: ${there.map(s => s.phase.id).join(' ')}`);
+    const found = [...there, ...parts.unused].flatMap(s => [s.phase.id, ...s.also.map(p => p.id)]);
+    for (const p of phases) {
+      const times = found.filter(id => id === p.id).length, own = p.step === p.id;
+      if (times !== (own || p.state === 'on' ? 1 : 0)) say(`${p.id} is there ${times} times`);
+      if (!own && p.state === 'idle' && phases[at(p.step)].state === 'on') say(`${p.id} does nothing, and ${p.step} does not say so`);
+      if (own && !M.ABOUT[p.id]) say(`nothing says what ${p.id} does`);
+      if (own && p.state === 'on' && !p.short && !p.reasons.length && !p.detail) say(`${p.id} says nothing`);
+      for (const w of p.why) {
+        const way = M.wayOut(model, w);
+        if (w.fact === 'empty' ? !p.events.length : !way) say(`${p.id}: "${M.whyText(model, w)}", and no way out of it`);
+        if (way?.setting && !M.stepOfSetting(model, way.setting)) say(`no step has ${way.setting}`);
+      }
+      // The step that is open stays, also when it is switched off.
+      if (own && p.state === 'off' && !flat(M.pipelineParts(phases, p.id)).some(s => s.phase === p)) say(`${p.id} goes while it is open`);
+    }
+    for (const s of parts.unused) if (s.phase.state !== 'off' || M.EXPECTED.has(s.phase.id)) say(`${s.phase.id} is not used`);
+  }
+  return bad;
+}
+/** The models of the library, as the app has them after loading. */
+let library;
+const included = M => (library ??= readdirSync(join(ROOT, 'public', 'models')).filter(x => x.endsWith('.gcaproj')).map(f => [f, JSON.parse(readFileSync(join(ROOT, 'public', 'models', f), 'utf8'))])
+  .map(([f, raw]) => [f, M.migrateForHarness(raw.model ?? raw)]));
 function models(M) {
-  const bad = [], at = join(ROOT, 'public', 'models');
-  for (const f of readdirSync(at).filter(x => x.endsWith('.gcaproj'))) {
-    const raw = JSON.parse(readFileSync(join(at, f), 'utf8')), model = M.migrateForHarness(raw.model ?? raw), agentsToo = !!model.topologyMode?.agents;
+  const bad = [];
+  for (const [f, model] of included(M)) {
+    const agentsToo = !!model.topologyMode?.agents;
     for (const p of M.describeGenerationPipeline(model)) {
       const text = [p.title, p.detail ?? '', ...p.why.map(w => M.whyText(model, w))].join(' ');
       if ((p.state === 'on') !== (p.why.length === 0) || /undefined|NaN|“”/.test(text)) bad.push(`${f}: ${p.id} ${text}`);
@@ -213,8 +264,8 @@ function models(M) {
 }
 
 // --- run -----------------------------------------------------------------------------------
-const CHECKS = { cases, order, events, diagrams, models };
-const PIPE = 'src/model/generationPipeline.ts', SCAN = 'src/model/ruleScan.ts';
+const CHECKS = { cases, order, events, diagrams, names, steps, models };
+const STEPS = 'src/model/pipelineSteps.ts', PIPE = 'src/model/generationPipeline.ts', SCAN = 'src/model/ruleScan.ts';
 const CONTROLS = [
   ['cases', ['src/model/agentEffects.ts', "motion.byHand && motion.value !== 'force' ? { byHand: 'motion' } : undefined", 'undefined'], /static by hand, with all physics: agent.charge is on/],
   ['cases', [PIPE, "rounds = agentMotionMode(settingsOf(model)) === 'static' ? 1 : ", 'rounds = '], /"static"}: 3 rounds/],
@@ -225,6 +276,11 @@ const CONTROLS = [
   ['events', [PIPE, "periodicStep: 'agent.behaviour'", "periodicStep: 'nowhere'"], /periodicStep has no phase/],
   ['diagrams', [SCAN, "graphsOf(model, id, d, type === 'divisionEvent')", 'graphsOf(model, id, d, false)'], /divisionEvent: mood hunger/],
   ['diagrams', [SCAN, 'def.owner?.attributeId === attributeId && owns(def.owner)', 'def.owner?.attributeId === attributeId'], /behaviourStep: mood hunger .*nobody|nobody/],
+  ['names', ['src/model/ruleNames.ts', "(rules === 'agents' && def?.agentLabel)", 'def?.agentLabel'], /setCellLooks is .* on the canvas of the cells/],
+  ['names', [SCAN, "...(rules === 'cells' && { rules }), ", ''], /in a macro of the cells/],
+  ['steps', [STEPS, "case 'noViews': return MAPPINGS;", "case 'noViews': return undefined;"], /color.cells: .*no way out/],
+  ['steps', [STEPS, "|| EXPECTED.has(p.id) || p.id === keep", '|| EXPECTED.has(p.id)'], /goes while it is open/],
+  ['steps', [STEPS, "p.group !== 'forces' && at.get(p.id)! > loop", "p.group === 'structural'"], /agent.growth is there 0 times/],
 ];
 const worker = readFileSync(join(ROOT, 'src/simulator/engine/sim.worker.ts'), 'utf8').replace(/\r\n/g, '\n');
 let problems = 0;

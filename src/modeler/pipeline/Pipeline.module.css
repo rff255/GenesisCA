@@ -1,0 +1,88 @@
+/* It lies over the graph editor, whose tabs stay above it (z-index 10). What is wide or narrow is
+   this pane, not the window. */
+.cover { position: absolute; inset: 0; z-index: 9; padding-top: 44px; background: var(--color-bg-canvas); }
+.page {
+  height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: var(--space-2) 26px var(--space-10);
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  line-height: 1.45;
+  container-type: inline-size;
+  user-select: text;
+}
+.page:focus { outline: none; }
+.page p { margin: var(--space-3) 0; max-width: 78ch; }
+.page b { color: var(--color-text-primary); font-weight: 600; }
+.page h3, .page h4 { margin: 0 0 var(--space-4); font-size: var(--font-xs); font-weight: 600; color: var(--color-text-primary); }
+.page h3 small { margin-left: var(--space-3); font-size: var(--font-3xs); font-weight: 400; color: var(--color-text-tertiary); }
+
+.lead { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-6); margin-bottom: var(--space-5); color: var(--color-text-tertiary); }
+.lead span { white-space: nowrap; }
+.key { display: inline-block; width: 4px; height: 12px; margin-right: 5px; border-radius: 2px; vertical-align: -2px; background: var(--color-text-tertiary); }
+.key.yours { background: var(--color-accent); }
+.order { color: var(--color-text-secondary); }
+
+.parts { display: grid; grid-template-columns: 225px minmax(0, 1fr) 215px; gap: 26px; align-items: start; max-width: 1240px; margin: 0 auto; }
+.side { display: grid; gap: var(--space-6); position: relative; }
+.part { position: relative; border: 1px dashed var(--color-text-tertiary); border-radius: 7px; padding: 9px; min-width: 0; }
+.again { padding: 9px 38px 34px 9px; }
+/* From one part to the next. */
+.side::after, .again::after {
+  content: ''; position: absolute; right: -22px; top: 30px; width: 17px; height: 9px; background: var(--color-text-tertiary);
+  clip-path: polygon(0 38%, 62% 38%, 62% 0, 100% 50%, 62% 100%, 62% 62%, 0 62%);
+}
+/* The way back. */
+.loop { position: absolute; right: 14px; top: 44px; bottom: 15px; width: 15px; border: 2px solid var(--color-text-tertiary); border-left: 0; border-radius: 0 9px 9px 0; pointer-events: none; }
+.loop::before { content: ''; position: absolute; left: -7px; top: -6px; border: 5px solid transparent; border-right: 8px solid var(--color-text-tertiary); border-left: 0; }
+.loop span { position: absolute; right: 17px; bottom: -9px; padding-right: 6px; white-space: nowrap; font-size: var(--font-3xs); color: var(--color-text-tertiary); }
+
+.layer { border: 1px solid var(--color-border-muted); border-radius: 6px; padding: 8px; background: var(--color-overlay-row); }
+.layer h4 { display: flex; align-items: center; gap: 6px; }
+.layer h4 i { width: 7px; height: 7px; border-radius: 50%; }
+
+.step { border: 1px solid var(--color-widget-border); border-left: 4px solid var(--color-text-tertiary); border-radius: 4px; background: var(--color-bg-elevated); min-width: 0; }
+.step.yours { border-left-color: var(--color-accent); }
+.step.missing { border-style: dashed; border-left-style: solid; }
+.step.open { border-top-color: var(--color-accent); border-right-color: var(--color-accent); border-bottom-color: var(--color-accent); }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 5px 8px 5px 23px; }
+.head button, .links { font-size: var(--font-3xs); }
+.links { color: var(--color-text-tertiary); }
+.title { position: relative; padding: 0 0 0 15px; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
+.head .title { margin-left: -15px; font-size: inherit; }
+.title span { font-size: var(--font-3xs); color: var(--color-text-secondary); }
+.title .warn, .warn { color: var(--color-warning); }
+.title:hover b { text-decoration: underline; }
+.chevron { position: absolute; left: 0; top: 0; font-style: normal; color: var(--color-text-secondary); }
+.body { padding: 2px 10px 6px 19px; border-top: 1px solid var(--color-border-muted); }
+.page .quiet, .quiet { color: var(--color-text-tertiary); font-size: var(--font-3xs); }
+
+.arrow { display: block; width: 10px; height: 11px; margin: 1px auto; color: var(--color-text-tertiary); }
+
+.rounds { border: 1px solid var(--color-text-tertiary); border-radius: 6px; padding: 7px; background: var(--color-bg-canvas); }
+.rounds > .title { margin-bottom: 6px; }
+.rounds > .body { margin-bottom: 7px; }
+.eye { margin-left: var(--space-4); padding: 0 6px; border: 1px solid var(--color-success); border-radius: 8px; color: var(--color-success); font-size: var(--font-3xs); cursor: help; }
+/* What is added up stands side by side. */
+.added { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+.added > .step { flex: 1 1 150px; }
+.added > .step.open { flex: 1 1 100%; }
+.sum { height: 8px; margin: 3px 12px 19px; border: 1px solid var(--color-text-tertiary); border-top: 0; text-align: center; line-height: 30px; font-size: var(--font-3xs); color: var(--color-text-tertiary); }
+
+.unused { max-width: 1240px; margin: var(--space-8) auto 0; padding-top: var(--space-4); border-top: 1px solid var(--color-border-muted); color: var(--color-text-tertiary); }
+.unused > .title { display: block; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.unused > .title b, .unused > .title span { color: var(--color-text-tertiary); }
+.unused h4 { margin: var(--space-5) 0 var(--space-1); color: var(--color-text-tertiary); }
+.unused p { margin: var(--space-2) 0; max-width: 110ch; }
+.unused p > b { margin-right: var(--space-2); }
+.unused i { font-style: normal; color: var(--color-text-secondary); }
+
+@container (max-width: 860px) {
+  .parts { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .side::after, .again::after { right: 50%; top: auto; bottom: -17px; transform: translateX(50%) rotate(90deg); }
+}
+@container (max-width: 480px) {
+  .again { padding-right: 32px; }
+  .loop { right: 9px; }
+}

@@ -150,14 +150,15 @@ export function replayInHistory(model: CAModel, replay: (m: CAModel) => CAModel)
  * One step. `model` must hold what is on the canvas. Returns the model after the step and
  * where the change was made; undefined when there is nothing to undo or redo. An entry
  * whose macro has been deleted is dropped, and the next one is taken.
+ * `setting`: it has no place, and the user stays where they are.
  */
-export function travel(way: 'undo' | 'redo', model: CAModel): { model: CAModel; place: Place } | undefined {
+export function travel(way: 'undo' | 'redo', model: CAModel): { model: CAModel; place: Place; setting?: boolean } | undefined {
   const [from, to] = way === 'undo' ? [undoStack, redoStack] : [redoStack, undoStack];
   for (let entry = from.pop(); entry; entry = from.pop()) {
     if (entry.kind === 'model') {
       to.push(entry);
       const next = way === 'undo' ? revertEdit(model, entry.after, entry.before) : revertEdit(model, entry.before, entry.after);
-      return { model: next, place: entry.place ?? here };
+      return { model: next, place: entry.place ?? here, setting: !entry.place };
     }
     const { place } = entry, there = ready(model, entry);
     if (!there) continue;

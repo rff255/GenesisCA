@@ -21,8 +21,8 @@ export type Why =
   | { collision: 'soft' | 'positional' }
   /** A number is 0, or too small. */
   | { low: LowNumber }
-  /** No rule has one of these nodes. */
-  | { nodes: readonly string[] }
+  /** No rule has one of these nodes: the rules of the agents, if it does not say of the cells. */
+  | { nodes: readonly string[]; rules?: 'cells' }
   | { fact: Fact };
 export type Physics = 'collision' | 'attraction' | 'charge' | 'springs' | 'autoBond';
 export type LowNumber =

@@ -49,6 +49,7 @@ genesis-ca/
 │   │   ├── ModelerView.tsx
 │   │   ├── RebuildNotice.tsx         # Over the graph: what an edit of a rule changed about the model, and that the simulation started again (+ .module.css)
 │   │   ├── rebuildNoticeState.ts     # Its text, which the simulator writes
+│   │   ├── pipeline/                 # The Pipeline tab: PipelineView.tsx (+ .module.css) over the graph editor, pipelineState.ts = whether it is open and which step
 │   │   ├── ModelerDetailContext.tsx  # Per-panel detail selection (master-detail 2nd panel)
 │   │   ├── modelerUiState.ts          # Module-global snapshot of ModelerView panel/selection state (survives tab-switch unmount)
 │   │   ├── panels/                   # Panel content components
@@ -58,7 +59,7 @@ genesis-ca/
 │   │   │   ├── PropertiesSetupTab.tsx    # Setup: Layers (Grid Cells / Bond-Graph Agents cards) · Space (dimension / size / boundary — ONE frame shared by the cell lattice AND the agent world, so it is ungated) · Extensions (Variegated / Overseer / GIS cards)
 │   │   │   ├── PropertiesExecutionTab.tsx # Execution: Reproducibility · Grid engine (update mode + Engine segment, Debug JS + stop-check under Advanced) · Agent engine · Performance · Reset (only when the model carries a saved board)
 │   │   │   ├── PropertiesAgentsTab.tsx   # Agents (only while the layer is on): what the rules use (AgentRulesSection) · physics you can add · how they move · start · limits and solver; a number is there while the engine reads it
-│   │   │   ├── PropertiesDiagnosticsTab.tsx # Diagnostics: the read-only Compatibility + Generation Pipeline readouts (+ Copy) and the per-agent footprint
+│   │   │   ├── PropertiesDiagnosticsTab.tsx # Diagnostics: the read-only Compatibility readout, a link to the Pipeline tab (both + Copy) and the per-agent footprint
 │   │   │   ├── IndicatorsPanelContent.tsx # Indicators tab (its OWN left-bar panel): the IndicatorsPanelSection list + End Conditions; master-detail
 │   │   │   ├── EndConditionsSection.tsx  # End Conditions (max generations + indicator conditions), extracted verbatim from the old Properties panel
 │   │   │   ├── AgentSearchRow.tsx     # The row "Neighbor search": the largest radius of the rules, a link to it, the warning when it is slow
@@ -254,6 +255,7 @@ genesis-ca/
 │   │   ├── schema.ts
 │   │   ├── ruleScan.ts               # What the agents' rules run: every node that some event runs, and where the user finds it; the events with the diagrams they run; diagrams as drawn, macros for each use
 │   │   ├── ruleNames.ts              # What a node, an arrow or physics is called in a sentence, and why something does nothing
+│   │   ├── pipelineSteps.ts          # The list of generationPipeline.ts as the Pipeline tab shows it: parts, a sentence for each step, where to go
 │   │   ├── searchRadii.ts            # How far the rules look for agents, and where: every search with its radius, for the bins, the row in Properties and the drawn vision
 │   │   └── types.ts                  # TypeScript types for CAModel (incl. CAModel.agentMappings — linked A→C views of the agent population)
 │   ├── export/
@@ -289,6 +291,7 @@ genesis-ca/
 │   ├── verify-agent-settings.mjs     # The settings of the agents that follow from the rules (agentSettings.ts), by hand and in files; why an edit starts the world again (rebuildCauses.ts); source-mutation controls
 │   ├── verify-agent-effects.mjs      # Which numbers of the agents change a run, against the list the panel shows (agentEffects.ts); source-mutation controls
 │   ├── verify-app-agent-settings.mjs # The Agents tab, the question in Live, the notice and boards with other room for bonds, in the real app, in a browser without a graphics card
+│   ├── verify-app-pipeline.mjs    # The Pipeline tab in the real app, in a browser without a graphics card
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
 │   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card

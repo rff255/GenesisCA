@@ -826,7 +826,7 @@ const CONTROLS = [
   breaks('every letter is a step', 'A typing is one step', H, 'last.key === key && time - last.time < SAME_EDIT_MS', 'false'),
   breaks('quiet edits are steps', 'A a quiet edit', 'src/model/ModelContext.tsx', 'if (!action.quiet) pushModelEdit', 'pushModelEdit'),
   breaks('redo into a graph that is gone', 'A redo fills', H, 'return there ? { ...model, macroDefs: [...model.macroDefs, def] } : undefined;', 'return undefined;'),
-  breaks('undo does not say where', 'A undo goes back to where', H, 'return { model: next, place: entry.place ?? here };', "return { model: next, place: { graph: 'cells', scope: ['root'] } };"),
+  breaks('undo does not say where', 'A undo goes back to where', H, 'return { model: next, place: entry.place ?? here, setting: !entry.place };', "return { model: next, place: { graph: 'cells', scope: ['root'] } };"),
   breaks('settings are no step', 'A a typed number', X, 'pushModelEdit(undefined, before, after, typed', 'if (false) pushModelEdit(undefined, before, after, typed'),
   breaks('a click joins the one before it', 'A a click is a step of its own', X, '? `${action.type} ${field}` : undefined', '? `${action.type} ${field}` : action.type'),
   breaks('settings remember where the user was', 'A … and leaves later settings', X, 'pushModelEdit(undefined, before, after, typed', "pushModelEdit({ graph: 'cells', scope: ['root'] }, before, after, typed"),

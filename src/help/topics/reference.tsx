@@ -202,7 +202,7 @@ export const engines: Topic = {
 
     <H at="pipeline">What happens in one generation?</H>
     <p>
-      Properties, Diagnostics, <Ui>Generation Pipeline</Ui> lists it for your model, in order: which steps are your graphs, and which the program does itself.
+      The tab <Ui>Pipeline</Ui> over the graph shows it for your model, in order: which steps are your rules, and which the program does itself.
     </p>
     <More title="All steps there are">{pipeline()}</More>
 

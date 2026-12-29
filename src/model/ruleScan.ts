@@ -17,6 +17,8 @@ import { collapseReroutes } from '../modeler/vpl/compiler/rerouteCollapse';
 
 /** Where a node stands. */
 export interface RulePlace {
+  /** Whose rules, if not the agents'. A diagram knows it itself. */
+  rules?: 'cells';
   /** The tag whose diagram it belongs to. */
   diagram?: string;
   /** The arrow whose formula it is. What a formula reads has no node. */
@@ -171,7 +173,7 @@ export interface RuleEvent {
  *  read as drawn here too: a diagram with an error does not vanish. */
 export function ruleEvents(model: CAModel, rules: 'cells' | 'agents'): RuleEvent[] {
   const [given, wires] = rules === 'cells' ? [model.graphNodes, model.graphEdges] : [model.agentGraphNodes, model.agentGraphEdges];
-  const { nodes, edges, placeOf } = opened(model, given ?? NONE, wires ?? [], { graphs: [] });
+  const { nodes, edges, placeOf } = opened(model, given ?? NONE, wires ?? [], { ...(rules === 'cells' && { rules }), graphs: [] });
   const runBy = (starts: GraphNode[], all: GraphNode[], wired: GraphEdge[]): string[] =>
     nodesRunBy(starts, all, wired).filter(n => n.data?.nodeType === 'runStateMachine').map(n => String(n.data.config?.attributeId ?? ''));
   return nodes.filter(n => OTHER_EVENTS.has(n.data?.nodeType) || WHOLE_MODEL_ROOTS.has(n.data?.nodeType)).map(event => {

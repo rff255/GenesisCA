@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { useModel } from '../../model/ModelContext';
 import type { AgentChoices, BondsMode, CAModel, CenterBasedConfig, MotionMode } from '../../model/types';
 import {
@@ -9,8 +9,8 @@ import { countsInRange, hiddenStiffness, lowNumbers, numbersInUse, ownerOf, stop
 import { agentSettings, settingsOf, type AgentSetting } from '../../model/agentSettings';
 import { lowText, MOTION_NAME, whyText } from '../../model/ruleNames';
 import { NumberField } from '../vpl/widgets/InlineWidgets';
-import { Reasons } from './RuleLink';
-import { CheckRow, Field, FieldRow, Hint, LinkButton, Segmented, showSetting, SubBlock } from './propertiesWidgets';
+import { GoToSetting, Reasons } from './RuleLink';
+import { CheckRow, Field, FieldRow, Hint, LinkButton, Segmented, SubBlock } from './propertiesWidgets';
 import styles from './PanelContent.module.css';
 
 /**
@@ -141,7 +141,7 @@ function Origin<T extends string | boolean>({ name, setting: s, text, none }: { 
 }
 
 export function MotionRow() {
-  const { model, choose } = useEdit(), { motion } = agentSettings(model), lost = withoutEffect(model);
+  const { model, choose } = useEdit(), { motion } = agentSettings(model), lost = withoutEffect(model), goTo = useContext(GoToSetting);
   return (
     <div data-setting="motion">
       <FieldRow label="Motion" title={'How agents move.\n\n• Static: only Set Agent Position moves them.\n• Velocity: they keep the velocity that a rule sets.\n• Force: what pushes and pulls them adds up.\n\nAutomatic follows your rules and the physics below. Another value stays as it is, also when the rules change.'}>
@@ -156,14 +156,14 @@ export function MotionRow() {
       <Origin name="motion" setting={motion} text={v => MOTION_NAME[v]} none="No rule moves the agents yet." />
       {lost.motion.length > 0 && <Hint warn>⚠ Without effect because of this: <Reasons model={model} reasons={lost.motion} /></Hint>}
       {lost.momentum.length > 0 && (
-        <Hint warn>⚠ <LinkButton onClick={() => showSetting('agents.motion', 'momentum')} title="Show it below">Momentum ›</LinkButton> is 0, which stops the agents in each step. Without effect because of that: <Reasons model={model} reasons={lost.momentum} /></Hint>
+        <Hint warn>⚠ <LinkButton onClick={() => goTo(model, 'momentum')} title="Show it">Momentum ›</LinkButton> is 0, which stops the agents in each step. Without effect because of that: <Reasons model={model} reasons={lost.momentum} /></Hint>
       )}
     </div>
   );
 }
 
 export function BondsRow() {
-  const { model, cfg, choose } = useEdit(), { bonds } = agentSettings(model), lost = withoutEffect(model);
+  const { model, cfg, choose } = useEdit(), { bonds } = agentSettings(model), lost = withoutEffect(model), goTo = useContext(GoToSetting);
   const text = (v: BondsMode) => (v === 'off' ? 'None' : 'On');
   return (
     <div data-setting="bonds">
@@ -181,7 +181,7 @@ export function BondsRow() {
       <Origin name="bonds" setting={bonds} text={text} none="No rule needs bonds yet." />
       {lost.bonds.length > 0 && <Hint warn>⚠ Without effect because of this: <Reasons model={model} reasons={lost.bonds} /></Hint>}
       {bonds.value !== 'off' && cbNum(cfg, 'maxBonds') < 1 && (
-        <Hint warn>⚠ There is room for none: set <LinkButton onClick={() => showSetting('agents.limits', 'maxBonds')} title="Show it below">Max bonds / agent ›</LinkButton> to 1 or more.</Hint>
+        <Hint warn>⚠ There is room for none: set <LinkButton onClick={() => goTo(model, 'maxBonds')} title="Show it">Max bonds / agent ›</LinkButton> to 1 or more.</Hint>
       )}
     </div>
   );
@@ -309,7 +309,7 @@ export function SeedRows() {
   const { cfg, update } = useEdit(), pattern = cfg?.seedPattern ?? 'compact', none = pattern === 'none';
   return (
     <>
-      <Field label="Seed pattern" title="Where Reset puts the first agents.">
+      <div data-setting="seedPattern"><Field label="Seed pattern" title="Where Reset puts the first agents.">
         <Segmented
           ariaLabel="Seed pattern"
           value={pattern}
@@ -320,7 +320,7 @@ export function SeedRows() {
             { value: 'none', label: 'None', title: 'None. The Agent Init Event or the brush makes them.' },
           ]}
         />
-      </Field>
+      </Field></div>
       <div data-setting="seedCount">
         <FieldRow label="Seed count" muted={none} title={none ? 'Seed pattern is None, so Reset makes no agents. Choose Compact or Scatter to use this number.' : 'How many agents there are after Reset.'}>
           <NumberField className={`${styles.numberInput} ${styles.numSmall}`} value={cbNum(cfg, 'seedCount')} min={0} integer disabled={none} onNumber={n => update({ seedCount: n })} />
