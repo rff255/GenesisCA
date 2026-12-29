@@ -245,6 +245,7 @@ genesis-ca/
 │   │   ├── fileOperations.ts         # .gcaproj save/load/download + .gcastate serialization
 │   │   ├── agentTypeRemovalMigration.ts # Strips the removed built-in agent `type` from legacy files (setAgentType nodes, createAgent _port_type, behaviourStep myType edges); wired into LOAD_MODEL + macroImport + the dev harness
 │   │   ├── schema.ts
+│   │   ├── ruleScan.ts               # What the agents' rules run: every node that some event runs, and where the user finds it; diagrams as drawn, macros for each use
 │   │   ├── searchRadii.ts            # How far the rules look for agents, and where: every search with its radius, for the bins, the row in Properties and the drawn vision
 │   │   └── types.ts                  # TypeScript types for CAModel (incl. CAModel.agentMappings — linked A→C views of the agent population)
 │   ├── export/

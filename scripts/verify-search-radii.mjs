@@ -1,7 +1,7 @@
 // WHAT THE APP KNOWS ABOUT HOW FAR A MODEL'S RULES LOOK FOR AGENTS.
 //
 // WHY THIS EXISTS: the size of the bins, the row "Neighbor search" in Properties and the drawn
-// vision all come from one scan of the rules (src/model/searchRadii.ts). A search that it misses
+// vision all come from one scan of the rules (src/model/ruleScan.ts, read by searchRadii.ts). A search that it misses
 // costs speed without a word and makes the row lie. What size does to a run, and when a run takes
 // a new one, is held by verify-neighbor-search.mjs (`sizes`).
 //
@@ -139,16 +139,16 @@ const sections = {
   },
 };
 
-const SCAN = 'model/searchRadii.ts';
+const SCAN = 'model/ruleScan.ts', RADII = 'model/searchRadii.ts';
 const breaks = (section, hits, what, file, from, to) => ({ section, hits, what, edits: [{ file, from, to }] });
 const CONTROLS = [
-  breaks('radii', 'the second slot', 'only the first attribute of a node', SCAN, 'slot === undefined ? config.attributeId', 'slot !== null ? config.attributeId'),
+  breaks('radii', 'the second slot', 'only the first attribute of a node', RADII, 'slot === undefined ? source.attributeId', 'slot !== null ? source.attributeId'),
   breaks('radii', 'through a reroute', 'reroutes stay', SCAN, 'collapseReroutes(open.nodes, open.edges)', 'open'),
-  breaks('radii', 'every search', 'no census', SCAN, "config.source === 'nearby'", 'false'),
-  breaks('radii', 'the largest', 'the first radius instead of the largest', SCAN, "s.radius > (far?.radius ?? -1)", '!far'),
+  breaks('radii', 'every search', 'no census', RADII, "config.source === 'nearby'", 'false'),
+  breaks('radii', 'the largest', 'the first radius instead of the largest', RADII, "s.radius > (far?.radius ?? -1)", '!far'),
   breaks('places', 'now and then', 'every event counts as every generation', SCAN, 'OFTEN.has(type) ?', 'OTHER_EVENTS.has(type) ?'),
   breaks('places', 'under two events', 'the first event wins', SCAN, "['often', 'sometimes', 'divided']", "['sometimes', 'often', 'divided']"),
-  breaks('places', 'what no event runs', 'loose nodes count', SCAN, 'of nodesRunBy(nodes.filter(r => starts(r.data?.nodeType) === when), nodes, edges)', 'of nodes'),
+  breaks('places', 'what no event runs', 'loose nodes count', SCAN, 'all: nodesRunBy(nodes.filter(r => starts(r.data?.nodeType) === when), nodes, edges)', 'all: nodes'),
   breaks('places', 'a macro has the radius', 'macros stay closed', SCAN, 'expandMacros(given, wires, model)', '{ nodes: given, edges: wires, origin: undefined }'),
   breaks('diagram', 'while the diagram has an error', 'diagrams as the compilers see them', SCAN, "  graph(model.agentGraphNodes ?? [],", "  if (model.agentAttributes?.some(a => a.diagram && a.diagram.arrows.some(x => x.id === 'lost'))) return found;\n  graph(model.agentGraphNodes ?? [],"),
   breaks('diagram', 'under a division', 'all graphs under every event', SCAN, "(role === 'divided') === divided", 'true'),
