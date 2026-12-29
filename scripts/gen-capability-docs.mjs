@@ -47,6 +47,7 @@ export { AGENT_NODE_REQUIREMENT, capReqLabel, AGENT_CAPABILITY_ROWS, capabilityR
 export { getAllNodeDefs } from '../src/modeler/vpl/nodes/registry.ts';
 export { AGENT_WASM_SUPPORTED_TYPES, AGENT_WASM_CPU_ROOT_TYPES } from '../src/modeler/vpl/compiler/agentWasm/compile.ts';
 export { AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS } from '../src/modeler/vpl/compiler/agentWebgpu/compile.ts';
+export { AGENT_GPU_ARRAY_CAP } from '../src/modeler/vpl/compiler/agentWebgpu/layout.ts';
 export { detectWebGPUIncompatibilities } from '../src/modeler/vpl/nodes/nodeValidation.ts';
 export { expandNeighbourCensus } from '../src/modeler/vpl/compiler/censusExpand.ts';
 export { expandForceToAgents } from '../src/modeler/vpl/compiler/forceToAgentsExpand.ts';
@@ -68,7 +69,7 @@ const {
   AGENT_NODE_REQUIREMENT, capReqLabel, AGENT_CAPABILITY_ROWS, capabilityRowLabel,
   getAllNodeDefs,
   AGENT_WASM_SUPPORTED_TYPES, AGENT_WASM_CPU_ROOT_TYPES,
-  AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS,
+  AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS, AGENT_GPU_ARRAY_CAP,
   detectWebGPUIncompatibilities,
   expandNeighbourCensus, expandForceToAgents, expandPeriodicSteps,
   expandDensityRadius,
@@ -195,8 +196,8 @@ const limits = [
     value: AGENT_WEBGPU_NEARBY_SLOTS,
     note: 'Arrays that one agent needs at the same time: those in different branches share a slot. A Neighbor Census emits two, so roughly three census nodes fit side by side. Above this the agent loop falls back to a CPU engine.' },
   { key: 'AGENT_GPU_ARRAY_CAP', label: 'Members per array (WebGPU agents)',
-    value: 2048,
-    note: 'WGSL zero-initializes per-thread arrays, so these scratch buffers are capped rather than sized by Max Agents. A query returning more members is truncated.' },
+    value: AGENT_GPU_ARRAY_CAP,
+    note: 'WGSL zero-initializes per-thread arrays, so these scratch buffers are capped rather than sized by Max Agents. When an agent finds more, that generation is computed again in JavaScript, and the agents stay there until the next Reset.' },
   { key: 'BOND_REQUEST_DEPTH_DEFAULT', label: 'Bond requests per agent per generation (default)',
     value: CENTER_BASED_DEFAULTS.bondRequestDepth,
     note: 'Set by Bond Requests / Agent / Step. Requests past the depth are rejected WHOLE — never half-applied — and a notice tells you to raise it.' },

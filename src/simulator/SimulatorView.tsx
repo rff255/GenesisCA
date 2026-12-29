@@ -5256,7 +5256,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // (Decision D-TARGET). PR-A2 returns a placeholder (agents seed + render but
   // don't behave); PR-A3 wires the real compileAgentGraph over
   // model.agentGraphNodes (the behaviourStep loop + value-outs + force hooks).
-  const compileAgentModel = useCallback((stopIdxBase = 0, dimsModel?: CAModel): { behaviourCode?: string; initCode?: string; periodicCodes?: PeriodicEventCode[]; divisionCode?: string; outputMappingCodes?: Array<{ mappingId: string; code: string }>; inputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; stopMessages: string[]; dividePartitions?: DividePartitionSpec[]; colorViewer: string; error?: string; agentTarget: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentResidencyClean?: boolean; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: Array<{ mappingId: string; code: string; usesBondStore: boolean; usesBondStoreWrite?: boolean; usesIndicators: boolean; usesAux: boolean; usesGeneration?: boolean }>; agentWebgpuOmSupported?: boolean } => {
+  const compileAgentModel = useCallback((stopIdxBase = 0, dimsModel?: CAModel): { behaviourCode?: string; initCode?: string; periodicCodes?: PeriodicEventCode[]; divisionCode?: string; outputMappingCodes?: Array<{ mappingId: string; code: string }>; inputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; stopMessages: string[]; dividePartitions?: DividePartitionSpec[]; colorViewer: string; error?: string; agentTarget: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentResidencyClean?: boolean; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: Array<{ mappingId: string; code: string; usesBondStore: boolean; usesBondStoreWrite?: boolean; usesIndicators: boolean; usesAux: boolean; usesGeneration?: boolean }>; agentWebgpuOmSupported?: boolean } => {
     // A simulator Resize / image-import overrides the live grid dims WITHOUT
     // touching model state, and the agent WASM/WebGPU compilers bake dims-derived
     // layout regions (the spatial-hash reserve, fieldTotal). Compiling from the
@@ -5314,7 +5314,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // holds main-side (agentRenderEligibleRef); harmless otherwise.
     let agentRenderLayout: AgentWebGPULayout | undefined;
     let agentWebgpuUsesI32Write: boolean | undefined;
-    let agentWebgpuUsage: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean } | undefined;
+    let agentWebgpuUsage: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean } | undefined;
     // A1.5 — the per-mapping GPU Agent Output-Mapping colour-pass shaders + whether
     // the whole OM graph compiled (relaxes the WebGPU-target render gate below).
     let agentWebgpuOmShaders: Array<{ mappingId: string; code: string; usesBondStore: boolean; usesBondStoreWrite?: boolean; usesIndicators: boolean; usesAux: boolean; usesGeneration?: boolean }> | undefined;
@@ -5376,7 +5376,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           // mismatch). + the i32-write flag (setAgentType → read_write agentI32).
           agentWebgpuLayout = r.layout;
           agentWebgpuUsesI32Write = r.usesI32Write;
-          agentWebgpuUsage = { usesBondStore: r.usesBondStore, usesBondStoreWrite: r.usesBondStoreWrite, usesIndicators: r.usesIndicators, usesAux: r.usesAux, usesSpawn: r.usesSpawn, usesStop: r.usesStop, usesForceScatter: r.usesForceScatter, usesGeneration: r.usesGeneration, usesSpriteWrite: r.usesSpriteWrite };
+          agentWebgpuUsage = { usesBondStore: r.usesBondStore, usesBondStoreWrite: r.usesBondStoreWrite, usesIndicators: r.usesIndicators, usesAux: r.usesAux, usesSpawn: r.usesSpawn, usesStop: r.usesStop, flagsFullLists: r.flagsFullLists, listsCanFill: r.listsCanFill, usesForceScatter: r.usesForceScatter, usesGeneration: r.usesGeneration, usesSpriteWrite: r.usesSpriteWrite };
           // A1.5 — the GPU OM colour passes (empty for a no-mapping model). The
           // supported flag lets an OM-coloured WebGPU model engage direct render
           // (the resident batch dispatches the OM pass writing agentColors).
@@ -8441,13 +8441,18 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         const text = String(msg.message ?? '');
         if (!runtimeFallbackSeen.current.has(text)) {
           runtimeFallbackSeen.current.add(text);
-          showAgentNotice(text);
+          if (msg.listFull) showAgentNotice(text + (!hideInstructionsPill && isAgentGraphWasmSupported(model) ? ' For more speed, choose WebAssembly in Properties.' : ''), 'warning', 10_000);
+          else showAgentNotice(text);
         }
         setRuntimeFallbackCount(runtimeFallbackNow.current.add(text).size);
       } else {
         setCompileError(msg.message as string);
       }
-      pendingStep.current = false;
+      // Here the step goes on, and its answer still comes.
+      if (!msg.listFull) pendingStep.current = false;
+    } else if (msg.type === 'fallbackOver') {
+      runtimeFallbackNow.current.delete(String(msg.message));
+      setRuntimeFallbackCount(runtimeFallbackNow.current.size);
     } else if (msg.type === 'gpuGone') {
       void onGpuGone(!!msg.lost);
     } else if (msg.type === 'gridTooLarge') {

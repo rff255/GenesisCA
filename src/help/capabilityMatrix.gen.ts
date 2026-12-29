@@ -850,7 +850,7 @@ export const CAPACITY_LIMITS: CapacityLimit[] = [
     "key": "AGENT_GPU_ARRAY_CAP",
     "label": "Members per array (WebGPU agents)",
     "value": 2048,
-    "note": "WGSL zero-initializes per-thread arrays, so these scratch buffers are capped rather than sized by Max Agents. A query returning more members is truncated."
+    "note": "WGSL zero-initializes per-thread arrays, so these scratch buffers are capped rather than sized by Max Agents. When an agent finds more, that generation is computed again in JavaScript, and the agents stay there until the next Reset."
   },
   {
     "key": "BOND_REQUEST_DEPTH_DEFAULT",

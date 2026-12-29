@@ -4,6 +4,7 @@
 //   - a computer without WebGPU: Auto and an explicit WebGPU run on another engine, say what is
 //     true, and the board moves; the worker's "no card", "the card is gone" and "the grid is too
 //     large" are believed;
+//   - a list that is full on the card: what is said, and until when;
 //   - Live, while a formula is half typed: the last good rule goes on, on the same engine;
 //   - leaving the Simulator with "Fuse agents into blobs" on;
 //   - the speed while an experiment sets the board back.
@@ -26,6 +27,7 @@ const WITHOUT = [
   ['src/model/gpuAvailability.ts', 'set(v, gridFits); }', '}', ['auto cells', 'explicit cells', 'explicit agents', 'auto agents', 'worker has no card', 'card lost', 'card back']],
   ['src/simulator/SimulatorView.tsx', 'setGridFitsGpu(tooLargeGrid.current !== gridKey(w, h, d3));', '', ['grid too large']],
   ['src/modeler/vpl/compiler/formulas.ts', 'if (issue) return', 'if (issue && !issue) return', ['half a formula']],
+  ['src/simulator/SimulatorView.tsx', "runtimeFallbackNow.current.delete(String(msg.message));", '', ['a list is full']],
 ];
 const ALWAYS = ['explicit, but not possible'];   // had been right before, too
 
@@ -167,6 +169,32 @@ if (process.argv[2] === '--run' || process.argv[2] === '--broken') {
     return again !== 4 ? `${again} new workers after the resize, not 4` : await size() !== '120×300' ? `the size is ${await size()}, not 120×300` : await runs('WASM⚠');
   });
 
+  await check('a list is full', async () => {
+    // What the worker says then. WebAssembly is offered to a model that it can run, and the mark goes when the card is tried again.
+    const say = data => app.eval(data => window.__simWorker.onmessage({ data }), data), text = 'An agent found more than 2,048 others.', offer = ' For more speed, choose WebAssembly in Properties.';
+    const full = { type: 'error', message: text, fallback: true, listFull: true, gen: 1 };
+    await load('Boids - Flocking', 'wasm', 'wasm');
+    await say(full);
+    await app.sleep(100);
+    const [said, marked] = [await notice(), await chip()];
+    await say({ type: 'fallbackOver', message: text });
+    await app.sleep(100);
+    const after = await chip();
+    // Five lists at the same time are one too many for WebAssembly.
+    const m = await model('Boids - Flocking', 'wasm', 'js'), step = m.agentGraphNodes.find(n => n.data.nodeType === 'behaviourStep'), node = (id, nodeType, config = {}) => ({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } });
+    const lists = [1, 2, 3, 4, 5].map(i => node(`q${i}`, 'getNearbyAgents', { _port_radius: String(i) })), wire = (from, to, i) => ({ id: `w${from}${to}`, source: from, target: to, sourceHandle: 'output_value_agents', targetHandle: `input_value_${i}` });
+    const joins = [1, 2, 3, 4].map(i => node(`j${i}`, 'joinAgents')), ends = joins.map((j, k) => ({ ...wire(k ? `j${k}` : 'q1', j.id, 'a'), ...(k && { sourceHandle: 'output_value_result' }) }));
+    m.agentGraphNodes = [step, ...lists, ...joins, node('s', 'setVelocity')];
+    m.agentGraphEdges = [...ends, ...joins.map((j, k) => wire(`q${k + 2}`, j.id, 'b')), { id: 'f', source: step.id, target: 's', sourceHandle: 'output_flow_do', targetHandle: 'input_flow_do' }, { ...wire('j4', 's', 'vx'), sourceHandle: 'output_value_count' }];
+    m.agentMappings = [];
+    await app.load(m, { asIs: true });
+    await app.mode('Simulator');
+    await say(full);
+    await app.sleep(100);
+    const without = await notice();
+    return !said.includes(text + offer) ? `the notice says "${said}"` : !/⚠$/.test(marked) ? `no mark: "${marked}"` : /⚠$/.test(after) ? `the mark stays: "${after}"`
+      : !without.includes(text) || without.includes(offer) ? `for a model that WebAssembly cannot run: "${without}"` : '';
+  });
   await check('half a formula', async () => {
     // Game of Life, with "alive" from a formula: 1 while it is right.
     const rule = expression => app.eval(async expression => {

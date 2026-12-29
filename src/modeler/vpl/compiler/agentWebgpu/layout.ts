@@ -109,6 +109,22 @@ export const AGENT_GPU_SPRITE_FIELDS = [
  *  an agent), the rest length and the stiffness, both as the bits of an f32. */
 export const SPRING_WORDS = 3;
 
+/** Per-thread scratch CAPACITY for the agent-array producers. WGSL
+ *  `var<function>` arrays are ZERO-INITIALIZED (spec) and live in spilled
+ *  private memory, so sizing them at `maxAgents` made EVERY thread allocate +
+ *  zero `maxAgents*4` bytes per dispatch — at 50k maxAgents that is 200 KB of
+ *  private memory per thread: occupancy collapse + hundreds of ms per step (the
+ *  "WebGPU agents barely faster than WASM at 50k" profile). The cap bounds the
+ *  per-thread cost to 8 KB. Below the cap the emission is SEMANTICALLY identical
+ *  (min() picks maxAgents) but the shader TEXT is not: the array bound became an
+ *  emitted literal where it used to read `i32(control.maxAgents)`, so every model
+ *  with a getNearbyAgents moved on the agent.webgpu identity surface — do not
+ *  mis-triage that diff as a behaviour change (audit N1 corrects the original
+ *  "byte-identical shaders" claim). Semantics: a single query/gather yielding MORE than the cap
+ *  does not fit. JS and WASM keep all members, so the shader says so (`whenFull` in compile.ts) and the
+ *  worker computes that generation again on the CPU (`agentListFull` in sim.worker.ts). */
+export const AGENT_GPU_ARRAY_CAP = 2048;
+
 /** Per-agent i32 fields (identity / reductions the behaviour reads). */
 export const AGENT_GPU_I32_FIELDS = [
   'lineage', 'bondCount',

@@ -86,7 +86,7 @@ import { colorScaleHasAlpha, readColorScaleStops, type ColorScaleStop } from '..
 import { viewCosHalf } from '../../nodes/GetAgentsInViewNode';
 import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY } from '../../nodes/SenseHemifieldNode';
 import { resolveKeyLabels, resolveAxes, isMultiAxisTable } from '../variegation';
-import { computeAgentWebGPULayout, type AgentWebGPULayout } from './layout';
+import { AGENT_GPU_ARRAY_CAP, computeAgentWebGPULayout, type AgentWebGPULayout } from './layout';
 import { resolveMaxBonds, usesEngineSprings, usesGlobalCharge } from '../../../../model/centerBased';
 import { agentOctreeNodeReserve, DEFAULT_AGENT_COLOR } from '../../../../simulator/engine/agentEngine';
 import { resolveAgentFieldGates } from '../../../../model/agentFieldGating';
@@ -189,6 +189,10 @@ export interface AgentWebGPUResult {
    *  stopFlag atomic buffer (binding 13), seeds it to 0, and reads it back to
    *  merge into the shared stopFlag. */
   usesStop?: boolean;
+  /** The behavior raises the highest bit of the stop flag when a list is full. */
+  flagsFullLists?: boolean;
+  /** The behavior or a color could fill a list. Then every batch is read back and looked at before it counts. */
+  listsCanFill?: boolean;
   /** True when the behaviour graph uses Apply Force To Agent (cross-agent force
    *  scatter) — the runtime binds a `forceScatter` atomic buffer (binding 14, an
    *  f32-bitcast atomic accumulator), zeros it each step, and the force pass adds it
@@ -396,6 +400,10 @@ interface AgentWgpuCtx {
   usesSpawn: boolean;
   /** Set when a Stop Event emitter runs — declares the stopFlag atomic binding. */
   usesStop: boolean;
+  /** This shader has a flag for a full list (the highest bit of `stopFlag`). A behavior, not a color pass. */
+  flagsFullLists: boolean;
+  /** An emitter fills a list that some population of this model could fill to the end. */
+  listsCanFill: boolean;
   /** PR7c residency flags — set by the structural-request / radius-write
    *  emitters (behaviour-reachable by construction: only the behaviour graph is
    *  compiled here). */
@@ -2140,22 +2148,19 @@ function listOwners(nodes: GraphNode[], edges: GraphEdge[]): Set<string> {
   return new Set(nodes.flatMap(n => arraySlotsOf(n, edges).map(([, owner]) => owner)));
 }
 
-/** Per-thread scratch CAPACITY for the agent-array producers. WGSL
- *  `var<function>` arrays are ZERO-INITIALIZED (spec) and live in spilled
- *  private memory, so sizing them at `maxAgents` made EVERY thread allocate +
- *  zero `maxAgents*4` bytes per dispatch — at 50k maxAgents that is 200 KB of
- *  private memory per thread: occupancy collapse + hundreds of ms per step (the
- *  "WebGPU agents barely faster than WASM at 50k" profile). The cap bounds the
- *  per-thread cost to 8 KB. Below the cap the emission is SEMANTICALLY identical
- *  (min() picks maxAgents) but the shader TEXT is not: the array bound became an
- *  emitted literal where it used to read `i32(control.maxAgents)`, so every model
- *  with a getNearbyAgents moved on the agent.webgpu identity surface — do not
- *  mis-triage that diff as a behaviour change (audit N1 corrects the original
- *  "byte-identical shaders" claim). Semantics: a single query/gather yielding MORE than the cap
- *  TRUNCATES to the first 2048 members — a documented GPU capacity bound (JS/
- *  WASM keep all members; a >2048-neighbour query means a degenerate density
- *  where the physics is far past useful anyway). */
-const AGENT_GPU_ARRAY_CAP = 2048;
+/** What a list does with an agent more than it has room for. Nothing where that cannot happen: the text of
+ *  such a shader stays as it is. In a behavior the highest bit of the stop flag goes up; a color pass has no flag,
+ *  and is not used for such a model. */
+function whenFull(ctx: AgentWgpuCtx): string {
+  if (ctx.layout.maxAgents <= AGENT_GPU_ARRAY_CAP) return '';
+  ctx.listsCanFill = true;
+  return ctx.flagsFullLists ? ` else { atomicOr(&stopFlag, 0x80000000u); }` : '';
+}
+/** One agent more, if it belongs in the list (`fits`) and there is room. */
+function ifRoom(ctx: AgentWgpuCtx, fits: string, len: string, push: string): string {
+  const full = whenFull(ctx);
+  return full ? `if (${fits}) { if (${len} < ${arrCapOf(ctx)}) { ${push} }${full} }` : `if (${fits} && ${len} < ${arrCapOf(ctx)}) { ${push} }`;
+}
 /** A list made from an array variable, or from single numbers, can be longer than there are agents. */
 function arrCapOf(ctx: AgentWgpuCtx): number {
   const cap = Math.min(ctx.layout.maxAgents, AGENT_GPU_ARRAY_CAP) + [...ctx.arrayVarNames.values()].reduce((sum, variable) => sum + variable.len, 0);
@@ -2361,7 +2366,7 @@ function emitJoinAgents(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRef {
       ctx.lines.push(`      var ${inB}: bool = false;`);
       ctx.lines.push(`      for (var ${bk}: i32 = 0; ${bk} < ${bArr.lenName}; ${bk} = ${bk} + 1) { if (${idAt(bArr, bk)} == ${x}) { ${inB} = true; break; } }`);
       const seen = seenInOut(x);
-      ctx.lines.push(`      if (${inB} && !${seen} && ${cntName} < ${arrCapOf(ctx)}) { ${arrName}[${cntName}] = ${x}; ${cntName} = ${cntName} + 1; }`);
+      ctx.lines.push(`      ${ifRoom(ctx, `${inB} && !${seen}`, cntName, `${arrName}[${cntName}] = ${x}; ${cntName} = ${cntName} + 1;`)}`);
       ctx.lines.push(`    }`);
       ctx.lines.push(`  }`);
     }
@@ -2374,7 +2379,7 @@ function emitJoinAgents(ctx: AgentWgpuCtx, node: GraphNode): AgentArrayRef {
       ctx.lines.push(`    let ${x}: i32 = ${idAt(src, k)};`);
       ctx.lines.push(`    if (${x} != -1) {`);
       const seen = seenInOut(x);
-      ctx.lines.push(`      if (!${seen} && ${cntName} < ${arrCapOf(ctx)}) { ${arrName}[${cntName}] = ${x}; ${cntName} = ${cntName} + 1; }`);
+      ctx.lines.push(`      ${ifRoom(ctx, `!${seen}`, cntName, `${arrName}[${cntName}] = ${x}; ${cntName} = ${cntName} + 1;`)}`);
       ctx.lines.push(`    }`);
       ctx.lines.push(`  }`);
     }
@@ -3326,16 +3331,19 @@ function emitNearbyFill(ctx: AgentWgpuCtx, naNode: GraphNode): AgentArrayRef {
     }
     ctx.lines.push(`      }`);
     const d2 = is3d ? `${dx} * ${dx} + ${dy} * ${dy} + ${dz} * ${dz}` : `${dx} * ${dx} + ${dy} * ${dy}`;
-    ctx.lines.push(`      if (${d2} <= ${r2} && ${lenName} < ${arrCapOf(ctx)}) {`);
+    // With a flag for a full list, the room is looked at last: only for an agent that belongs in the list.
+    const full = whenFull(ctx), push = `${arrName}[${lenName}] = i32(${j}); ${lenName} = ${lenName} + 1;`;
+    const add = full ? `if (${lenName} < ${arrCapOf(ctx)}) { ${push} }${full}` : push;
+    ctx.lines.push(full ? `      if (${d2} <= ${r2}) {` : `      if (${d2} <= ${r2} && ${lenName} < ${arrCapOf(ctx)}) {`);
     if (cone) {
       // Cone gate: hm2==0 ⇒ omnidirectional; else dot(h,offset) ≥ cosHalf·|h|·d
       // (division-free `cosA ≥ cosHalf`). Mirrors the JS/WASM op order.
       const dotE = is3d ? `${cone.hx} * ${dx} + ${cone.hy} * ${dy} + ${cone.hz} * ${dz}` : `${cone.hx} * ${dx} + ${cone.hy} * ${dy}`;
       ctx.lines.push(`        if (${cone.hm2} == 0.0 || (${dotE}) >= (${cone.cosHalfLit} * ${cone.hm}) * sqrt(${d2})) {`);
-      ctx.lines.push(`          ${arrName}[${lenName}] = i32(${j}); ${lenName} = ${lenName} + 1;`);
+      ctx.lines.push(`          ${add}`);
       ctx.lines.push(`        }`);
     } else {
-      ctx.lines.push(`        ${arrName}[${lenName}] = i32(${j}); ${lenName} = ${lenName} + 1;`);
+      ctx.lines.push(`        ${add}`);
     }
     ctx.lines.push(`      }`);
     ctx.lines.push(`    } }`);
@@ -3363,8 +3371,8 @@ function emitNearbyFill(ctx: AgentWgpuCtx, naNode: GraphNode): AgentArrayRef {
  *  pre-arrays shader verbatim). `arraySlotsOf` is the single term BOTH
  *  the capacity gate and the slot ASSIGNMENT use, so they cannot drift.
  *  Like every other GPU array producer the fill is capped at AGENT_GPU_ARRAY_CAP:
- *  past the cap the ARRAY truncates while the COUNT stays exact, so the reported
- *  length is `min(count, cap)` (a documented GPU capacity bound). */
+ *  past the cap the ARRAY ends while the COUNT stays exact, and the shader says that a
+ *  list was full (`whenFull`). */
 function emitSenseHemifieldGather(ctx: AgentWgpuCtx, node: GraphNode): void {
   const is3d = ctx.is3d;
   const used = hemifieldArraysUsed(node.id, ctx.flatEdges);
@@ -3423,9 +3431,10 @@ function emitSenseHemifieldGather(ctx: AgentWgpuCtx, node: GraphNode): void {
       ? `select(${hx} * ${dy} - ${hy} * ${dx}, ${hz} * ${dx} - ${hx} * ${dz}, ${upY})`
       : `${hx} * ${dy} - ${hy} * ${dx}`;
     // The push uses the count as its index, THEN the count bumps — so the array
-    // is exactly the counted set (truncated at the cap, where the count keeps going).
-    const pushL = leftArr ? ` if (${left} < ${cap}) { ${leftArr}[${left}] = i32(${j}); }` : '';
-    const pushR = rightArr ? ` if (${right} < ${cap}) { ${rightArr}[${right}] = i32(${j}); }` : '';
+    // is exactly the counted set (up to the cap, where the count keeps going).
+    const full = leftArr || rightArr ? whenFull(ctx) : '';
+    const pushL = leftArr ? ` if (${left} < ${cap}) { ${leftArr}[${left}] = i32(${j}); }${full}` : '';
+    const pushR = rightArr ? ` if (${right} < ${cap}) { ${rightArr}[${right}] = i32(${j}); }${full}` : '';
     const tally = `{ let ${cr}: f32 = ${cross}; if (${cr} >= 0.0) {${pushL} ${left} = ${left} + 1; } else {${pushR} ${right} = ${right} + 1; } }`;
     ctx.lines.push(`      if (${d2} <= ${r2}) {`);
     if (omni) {
@@ -4418,9 +4427,9 @@ export function compileAgentGraphWebGPU(
   // whose OM graph uses an unsupported node keeps its behaviour on the GPU + the
   // CPU overlay render (omSupported false), exactly as before A1.5.
   let omShaders: AgentWebGPUOMShader[] = [];
-  let omSupported = true;
+  let omSupported = true, omCanFill = false;
   try {
-    ({ omShaders, omSupported } = compileAgentOutputMappingsWebGPU(agentNodes, agentEdges, origModel, layout));
+    ({ omShaders, omSupported, omCanFill } = compileAgentOutputMappingsWebGPU(agentNodes, agentEdges, origModel, layout));
   } catch { omShaders = []; omSupported = false; }
 
   return {
@@ -4428,6 +4437,7 @@ export function compileAgentGraphWebGPU(
     usesBondStore: emit.usesBondStore, usesBondStoreWrite: emit.usesBondStoreWrite,
     usesIndicators: emit.usesIndicators, usesAux: emit.usesAux,
     usesSpawn: emit.usesSpawn, usesStop: emit.usesStop, usesForceScatter: emit.usesForceScatter,
+    flagsFullLists: emit.listsCanFill, listsCanFill: emit.listsCanFill || omCanFill,
     usesGeneration: emit.usesGeneration, usesSpriteWrite: emit.usesSpriteWrite,
     usesStructural: emit.usesStructural, usesRadiusWrite: emit.usesRadiusWrite,
     omShaders, omSupported,
@@ -4445,6 +4455,7 @@ interface AgentRootModuleEmit {
   usesAux: boolean;
   usesSpawn: boolean;
   usesStop: boolean;
+  listsCanFill: boolean;
   usesForceScatter: boolean;
   usesGeneration: boolean;
   /** A Set Agent Sprite emitter wrote one of the five sprite runs — the runtime
@@ -4504,6 +4515,7 @@ function emitAgentRootModule(
     usesBondStore: false, usesBondStoreWrite: false, usesIndicators: false, usesAux: false,
     usesSpawn: false,
     usesStop: false,
+    flagsFullLists: rootNode.data.nodeType === 'behaviourStep', listsCanFill: false,
     usesForceScatter: false,
     usesGeneration: false,
     usesSpriteWrite: false,
@@ -4675,8 +4687,9 @@ function emitAgentRootModule(
   if (hasSpawn) fieldBindingLines.push('@group(0) @binding(12) var<storage, read_write> spawnCursor : atomic<u32>;');
   // Stop Event flag (binding 13) — a single-word atomic; declared ONLY when a Stop
   // Event emitter ran (else Naga strips it → a bind-group mismatch).
+  // The same word carries the flag of a full list.
   const hasStop = ctx.usesStop;
-  if (hasStop) fieldBindingLines.push('@group(0) @binding(13) var<storage, read_write> stopFlag    : atomic<u32>;');
+  if (hasStop || (ctx.flagsFullLists && ctx.listsCanFill)) fieldBindingLines.push('@group(0) @binding(13) var<storage, read_write> stopFlag    : atomic<u32>;');
   // Apply Force To Agent (binding 14) — the cross-agent force-scatter atomic
   // accumulator (f32-bitcast). Declared ONLY when an emitter ran (else Naga strips
   // it → a bind-group mismatch, like the other universal bindings).
@@ -4725,7 +4738,7 @@ ${ctx.lines.join('\n')}
     shaderCode: withPower(shaderCode), usesI32Write: ctx.usesI32Write,
     usesBondStore: hasBondStore, usesBondStoreWrite: hasBondStore && ctx.usesBondStoreWrite,
     usesIndicators: hasIndicators, usesAux: hasAux,
-    usesSpawn: hasSpawn, usesStop: hasStop, usesForceScatter: hasForceScatter,
+    usesSpawn: hasSpawn, usesStop: hasStop, listsCanFill: ctx.listsCanFill, usesForceScatter: hasForceScatter,
     usesGeneration: hasGeneration, usesSpriteWrite: ctx.usesSpriteWrite,
     usesStructural: ctx.usesStructural, usesRadiusWrite: ctx.usesRadiusWrite,
   };
@@ -4747,36 +4760,39 @@ export function compileAgentOutputMappingsWebGPU(
   agentEdges: GraphEdge[],
   model: CAModel,
   layout: AgentWebGPULayout,
-): { omShaders: AgentWebGPUOMShader[]; omSupported: boolean } {
-  if (!model.topologyMode?.agents) return { omShaders: [], omSupported: true };
+): { omShaders: AgentWebGPUOMShader[]; omSupported: boolean; omCanFill: boolean } {
+  const none = { omShaders: [], omCanFill: false };
+  if (!model.topologyMode?.agents) return { ...none, omSupported: true };
   // No agent mappings ⇒ no OM passes (the common Boids case) — byte-identical to
   // before A1.5 (omSupported true, no shaders).
   // (Only the A->C half counts — `agentMappings` also holds the C->A INPUT
   // mappings, which are JS-on-CPU paint graphs with no GPU shader.)
-  if ((model.agentMappings ?? []).filter(m => m.isAttributeToColor).length === 0) return { omShaders: [], omSupported: true };
+  if ((model.agentMappings ?? []).filter(m => m.isAttributeToColor).length === 0) return { ...none, omSupported: true };
 
   const flat = flattenAgentGraph(agentNodes, agentEdges, model);
-  if (flat.error) return { omShaders: [], omSupported: false };
+  if (flat.error) return { ...none, omSupported: false };
   let nodes = flat.nodes, edges = flat.edges;
   const m = flat.model;  // component-expanded (same as the behaviour compile)
   ({ nodes, edges } = injectAgentLinkedOutputMappings(nodes, edges, m));
   preResolveIndicators(nodes, m);
 
   const omRoots = nodes.filter(n => n.data.nodeType === 'agentOutputMapping');
-  if (omRoots.length === 0) return { omShaders: [], omSupported: true };
+  if (omRoots.length === 0) return { ...none, omSupported: true };
 
   const shaders: AgentWebGPUOMShader[] = [];
+  let omCanFill = false;
   for (const root of omRoots) {
     const mappingId = (root.data.config?.mappingId as string) || '';
     const reachable = reachableFromRoot(nodes, edges, root.id);
     const reachNodes = nodes.filter(n => reachable.has(n.id));
     // Same reject policy as the behaviour gate (factored) — unsupported ⇒ the whole
     // OM feature clamps to the CPU overlay (never a per-mapping partial).
-    if (!agentSubsetSupported(reachNodes, edges, nodes, m, 'om')) return { omShaders: [], omSupported: false };
+    if (!agentSubsetSupported(reachNodes, edges, nodes, m, 'om')) return { ...none, omSupported: false };
     let emit: AgentRootModuleEmit;
     try {
       emit = emitAgentRootModule(root, 'do', nodes, edges, m, layout, reachable, 'behaviour');
-    } catch { return { omShaders: [], omSupported: false }; }
+    } catch { return { ...none, omSupported: false }; }
+    omCanFill ||= emit.listsCanFill;
     shaders.push({
       mappingId, code: emit.shaderCode,
       usesBondStore: emit.usesBondStore, usesBondStoreWrite: emit.usesBondStoreWrite,
@@ -4784,7 +4800,7 @@ export function compileAgentOutputMappingsWebGPU(
       usesGeneration: emit.usesGeneration,
     });
   }
-  return { omShaders: shaders, omSupported: true };
+  return { omShaders: shaders, omSupported: true, omCanFill };
 }
 
 /** Bake `_indicatorIdx` + `_indicatorIsInt` onto each indicator node (the agent

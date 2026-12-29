@@ -470,7 +470,7 @@ const CASES = {
   // Here the agents stay on the card, as they do when the card also draws them.
   'agents that stay on the card are read back to be counted': {
     engines: on('+webgpu', 'js+webgpu'),
-    edits: [{ file: 'engine/sim.worker.ts', from: 'if (agentRenderActive && !agentUiSync) {', to: 'if (!agentUiSync) {' }],
+    edits: [{ file: 'engine/sim.worker.ts', from: 'if (agentRenderActive && !agentUiSync && !rt.listsCanFill) {', to: 'if (!agentUiSync) {' }],
     run: async (M, e) => {
       const now = counted('now', 'mark', 'total', { accumulationMode: 'per-generation' }), sum = counted('sum', 'mark', 'total');
       const it = await start(M, { indicators: [now, sum].map(i => ({ ...i, watched: false })), ...(e.cells && { cells: g => g.root('step') }),

@@ -140,6 +140,10 @@ export const engines: Topic = {
       On a computer without a graphics card that can be used, <Ui>Auto</Ui> takes another engine by itself, and a model that is set to <Ui>WebGPU</Ui> runs on WebAssembly. The same happens
       if the grid is too large for the card. The setting in the model stays as it is, for computers that can.
     </p>
+    <p>
+      On the graphics card an agent can list up to 2,048 others at a time. If one finds more, the agents go on in JavaScript from the same generation, so none is left out. <Ui>Reset</Ui> tries the card
+      again. If it happens often, choose <Ui>WebAssembly</Ui>, which has no such limit and is faster than JavaScript.
+    </p>
 
     <H at="gpu">Why not on the graphics card?</H>
     <p>

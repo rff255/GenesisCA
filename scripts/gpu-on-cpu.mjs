@@ -4,7 +4,7 @@
 // pass, reading back, bonds and divisions -- and not only a shader by itself: a value that the
 // shader writes and nobody reads back is a fault no comparison of shaders can see. Buffers are
 // plain memory, a shader runs through wgsl-on-cpu.mjs. It says nothing about what a driver
-// accepts; there is no rendering.
+// accepts. It draws nothing, but it notes what a picture was made of (`frames`).
 import { shaderOnCpu } from './wgsl-on-cpu.mjs';
 
 const VIEWS = { f32: Float32Array, i32: Int32Array, u32: Uint32Array };
@@ -32,8 +32,10 @@ class Buffer {
 }
 
 /** Puts `navigator.gpu` and its constants in place. The device counts its passes in `passes` and
- *  keeps the last buffer of every name in `named`. `rough`: numbers as rough as on a card. */
+ *  keeps the last buffer of every name in `named`. For every picture on a canvas (`canvasOf`) `frames`
+ *  gets the agents and colors it was made of. `rough`: numbers as rough as on a card. */
 export function installGpu({ rough = false } = {}) {
+  const frames = [], texture = { width: 8, height: 8, createView: () => texture, destroy() {} };
   const passes = {}, named = {}, lost = new Promise(() => {});
   const bytes = (data, from = 0, count) => {
     const unit = ArrayBuffer.isView(data) ? data.BYTES_PER_ELEMENT : 1, start = (data.byteOffset ?? 0) + from * unit;
@@ -58,7 +60,9 @@ export function installGpu({ rough = false } = {}) {
     for (let waiting = Array.from({ length: size }, (_, i) => run(i)); waiting.length;) waiting = waiting.filter(one => !one.next().done);
   };
   const device = {
-    limits: {}, features: new Set(), lost, addEventListener() {}, destroy() {}, passes, named,
+    limits: {}, features: new Set(), lost, addEventListener() {}, destroy() {}, passes, named, frames,
+    canvasOf: () => ({ width: 8, height: 8, getContext: () => ({ configure() {}, unconfigure() {}, getCurrentTexture: () => texture }) }),
+    createTexture: () => texture, createSampler: () => ({}), createRenderPipeline: x => x, createRenderPipelineAsync: async x => x,
     pushErrorScope() {}, popErrorScope: async () => null,
     createBuffer: ({ size, label }) => (named[label] = new Buffer(size)),
     createShaderModule: ({ code }) => ({ code, getCompilationInfo: async () => ({ messages: [] }) }),
@@ -76,6 +80,7 @@ export function installGpu({ rough = false } = {}) {
         finish: () => commands,
         clearBuffer: b => commands.push(() => new Uint8Array(b.memory).fill(0)),
         copyBufferToBuffer: (...a) => commands.push(() => copy(...a)),
+        beginRenderPass: ({ label }) => ({ setPipeline() {}, setBindGroup() {}, setVertexBuffer() {}, draw() {}, end() { commands.push(() => frames.push({ label, agents: new Float32Array(named.agentF32.memory.slice(0)), colors: new Uint8Array(named.agentColors.memory.slice(0)) })); } }),
         beginComputePass() {
           let pipeline, group;
           return { setPipeline: p => { pipeline = p; }, setBindGroup: (_, g) => { group = g; }, end() {},
@@ -86,7 +91,7 @@ export function installGpu({ rough = false } = {}) {
   };
   Object.assign(globalThis, {
     GPUBufferUsage: { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 },
-    GPUMapMode: { READ: 1, WRITE: 2 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+    GPUMapMode: { READ: 1, WRITE: 2 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }, GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },
   });
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { gpu: { requestAdapter: async () => ({ limits: {}, requestDevice: async () => device }) } } });
   return device;

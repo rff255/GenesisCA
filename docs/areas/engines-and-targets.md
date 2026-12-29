@@ -278,6 +278,7 @@ Both radios carry Principle 1's words as a subtitle:
 - **`fallback`** → a ONE-TIME amber toast (the `showAgentNotice` pattern; de-duplicated per DISTINCT message per model by a `Set` ref) + `runtimeFallbackCount`, which keeps the ⚙ chip amber (and its `⚠`) for the rest of the session, with the count in the tooltip. **Not** the red banner.
 - otherwise → unchanged (`setCompileError`).
 - `pendingStep.current = false` runs in BOTH branches — the step-pipeline unblock is untouched, which is why the `error` type was kept rather than a new message type.
+- **`listFull`** (a fallback, see *A list that is full on the card* in `agent-compilers.md`) is the exception to both: the batch goes on and is answered, so the page keeps waiting, and the Overseer does not take it for a failure. The toast stays 10 seconds and offers WebAssembly if the model can run on it. **`fallbackOver`** takes the mark off the chip when the card is tried again. While it lasts `agentEngineActive` is `js`, so the label is "WebGPU → JS".
 - Both the count and the de-dupe set reset on **`modelVersion`**, alongside `diagnostics`.
 
 **Why a PUSH was needed at all:** C3's `runtimeEvents` is **pull-only** — the main thread requests `getDiagnostics` only while the popover is open, so the chip could never learn about a fallback. The pushed flag drives the toast AND the chip; the Events list remains the durable record. A graceful degradation is also not a *compile error*, so painting the red persistent banner for it was a mis-signal.

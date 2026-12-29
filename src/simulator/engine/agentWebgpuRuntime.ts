@@ -178,9 +178,12 @@ export interface AgentWebGPURuntime {
   /** Stop Event flag (binding 13) — a single-word atomic. null when the behaviour
    *  graph has no Stop Event. Seeded to 0 before each dispatch; the shader writes a
    *  1-based stop index via atomicCompareExchangeWeak; the readback returns it so
-   *  the worker merges it into the shared stopFlag. */
+   *  the worker merges it into the shared stopFlag. Its highest bit says that a list
+   *  was full, so a behavior that can fill one has this buffer too. */
   stopFlagBuf: GPUBuffer | null;
   usesStop: boolean;
+  /** The behavior or a color could fill a list: a batch is read back and looked at before it is shown. */
+  listsCanFill: boolean;
   /** The behaviour writes per-agent SPRITE state (Set Agent Sprite) — the five
    *  `AGENT_GPU_SPRITE_FIELDS` runs are seeded before every dispatch and read back
    *  after. No binding of its own (the runs live in `agentF32`). It ALSO blocks
@@ -447,6 +450,8 @@ export interface AgentRuntimeUsage {
   usesAux?: boolean;
   usesSpawn?: boolean;
   usesStop?: boolean;
+  flagsFullLists?: boolean;
+  listsCanFill?: boolean;
   usesForceScatter?: boolean;
   /** L2 — the behaviour reads Get Generation: bind the genCounter buffer (15). */
   usesGeneration?: boolean;
@@ -545,7 +550,7 @@ export async function createAgentWebGPURuntime(
   const agentI32Buf = mk('agentI32', i32Bytes(layout), usesI32Write ? STORAGE : STORAGE_RO);
   const agentAliveBuf = mk('agentAlive', aliveBytes(layout), hasSpawn ? STORAGE : STORAGE_RO);
   const spawnCursorBuf = hasSpawn ? mk('agentSpawnCursor', 4, STORAGE) : null;
-  const stopFlagBuf = hasStop ? mk('agentStopFlag', 4, STORAGE) : null;
+  const stopFlagBuf = hasStop || usage.flagsFullLists ? mk('agentStopFlag', 4, STORAGE) : null;
   // L2 — the generation counter. ALWAYS created: the resident posCommit pass bumps
   // it unconditionally (one shader, no variants), and 4 bytes is free. COPY_SRC so a
   // probe/test can read it back.
@@ -818,7 +823,7 @@ export async function createAgentWebGPURuntime(
     fieldReadBuf, fieldDepositBuf,
     auxF32Buf, indicatorsBuf, bondStoreBuf,
     spawnCursorBuf, usesSpawn: hasSpawn, usesBondStoreWrite: bondStoreWrites,
-    stopFlagBuf, usesStop: hasStop,
+    stopFlagBuf, usesStop: hasStop, listsCanFill: !!usage.listsCanFill,
     // The sprite round-trip needs the layout to have RESERVED the runs (the C9
     // gate). `usesSpriteWrite ⇒ reserved` by construction (the gate is usage-
     // widened on the very node that sets this flag), but AND-ing it keeps a
@@ -1654,6 +1659,8 @@ export function uploadAgentGeneration(rt: AgentWebGPURuntime, generation: number
   rt.device.queue.writeBuffer(rt.genCounterBuf, 0, u.buffer, u.byteOffset, u.byteLength);
 }
 
+/** In the stop flag: a list had no room for one agent more. Never part of the number of a stop event. */
+const LIST_FULL_BIT = 0x80000000;
 /** Reset the Stop Event flag to 0 before a dispatch (so the shader's first-match
  *  atomicCompareExchangeWeak starts clean). No-op without a stop buffer. */
 export function resetAgentStopFlag(rt: AgentWebGPURuntime): void {
@@ -4360,13 +4367,13 @@ function acquireStaging(rt: AgentWebGPURuntime, byteSize: number): PooledBuffer 
  *  to the free-list, and highWater advances. Returns `spawnOverflow` when the cursor
  *  ran past maxAgents (some Create Agent calls were dropped), and `agentStop` — the
  *  1-based Stop Event index the behaviour shader wrote (0 = none), which the worker
- *  merges into the shared stopFlag. */
-export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore, moves: boolean): Promise<{ spawnOverflow: boolean; agentStop: number }> {
+ *  merges into the shared stopFlag. When a list was full (`listFull`), nothing is written. */
+export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore, moves: boolean): Promise<{ spawnOverflow: boolean; agentStop: number; listFull?: boolean }> {
   const L = rt.layout, hw = s.highWater;
   const wantI32 = rt.usesI32Write;
   const i32ByteLen = i32Bytes(L);
   const wantSpawn = rt.usesSpawn && !!rt.spawnCursorBuf;
-  const wantStop = rt.usesStop && !!rt.stopFlagBuf;
+  const wantStop = !!rt.stopFlagBuf;
 
   // --- THE ACTIVE WINDOW (see AgentWebGPURuntime.gpuActiveHigh).
   // A spawning behaviour bump-allocates slots ABOVE highWater via the atomic
@@ -4413,6 +4420,11 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore, m
   if (pooledI) await pooledI.buffer.mapAsync(GPUMapMode.READ, 0, i32ByteLen);
   if (pooledAlive) await pooledAlive.buffer.mapAsync(GPUMapMode.READ, 0, aliveByteLen);
   if (pooledStop) await pooledStop.buffer.mapAsync(GPUMapMode.READ, 0, 4);
+  const release = (): void => {
+    for (const p of [pooledF, pooledC, pooledI, pooledAlive, pooledStop, pooledCursor]) if (p) { p.buffer.unmap(); p.inUse = false; }
+  };
+  const agentStop = pooledStop ? new Uint32Array(pooledStop.buffer.getMappedRange(0, 4))[0]! >>> 0 : 0;
+  if (agentStop >= LIST_FULL_BIT) { release(); return { spawnOverflow: false, agentStop: 0, listFull: true }; }
   const f = new Float32Array(stagingF.getMappedRange(0, f32ByteLen));
   const col = new Uint32Array(stagingC.getMappedRange(0, colByteLen));
   // Every base below is rebased into the compacted staging buffer.
@@ -4588,16 +4600,7 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore, m
     s.highWater = end;
   }
 
-  let agentStop = 0;
-  if (pooledStop) {
-    agentStop = new Uint32Array(pooledStop.buffer.getMappedRange(0, 4))[0]! >>> 0;
-    pooledStop.buffer.unmap(); pooledStop.inUse = false;
-  }
-  if (pooledI) { pooledI.buffer.unmap(); pooledI.inUse = false; }
-  if (pooledAlive) { pooledAlive.buffer.unmap(); pooledAlive.inUse = false; }
-  if (pooledCursor) { pooledCursor.buffer.unmap(); pooledCursor.inUse = false; }
-  stagingF.unmap(); stagingC.unmap();
-  pooledF.inUse = false; pooledC.inUse = false;
+  release();
   return { spawnOverflow, agentStop };
 }
 
@@ -5120,6 +5123,9 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
   // colours (Boids). Runs AFTER the gen loop (reads the committed state) and BEFORE
   // the present, so the presented frame carries the OM colours (the resident
   // fast-path fix for OM-coloured models — Particle Life).
+  // A MODEL THAT COULD FILL A LIST shows nothing yet: first the worker reads the batch back and looks
+  // whether a list was full. Then it colors and presents from the CPU store, like after single generations.
+  if (rt.listsCanFill) { rt.device.queue.submit([enc.finish()]); return; }
   // The bins are of before the last move: a colour that looks for nearby agents needs new ones.
   if (activeOmOf(rt)?.searches) encodeHash();
   dispatchAgentOMEncode(rt, enc, highWater);
@@ -5137,9 +5143,9 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
  *  and commit positions (from the COMMITTED x/y[/z] — posCommit ran last),
  *  velocities, radius/density/age, the user agent attributes (async single-buffer
  *  ⇒ straight into attrRead), and the packed per-agent colours into the CPU
- *  store. No structural/spawn/stop handling — residency eligibility excludes
+ *  store. When a list was full, it writes nothing and answers false. No structural/spawn/stop handling — residency eligibility excludes
  *  them. */
-export async function readbackAgentFrame(rt: AgentWebGPURuntime, s: AgentStore): Promise<void> {
+export async function readbackAgentFrame(rt: AgentWebGPURuntime, s: AgentStore): Promise<boolean> {
   const L = rt.layout, hw = s.highWater;
   // THE ACTIVE WINDOW + the compacted plan, same as readbackAgentStep. Residency
   // excludes spawn, so the window is exactly the live population — no cursor
@@ -5150,12 +5156,19 @@ export async function readbackAgentFrame(rt: AgentWebGPURuntime, s: AgentStore):
   const colByteLen = Math.max(4, win * 4);
   const pooledF = acquireStaging(rt, f32ByteLen);
   const pooledC = acquireStaging(rt, colByteLen);
+  const pooledStop = rt.stopFlagBuf ? acquireStaging(rt, 4) : null;
   const enc = rt.device.createCommandEncoder({ label: 'agent-frame-readback' });
+  if (pooledStop) enc.copyBufferToBuffer(rt.stopFlagBuf!, 0, pooledStop.buffer, 0, 4);
   for (const c of plan.copies) enc.copyBufferToBuffer(rt.agentF32Buf, c.src * 4, pooledF.buffer, c.dst * 4, c.elems * 4);
   enc.copyBufferToBuffer(rt.agentColorsBuf, 0, pooledC.buffer, 0, colByteLen);
   rt.device.queue.submit([enc.finish()]);
   await pooledF.buffer.mapAsync(GPUMapMode.READ, 0, f32ByteLen);
   await pooledC.buffer.mapAsync(GPUMapMode.READ, 0, colByteLen);
+  if (pooledStop) await pooledStop.buffer.mapAsync(GPUMapMode.READ, 0, 4);
+  const release = (): void => {
+    for (const p of [pooledF, pooledC, pooledStop]) if (p) { p.buffer.unmap(); p.inUse = false; }
+  };
+  if (pooledStop && new Uint32Array(pooledStop.buffer.getMappedRange(0, 4))[0]! >= LIST_FULL_BIT) { release(); return false; }
   const f = new Float32Array(pooledF.buffer.getMappedRange(0, f32ByteLen));
   const col = new Uint32Array(pooledC.buffer.getMappedRange(0, colByteLen));
   const is3d = L.gridDepth > 1;
@@ -5204,9 +5217,8 @@ export async function readbackAgentFrame(rt: AgentWebGPURuntime, s: AgentStore):
       }
     }
   }
-  pooledF.buffer.unmap();
-  pooledC.buffer.unmap();
-  pooledF.inUse = false; pooledC.inUse = false;
+  release();
+  return true;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # Verification harnesses (`scripts/*.mjs`)
 
-> Area doc for **GenesisCA**. The project's regression net: 86 Node harnesses that run the SHIPPED
+> Area doc for **GenesisCA**. The project's regression net: 87 Node harnesses that run the SHIPPED
 > modules (esbuild-bundled where needed) rather than re-implementations. Generated from the script
 > headers on 2026-09-06 — regenerate rather than hand-editing when scripts are added.
 >
@@ -61,6 +61,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `verify-async-order.mjs` | THE ROW OF RANDOM NUMBERS IN THE WORKER — which cell comes when, and who draws which number, the same on every engine. |
 | `verify-nearby-in-events.mjs` | NEARBY AGENTS OUTSIDE THE AGENTS' STEP — in a Division Event and while painting, both daughters and agents that were moved are found where they are now. |
 | `verify-neighbor-search.mjs` | AGENTS FIND EVERY NEIGHBOR, FOR EVERY RADIUS — Nearby, In View (also its list) and Hemifield (counts and lists), Census, Density, in the real worker on JS, WebAssembly and WebGPU, against a plain loop: a radius per agent, larger and smaller than the bins, negative, not a number, around and outside a torus, 2D and 3D; after a rule moved agents; newborns; colors; the Rule Trace; forces equal to all pairs, and action equal to reaction; the forces after a rule that moved or enlarged agents, against the same step added up by hand (bins, charge, density, hard collision, several rounds of forces, whole batches). The controls take one thing out per engine. On a real card: `neighbor-search-gpu-page.mjs`. |
+| `verify-full-lists.mjs` | A LIST OF AGENTS THAT IS FULL ON THE CARD — the worker goes on in JavaScript with the numbers of a run that was there from the start: each node that makes a list, exactly 2,048 and one more, in the first generation, inside and later in a batch, 2D and 3D, the picture; bonds, events, indicators, stop events and cells beside it; pause, Reset, brush and slider in the middle; the card again after Reset, a loaded state, an edit and in an experiment. Sections run alone (`--section`). |
 | `verify-3d-depth-precision.mjs` | 3D depth-precision harness — the bond-vs-agent occlusion contract. |
 | `verify-agent-render.mjs` | Agent RENDER-LAYER regression harness. |
 | `verify-graph-rewrite.mjs` | GRAPH-REWRITING AUTOMATA — the invariant + oracle harness. |
@@ -179,7 +180,7 @@ large change. `--sections=` and, in the second, `--machines=` run a part while w
 
 WebGPU is not in Node. `state-machine-gpu-page.mjs`, `model-machine-gpu-page.mjs`, `neighbor-search-gpu-page.mjs` and
 `kelp-war-gpu-page.mjs` run inside a page of the dev server and compare the worker there with the
-interpreter. How: the header of each. First a harness writes its models (`--write <dir>`), then
+interpreter. `neighbor-search-gpu-page.mjs` is the one sitting for agents that look for others: the search, full lists, and what reading back costs. How: the header of each. First a harness writes its models (`--write <dir>`), then
 `pick-gpu-models.mjs <dir>` chooses the few that a card has to run (128 of 15,542). **One tab with a
 model at a time, and stop when the driver was reset**: ask first whether the card is free.
 

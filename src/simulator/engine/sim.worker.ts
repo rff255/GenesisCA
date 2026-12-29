@@ -58,7 +58,7 @@ import {
 import { DEFAULT_DIVIDE_PARTITION, type DividePartitionSpec } from '../../modeler/vpl/compiler/dividePartition';
 import { agentWasmFailure, instantiateAgentWasm } from '../../modeler/vpl/compiler/agentWasm/compile';
 import { buildAgentAbiArgs, findsNearby, type AgentAbiShape, type AgentAbiRuntime } from '../../modeler/vpl/compiler/agentAbi';
-import { computeAgentWebGPULayout, type AgentWebGPULayout } from '../../modeler/vpl/compiler/agentWebgpu/layout';
+import { AGENT_GPU_ARRAY_CAP, computeAgentWebGPULayout, type AgentWebGPULayout } from '../../modeler/vpl/compiler/agentWebgpu/layout';
 import {
   createAgentWebGPURuntime, destroyAgentWebGPURuntime, uploadAgentSoA, uploadAgentHash,
   uploadAgentControl, uploadAgentForceControl, dispatchAgentStep, readbackAgentPlaces, readbackAgentStep, uploadAgentSpawnCursor, resetAgentStopFlag,
@@ -382,7 +382,7 @@ interface InitMsg {
   agentWebgpuUsesI32Write?: boolean;
   /** Which universal bindings the shader actually declares (so the runtime binds
    *  matching entries ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â a declared-but-unused global is stripped ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ bind mismatch). */
-  agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean };
+  agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean };
   /** A1.5 — the per-mapping GPU Agent Output-Mapping colour-pass WGSL modules (the
    *  runtime builds one pipeline each; the active agent viewer selects which runs). */
   agentWebgpuOmShaders?: AgentOMShaderInput[];
@@ -430,7 +430,7 @@ interface PaintManualMsg {
   activeViewer: string;
 }
 interface ResetMsg { type: 'reset'; activeViewer: string; reqId?: number }
-interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmMinPages?: number; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentUsesField?: boolean; agentUsesDensity?: boolean; ruleUse?: RuleUse; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
+interface RecompileMsg { type: 'recompile'; stepCode: string; initCode?: string; gridInitCode?: string; gridPeriodicCodes?: PeriodicEventCodeMsg[]; skipIsolatedEmpty?: SkipIsolatedEmptyConfig; inputColorCodes: Array<{ mappingId: string; code: string }>; outputMappingCodes: Array<{ mappingId: string; code: string }>; stopMessages?: string[]; updateMode: string; asyncScheme: string; wasmStepBytes?: Uint8Array; wasmStepError?: string; wasmMinPages?: number; wasmExports?: string[]; viewerIds?: Record<string, number>; webgpuShaderCode?: string; webgpuShaderError?: string; webgpuEntryPoints?: WebGPUEntryPoints; webgpuLayout?: WebGPULayout; webgpuStopCheckInterval?: number; variegated?: VariegatedPayload; interactionTables?: InteractionTablePayload[]; agentBehaviourCode?: string; agentInitCode?: string; agentPeriodicCodes?: PeriodicEventCodeMsg[]; agentDivisionCode?: string; agentColorViewer?: string; agentOutputMappingCodes?: Array<{ mappingId: string; code: string }>; agentInputMappingCodes?: Array<{ mappingId: string; code: string; channels: number; spawner?: boolean }>; agentHasSprites?: boolean; agentBondReqSlots?: number; agentFieldGates?: AgentFieldGates; agentDividePartitions?: DividePartitionSpec[]; agentUsesDivisionSibling?: boolean; agentUsesDivisionRequests?: boolean; centerBased?: CenterBasedConfig; agentUsesField?: boolean; agentUsesDensity?: boolean; ruleUse?: RuleUse; agentResidencyClean?: boolean; agentTarget?: 'js' | 'wasm' | 'webgpu'; agentWasmBytes?: Uint8Array; agentWasmViewerGuardIds?: string[]; agentLayoutExtras?: AgentLayoutExtras; agentWasmLayoutSig?: { maxHashBins: number; totalBytes: number; scratchBytes: number }; agentWebgpuBehaviourShader?: string; agentWebgpuForceShader?: string; agentWebgpuMaxAgents?: number; agentWebgpuMaxHashBins?: number; agentWebgpuLayout?: AgentWebGPULayout; agentRenderLayout?: AgentWebGPULayout; agentWebgpuUsesI32Write?: boolean; agentWebgpuUsage?: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean }; agentWebgpuOmShaders?: AgentOMShaderInput[] }
 interface UpdateLookupTableMsg {
   type: 'updateLookupTable';
   attrId: string;
@@ -893,14 +893,15 @@ function logRuntimeEvent(text: string): void {
  *  readback that threw) — those are already surfaced and are not "we are running
  *  something else now". Keeping the log to genuine fallbacks is what makes an
  *  empty Events list a meaningful statement. */
-function postFallback(message: string): void {
+function postFallback(message: string, listFull?: true): void {
   logRuntimeEvent(message);
   // C6 (P4) — `fallback: true` routes this on the main thread to a ONE-TIME amber
   // toast + the amber chip instead of the red compile-error banner: a graceful
   // degradation is not a compile error, and the durable record is the Events list.
   // The `error` type is kept so every existing consumer (notably the step-pipeline
   // unblock) behaves exactly as before.
-  self.postMessage({ type: 'error', message, fallback: true, gen: generation });
+  // `listFull`: the batch goes on and will be answered, so nobody waiting for it may give up.
+  self.postMessage({ type: 'error', message, fallback: true, gen: generation, ...(listFull && { listFull }) });
 }
 
 // Device loss / uncaptured device errors are raised on the SHARED device, which
@@ -1393,12 +1394,27 @@ let pendingAgentWebgpuMaxAgents = 0;
 let pendingAgentWebgpuMaxHashBins = 0;
 let pendingAgentWebgpuLayout: AgentWebGPULayout | null = null;
 let pendingAgentWebgpuUsesI32Write = false;
-let pendingAgentWebgpuUsage: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean } = {};
+let pendingAgentWebgpuUsage: { usesBondStore?: boolean; usesBondStoreWrite?: boolean; usesIndicators?: boolean; usesAux?: boolean; usesSpawn?: boolean; usesStop?: boolean; flagsFullLists?: boolean; listsCanFill?: boolean; usesForceScatter?: boolean; usesGeneration?: boolean; usesSpriteWrite?: boolean } = {};
 /** A1.5 — the per-mapping GPU Agent Output-Mapping colour-pass shaders (held so
  *  buildAgentWebGPUIfNeeded builds one pipeline each on the agent runtime). */
 let pendingAgentWebgpuOmShaders: AgentOMShaderInput[] = [];
 /** Warn once when the per-step hash overflows the GPU reserve (step runs on JS). */
 let agentWebgpuHashOverflowWarned = false;
+/** A LIST WAS FULL ON THE CARD. An agent found more others than a list holds there, so that generation (or batch)
+ *  was thrown away before anything of it was used, and the agents go on in JavaScript, from the store as it was
+ *  before. The card's engine stays, to draw. Every new start tries the card again (`tryCardAgain`): Reset, a
+ *  loaded state, another rule. */
+let agentListFull = false;
+const LIST_FULL = `An agent found more than ${AGENT_GPU_ARRAY_CAP.toLocaleString('en-US')} others, more than a list holds on the graphics card. The agents go on in JavaScript from the same generation, until the next Reset.`;
+function goOnWithoutCard(): void {
+  agentListFull = true;
+  postFallback(LIST_FULL, true);
+}
+function tryCardAgain(): void {
+  if (!agentListFull) return;
+  agentListFull = false;
+  self.postMessage({ type: 'fallbackOver', message: LIST_FULL });
+}
 
 // --- A1 direct agent render ---
 /** True once an agent OffscreenCanvas is attached + the render pipeline is live.
@@ -1550,6 +1566,7 @@ function buildBondAttrSpecs(): AgentAttrSpec[] {
  *  Called on init when the model has the Agents topology. Seeds the configured
  *  initial agent count. */
 function initAgents(): void {
+  tryCardAgain();
   // PR7c: a fresh/re-seeded store must reach the GPU before the next resident batch.
   agentGpuUploadPending = true;
   // A1: re-allocating the store drops the agent runtime below — its render canvas
@@ -1761,6 +1778,7 @@ function buildAgentWebGPUIfNeeded(): void {
   // re-init happens on EVERY soft recompile (initAgents, the only other setter,
   // runs there only when the WASM backing changed).
   agentGpuUploadPending = true;
+  tryCardAgain();
   // Drop any prior runtime first (a re-init may have swapped the store/dims).
   if (agentWebgpuRuntime) { destroyAgentWebGPURuntime(agentWebgpuRuntime); agentWebgpuRuntime = null; }
   // A1: the render pipeline lived on the old runtime — the main thread must
@@ -3460,7 +3478,7 @@ function cellRulesMayReadGraph(): boolean {
 
 function agentResidentEligible(): boolean {
   const s = agentStore, rt = agentWebgpuRuntime, cfg = centerBasedConfig;
-  if (!s || !rt || !rt.ready || agentTarget !== 'webgpu' || !cfg) return false;
+  if (!s || !rt || !rt.ready || agentTarget !== 'webgpu' || !cfg || agentListFull) return false;
   // RUNTIME-only term (the Simulate-agents layer toggle): nothing outside the
   // worker can know it, so it stays here.
   if (!simulateAgents) return false;
@@ -3600,6 +3618,7 @@ async function runAgentBatchResident(count: number, bumpGeneration: boolean = tr
     // one frozen value. Unconditional (4 bytes) so the counter is correct even if a
     // later recompile starts reading it.
     uploadAgentGeneration(rt, generation);
+    resetAgentStopFlag(rt);
     rt.device.pushErrorScope('validation');
     dispatchResidentBatch(rt, count, hw, hp, layoutIterationsOf(cfg), needScan && agentRuleReshapes);
     const dispatchErr = await rt.device.popErrorScope();
@@ -3612,15 +3631,17 @@ async function runAgentBatchResident(count: number, bumpGeneration: boolean = tr
     // needs live CPU state, SKIP the per-frame readback — the render already
     // presented inside dispatchResidentBatch's submit (GPU-authoritative). The
     // one-shot rule in the message dispatcher pulls state down for any consumer.
-    if (agentRenderActive && !agentUiSync) {
+    // A model that could fill a list is always read back, and shown only then: nothing of a batch
+    // with a full list may be seen, and to repeat it the store of before the batch is needed.
+    if (agentRenderActive && !agentUiSync && !rt.listsCanFill) {
       agentStoreStale = true;
       agentBatchPresented = true;   // the batch's submit included the present
     } else {
-      await readbackAgentFrame(rt, s);
+      if (!await readbackAgentFrame(rt, s)) { goOnWithoutCard(); return false; }
       agentStoreStale = false;
       // The batch still presented internally (render active) — flag it so
       // sendColors doesn't re-present from the (now-fresh) store redundantly.
-      agentBatchPresented = agentRenderActive;
+      agentBatchPresented = agentRenderActive && !rt.listsCanFill;
     }
     // Sprite frames advance CPU-side (independent of the GPU SoA) — one tick/gen.
     if (hasAgentSprites) {
@@ -3652,7 +3673,7 @@ async function runAgentBatchResident(count: number, bumpGeneration: boolean = tr
 async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): Promise<boolean> {
   const s = agentStore;
   const rt = agentWebgpuRuntime;
-  if (!s || !rt || !rt.ready) return false;
+  if (!s || !rt || !rt.ready || agentListFull) return false;
   const cfg = centerBasedConfig;
   const gpuMotionMode = motionModeCode(cfg);
   const bonding = usesBondingPhysics(cfg) && gpuMotionMode === 2;
@@ -3803,7 +3824,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
     // L2 — Get Generation. The per-gen path has a CPU touch point per generation,
     // so the host value is simply written before each dispatch.
     if (rt.usesGeneration) uploadAgentGeneration(rt, generation);
-    if (rt.usesStop) resetAgentStopFlag(rt);   // fresh first-match each step
+    resetAgentStopFlag(rt);   // fresh first-match each step
     // Error scope around the dispatch: a validation failure would otherwise be
     // SILENT (dropped work + a readback of unchanged state = frozen dynamics).
     rt.device.pushErrorScope('validation');
@@ -3820,6 +3841,8 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
       self.postMessage({ type: 'error', message: '[agents][gpu] dispatch validation error: ' + dispatchErr.message });
     }
     const rb = await readbackAgentStep(rt, s, gpuMotionMode !== 0);   // x/y (from xNext/yNext) + vx/vy/radius/density/age + attrsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢attrWrite + requests + colours + spawn reconcile + stop
+    // Nothing of this generation was used yet: the caller computes it in JavaScript instead.
+    if (rb.listFull) { goOnWithoutCard(); return false; }
     if (rb.spawnOverflow) self.postMessage({ type: 'agentOverflow', message: `Agent capacity reached during a Behavior spawn (maxAgents=${s.maxAgents}). Some Create Agent calls were skipped.` });
     // Merge the GPU Stop Event into the shared stopFlag (first-match); drainAgentStop
     // in the batch loop reads stopFlag[0] BEFORE the cell step resets it.
@@ -10864,7 +10887,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       }) : [];
       // Residency is a WebGPU-agent path; on any other target the honest answer is
       // "not applicable", not "blocked by your model".
-      const residencyApplicable = agentsEnabled && agentTarget === 'webgpu';
+      const residencyApplicable = agentsEnabled && agentTarget === 'webgpu' && !agentListFull;
       const sie = sieActiveCount();
       // Which display path is presenting. `agentCompositeActive` (grid+agents on
       // ONE worker-rendered canvas) is checked first because it implies the agent
@@ -10880,7 +10903,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         residency: {
           applicable: residencyApplicable,
           eligible: agentResidentEligible(),
-          engaged: residentBatchCount > 0,
+          engaged: residentBatchCount > 0 && !agentListFull,
           batches: residentBatchCount,
           firstBlocker: residencyApplicable
             ? (resBlockers[0]?.text ?? (simulateAgents ? undefined : 'the Agents layer is paused (Layers → Simulate)'))
@@ -10911,7 +10934,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           grid: gridCellsEnabled ? (useWebGPU ? (webgpuRuntime?.stepReady ? 'webgpu' : nbrTableDropped || attrWriteAliased ? 'webgpu-failed' : 'js') : useWasm ? 'wasm' : 'js') : null,
           agents: agentsEnabled ? agentTarget : null,
           agentEngineActive: agentsEnabled
-            ? (agentTarget === 'webgpu' ? (rt?.ready ? 'webgpu' : 'js') : agentTarget === 'wasm' ? (agentBehaviourWasmFn ? 'wasm' : 'js') : 'js')
+            ? (agentTarget === 'webgpu' ? (rt?.ready && !agentListFull ? 'webgpu' : 'js') : agentTarget === 'wasm' ? (agentBehaviourWasmFn ? 'wasm' : 'js') : 'js')
             : null,
           fallbackEvents: runtimeEvents.map(e => ({ gen: e.gen, text: e.text })),
         },
@@ -11186,6 +11209,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         try {
           deserializeAgentStore(agentStore, msg.agents);
           agentStoreStale = false;
+          tryCardAgain();
           runAgentColorPass();
         } catch (e) {
           self.postMessage({ type: 'error', message: '[agents] load failed: ' + ((e as Error)?.message || e) });
