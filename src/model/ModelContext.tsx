@@ -33,7 +33,7 @@ import type {
 } from './types';
 import { DEFAULT_MODEL, EMPTY_MODEL } from './defaultModel';
 import { deepEqualPlain, graphWriteIsNoop } from './graphEquality';
-import { centerBasedOfOldFile, defaultCenterBasedConfig } from './centerBased';
+import { centerBasedOfOldFile, defaultCenterBasedConfig, withLayers } from './centerBased';
 import { planTagOptionsEdit, type TagOptionsEdit } from './tagOptions';
 import { applyIndicatorOptionsEdit, applyTableValueListEdit, applyTagOptionsEdit, followParamOptions } from './tagOptionCascade';
 import { withLoadedSettings } from './agentSettings';
@@ -1466,23 +1466,8 @@ export function modelReducer(state: ModelState, action: ModelAction): ModelState
     }
 
     case 'UPDATE_TOPOLOGY_MODE': {
-      const current: TopologyMode = state.model.topologyMode ?? { gridCells: true, agents: false };
-      const next = { ...current, ...action.changes };
-      if (!next.gridCells && !next.agents) return state;  // reject all-false (defense-in-depth; UI also gates)
-      // Seed the agent config + the (empty) agent graph the first time Agents is
-      // enabled, so the Properties config section + the Agents sub-tab have
-      // something to bind to. Disabling Agents keeps the data (mirrors how
-      // variegated data persists) Ã¢â‚¬â€ re-enabling restores it.
-      const model = { ...state.model, topologyMode: next };
-      if (next.agents) {
-        if (!model.centerBased) model.centerBased = defaultCenterBasedConfig();
-        else if (!model.centerBased.enabled) model.centerBased = { ...model.centerBased, enabled: true };
-        if (!model.agentGraphNodes) model.agentGraphNodes = [];
-        if (!model.agentGraphEdges) model.agentGraphEdges = [];
-      } else if (model.centerBased?.enabled) {
-        model.centerBased = { ...model.centerBased, enabled: false };
-      }
-      return { ...state, isDirty: true, model };
+      const model = withLayers(state.model, action.changes);
+      return model === state.model ? state : { ...state, isDirty: true, model };
     }
 
     case 'ADD_FACE_PATTERN': {

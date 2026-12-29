@@ -13,7 +13,8 @@ import { SaveProjectDialog, type SaveOptions, type SaveMetadata } from './SavePr
 import { ExportPresentationDialog, type ExportPresentationOptions } from './ExportPresentationDialog';
 import { ConfirmDialog } from './ConfirmDialog';
 import { NewModelDialog } from './NewModelDialog';
-import { buildArchetypeModel, type ArchetypeId } from '../model/archetypes';
+import { buildArchetypeModel } from '../model/archetypes';
+import { setPipeline } from '../modeler/pipeline/pipelineState';
 import { beginBusy } from './busyState';
 import styles from './FileMenu.module.css';
 
@@ -120,10 +121,10 @@ export function FileMenu({ onNew, onLoaded }: {
     setNewDialogOpen(true);
   };
 
-  /** `'empty'` builds EMPTY_MODEL verbatim, so the historical New is one click. */
-  const doCreateArchetype = (id: ArchetypeId) => {
+  const doCreateArchetype = (...card: Parameters<typeof buildArchetypeModel>) => {
     setNewDialogOpen(false);
-    newModel(buildArchetypeModel(id));
+    newModel(buildArchetypeModel(...card));
+    setPipeline({ open: false }); // a new model begins with its rules
     onNew?.();
   };
 

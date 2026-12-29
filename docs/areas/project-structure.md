@@ -34,7 +34,7 @@ genesis-ca/
 │   ├── App.tsx
 │   ├── components/
 │   │   ├── FileMenu.tsx              # New/Save/Load buttons
-│   │   ├── NewModelDialog.tsx        # C7 (P6): the File→New archetype chooser (cards → one seeded NEW_MODEL)
+│   │   ├── NewModelDialog.tsx        # The cards of File→New, and what Empty starts with (one NEW_MODEL)
 │   │   ├── HelpLink.tsx              # The "?" in the header of a panel: opens its page of the Help
 │   │   ├── InstallButton.tsx         # Navbar PWA install affordance (beforeinstallprompt/appinstalled)
 │   │   ├── ThumbMedia.tsx            # The ONE renderer of a thumbnail FILE — <video> for a WebM clip, <img> otherwise (a Library card's picture is CardPicture.tsx)
@@ -319,6 +319,7 @@ genesis-ca/
 │   ├── verify-kelp-war-machine.mjs   # The two Kelp Wars of the library (graph, state diagram) == a plain JS rule, every cell AND random number for 1000 generations: JS, WASM, the WebGPU shader on the CPU; on a real card: kelp-war-gpu-page.mjs
 │   ├── test-growing-graphs-physics.mjs # Growing Graphs LAYOUT parity: our real force pass vs a Node port of znah's force.js/main.c
 │   ├── bench-spatial-index.mjs       # C11: shipped hash vs a per-radius hash vs an exact octree range query (+ --stats: every shipped model's radius/density)
+│   ├── verify-app-new-model.mjs      # File→New in the real app: keys, undo, what Empty starts with, the bird, an exported page
 │   ├── test-archetypes.mjs           # The cards of File→New: each is sound, and its rule does what the card says on three engines
 │   ├── check-no-unseeded-random.mjs  # C7 (P7): no Math.random() on a simulation-semantic path (allowlist + stale-entry check)
 │   ├── test-global-periodic.mjs      # Global Periodic Events: the two roots RUN — the grid fn over a real WASM module's memory (and the WASM step reads its write), the agent fn spawning through the real engine primitives (5 source-mutation negative controls)

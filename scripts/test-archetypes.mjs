@@ -8,13 +8,13 @@
 //              our own; else a number that tells the right rule from a wrong one
 //   Z       -- NEGATIVE CONTROLS, always run: a card with one thing changed must fail.
 //
-// What only the app can show (the dialog, the picture of a bird, undo) is not here.
+// What only the app can show (the dialog, the picture of a bird, undo): verify-app-new-model.mjs.
 //
 // Run from the repo root:  node scripts/test-archetypes.mjs [part,part...]
 import { load, start } from './run-model.mjs';
 
 const M = await load([], `
-export { MODEL_ARCHETYPES, buildArchetypeModel } from './src/model/archetypes.ts';
+export { EMPTY_STARTS, MODEL_ARCHETYPES, buildArchetypeModel } from './src/model/archetypes.ts';
 export { EMPTY_MODEL } from './src/model/defaultModel.ts';
 export { modelReducer } from './src/model/ModelContext.tsx';
 export { serializeModel, parseModelJSON } from './src/model/fileOperations.ts';
@@ -62,6 +62,13 @@ function cards() {
     const got = facts(M.buildArchetypeModel(a.id));
     if (!same(got, CARDS[a.id])) bad.push(`${a.id} is ${JSON.stringify(got)}`);
     if (!a.label || !a.description || (a.id !== 'empty' && a.tags.length === 0)) bad.push(`${a.id} has no text`);
+  }
+  // Empty with agents is what the switches in Properties make of the empty model.
+  for (const { id, layers } of M.EMPTY_STARTS.slice(1)) {
+    const made = M.buildArchetypeModel('empty', id), others = objects(M.EMPTY_MODEL), of = `Empty with ${id}`;
+    if (!same(made, M.modelReducer({ model: M.EMPTY_MODEL }, { type: 'UPDATE_TOPOLOGY_MODE', changes: layers }).model)) bad.push(`${of} is not what the switches give`);
+    if (!same(facts(made), [{ agents: 'agents', both: 'cells,agents' }[id], '100x100x1', 'exact', {}, ''])) bad.push(`${of} is ${JSON.stringify(facts(made))}`);
+    if ([...objects(made)].some(x => others.has(x))) bad.push(`${of} shares a part with the empty model`);
   }
   if (M.buildArchetypeModel('empty') !== M.EMPTY_MODEL || JSON.stringify(M.EMPTY_MODEL) !== before) bad.push('Empty is not the empty model');
   return bad;

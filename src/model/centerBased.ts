@@ -1,4 +1,4 @@
-import type { AgentSettings, AgentSettingsInFile, CenterBasedConfig, ChargeRange } from './types';
+import type { AgentSettings, AgentSettingsInFile, CAModel, CenterBasedConfig, ChargeRange, TopologyMode } from './types';
 
 /** Bond-Graph Agents — engine defaults for every live-tunable / ceiling field
  *  on `CenterBasedConfig`. Single source of truth shared by the worker (the
@@ -63,6 +63,21 @@ export function defaultCenterBasedConfig(): CenterBasedConfig {
     agentTarget: 'auto',
     searchBins: 'auto',
   };
+}
+
+/** The model with other layers: the switches in Properties, and Empty in File › New. The first agents bring
+ *  their settings and an empty graph, which stay when agents are switched off. A model without any layer
+ *  does not exist: then it is the same model. */
+export function withLayers(model: CAModel, changes: Partial<TopologyMode>): CAModel {
+  const topologyMode = { ...(model.topologyMode ?? { gridCells: true, agents: false }), ...changes };
+  if (!topologyMode.gridCells && !topologyMode.agents) return model;
+  const next = { ...model, topologyMode };
+  if (topologyMode.agents) {
+    next.centerBased = { ...(model.centerBased ?? defaultCenterBasedConfig()), enabled: true };
+    next.agentGraphNodes ??= [];
+    next.agentGraphEdges ??= [];
+  } else if (model.centerBased?.enabled) next.centerBased = { ...model.centerBased, enabled: false };
+  return next;
 }
 
 /** The settings of a file that has agents but none of these: as a new model, but with the

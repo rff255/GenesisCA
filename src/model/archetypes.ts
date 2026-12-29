@@ -1,7 +1,7 @@
 import { EMPTY_MODEL } from './defaultModel';
-import { defaultCenterBasedConfig } from './centerBased';
+import { defaultCenterBasedConfig, withLayers } from './centerBased';
 import { classicCA, crystal, flocking, growingGraph, growingTissue, particles, snowflake } from './starterRules';
-import type { CAModel, CenterBasedConfig } from './types';
+import type { CAModel, CenterBasedConfig, TopologyMode } from './types';
 
 /** ---------------------------------------------------------------------------
  *  THE CARDS OF `File ▾ → New` — "navigable by intent".
@@ -13,8 +13,8 @@ import type { CAModel, CenterBasedConfig } from './types';
  *  Pure data and one builder (no React, no side effects), so that
  *  `scripts/test-archetypes.mjs` can build every card and run it.
  *
- *  THE INVARIANT: `buildArchetypeModel('empty')` returns `EMPTY_MODEL` itself. Every other
- *  card is a NEW object each time, with nothing in it that another model has too.
+ *  THE INVARIANT: Empty with cells is `EMPTY_MODEL` itself. Every other model is a NEW
+ *  object each time, with nothing in it that another model has too.
  *  ------------------------------------------------------------------------- */
 
 export type ArchetypeId =
@@ -72,6 +72,14 @@ export const MODEL_ARCHETYPES: ModelArchetype[] = [
   },
 ];
 
+/** What Empty can start with: the switches Properties › Setup › Layers. */
+export const EMPTY_STARTS = [
+  { id: 'cells', label: 'Cells', title: 'A grid of cells, each with the same rule.', layers: { gridCells: true, agents: false } },
+  { id: 'agents', label: 'Agents', title: 'Agents that can move, bond and divide, in a world without cells.', layers: { gridCells: false, agents: true } },
+  { id: 'both', label: 'Both', title: 'Cells, and agents over them that can read and change the cells.', layers: { gridCells: true, agents: true } },
+] as const satisfies readonly { id: string; label: string; title: string; layers: TopologyMode }[];
+export type EmptyStart = typeof EMPTY_STARTS[number]['id'];
+
 interface Card {
   name: string;
   /** Width and height, and depth in 3D. For agents it is their world too. */
@@ -116,9 +124,9 @@ const CARDS: Record<Exclude<ArchetypeId, 'empty'>, Card> = {
   },
 };
 
-/** The model of a card. */
-export function buildArchetypeModel(id: ArchetypeId): CAModel {
-  if (id === 'empty') return EMPTY_MODEL;
+/** The model of a card. `start` is for Empty only. */
+export function buildArchetypeModel(id: ArchetypeId, start: EmptyStart = 'cells'): CAModel {
+  if (id === 'empty') return start === 'cells' ? EMPTY_MODEL : withLayers(structuredClone(EMPTY_MODEL), EMPTY_STARTS.find(s => s.id === start)!.layers);
   const { name, size: [width, height, depth], rule, agents, statistical } = CARDS[id];
   const model = structuredClone(EMPTY_MODEL);
   Object.assign(model.properties, { name, gridWidth: width, gridHeight: height, reproducibility: statistical ? 'statistical' : 'exact' });

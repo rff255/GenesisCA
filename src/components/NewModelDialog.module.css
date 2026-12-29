@@ -3,7 +3,74 @@
    wider shell and the card grid. */
 
 .wide {
+  display: flex;
+  flex-direction: column;
   width: 760px;
+  max-height: calc(100vh - 32px);
+}
+
+/* In a low window the cards scroll, and the buttons stay. */
+.cards {
+  overflow-y: auto;
+}
+
+.subtitle {
+  margin-top: 2px;
+  font-weight: 400;
+  font-size: var(--font-xs);
+  color: var(--color-text-tertiary);
+}
+
+/* What Empty starts with, on the left of the buttons. Lower than they are, so the line keeps its height. */
+.start {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-right: auto;
+}
+
+.choice {
+  display: flex;
+  border: 1px solid var(--color-widget-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--color-bg-canvas);
+}
+
+.choice label {
+  position: relative;
+  padding: 3px var(--space-5);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.choice label + label {
+  border-left: 1px solid var(--color-widget-border);
+}
+
+.choice label:hover {
+  color: var(--color-text-primary);
+}
+
+.choice label:has(:checked) {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.choice label:has(:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* Seen by the keyboard and by a screen reader, not by the eye. */
+.choice input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
 }
 
 .grid {
