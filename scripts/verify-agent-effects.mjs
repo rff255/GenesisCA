@@ -9,6 +9,8 @@
 //   step    -- the time step at its limit: the stiffness that counts although it is off is named
 //   lost    -- what does nothing because of a value set by hand, against a list written by hand
 //   uses    -- what else the rules use
+//   steps   -- a step of the pipeline that is on changes the run when it is taken away, an idle one does not
+//   rounds  -- growth and age are the same with one round and with three
 //   Z       -- NEGATIVE CONTROLS, always run.
 //
 // Run from the repo root:  node scripts/verify-agent-effects.mjs
@@ -28,6 +30,8 @@ export { agentGraphReadsEngineDensity } from '${VPL}densityExpand.ts';
 export { resolveAgentFieldGates } from './src/model/agentFieldGating.ts';
 export { numbersInUse, hiddenStiffness, withoutEffect, otherUses } from './src/model/agentEffects.ts';
 export { withAgentSettings } from './src/model/agentSettings.ts';
+export { whyText } from './src/model/ruleNames.ts';
+export { describeGenerationPipeline } from './src/model/generationPipeline.ts';
 export { chargeMaxDistOf } from './src/model/centerBased.ts';`;
 let bundles = 0;
 async function load(edits = []) {
@@ -154,7 +158,7 @@ async function step(M) {
   for (const [name, m, want] of [
     ['nothing is on', at(rules(push), {}), [REPELS + 'Collision is off', BONDS + 'Springs are off']],
     ['soft collision is on', at(rules(push), { collision: 'soft' }), [BONDS + 'Springs are off']],
-    ['hard collision', at(rules(push), { collision: 'positional' }), [REPELS + 'Hard collision does not use it', BONDS + 'Springs are off']],
+    ['hard collision', at(rules(push), { collision: 'positional' }), [REPELS + 'Collision is Hard', BONDS + 'Springs are off']],
     ['springs that wait for bonds', at(rules(push), { collision: 'soft', springs: true, bonds: false }), [BONDS + 'Bonds are set by hand to None']],
     ['springs without room for a bond', at(rules(push), { collision: 'soft', springs: true, bonds: true }, { maxBonds: 0 }), [BONDS + 'Max bonds / agent is 0']],
     ['all of it on', at(rules(push), { collision: 'soft', springs: true }), []],
@@ -163,12 +167,60 @@ async function step(M) {
     ['without forces there is no time step', at(rules(steer), {}), []],
     ['division weighs the bonds, so it is shown', at(rules(tie, push, split), {}), [REPELS + 'Collision is off']],
   ]) {
-    const idle = M.hiddenStiffness(make(m)), got = idle.map(x => `${x.number} although ${x.although}`), was = await run(M, make(m));
+    const idle = M.hiddenStiffness(make(m)), got = idle.map(x => `${x.number} although ${M.whyText(make(m), x.although)}`), was = await run(M, make(m));
     if (got.join() !== want.join()) bad.push(`${name}: names ${got.join() || 'nothing'}, not ${want.join() || 'nothing'}`);
     for (const { number: k } of idle) if ((await run(M, make(m, { [k]: 0 }))) === was) bad.push(`${name}: without ${k} the run is the same`);
   }
   const charge = make(['', rules(), { charge: true }, { chargeMaxDist: undefined, bondRestLength: 1.5 }]);
   if (M.chargeMaxDistOf(charge.centerBased) !== 12) bad.push('the cutoff that is shown does not follow the rest length');
+  return bad;
+}
+/** Models for the steps: with a number of 0, or a value by hand that leaves physics out. */
+const STEP_MODELS = [
+  ['soft, repulsion 0', rules(crowd), { collision: 'soft' }, { repulsionStiffness: 0 }],
+  ['only attraction, strength 0', rules(), { attraction: true }, { adhesionStiffness: 0 }],
+  ['attraction with a range of 1', rules(crowd), { attraction: true }, { interactionRange: 1 }],
+  ['charge 0', rules(), { charge: true }, { chargeStrength: 0 }],
+  ['springs by distance, stiffness 0', rules(crowd), { springs: true, motion: 'force' }, { autoBond: true, bondStiffness: 0 }],
+  ['springs 0, a bond with its own', rules(({ then, when, calc, me, now }) => when(now, '<', 2, () => then('formBond', {}, { targetAgent: calc('(a + 1) % 24', me), restLength: 0.5, stiffness: 1 }))), { springs: true }, { bondStiffness: 0 }],
+  ['a velocity without momentum', rules(steer), { motion: 'force' }, { momentum: 0 }],
+  ['growth rate 0', rules(swell), {}, { growthRate: 0 }],
+  ['all physics, static by hand', rules(crowd, steer, push), { collision: 'soft', attraction: true, charge: true, springs: true, motion: 'static' }, { autoBond: true }],
+];
+const less = ({ [0]: name, [1]: rule, [2]: choices, [3]: cfg }, gone, more = {}) => [name, rule, Object.fromEntries(Object.entries(choices).filter(([k]) => k !== gone)), { ...cfg, ...more }];
+/** The rule with nothing wired into the nodes that push or steer: forces and velocities of 0. */
+const calm = rule => g => { rule(g); const quiet = new Set(g.nodes.filter(n => ['applyForce', 'setVelocity'].includes(n.data.nodeType)).map(n => n.id)); for (let i = g.edges.length; i--;) if (quiet.has(g.edges[i].target) && g.edges[i].targetHandle.startsWith('input_value')) g.edges.splice(i, 1); };
+/** What a step does, taken away. */
+const WITHOUT = {
+  'agent.charge': m => less(m, 'charge'), 'agent.softCollision': m => less(m, 'collision'), 'agent.positional': m => less(m, 'collision'), 'agent.attraction': m => less(m, 'attraction'),
+  'agent.springs': m => less(m, 'springs'), 'structural.autoBond': m => [m[0], m[1], m[2], { ...m[3], autoBond: false }],
+  'agent.growth': m => [m[0], m[1], { ...m[2], growth: false }, m[3]], 'agent.yours': m => [m[0], calm(m[1]), m[2], m[3]],
+};
+async function steps(M, only) {
+  const bad = [], seen = new Set();
+  for (const m of [...MODELS, ...STEP_MODELS]) {
+    if (only && !only.includes(m[0])) continue;
+    const plain = make(m), was = await run(M, plain), { motion } = M.withAgentSettings(plain).centerBased.agentCapabilities;
+    for (const p of M.describeGenerationPipeline(plain)) {
+      if (!WITHOUT[p.id] || p.state === 'off') continue;
+      seen.add(`${p.id} ${p.state}`);
+      // Motion stays: agents start with a velocity. Springs also make the bonds by distance, so only the places count there.
+      const [name, rule, choices, cfg] = WITHOUT[p.id](m), now = await run(M, make([name, rule, { ...choices, motion }, cfg]));
+      const of = s => (p.id === 'agent.springs' ? JSON.stringify(JSON.parse(s).slice(1, 3)) : s), changes = of(now) !== of(was);
+      if (changes !== (p.state === 'on')) bad.push(`${m[0]}: ${p.id} is ${p.state}, and the run is ${changes ? 'another' : 'the same'} without it`);
+    }
+  }
+  const all = ['agent.charge', 'agent.softCollision', 'agent.attraction', 'agent.springs', 'agent.growth', 'agent.yours'].flatMap(id => [`${id} on`, `${id} idle`]);
+  if (!only) bad.push(...[...all, 'agent.positional on', 'structural.autoBond on', 'structural.autoBond idle'].filter(x => !seen.has(x)).map(x => `no model has ${x}`));
+  return bad;
+}
+async function rounds(M) {
+  const old = ({ g, then }) => then('setAttribute', { attributeId: 'n' }, { value: [g.node('getAge'), 'value'] });
+  const bad = [], after = async layoutIterations => JSON.parse(await run(M, make(['', rules(swell, old, push), {}, { layoutIterations }]), 4)); // before they have grown to the end
+  const one = await after(1), three = await after(3), near = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
+  if (near(one[1], three[1])) bad.push('three rounds move the agents as far as one');
+  if (!near(one[3], three[3])) bad.push('agents grow more with three rounds');
+  if (one[5].join() !== three[5].join() || one[5][0] < 3) bad.push(`ages ${one[5][0]} and ${three[5][0]}`);
   return bad;
 }
 const names = reasons => reasons.map(r => r.physics ?? r.node).join(' ');
@@ -220,9 +272,14 @@ const CONTROLS = [
   ['step', null, [EFFECTS, "choices?.collision === 'positional' ?", 'false ?'], /hard collision: names repulsionStiffness although Collision is off/],
   ['step', null, [EFFECTS, '!choices?.springs ?', 'true ?'], /springs that wait for bonds: names bondStiffness although Springs are off/],
   ['lost', null, [EFFECTS, "...(motion.value === 'static' ? velocity : [])", ''], /static, with all of it/],
+  ['steps', ['all physics, velocity by hand'], ['src/model/generationPipeline.ts', "motion.byHand && motion.value !== 'force' && { byHand: 'motion' };", 'false;'], /agent.charge is on, and the run is the same/],
+  ['steps', ['only attraction, strength 0'], [EFFECTS, "low('adhesionStiffness', 'adhesionStiffness');", ''], /agent.attraction is on, and the run is the same/],
+  ['steps', ['springs 0, a bond with its own'], [EFFECTS, "own ? 'someBondStiffness'", "false ? 'someBondStiffness'"], /agent.springs is idle, and the run is another/],
+  ['steps', ['attraction with a range of 1'], [EFFECTS, "low('interactionRange', 'attractionRange', 1)", "low('interactionRange', 'attractionRange')"], /agent.attraction is on/],
+  ['rounds', null, ['src/simulator/engine/sim.worker.ts', 'const growthIter = growthRate / layoutIters;', 'const growthIter = growthRate;'], /grow more/],
   ['uses', null, [EFFECTS, "by('killAgent')", "by('kill')"], /death: nothing/],
 ];
-const CHECKS = { numbers, step, lost, uses };
+const CHECKS = { numbers, step, lost, uses, steps, rounds };
 
 let problems = 0;
 const M = await load();

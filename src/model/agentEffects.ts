@@ -1,7 +1,7 @@
 import { agentSettings, because, FIELD_NODES, settingsOf, type AgentReason } from './agentSettings';
 import { cbNum, chargeRangeOf, effectiveAgentDt, resolveMaxBonds, usesBondingPhysics, usesCharge, usesSoftCollision } from './centerBased';
 import { runningNodes } from './ruleScan';
-import type { CAModel, CenterBasedConfig } from './types';
+import type { AgentSettingName, CAModel, CenterBasedConfig } from './types';
 import { agentGraphUsesBondRequests } from '../modeler/vpl/compiler/bondRequestQueue';
 import { DENSITY_RADIUS_HANDLE, densityRadiusInlineActive } from '../modeler/vpl/compiler/densityExpand';
 
@@ -11,6 +11,27 @@ import { DENSITY_RADIUS_HANDLE, densityRadiusInlineActive } from '../modeler/vpl
  * reads. Properties › Agents shows exactly that. `verify-agent-effects.mjs` compares the list
  * of the numbers with runs of the engine: one that changes a run is in it.
  */
+
+/** Why something does nothing now. The words are in `whyText` (ruleNames.ts). */
+export type Why =
+  /** Motion, Bonds or Growth is fixed at a value that leaves it out. */
+  | { byHand: AgentSettingName }
+  | { off: Physics }
+  /** Collision is of this kind, and it belongs to the other. */
+  | { collision: 'soft' | 'positional' }
+  /** A number is 0, or too small. */
+  | { low: LowNumber }
+  /** No rule has one of these nodes. */
+  | { nodes: readonly string[] }
+  | { fact: Fact };
+export type Physics = 'collision' | 'attraction' | 'charge' | 'springs' | 'autoBond';
+export type LowNumber =
+  | 'repulsionStiffness' | 'adhesionStiffness' | 'chargeStrength' | 'bondStiffness' | 'growthRate' | 'momentum' | 'maxBonds' | 'seedCount'
+  /** At 0; and with Attraction, which begins where two agents touch, at 1 too. */
+  | 'interactionRange' | 'attractionRange'
+  /** A bond stiffness of 0 that leaves something: bonds with their own, or bonds that pull nothing anyway. */
+  | 'someBondStiffness' | 'weightOfBonds';
+export type Fact = 'empty' | 'sync' | 'async' | 'agentsAsync' | 'skipOff' | 'skipUnfit' | 'skipOnGpu' | 'noSeeds' | 'noIndicators' | 'notRead' | 'noViews' | 'noSprites' | 'noLooking' | 'noCount';
 
 /** What the rules use that is not a setting, as the panel names it. */
 export function otherUses(model: CAModel): { name: string; reasons: AgentReason[] }[] {
@@ -77,18 +98,40 @@ export function numbersInUse(model: CAModel): ReadonlySet<AgentNumber> {
   return used;
 }
 
-/** Does a rule count the agents within the interaction range? */
-export const countsInRange = (model: CAModel): boolean => runningNodes(model).some(({ type, config, from }) =>
+/** What counts the agents within the interaction range: Neighbor Density without a radius. */
+export const countedInRange = (model: CAModel): AgentReason[] => because(model, ({ type, config, from }) =>
   type === 'neighbourDensity' && !from(DENSITY_RADIUS_HANDLE) && !densityRadiusInlineActive(config));
+export const countsInRange = (model: CAModel): boolean => countedInRange(model).length > 0;
 
-/** The stiffness that lowers the time step although no force uses it, and what the rows of the
- *  panel say about that. With a Motion other than Force there is no time step. */
-export function hiddenStiffness(model: CAModel): { number: 'repulsionStiffness' | 'bondStiffness'; although: string }[] {
+/** The numbers in use that are so low that something does nothing, or less. Every row and every
+ *  step says it from here. A Max speed of 0 is no limit, and the others cannot be 0. */
+export function lowNumbers(model: CAModel): Partial<Record<AgentNumber, LowNumber>> {
+  const cfg = settingsOf(model), used = numbersInUse(model), found: Partial<Record<AgentNumber, LowNumber>> = {};
+  if (!cfg) return found;
+  const low = (k: AgentNumber, what: LowNumber, most = 0): void => { if (used.has(k) && !found[k] && cbNum(cfg, k as 'maxAgents') <= most) found[k] = what; };
+  if (withoutEffect(model).momentum.length > 0) found.momentum = 'momentum';
+  low('repulsionStiffness', 'repulsionStiffness');
+  low('adhesionStiffness', 'adhesionStiffness');
+  if (used.has('chargeStrength') && cbNum(cfg, 'chargeStrength') === 0) found.chargeStrength = 'chargeStrength';
+  low('growthRate', 'growthRate');
+  if (used.has('maxBonds') && cbNum(cfg, 'maxBonds') < 1) found.maxBonds = 'maxBonds';
+  low('seedCount', 'seedCount');
+  low('interactionRange', 'interactionRange');
+  if (used.has('adhesionStiffness')) low('interactionRange', 'attractionRange', 1);
+  const pull = cfg.agentCapabilities.motion === 'force' && cfg.agentCapabilities.bonds === 'physics';
+  const own = runningNodes(model).some(({ type, config, from }) => type === 'formBond' && (from('input_value_stiffness') || Number(config._port_stiffness ?? 0) !== 0));
+  low('bondStiffness', !pull ? 'weightOfBonds' : own ? 'someBondStiffness' : 'bondStiffness');
+  return found;
+}
+
+/** The stiffness that lowers the time step although no force uses it, and why none does. With a
+ *  Motion other than Force there is no time step. */
+export function hiddenStiffness(model: CAModel): { number: 'repulsionStiffness' | 'bondStiffness'; although: Why }[] {
   const cfg = settingsOf(model), used = numbersInUse(model), choices = model.centerBased?.choices;
   if (!used.has('timeStep') || !effectiveAgentDt(cfg).clamped) return [];
-  const idle = [
-    { number: 'repulsionStiffness', although: choices?.collision === 'positional' ? 'Hard collision does not use it' : 'Collision is off' },
-    { number: 'bondStiffness', although: !choices?.springs ? 'Springs are off' : agentSettings(model).bonds.value === 'off' ? 'Bonds are set by hand to None' : 'Max bonds / agent is 0' },
-  ] as const;
+  const idle: ReturnType<typeof hiddenStiffness> = [
+    { number: 'repulsionStiffness', although: choices?.collision === 'positional' ? { collision: 'positional' } : { off: 'collision' } },
+    { number: 'bondStiffness', although: !choices?.springs ? { off: 'springs' } : agentSettings(model).bonds.value === 'off' ? { byHand: 'bonds' } : { low: 'maxBonds' } },
+  ];
   return idle.filter(({ number }) => !used.has(number) && cbNum(cfg, number) > 0);
 }

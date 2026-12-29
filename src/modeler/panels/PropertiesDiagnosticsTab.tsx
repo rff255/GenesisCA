@@ -6,6 +6,7 @@ import {
   diagnoseTargets, ENGINE_LABEL, REASON_CLASS_TAG, REASON_CLASS_TITLE,
   type Reason, type ReasonClass,
 } from '../../model/targetDiagnosis';
+import { reasonNames, whyText } from '../../model/ruleNames';
 import { useGpuHere } from '../../model/useGpuHere';
 import {
   describeGenerationPipeline, describePipelineGroups, TEMPO_LABEL, TEMPO_TITLE,
@@ -193,17 +194,23 @@ function GeometryTaintNote({ model }: { model: CAModel }) {
 // --- C2 (P3) — the Generation Pipeline readout ------------------------------
 // The ordered, read-only answer to "what happens each generation for THIS
 // model?". Owner attribution (your graph vs the engine) is the point, so it is
-// carried by a coloured left rail; the tempo chip answers "is this the hot
-// path?"; inactive phases stay VISIBLE, struck, naming the capability that
-// turns them on (seeing that bond springs exist and are off IS the clarity
-// win). Every bit of it comes from `describeGenerationPipeline`, which reads
-// the engine's own resolvers — see that module's header.
+// carried by a coloured left rail; the tempo chip says how often. What the model does not
+// have stays visible, struck, and says why. All of it comes from
+// `describeGenerationPipeline`.
 const TEMPO_STYLE: Record<PhaseTempo, { color: string; border: string; bg: string }> = {
   generation: { color: '#9fd4a8', border: '#38553f', bg: '#16211a' },
   event: { color: '#d7b98a', border: '#5a482c', bg: '#201c14' },
   frame: { color: '#93c2e8', border: '#2f4a63', bg: '#131c25' },
   reset: { color: '#c4a9de', border: '#4b3a5e', bg: '#1c1723' },
+  paint: { color: '#e0a3b8', border: '#5e3a48', bg: '#23171c' },
 };
+
+/** What is said below a step: why it does nothing, or what it does and what it is there for. */
+function phaseNotes(model: CAModel, { state, why, reasons, detail }: PipelinePhase): string[] {
+  const whys = why.map(w => whyText(model, w)).join('. ');
+  if (state === 'off') return [`off: ${whys}`];
+  return [...(state === 'idle' ? [`does nothing now: ${whys}`] : []), ...(detail ? [detail] : []), ...(reasons.length > 0 ? [`because of ${reasonNames(model, reasons)}`] : [])];
+}
 
 function TempoChip({ tempo }: { tempo: PhaseTempo }) {
   const s = TEMPO_STYLE[tempo];
@@ -219,9 +226,9 @@ function TempoChip({ tempo }: { tempo: PhaseTempo }) {
   );
 }
 
-function PhaseRow({ phase, index }: { phase: PipelinePhase; index: number }) {
+function PhaseRow({ model, phase, index }: { model: CAModel; phase: PipelinePhase; index: number }) {
   const isGraph = phase.owner === 'graph';
-  const off = !phase.active;
+  const off = phase.state !== 'on';
   return (
     <div style={{ display: 'flex', gap: 7, alignItems: 'stretch', padding: '3px 0', opacity: off ? 0.62 : 1 }}>
       <span
@@ -237,7 +244,7 @@ function PhaseRow({ phase, index }: { phase: PipelinePhase; index: number }) {
             fontSize: '0.64rem',
             color: off ? '#6a6f78' : (isGraph ? '#e8a13a' : '#dfe2e8'),
             fontWeight: isGraph ? 600 : 400,
-            textDecoration: off ? 'line-through' : undefined,
+            textDecoration: phase.state === 'off' ? 'line-through' : undefined,
           }}>{phase.title}</span>
           {/* C8 (P9) — this phase only decides WHERE things sit. */}
           {phase.presentation && (
@@ -252,9 +259,9 @@ function PhaseRow({ phase, index }: { phase: PipelinePhase; index: number }) {
           )}
           <TempoChip tempo={phase.tempo} />
         </span>
-        {off
-          ? <span style={{ display: 'block', fontSize: '0.56rem', color: '#a8746e', marginTop: 1 }}>off — needs {phase.capability}</span>
-          : phase.detail && <span style={{ display: 'block', fontSize: '0.56rem', color: '#8a8f99', marginTop: 1 }}>{phase.detail}</span>}
+        {phaseNotes(model, phase).map((note, i) => (
+          <span key={i} style={{ display: 'block', fontSize: '0.56rem', color: off && i === 0 ? '#a8746e' : '#8a8f99', marginTop: 1 }}>{note}</span>
+        ))}
         {phase.presentation && (
           <span style={{ display: 'block', fontSize: '0.56rem', color: '#7fae8c', fontStyle: 'italic', marginTop: 1 }}>
             {PRESENTATION_ONLY_LABEL}
@@ -275,16 +282,16 @@ function pipelineToText(model: CAModel): string {
   const groups = describePipelineGroups(model);
   const out: string[] = [];
   out.push(`Generation Pipeline — ${model.properties.name || 'Untitled Model'}`);
-  out.push('Legend: [graph] = your graph · [engine] = the engine · "off — needs X" = inactive for this model.');
+  out.push('Legend: [graph] = your graph · [engine] = the engine · "off" = this model does not have it.');
   out.push('');
-  let lastGroup: string | undefined;
+  let lastGroup: PipelinePhase['group'];
   let n = 0;
   let anyPresentation = false;
   for (const p of phases) {
     if (p.group !== lastGroup) {
       if (p.group) {
         const g = groups[p.group];
-        out.push(`  -- ${g?.title ?? p.group}${g?.detail ? ` (${g.detail})` : ''} --`);
+        out.push(`  -- ${g.title} (${g.detail}) --`);
       }
       lastGroup = p.group;
     }
@@ -292,24 +299,24 @@ function pipelineToText(model: CAModel): string {
     const tags = `(${TEMPO_LABEL[p.tempo]})${p.presentation ? '  [presentation]' : ''}`;
     if (p.presentation) anyPresentation = true;
     out.push(`${pad}${String(++n).padStart(2, ' ')}. ${p.owner === 'graph' ? '[graph] ' : '[engine]'} ${p.title}  ${tags}`);
-    if (!p.active) out.push(`${pad}      off — needs ${p.capability ?? 'a capability'}`);
-    else if (p.detail) out.push(`${pad}      ${p.detail}`);
+    for (const note of phaseNotes(model, p)) out.push(`${pad}      ${note}`);
   }
   out.push('');
   if (anyPresentation) out.push(`[presentation] = ${PRESENTATION_ONLY_LABEL}. ${PRESENTATION_ONLY_EXPLAINER}`);
-  out.push('Order and activity come from the same resolvers the engine consults, so this list cannot drift from what runs.');
   return out.join('\n');
 }
 
 function GenerationPipelineBlock({ model }: { model: CAModel }) {
   // Both are pure model derivations; the phase walk is macro-aware, so memoise.
-  const phases = useMemo(() => describeGenerationPipeline(model), [model]);
+  const gpu = useGpuHere(); // which cells are skipped depends on the engine
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const phases = useMemo(() => describeGenerationPipeline(model), [model, gpu]);
   const groups = useMemo(() => describePipelineGroups(model), [model]);
   if (phases.length === 0) return null;
   const anyPresentation = phases.some(p => p.presentation);
 
   // Render consecutive same-group phases inside one bracket.
-  const blocks: Array<{ group?: string; phases: PipelinePhase[] }> = [];
+  const blocks: Array<{ group?: PipelinePhase['group']; phases: PipelinePhase[] }> = [];
   for (const p of phases) {
     const last = blocks[blocks.length - 1];
     if (last && last.group === p.group) last.phases.push(p);
@@ -322,19 +329,19 @@ function GenerationPipelineBlock({ model }: { model: CAModel }) {
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: '0.56rem', color: '#8a8f99', paddingBottom: 5, borderBottom: '1px solid #22252c', marginBottom: 3 }}>
         <span><i style={{ display: 'inline-block', width: 3, height: 10, borderRadius: 2, background: '#e8a13a', verticalAlign: -1, marginRight: 4 }} />your graph</span>
         <span><i style={{ display: 'inline-block', width: 3, height: 10, borderRadius: 2, background: '#6b7280', verticalAlign: -1, marginRight: 4 }} />engine</span>
-        <span style={{ color: '#6a6f78' }}>struck = off for this model</span>
+        <span style={{ color: '#6a6f78' }}>struck: this model does not have it</span>
         {anyPresentation && <span style={{ color: '#8fd6a4' }}>presentation = decides only where things sit</span>}
       </div>
 
       {blocks.map((b, bi) => {
-        const rows = b.phases.map(p => <PhaseRow key={p.id} phase={p} index={++n} />);
+        const rows = b.phases.map(p => <PhaseRow key={p.id} model={model} phase={p} index={++n} />);
         if (!b.group) return <div key={bi}>{rows}</div>;
         const g = groups[b.group];
         return (
           <div key={bi} style={{ margin: '5px 0 4px 9px', paddingLeft: 8, borderLeft: '1px dashed #333842' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: '0.56rem', color: '#8a8f99', padding: '1px 0 2px', letterSpacing: '0.03em' }}>
-              <span>{g?.title ?? b.group}</span>
-              {g?.detail && <b style={{ color: '#aeb3bc', fontWeight: 600 }}>{g.detail}</b>}
+              <span>{g.title}</span>
+              <b style={{ color: '#aeb3bc', fontWeight: 600 }}>{g.detail}</b>
             </div>
             {rows}
           </div>
@@ -342,9 +349,8 @@ function GenerationPipelineBlock({ model }: { model: CAModel }) {
       })}
 
       <span style={{ color: '#777', fontSize: '0.58rem', display: 'block', fontStyle: 'italic', borderTop: '1px solid #22252c', paddingTop: 6, marginTop: 6 }}>
-        Order and activity come from the same resolvers the engine consults, so this list cannot
-        drift from what runs. <b>Per frame</b> phases are amortized by Gens/Frame; <b>per event</b>
-        {' '}phases run only when the event happens. Read-only — it explains the settings above.
+        In the order in which the simulation does it. <b>Per picture</b> is once for each picture on the
+        screen, however many generations are between two.
       </span>
     </div>
   );

@@ -344,7 +344,7 @@ async function suite(M, sections, log, { random = [0, RANDOM], untilOne = false 
       check(`${label}, WebGPU compiles`, gpu.map(g => g.error).filter(Boolean).join());
       const pipeline = M.describeGenerationPipeline(model);
       const phase = pipeline.find(p => p.id === 'indicators.rules'), use = M.ruleUse(model);
-      check(`${label}, Diagnostics`, phase.active !== (use.reads.length + use.eventReads.length > 0) ? 'the cost is not named' : pipeline.findIndex(p => p.id === 'indicators.rules') > pipeline.findIndex(p => p.id.startsWith('periodic.')) ? 'the order is wrong' : '');
+      check(`${label}, Diagnostics`, (phase.state === 'on') !== (use.reads.length + use.eventReads.length > 0) ? 'the cost is not named' : pipeline.findIndex(p => p.id === 'indicators.rules') > pipeline.findIndex(p => p.id.startsWith('periodic.')) ? 'the order is wrong' : '');
       written.push({ label, spec, model });
     }
     if (!untilOne && random[1] - random[0] >= SHAPES.length) {

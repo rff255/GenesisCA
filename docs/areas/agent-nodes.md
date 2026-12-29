@@ -131,10 +131,10 @@ input. **UNWIRED / 0 ⇒ nothing changes** and every existing model is byte-iden
 - **THE THREE DENSITY GATES NOW SHARE ONE PREDICATE**, `agentGraphReadsEngineDensity(model)`
   (macro-aware, each macroDef scanned against ITS OWN edges so a Radius fed from a `macroInput`
   reads as wired): `divideAgent` always counts (its degenerate-axis fallback reads the reduction
-  in the engine), a `neighbourDensity` counts **only while its Radius is inactive**. It replaced
-  the three independent node-type scans in `resolveAgentFieldGates` (the `density` SoA field),
-  `SimulatorView.agentUsesDensity` (→ the worker's `doScan`) and `generationPipeline`'s pipeline
-  row. **Without this narrowing the feature's own headline case would be a regression**: a model
+  in the engine), a `neighbourDensity` counts **only while its Radius is inactive**. It is asked
+  by `resolveAgentFieldGates` (the `density` SoA field) and `SimulatorView.agentUsesDensity` (→ the
+  worker's `doScan`). The step *Count neighbors* of the pipeline asks `countedInRange` instead: only
+  what a rule reads. **Without this narrowing the feature's own headline case would be a regression**: a model
   whose density nodes all carry a Radius would keep running the full O(N·k) neighbour scan every
   generation for a number nobody reads — exactly the dead scan P1 removed.
 - **The array-producer budgets need no edit**: the lowering costs ONE slot (WASM

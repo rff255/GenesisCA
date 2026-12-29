@@ -17,7 +17,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), SIM = 'src/
 const FAULTS = [
   ['src/modeler/panels/AgentRulesSection.tsx', 'lost.motion.length > 0', 'lost.motion.length > 99', ['fixed by hand']],
   [CAUSES, 'follows: !chosen });', 'follows: true });', ['no notice']],
-  [CAUSES, "Motion becomes ${MOTION[to]}", 'It becomes ${MOTION[to]}', ['the notice', 'undo and redo', 'the question in Live']],
+  [CAUSES, "Motion becomes ${MOTION_NAME[to]}", 'It becomes ${MOTION_NAME[to]}', ['the notice', 'undo and redo', 'the question in Live']],
   [SIM, 'noticeOwed.current ??= {', 'noticeOwed.current = {', ['no notice']],
   [SIM, "{ status: 'rebuild', message: '', causes: causeTexts }", "{ status: 'rebuild', message: '', causes: causeTexts.slice(0, 1) }", ['the question in Live']],
   [ENGINE, 'dst as Float64Array)[i * to + k]', 'dst as Float64Array)[i * from + k]', ['a board with other room']],

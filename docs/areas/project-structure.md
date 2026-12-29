@@ -247,12 +247,12 @@ genesis-ca/
 │   │   ├── useGpuHere.ts             # The same for React components
 │   │   ├── agentCapabilities.ts      # What each agent node needs; a stored profile completed and made to fit; the bytes per agent
 │   │   ├── agentSettings.ts          # The settings of the agents that follow from the rules, with the reasons; settled for compilers and worker; to and from a file
-│   │   ├── agentEffects.ts           # What does nothing because of a value by hand, and which numbers of the agents the engine reads
+│   │   ├── agentEffects.ts           # What does nothing because of a value by hand or a strength of 0, and which numbers of the agents the engine reads
 │   │   ├── fileOperations.ts         # .gcaproj save/load/download + .gcastate serialization
 │   │   ├── agentTypeRemovalMigration.ts # Strips the removed built-in agent `type` from legacy files (setAgentType nodes, createAgent _port_type, behaviourStep myType edges); wired into LOAD_MODEL + macroImport + the dev harness
 │   │   ├── schema.ts
-│   │   ├── ruleScan.ts               # What the agents' rules run: every node that some event runs, and where the user finds it; diagrams as drawn, macros for each use
-│   │   ├── ruleNames.ts              # What a node, an arrow or physics is called in a sentence
+│   │   ├── ruleScan.ts               # What the agents' rules run: every node that some event runs, and where the user finds it; the events with the diagrams they run; diagrams as drawn, macros for each use
+│   │   ├── ruleNames.ts              # What a node, an arrow or physics is called in a sentence, and why something does nothing
 │   │   ├── searchRadii.ts            # How far the rules look for agents, and where: every search with its radius, for the bins, the row in Properties and the drawn vision
 │   │   └── types.ts                  # TypeScript types for CAModel (incl. CAModel.agentMappings — linked A→C views of the agent population)
 │   ├── export/

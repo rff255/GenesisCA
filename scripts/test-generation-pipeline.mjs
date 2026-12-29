@@ -1,492 +1,246 @@
-// C2 (P3) — GENERATION PIPELINE drift guard.
+// WHAT HAPPENS IN ONE GENERATION (src/model/generationPipeline.ts), against the engine and the rules.
 //
-// `describeGenerationPipeline(model)` is a DESCRIPTION of the engine's
-// per-generation loop. A description can drift from the thing it describes, so
-// this harness pins both halves of the contract:
+//   cases    -- one model for each thing the list once said wrong, or can: state and reason, by hand
+//   order    -- the order of the list is the order in the source of the worker, and only what is in the
+//               loop of the rounds stands in the group of the rounds
+//   events   -- each event of the node menu has a phase, and each phase of the user an event
+//   diagrams -- which diagrams an event runs, and where the user finds the event
+//   models   -- each included model can be described: a phase that is not on says why
+//   Z        -- NEGATIVE CONTROLS, always run.
 //
-//   1. ACTIVITY ⇔ RESOLVER. Over a matrix of synthetic configs (bonding on/off ×
-//      collision off/soft/positional × growth × charge × sparse × sync/async on
-//      BOTH layers × agents-only / grid-only / both), the harness independently
-//      calls the SAME resolvers the engine calls and asserts each phase's
-//      `active` bit equals them. A drift in EITHER direction fails.
-//   2. PHASE ORDER against a hard-coded expectation list — so reordering the
-//      loop description is a conscious, test-visible edit.
-//   3. SHIPPED MODELS — every public/models/*.gcaproj produces a pipeline, plus
-//      per-model spot assertions for the five verification models.
-//   4. NEGATIVE CONTROLS — deliberately wrong expectations that MUST be caught,
-//      proving the harness can fail (a test that only ever passes proves nothing).
+// Whether a step that is on does something, and an idle one nothing: verify-agent-effects.mjs.
 //
 // Run from the repo root:  node scripts/test-generation-pipeline.mjs
 import { build } from 'esbuild';
-import { writeFileSync, mkdtempSync, rmSync, readdirSync, readFileSync } from 'fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
-import { join, dirname, resolve } from 'path';
+import { dirname, join, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { attribute, graph, macro, machine, modelOf, ofModel, RUN, STEP } from './search-models.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ENTRY = `
-export { describeGenerationPipeline, describePipelineGroups, integrationFormula, PRESENTATION_PHASE_IDS } from '../src/model/generationPipeline.ts';
-export {
-  cbNum, effectiveAgentDt, layoutIterationsOf, resolveMaxBonds,
-  usesCharge, chargeParamsOf, usesEngineGrowth, usesEngineSprings,
-  usesPositionalCollision, usesSoftCollision, usesBondingPhysics,
-} from '../src/model/centerBased.ts';
-export { agentGraphUsesBondRequests } from '../src/modeler/vpl/compiler/bondRequestQueue.ts';
-export { dividePartitionTableForModel } from '../src/modeler/vpl/compiler/dividePartition.ts';
-export { sparseSteppingEnabled } from '../src/modeler/vpl/compiler/sparseStepping.ts';
-export { EMPTY_MODEL } from '../src/model/defaultModel.ts';
-export { migrateForHarness } from '../src/dev/compileHarness.ts';
-`;
-const dir = mkdtempSync(join(tmpdir(), 'gca-pipeline-'));
-const entryPath = join(ROOT, 'scripts', '__pipeline_entry.ts');
-writeFileSync(entryPath, ENTRY);
-const outPath = join(dir, 'bundle.mjs');
-await build({ entryPoints: [entryPath], bundle: true, format: 'esm', platform: 'node', outfile: outPath, logLevel: 'error', absWorkingDir: process.cwd() });
-const M = await import(pathToFileURL(outPath).href);
-rmSync(entryPath, { force: true });
-
-let pass = 0, fail = 0;
-const ok = (cond, msg) => { if (cond) { pass++; } else { fail++; console.error('  FAIL ' + msg); } };
-const eq = (a, b, msg) => ok(a === b, `${msg} — got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
-const section = (t) => console.log('\n' + t);
-
-const byId = (phases) => Object.fromEntries(phases.map(p => [p.id, p]));
-const activeOf = (phases, id) => byId(phases)[id]?.active;
-
-// ---------------------------------------------------------------------------
-// Model builders
-// ---------------------------------------------------------------------------
-
-const node = (id, nodeType, config = {}) => ({ id, type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType, config } });
-
-function baseModel(over = {}) {
-  return {
-    ...structuredClone(M.EMPTY_MODEL),
-    topologyMode: { gridCells: true, agents: false },
-    graphNodes: [node('s1', 'step')],
-    graphEdges: [],
-    agentGraphNodes: [],
-    agentGraphEdges: [],
-    macroDefs: [],
-    indicators: [],
-    mappings: [],
-    ...over,
-  };
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), dir = mkdtempSync(join(tmpdir(), 'pipeline-'));
+const ENTRY = `export { describeGenerationPipeline, describePipelineGroups, PHASE_OF_EVENT } from './src/model/generationPipeline.ts';
+export { ruleEvents } from './src/model/ruleScan.ts';
+export { whyText } from './src/model/ruleNames.ts';
+export { getAllNodeDefs } from './src/modeler/vpl/nodes/registry.ts';
+export { migrateForHarness } from './src/dev/compileHarness.ts';`;
+let bundles = 0;
+async function load(edits = []) {
+  const outfile = join(dir, `bundle${bundles++}.mjs`);
+  let applied = 0;
+  await build({
+    stdin: { contents: ENTRY, resolveDir: ROOT, loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'error', absWorkingDir: ROOT,
+    plugins: [{ name: 'mutate', setup(b) {
+      b.onLoad({ filter: /src[\\/].*\.ts$/ }, ({ path }) => {
+        const mine = edits.filter(e => path.replace(/\\/g, '/').endsWith(e.file));
+        if (mine.length === 0) return undefined;
+        let src = readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+        for (const e of mine) { if (!src.includes(e.from)) throw new Error(`mutation anchor is gone: ${e.from}`); src = src.split(e.from).join(e.to); applied++; }
+        return { contents: src, loader: 'ts' };
+      });
+    } }],
+  });
+  if (applied !== edits.length) throw new Error('a mutated file was not part of the bundle');
+  return import(pathToFileURL(outfile).href);
 }
 
-/** An agents model with a configurable capability profile + config. */
-function agentModel(caps = {}, cfg = {}, agentNodes = [node('b1', 'behaviourStep')]) {
-  return M.migrateForHarness(baseModel({
-    topologyMode: { gridCells: false, agents: true },
-    graphNodes: [],
-    agentGraphNodes: agentNodes,
-    // Every other node is run by the first: a loose one counts for nothing.
-    agentGraphEdges: agentNodes.slice(1).map(n => ({ id: `e_${n.id}`, source: agentNodes[0].id, target: n.id, sourceHandle: 'output_flow_do', targetHandle: 'input_flow_do' })),
-    centerBased: {
-      enabled: true, maxAgents: 500, maxBonds: 8,
-      worldWidth: 100, worldHeight: 100,
-      agentCapabilities: {
-        motion: 'force', body: true, collision: 'off', bonds: 'off',
-        autoBond: false, growth: false, division: false, lifespan: false,
-        populationBirth: false, sensing: false, orientation: false,
-        fieldCoupling: false, appearance: false, charge: 'off',
-        ...caps,
-      },
-      ...cfg,
-    },
-  }));
+// --- models --------------------------------------------------------------------------
+/** Agents only, with these nodes one after the other below the step. */
+const agents = (nodes, choices = {}, cfg = {}, more = {}) => modelOf(g => {
+  let at = [g.node(STEP), 'do'];
+  for (const [type, config] of nodes) { const id = g.node(type, config); g.wire('flow', at, id, 'do'); at = [id, 'next']; }
+}, { centerBased: { enabled: true, maxAgents: 50, maxBonds: 6, seedCount: 5, ...cfg, choices }, ...more });
+/** Cells only. */
+function cells(draw, more = {}, props = {}) {
+  const g = graph('c');
+  draw(g);
+  const m = modelOf(() => {}, { topologyMode: { gridCells: true, agents: false }, attributes: [attribute('a', 'integer')], graphNodes: g.nodes, graphEdges: g.edges, ...more });
+  return { ...m, properties: { ...m.properties, ...props } };
+}
+const life = g => g.wire('flow', [g.node('step'), 'do'], g.node('setAttribute', { attributeId: 'a', _port_value: '1' }), 'do');
+const linked = { id: 'v', name: 'By a', isAttributeToColor: true, linked: true, linkedAttributeId: 'a' };
+const painted = g => { life(g); g.wire('flow', [g.node('outputMapping', { mappingId: 'v' }), 'do'], g.node('setCellLooks', { mappingId: 'v' }), 'do'); };
+const count = more => ({ id: 'i', name: 'Alive', kind: 'linked', dataType: 'integer', defaultValue: '0', accumulationMode: 'per-generation', linkedAttributeId: 'a', linkedAggregation: 'total', watched: true, ...more });
+/** A rule that counts the cells with one value. */
+const reader = config => g => g.wire('flow', [g.node('step'), 'do'], g.node('setAttribute', { attributeId: 'a' }, { value: [g.node('getIndicator', { indicatorId: 'i', ...config }), 'value'] }), 'do');
+const skip = { skipIsolatedEmpty: { enabled: true, emptyAttributeId: 'a', emptyValue: '0', rangeKind: 'radius', radius: 1, radiusMetric: 'chebyshev' } };
+const PUSH = ['applyForce', { _port_fx: '1' }], BOND = ['formBond', { _port_targetAgent: '1' }], ALL = { collision: 'soft', attraction: true, charge: true, springs: true };
+
+/** [what, model, { phase: 'state' or 'state: reason' }, { phase: a part of what it says }] */
+const CASES = [
+  ['attraction without collision', agents([], { attraction: true }, { adhesionStiffness: 1 }), { 'agent.attraction': 'on', 'agent.softCollision': 'off: Collision is off', 'agent.integrate': 'on' }],
+  ['static by hand, with all physics', agents([PUSH], { ...ALL, motion: 'static' }, { adhesionStiffness: 1, layoutIterations: 3 }), {
+    'agent.charge': 'idle: Motion is set by hand to Static', 'agent.softCollision': 'idle: Motion is set by hand to Static', 'agent.attraction': 'idle: Motion is set by hand to Static',
+    'agent.springs': 'idle: Motion is set by hand to Static', 'agent.yours': 'idle: Motion is set by hand to Static', 'agent.integrate': 'idle: Motion is set by hand to Static' }],
+  ['velocity by hand', agents([PUSH, ['setVelocity']], { charge: true, motion: 'velocity' }), { 'agent.charge': 'idle: Motion is set by hand to Velocity', 'agent.yours': 'on', 'agent.integrate': 'on' }],
+  ['static by hand, and nothing would move', agents([], { motion: 'static' }), { 'agent.integrate': 'off: Motion is set by hand to Static' }],
+  ['nothing moves', agents([]), { 'agent.integrate': 'off: No rule uses Apply Force or Set Velocity', 'agent.spatialHash': 'off: No rule and no physics looks for other agents' }],
+  ['strengths of 0', agents([], ALL, { repulsionStiffness: 0, adhesionStiffness: 0, chargeStrength: 0, bondStiffness: 0 }), {
+    'agent.softCollision': 'idle: A Repulsion of 0 pushes nothing apart', 'agent.attraction': 'idle: A Strength of 0 holds nothing together',
+    'agent.charge': 'idle: A Strength of 0 pushes and pulls nothing', 'agent.springs': 'idle: With a stiffness of 0 the bonds pull nothing' }],
+  ['hard collision', agents([], { collision: 'positional' }), { 'agent.softCollision': 'off: Collision is Hard', 'agent.positional': 'on' }],
+  ['bonds by hand off', agents([BOND], { springs: true, bonds: false }, { autoBond: true }), {
+    'structural.drain': 'idle: Bonds are set by hand to None', 'agent.springs': 'idle: Bonds are set by hand to None', 'structural.autoBond': 'idle: Bonds are set by hand to None', 'structural.sweep': 'off: Bonds are set by hand to None' }],
+  ['no room for bonds', agents([BOND], { bonds: true }, { maxBonds: 0 }), { 'structural.drain': 'idle: Max bonds / agent is 0' }],
+  ['growth', agents([['setTargetRadius'], ['killAgent']], {}, { layoutIterations: 2 }), { 'agent.growth': 'on', 'structural.death': 'on', 'structural.divide': 'off: No rule uses Divide Self' }],
+  ['growth by hand off', agents([['setTargetRadius']], { growth: false }), { 'agent.growth': 'idle: Growth is set by hand to Off' }],
+  ['a growth rate of 0', agents([['setTargetRadius']], {}, { growthRate: 0 }), { 'agent.growth': 'idle: With a Growth rate of 0 agents keep their size' }],
+  ['a loose node', { ...agents([]), agentGraphNodes: [...agents([]).agentGraphNodes, { id: 'loose', data: { nodeType: 'killAgent', config: {} } }] }, { 'structural.death': 'off: No rule uses Kill Agent', 'agent.behaviour': 'idle: Nothing is connected to it' }],
+  ['a density with a radius and one without', modelOf(g => { const near = r => g.wire('flow', [g.node(STEP), 'do'], g.node('setAttribute', { attributeId: 'n' }, { value: [g.node('neighbourDensity', r ? { _port_radius: '4' } : {}), 'value'] }), 'do'); near(true); near(false); }), { 'agent.count': 'on' }],
+  ['only a density with a radius', modelOf(g => g.wire('flow', [g.node(STEP), 'do'], g.node('setAttribute', { attributeId: 'n' }, { value: [g.node('neighbourDensity', {}, { radius: '4' }), 'value'] }), 'do')), { 'agent.count': 'off: No rule uses Neighbor Density without a radius', 'agent.spatialHash': 'on' }],
+  ['no first agents', agents([], {}, { seedPattern: 'none' }), { 'start.agents': 'off: Seed pattern is None' }],
+  ['0 first agents', agents([], {}, { seedCount: 0 }), { 'start.agents': 'idle: Seed count is 0' }],
+  ['a division event without a division', { ...agents([]), agentGraphNodes: (g => { g.wire('flow', [g.node('divisionEvent'), 'do'], g.node('killAgent'), 'do'); return g; })(graph()).nodes, agentGraphEdges: (g => { g.wire('flow', [g.node('divisionEvent'), 'do'], g.node('killAgent'), 'do'); return g; })(graph()).edges }, { 'agent.divisionEvent': 'idle: No rule uses Divide Self', 'agent.behaviour': 'off: There is no Behavior Step or Agent Periodic Step' }],
+  ['a sprite without a picture', agents([['setAgentSprite']]), { 'agent.sprites': 'idle: There is no picture in the Sprite Library' }],
+  ['a view of an attribute and an event for it', cells(painted, { mappings: [linked] }), { 'color.cells': 'on', 'color.cellsRule': 'on', 'paint.cells': 'off: There is no Input Mapping' }, { 'color.cells': 'By a', 'color.cellsRule': 'By a' }],
+  ['a view that only an event paints', cells(painted, { mappings: [{ ...linked, linked: false }] }), { 'color.cells': 'off: No mapping is made from an attribute', 'color.cellsRule': 'on' }],
+  ['indicators', cells(life, { indicators: [count()] }), { indicators: 'on', 'indicators.rules': 'off: No rule reads a linked or graph indicator' }, { indicators: 'Alive' }],
+  ['an indicator that adds up', cells(life, { indicators: [count({ accumulationMode: 'accumulated' })] }), { indicators: 'on' }, { indicators: 'in every generation' }],
+  ['a rule that reads an indicator', cells(reader({}), { indicators: [count()] }), { 'indicators.rules': 'on' }, { 'indicators.rules': 'Alive · cost: one more pass over the cells' }],
+  ['a rule that reads one value of an indicator', cells(reader({ category: 'true' }), { attributes: [attribute('a', 'integer'), attribute('b', 'bool')], indicators: [count({ linkedAttributeId: 'b', linkedAggregation: 'frequency' })] }), { 'indicators.rules': 'on' }, { 'indicators.rules': 'Alive · cost' }],
+  ['cells one after the other', cells(life, {}, { updateMode: 'asynchronous', ...skip }), { 'cell.asyncOrder': 'on', 'cell.swap': 'off: The cells are updated asynchronously', 'cell.sparse': 'idle: Skip Isolated Empty Cells needs synchronous cells, no agents and no glyphs' }],
+  ['skipping on WebAssembly', cells(life, {}, { ...skip, useWasm: true, gridEngine: 'wasm' }), { 'cell.sparse': 'on', 'cell.asyncOrder': 'off: The cells are updated synchronously' }],
+  ['skipping on WebGPU', cells(life, {}, { ...skip, useWebGPU: true, gridEngine: 'webgpu' }), { 'cell.sparse': 'idle: The cells run on WebGPU, which skips none' }],
+];
+const said = (M, model, p) => p.state + (p.state === 'on' ? '' : `: ${p.why.map(w => M.whyText(model, w)).join(', ')}`);
+const byId = list => new Map(list.map(p => [p.id, p]));
+function cases(M) {
+  const bad = [];
+  for (const [what, model, want, details = {}] of CASES) {
+    const list = byId(M.describeGenerationPipeline(model));
+    for (const [id, state] of Object.entries(want)) { const got = said(M, model, list.get(id)); if (got !== state) bad.push(`${what}: ${id} is ${got}, not ${state}`); }
+    for (const [id, part] of Object.entries(details)) if (!list.get(id).detail?.includes(part)) bad.push(`${what}: ${id} says ${list.get(id).detail}`);
+  }
+  for (const [choices, want] of [[{ motion: 'force' }, '3 rounds in each generation'], [{ motion: 'velocity' }, '3 rounds in each generation'], [{ motion: 'static' }, '1 round']]) {
+    const got = M.describePipelineGroups(agents([], choices, { layoutIterations: 3 })).forces.detail;
+    if (got !== want) bad.push(`${JSON.stringify(choices)}: ${got}, not ${want}`);
+  }
+  return bad;
 }
 
-// ---------------------------------------------------------------------------
-// 1. ACTIVITY ⇔ RESOLVER, over the config matrix
-// ---------------------------------------------------------------------------
-section('1. Activity bits track the ENGINE resolvers (synthetic config matrix)');
-
-const COLLISIONS = ['off', 'soft', 'positional'];
-const BONDS = ['off', 'data', 'physics'];
-let matrixCases = 0;
-
-for (const collision of COLLISIONS) {
-  for (const bonds of BONDS) {
-    for (const growth of [false, true]) {
-      for (const charge of ['off', 'on']) {
-        for (const autoBond of [false, true]) {
-          for (const agentUpdateMode of ['async', 'sync']) {
-            for (const growthRate of [0, 0.02]) {
-              const m = agentModel(
-                { collision, bonds, growth, charge },
-                { autoBond, agentUpdateMode, growthRate, layoutIterations: 3 },
-              );
-              const cfg = m.centerBased;
-              const phases = M.describeGenerationPipeline(m);
-              matrixCases++;
-
-              // Each assertion re-derives the truth from the ENGINE's OWN resolver.
-              eq(activeOf(phases, 'agent.softCollision'), M.usesSoftCollision(cfg),
-                `softCollision [${collision}/${bonds}]`);
-              eq(activeOf(phases, 'agent.positional'), M.usesPositionalCollision(cfg),
-                `positional [${collision}]`);
-              eq(activeOf(phases, 'agent.springs'), M.usesEngineSprings(cfg) && M.resolveMaxBonds(cfg) > 0,
-                `springs [${bonds}/autoBond=${autoBond}]`);
-              eq(activeOf(phases, 'agent.charge'), M.usesCharge(cfg), `charge [${charge}]`);
-              eq(activeOf(phases, 'agent.growth'), M.usesEngineGrowth(cfg) && M.cbNum(cfg, 'growthRate') > 0,
-                `growth [${growth}/rate=${growthRate}]`);
-              eq(activeOf(phases, 'structural.autoBond'),
-                M.usesEngineSprings(cfg) && !!cfg.autoBond && M.resolveMaxBonds(cfg) > 0,
-                `autoBond [${bonds}/${autoBond}]`);
-              eq(activeOf(phases, 'structural.sweep'), M.resolveMaxBonds(cfg) > 0,
-                `sweep [${bonds}/autoBond=${autoBond}]`);
-              eq(activeOf(phases, 'agent.primeAttrs'), agentUpdateMode === 'sync',
-                `primeAttrs [${agentUpdateMode}]`);
-              eq(activeOf(phases, 'agent.commitAttrs'), agentUpdateMode === 'sync',
-                `commitAttrs [${agentUpdateMode}]`);
-              // Always-on engine phases.
-              eq(activeOf(phases, 'agent.integrate'), true, 'integrate always active');
-              eq(activeOf(phases, 'agent.spatialHash'), true, 'spatial hash always active');
-            }
-          }
-        }
-      }
+// --- the order -------------------------------------------------------------------------
+const ROUNDS = 'for (let _lit = 0; _lit < layoutIters; _lit++) {';
+/** [where the function begins, [phase, what the worker does for it]...]. The phases in the order of the worker. */
+const WORKER = [
+  ["case 'reset': {", ['start.cells', 'resetGrid();'], ['start.room', 'initAgents();'], ['start.agents', 'initAgents();'], ['init.cell', '\n      runInit();'], ['init.grid', '\n      runGridInit();'], ['init.agent', 'runAgentInit();']],
+  ['function runAgentStep(): void {', ['agent.forceReset', 's.forceX.fill(0, 0, hw)'], ['agent.spatialHash', 'buildSpatialHash(s,'], ['agent.primeAttrs', 'primeAgentAttrWrite(s);'], ['agent.behaviour', 'agentBehaviourWasmFn(s.highWater'],
+    ['agent.commitAttrs', 'swapAgentAttrs(s);'], ['agent.integrate', ROUNDS], ['agent.age', 's.age[i]! - extra'], ['agent.positional', 'resolvePositionalCollisions(s,'], ['structural.drain', 'runAgentStructuralPhase();'], ['agent.sprites', 'advanceAgentSprites(s)']],
+  ['function runAgentStructuralPhase(): void {', ['structural.drain', 'drainAgentBondRequests(s, lambda)'], ['structural.death', 's.killRequest[i]'], ['structural.divide', 'divideAgent(s, i,'], ['agent.divisionEvent', 'runDivisionEvent(divideEvents)'], ['structural.autoBond', 'cfg?.autoBond'], ['structural.sweep', 'sweepStaleBonds']],
+  ['const runOneGeneration = ', ['periodic.grid', 'runPeriodicEvents();'], ['agent.behaviour', 'runAgentStep();'], ['cell.step', 'runStep(']],
+];
+/** What each round does again, in both dimensions. Growth is there too, but only a part of it, and age is taken back. */
+const IN_ROUNDS = { 'agent.count': 'dens++', 'agent.yours': 's.forceX[i]!', 'agent.charge': 'chargeK * (1 / (1 + d2) - chargeMinC)', 'agent.softCollision': '? muRep : muAdh', 'agent.attraction': 'muRep : muAdh', 'agent.springs': 'springs && bc > 0', 'agent.integrate': 'xN[i] = nx' };
+const BOTH = modelOf(g => g.node(STEP), { topologyMode: { gridCells: true, agents: true } });
+function order(M, worker) {
+  const bad = [], list = M.describeGenerationPipeline(BOTH), at = new Map(list.map((p, i) => [p.id, i]));
+  for (const [begins, ...parts] of WORKER) {
+    const start = worker.indexOf(begins);
+    if (start < 0) { bad.push(`the worker has no "${begins}"`); continue; }
+    let source = start, place = -1;
+    for (const [id, does] of parts) {
+      source = worker.indexOf(does, source);
+      if (source < 0) { bad.push(`"${does}" (${id}) does not come after the one before it`); break; }
+      if (at.get(id) <= place) bad.push(`${id} stands too early`);
+      place = at.get(id);
     }
   }
-}
-console.log(`  (${matrixCases} config combinations)`);
-
-// The force-iteration group header reads the SAME clamped resolver.
-for (const layoutIterations of [undefined, 1, 2, 7, 999, -3, 2.7]) {
-  const m = agentModel({}, { layoutIterations });
-  const groups = M.describePipelineGroups(m);
-  const n = M.layoutIterationsOf(m.centerBased);
-  ok(groups.forces.detail.includes(String(n)),
-    `force group header states ${n} iterations for layoutIterations=${layoutIterations} (got "${groups.forces.detail}")`);
+  const loop = worker.indexOf(ROUNDS), rounds = worker.slice(loop, worker.indexOf('s.age[i]! - extra', loop));
+  for (const [id, does] of Object.entries(IN_ROUNDS)) if (!rounds.includes(does)) bad.push(`"${does}" (${id}) is not in the loop of the rounds`);
+  const group = list.filter(p => p.group === 'forces').map(p => p.id).join();
+  if (group !== Object.keys(IN_ROUNDS).join()) bad.push(`the group of the rounds holds ${group}`);
+  if (list.findIndex(p => p.tempo === 'frame') < at.get('cell.swap') || list.at(-1).tempo !== 'paint') bad.push('pictures and painting do not come last');
+  return bad;
 }
 
-// The integration formula carries the EFFECTIVE (clamped) Δt, not the requested one.
-{
-  const m = agentModel({}, { timeStep: 0.5, repulsionStiffness: 2, bondStiffness: 1.2, momentum: 0.9, maxSpeed: 2, drag: 1 });
-  const eff = M.effectiveAgentDt(m.centerBased);
-  ok(eff.clamped, 'the Δt fixture is genuinely clamped (0.5 > bound)');
-  const f = M.integrationFormula(m.centerBased);
-  ok(f.includes('0.9·v'), `formula shows momentum (got "${f}")`);
-  ok(f.includes(String(Math.round(eff.dt * 10000) / 10000)), `formula shows the EFFECTIVE Δt ${eff.dt} (got "${f}")`);
-  ok(!f.includes('0.5/'), `formula does NOT show the pre-clamp Δt (got "${f}")`);
-  ok(f.includes('speed cap 2'), `formula shows the speed cap (got "${f}")`);
-  const uncapped = M.integrationFormula({ ...m.centerBased, maxSpeed: 0 });
-  ok(uncapped.includes('uncapped'), `maxSpeed 0 reads as uncapped (got "${uncapped}")`);
+// --- events ------------------------------------------------------------------------------
+function events(M) {
+  const bad = [], list = byId(M.describeGenerationPipeline(BOTH));
+  const starts = M.getAllNodeDefs().filter(d => d.category === 'event' && !d.ports.some(p => p.kind === 'input' && p.category === 'flow') && d.type !== 'experiment').map(d => d.type);
+  for (const type of starts) if (list.get(M.PHASE_OF_EVENT[type])?.owner !== 'graph') bad.push(`${type} has no phase`);
+  for (const p of list.values()) if (p.owner === 'graph' && p.id !== 'agent.yours' && !starts.some(t => M.PHASE_OF_EVENT[t] === p.id)) bad.push(`${p.id} has no event`);
+  for (const p of list.values()) if (!list.has(p.step)) bad.push(`${p.id} belongs to ${p.step}, which is not there`);
+  return bad;
 }
-
-// Structural sub-steps ride the engine's OWN usage gates.
-section('   structural sub-steps use the engine usage gates');
-{
-  const noVerbs = agentModel({ bonds: 'physics' });
-  eq(activeOf(M.describeGenerationPipeline(noVerbs), 'structural.drain'),
-    M.agentGraphUsesBondRequests(noVerbs), 'drain off with no queue verb');
-  eq(M.agentGraphUsesBondRequests(noVerbs), false, 'the no-verb fixture really has no queue verb');
-
-  for (const verb of ['formBond', 'breakBond', 'rewireBond', 'transferBond']) {
-    const m = agentModel({ bonds: 'physics' }, {}, [node('b1', 'behaviourStep'), node('v1', verb)]);
-    eq(activeOf(M.describeGenerationPipeline(m), 'structural.drain'),
-      M.agentGraphUsesBondRequests(m), `drain tracks the queue gate for ${verb}`);
-    eq(M.agentGraphUsesBondRequests(m), true, `${verb} really arms the queue gate`);
-  }
-
-  const noDiv = agentModel({});
-  eq(activeOf(M.describeGenerationPipeline(noDiv), 'structural.divide'),
-    M.dividePartitionTableForModel(noDiv).length > 0, 'divide off with no Divide Agent node');
-  const withDiv = agentModel({}, {}, [node('b1', 'behaviourStep'), node('d1', 'divideAgent')]);
-  eq(activeOf(M.describeGenerationPipeline(withDiv), 'structural.divide'),
-    M.dividePartitionTableForModel(withDiv).length > 0, 'divide tracks the partition table');
-  eq(M.dividePartitionTableForModel(withDiv).length > 0, true, 'the Divide fixture really populates the table');
-
-  const noKill = agentModel({});
-  eq(activeOf(M.describeGenerationPipeline(noKill), 'structural.death'), false, 'deaths off with no Kill Agent');
-  const withKill = agentModel({}, {}, [node('b1', 'behaviourStep'), node('k1', 'killAgent')]);
-  eq(activeOf(M.describeGenerationPipeline(withKill), 'structural.death'), true, 'deaths on with a Kill Agent');
-
-  // Macro-aware: a verb hidden inside a macro definition still counts.
-  const macroModel = agentModel({ bonds: 'physics' }, {}, [node('b1', 'behaviourStep'), node('mi', 'macro', { macroDefId: 'md1' })]);
-  macroModel.macroDefs = [{ id: 'md1', name: 'm', nodes: [node('inner', 'divideAgent')], edges: [], exposedInputs: [], exposedOutputs: [] }];
-  eq(activeOf(M.describeGenerationPipeline(macroModel), 'structural.divide'), true,
-    'a Divide Agent inside a macro def is seen (macro-aware scan)');
-}
-
-// Cell-layer bits.
-section('   cell-layer bits track their resolvers');
-for (const updateMode of ['synchronous', 'asynchronous']) {
-  for (const sieEnabled of [false, true]) {
-    const m = baseModel({
-      properties: {
-        ...structuredClone(M.EMPTY_MODEL.properties),
-        updateMode, asyncScheme: 'random-order',
-        skipIsolatedEmpty: sieEnabled
-          ? { enabled: true, emptyAttributeId: 'a', emptyValue: '0', rangeKind: 'radius', radius: 1, radiusMetric: 'chebyshev' }
-          : undefined,
-      },
-    });
-    const phases = M.describeGenerationPipeline(m);
-    eq(activeOf(phases, 'cell.sparse'), M.sparseSteppingEnabled(m), `sparse [${updateMode}/${sieEnabled}]`);
-    eq(activeOf(phases, 'cell.swap'), updateMode !== 'asynchronous', `swap [${updateMode}]`);
-    eq(activeOf(phases, 'cell.asyncOrder'), updateMode === 'asynchronous', `asyncOrder [${updateMode}]`);
-    eq(activeOf(phases, 'cell.step'), true, 'cell step active (a step root is present)');
-  }
-}
-// Sparse is documented as ignored on agent models — the resolver says so; assert
-// the panel agrees rather than claiming a speed-up the engine will not take.
-{
-  const m = baseModel({
-    topologyMode: { gridCells: true, agents: true },
-    agentGraphNodes: [node('b1', 'behaviourStep')],
-    properties: {
-      ...structuredClone(M.EMPTY_MODEL.properties),
-      updateMode: 'synchronous',
-      skipIsolatedEmpty: { enabled: true, emptyAttributeId: 'a', emptyValue: '0', rangeKind: 'radius', radius: 1, radiusMetric: 'chebyshev' },
-    },
+/** Two states; what stands in the graph of each hook. */
+function diagram(id, name, more, hooks) {
+  const at = { check: 'arrow', action: 'exit', while: 'a', enter: 'b', divided: 'a', lost: 'gone' };
+  const defs = Object.entries(hooks).map(([role, runs]) => {
+    const g = graph(`${id}${role}`), start = g.node('macroInput', {});
+    if (runs) g.wire('flow', [start, 'do'], g.node('runStateMachine', { attributeId: runs }), 'do');
+    return { id: `${id}_${role}`, name: '', nodes: g.nodes, edges: g.edges, exposedInputs: [], exposedOutputs: [], owner: { attributeId: id, role: role === 'lost' ? 'while' : role, elementId: at[role] } };
   });
-  eq(activeOf(M.describeGenerationPipeline(m), 'cell.sparse'), M.sparseSteppingEnabled(m),
-    'sparse OFF on an agent model (the documented exclusion)');
-  eq(M.sparseSteppingEnabled(m), false, 'the resolver really excludes agent models');
+  const arrow = { id: 'arrow', from: 'a', check: { kind: 'graph' }, exits: [{ id: 'exit', to: 'b' }] };
+  return { defs, attr: attribute(id, 'tag', '0', { name, tagOptions: ['a', 'b'], diagram: { states: ['a', 'b'].map(s => ({ id: s, x: 0, y: 0 })), groups: [], arrows: [arrow] }, ...more }) };
+}
+function diagrams(M) {
+  const bad = [], run = (g, id, attributeId) => g.wire('flow', [id, 'do'], g.node('runStateMachine', { attributeId }), 'do');
+  // Mood runs Hunger, which runs Mood again: an error, and no reason to go on forever. Birth is only run when an agent has divided.
+  const mood = diagram('mood', 'Mood', {}, { while: 'hunger', divided: 'birth', lost: 'nobody' }), hunger = diagram('hunger', 'Hunger', {}, { action: 'mood' });
+  const birth = diagram('birth', 'Birth', {}, { divided: '' }), nobody = diagram('nobody', 'Nobody', {}, {}), day = diagram('day', 'Day', { isModelAttribute: true }, {});
+  const inner = macro('inner', (g, start) => { const id = g.node('runStateMachine', { attributeId: 'mood' }); g.wire('flow', [start, 'do'], id, 'do'); return id; });
+  const outer = macro('outer', (g, start) => { const id = g.node('macro', { macroDefId: 'inner' }); g.wire('flow', [start, 'do'], id, 'do'); return id; });
+  const a = graph('a'), c = graph('c');
+  a.wire('flow', [a.node(STEP), 'do'], a.node('macro', { macroDefId: 'outer' }), 'do');
+  run(a, a.node('divisionEvent'), 'mood'); run(a, a.node('agentPeriodic', { period: 10, phase: 3 }), 'day');
+  run(c, c.node('gridPeriodic'), 'day'); c.node('step');
+  const model = modelOf(() => {}, { topologyMode: { gridCells: true, agents: true }, agentGraphNodes: a.nodes, agentGraphEdges: a.edges, graphNodes: c.nodes, graphEdges: c.edges, attributes: [day.attr],
+    agentAttributes: [mood.attr, hunger.attr, birth.attr, nobody.attr], macroDefs: [inner, outer, ...mood.defs, ...hunger.defs, ...birth.defs] });
+  const found = ['cells', 'agents'].flatMap(rules => M.ruleEvents(model, rules)).map(e => `${e.rules} ${e.type}${e.empty ? ' (empty)' : ''}: ${e.diagrams.join(' ')}`.trim());
+  const want = ['cells gridPeriodic: day', 'cells step (empty):', 'agents behaviourStep: mood hunger', 'agents divisionEvent: mood birth', 'agents agentPeriodic: day'];
+  if (found.join('\n') !== want.join('\n')) bad.push(`found\n      ${found.join('\n      ')}`);
+  const text = byId(M.describeGenerationPipeline(model)).get('periodic.agent').detail;
+  if (text !== 'once for all agents together, every 10 generations, from generation 3 on · runs the diagram “Day”') bad.push(text);
+  // An arrow that is not finished takes nothing away.
+  const broken = modelOf(RUN(STEP), machine({ broken: true, inputs: [] }));
+  if (M.ruleEvents(broken, 'agents')[0].diagrams.join() !== 'state') bad.push('a diagram with an unfinished arrow is gone');
+  // An event inside a macro is found, with the way to it.
+  const g = graph('m'), e = g.node(STEP); g.wire('flow', [e, 'do'], g.node('killAgent'), 'do');
+  const [event] = M.ruleEvents(modelOf(h => h.node('macro', { macroDefId: 'x' }), { macroDefs: [{ id: 'x', name: 'X', nodes: g.nodes, edges: g.edges, exposedInputs: [], exposedOutputs: [] }] }), 'agents');
+  if (event?.place.graphs.join() !== 'x' || event.place.node !== e) bad.push(`the event in a macro is at ${JSON.stringify(event?.place)}`);
+  return bad;
+}
+function models(M) {
+  const bad = [], at = join(ROOT, 'public', 'models');
+  for (const f of readdirSync(at).filter(x => x.endsWith('.gcaproj'))) {
+    const raw = JSON.parse(readFileSync(join(at, f), 'utf8')), model = M.migrateForHarness(raw.model ?? raw), agentsToo = !!model.topologyMode?.agents;
+    for (const p of M.describeGenerationPipeline(model)) {
+      const text = [p.title, p.detail ?? '', ...p.why.map(w => M.whyText(model, w))].join(' ');
+      if ((p.state === 'on') !== (p.why.length === 0) || /undefined|NaN|“”/.test(text)) bad.push(`${f}: ${p.id} ${text}`);
+      if (!agentsToo && /agent|structural/.test(p.id) || model.topologyMode?.gridCells === false && /cell|grid/.test(p.id)) bad.push(`${f}: ${p.id} belongs to a part the model does not have`);
+    }
+  }
+  return bad;
 }
 
-// Topology shapes the list.
-section('   topology decides which halves appear');
-{
-  const gridOnly = M.describeGenerationPipeline(baseModel());
-  ok(gridOnly.every(p => !p.id.startsWith('agent.') && !p.id.startsWith('structural.') && p.id !== 'init.agent' && p.id !== 'color.agents'),
-    'grid-only model has NO agent phases');
-  ok(gridOnly.some(p => p.id === 'cell.step'), 'grid-only model has the cell step');
-
-  const agentsOnly = M.describeGenerationPipeline(agentModel());
-  ok(agentsOnly.every(p => !p.id.startsWith('cell.') && p.id !== 'init.cell' && p.id !== 'init.grid' && p.id !== 'color.cells'),
-    'agents-only model has NO cell phases');
-  ok(agentsOnly.some(p => p.id === 'agent.behaviour'), 'agents-only model has the behaviour step');
-
-  const both = baseModel({ topologyMode: { gridCells: true, agents: true }, agentGraphNodes: [node('b1', 'behaviourStep')], centerBased: agentModel().centerBased });
-  const bothPhases = M.describeGenerationPipeline(both);
-  ok(bothPhases.some(p => p.id === 'agent.behaviour') && bothPhases.some(p => p.id === 'cell.step'),
-    'both-topology model has both halves');
-  const iAgent = bothPhases.findIndex(p => p.id === 'agent.behaviour');
-  const iCell = bothPhases.findIndex(p => p.id === 'cell.step');
-  ok(iAgent < iCell, 'AGENTS step BEFORE cells (the documented closed agent↔grid loop)');
-}
-
-// ---------------------------------------------------------------------------
-// 2. PHASE ORDER — hard-coded. Changing the loop description must be a
-//    conscious edit of THIS list (the runbook's explicit requirement).
-// ---------------------------------------------------------------------------
-section('2. Phase ORDER matches the documented loops');
-
-const EXPECTED_ORDER_BOTH = [
-  // reset roots (worker reset handler: runInit → runGridInit → runAgentInit)
-  'init.cell', 'init.grid', 'init.agent',
-  // the GLOBAL periodic roots — worker `runPeriodicEvents()`, at the TOP of the
-  // generation, BEFORE the agent step (so a spawned agent behaves the same
-  // generation) and BEFORE the cell step (so added substrate is seen at once).
-  'indicators.rules', 'periodic.grid', 'periodic.agent',
-  // agent generation (runAgentStep)
-  'agent.forceReset', 'agent.spatialHash', 'agent.primeAttrs',
-  'agent.behaviour', 'agent.commitAttrs',
-  // the force-iteration loop
-  'agent.charge', 'agent.softCollision', 'agent.springs', 'agent.integrate', 'agent.growth',
-  'agent.positional',
-  // the structural phase (runAgentStructuralPhase)
-  'structural.drain', 'structural.death', 'structural.divide', 'agent.divisionEvent',
-  'structural.autoBond', 'structural.sweep',
-  'agent.sprites',
-  // the cell generation (runStep)
-  'cell.asyncOrder', 'cell.step', 'cell.sparse', 'cell.swap',
-  'indicators',
-  // per frame
-  'color.cells', 'color.agents',
+// --- run -----------------------------------------------------------------------------------
+const CHECKS = { cases, order, events, diagrams, models };
+const PIPE = 'src/model/generationPipeline.ts', SCAN = 'src/model/ruleScan.ts';
+const CONTROLS = [
+  ['cases', [PIPE, "motion.byHand && motion.value !== 'force' && { byHand: 'motion' };", 'false;'], /static by hand, with all physics: agent.charge is on/],
+  ['cases', [PIPE, "rounds = agentMotionMode(settingsOf(model)) === 'static' ? 1 : ", 'rounds = '], /"static"}: 3 rounds/],
+  ['cases', [PIPE, "resolveEngines(model).grid.resolved === 'webgpu'", 'false'], /skipping on WebGPU: cell.sparse is on/],
+  ['cases', [PIPE, 'planRuleMeasures(engineIndicators(model)', 'planRuleMeasures(model.indicators ?? []'], /one value of an indicator: indicators.rules is off/],
+  ['order', [PIPE, "phase('agent.growth', 'Grow',", "phase('agent.growth', 'Grow', false, [], { group: 'forces' }); if (!out) phase('x', '',"], /group of the rounds holds .*agent.growth/],
+  ['order', [PIPE, '  if (agents) describeAgents();\n  if (cells) describeCells();', '  if (cells) describeCells();\n  if (agents) describeAgents();'], /cell.step stands too early/],
+  ['events', [PIPE, "periodicStep: 'agent.behaviour'", "periodicStep: 'nowhere'"], /periodicStep has no phase/],
+  ['diagrams', [SCAN, "graphsOf(model, id, d, type === 'divisionEvent')", 'graphsOf(model, id, d, false)'], /divisionEvent: mood hunger/],
+  ['diagrams', [SCAN, 'def.owner?.attributeId === attributeId && owns(def.owner)', 'def.owner?.attributeId === attributeId'], /behaviourStep: mood hunger .*nobody|nobody/],
 ];
-
-{
-  const both = baseModel({
-    topologyMode: { gridCells: true, agents: true },
-    agentGraphNodes: [node('b1', 'behaviourStep')],
-    centerBased: agentModel().centerBased,
-  });
-  const ids = M.describeGenerationPipeline(both).map(p => p.id);
-  eq(JSON.stringify(ids), JSON.stringify(EXPECTED_ORDER_BOTH),
-    'full (grid + agents) phase order');
+const worker = readFileSync(join(ROOT, 'src/simulator/engine/sim.worker.ts'), 'utf8').replace(/\r\n/g, '\n');
+let problems = 0;
+const M = await load();
+for (const [name, check] of Object.entries(CHECKS)) {
+  const bad = check(M, worker);
+  problems += bad.length;
+  console.log(`${bad.length ? '✗' : '✓'} ${name}${bad.map(b => `\n    ${b}`).join('')}`);
 }
-{
-  // Sub-lists must be ORDER-PRESERVING projections of the full list, so a
-  // topology-specific list can never reorder relative to the canonical one.
-  const gridIds = M.describeGenerationPipeline(baseModel()).map(p => p.id);
-  const agentIds = M.describeGenerationPipeline(agentModel()).map(p => p.id);
-  const isSubsequence = (sub, full) => {
-    let i = 0;
-    for (const s of sub) { i = full.indexOf(s, i); if (i < 0) return false; i++; }
-    return true;
-  };
-  ok(isSubsequence(gridIds, EXPECTED_ORDER_BOTH), 'grid-only list is an ordered projection');
-  ok(isSubsequence(agentIds, EXPECTED_ORDER_BOTH), 'agents-only list is an ordered projection');
+for (const [name, [file, from, to], want] of CONTROLS) {
+  const text = CHECKS[name](await load([{ file, from, to }]), worker).join('\n'), ok = want.test(text);
+  if (!ok) problems++;
+  console.log(`${ok ? '  ok ' : 'FAIL '} control: ${name} with "${to.trim().slice(0, 60)}"${ok ? '' : ` says "${text.slice(0, 300)}"`}`);
 }
-// Every phase carries a valid tempo + owner, and ids are unique.
-{
-  const both = baseModel({
-    topologyMode: { gridCells: true, agents: true },
-    agentGraphNodes: [node('b1', 'behaviourStep')],
-    centerBased: agentModel().centerBased,
-  });
-  const phases = M.describeGenerationPipeline(both);
-  const TEMPOS = new Set(['generation', 'event', 'frame', 'reset']);
-  ok(phases.every(p => TEMPOS.has(p.tempo)), 'every phase has a valid tempo');
-  ok(phases.every(p => p.owner === 'graph' || p.owner === 'engine'), 'every phase has a valid owner');
-  ok(new Set(phases.map(p => p.id)).size === phases.length, 'phase ids are unique');
-  ok(phases.every(p => p.active || p.capability), 'every INACTIVE phase names what turns it on');
-  // C8 (P9) now WRITES `presentation`, but only on the mover phases and only when
-  // the taint check passes. `both` has a bare Behavior Step with no geometry read,
-  // so it IS presentational — the invariant that must hold either way is that no
-  // phase OUTSIDE the mover set is ever marked (the cell half especially).
-  ok(phases.every(p => p.presentation === undefined || M.PRESENTATION_PHASE_IDS.has(p.id)),
-    'only the force/motion/layout phases may carry `presentation` (C8)');
-  ok(phases.filter(p => p.id.startsWith('cell.') || p.id.startsWith('color.') || p.id.startsWith('init.'))
-    .every(p => p.presentation === undefined), 'cell / colour / init phases are never `presentation`');
-  // The reset roots really are the cold path, the colour passes really are per frame.
-  const idx = Object.fromEntries(phases.map((p, i) => [p.id, i]));
-  ok(phases.filter(p => p.tempo === 'reset').every(p => idx[p.id] < idx['agent.behaviour']),
-    'reset-tempo phases come before the per-generation ones');
-  ok(phases.filter(p => p.tempo === 'frame').every(p => idx[p.id] > idx['cell.step']),
-    'frame-tempo phases come last');
-  eq(byId(phases)['agent.divisionEvent'].tempo, 'event', 'the Division Event is EVENT tempo');
-  eq(byId(phases)['agent.behaviour'].owner, 'graph', 'the Behavior Step is the USER\'s');
-  eq(byId(phases)['agent.integrate'].owner, 'engine', 'integration is the ENGINE\'s');
-}
-
-// ---------------------------------------------------------------------------
-// 3. SHIPPED MODELS
-// ---------------------------------------------------------------------------
-section('3. Every shipped library model produces a pipeline');
-
-const modelsDir = join(ROOT, 'public', 'models');
-const files = readdirSync(modelsDir).filter(f => f.endsWith('.gcaproj')).sort();
-const loaded = {};
-for (const f of files) {
-  const raw = JSON.parse(readFileSync(join(modelsDir, f), 'utf8'));
-  const model = M.migrateForHarness(raw.model ?? raw);
-  loaded[f] = model;
-  const phases = M.describeGenerationPipeline(model);
-  ok(phases.length > 0, `${f}: non-empty pipeline`);
-  ok(phases.every(p => p.active || p.capability), `${f}: every inactive phase is explained`);
-  // The same resolver spot-check, on REAL configs this time.
-  const cfg = model.centerBased;
-  if (model.topologyMode?.agents) {
-    eq(activeOf(phases, 'agent.springs'), M.usesEngineSprings(cfg) && M.resolveMaxBonds(cfg) > 0, `${f}: springs`);
-    eq(activeOf(phases, 'agent.charge'), M.usesCharge(cfg), `${f}: charge`);
-    eq(activeOf(phases, 'agent.softCollision'), M.usesSoftCollision(cfg), `${f}: soft collision`);
-    eq(activeOf(phases, 'structural.drain'), M.agentGraphUsesBondRequests(model), `${f}: drain`);
-    eq(activeOf(phases, 'structural.divide'), M.dividePartitionTableForModel(model).length > 0, `${f}: divide`);
-  }
-  if (model.topologyMode?.gridCells !== false) {
-    eq(activeOf(phases, 'cell.sparse'), M.sparseSteppingEnabled(model), `${f}: sparse`);
-  }
-}
-console.log(`  (${files.length} models)`);
-
-section('   the five verification models say what the runbook expects');
-const P = (f) => M.describeGenerationPipeline(loaded[f]);
-{
-  // Boids — motion active; bonds / springs / growth / division struck.
-  const b = byId(P('Boids - Flocking.gcaproj'));
-  ok(b['agent.integrate'].active, 'Boids: integration active');
-  ok(b['agent.behaviour'].active, 'Boids: behaviour graph active');
-  ok(!b['agent.springs'].active, 'Boids: bond springs OFF');
-  ok(!b['agent.growth'].active, 'Boids: growth OFF');
-  ok(!b['structural.divide'].active, 'Boids: divisions OFF');
-  ok(!b['structural.sweep'].active, 'Boids: bond sweep OFF (no bond store)');
-
-  // Growing Tissue — springs + growth + division + structural active.
-  const t = byId(P('Morphogenesis - Growing Tissue.gcaproj'));
-  ok(t['agent.springs'].active, 'Tissue: bond springs ON');
-  ok(t['agent.growth'].active, 'Tissue: growth ON');
-  ok(t['structural.divide'].active, 'Tissue: divisions ON');
-  ok(t['structural.sweep'].active, 'Tissue: bond sweep ON');
-  ok(/v = .+·v \+ \(.+\/.+\)·ΣF/.test(t['agent.integrate'].detail), `Tissue: resolved integration formula (got "${t['agent.integrate'].detail}")`);
-
-  // Ant Necrophoresis — sequential agents; a field model.
-  const a = byId(P('Ant Necrophoresis.gcaproj'));
-  ok(/sequential/.test(a['agent.behaviour'].detail), `Ant: behaviour tagged sequential (got "${a['agent.behaviour'].detail}")`);
-  ok(a['cell.step'] !== undefined, 'Ant: has the cell half (the corpse field IS the grid)');
-
-  // Game Of Life — grid-only short list.
-  const g = P('Game Of Life.gcaproj');
-  ok(g.every(p => !p.id.startsWith('agent.') && !p.id.startsWith('structural.')), 'GoL: no agent phases');
-  ok(byId(g)['cell.step'].active, 'GoL: cell step active');
-  ok(byId(g)['cell.swap'].active, 'GoL: double-buffer swap active (synchronous)');
-  ok(g.length <= 10, `GoL: short list (${g.length} phases)`);
-
-  // Growing Graphs — structural queue drain + a Periodic Step cadence + charge.
-  // (This block used to pin `Cubic GRA`, which was retired from the shipped
-  //  library; Growing Graphs carries the same four properties.)
-  const c = byId(P('Growing Graphs.gcaproj'));
-  ok(c['structural.drain'].active, 'Growing Graphs: bond-request queue drain ACTIVE');
-  ok(/\d+ requests per agent/.test(c['structural.drain'].detail), `Growing Graphs: drain states its depth (got "${c['structural.drain'].detail}")`);
-  ok(/cadence/.test(c['agent.behaviour'].detail), `Growing Graphs: behaviour notes its cadence (got "${c['agent.behaviour'].detail}")`);
-  ok(c['agent.charge'].active, 'Growing Graphs: long-range charge ACTIVE');
-}
-
-// ---------------------------------------------------------------------------
-// 4. NEGATIVE CONTROLS — the harness must be able to FAIL.
-// ---------------------------------------------------------------------------
-section('4. Negative controls (each MUST be caught)');
-
-let caught = 0, missed = 0;
-const control = (name, cond) => {
-  if (cond) { caught++; console.log(`  caught: ${name}`); }
-  else { missed++; console.error(`  NOT CAUGHT: ${name}`); }
-};
-
-{
-  // (a) A wrong ORDER expectation must not match.
-  const both = baseModel({
-    topologyMode: { gridCells: true, agents: true },
-    agentGraphNodes: [node('b1', 'behaviourStep')],
-    centerBased: agentModel().centerBased,
-  });
-  const ids = M.describeGenerationPipeline(both).map(p => p.id);
-  const swapped = [...EXPECTED_ORDER_BOTH];
-  const i = swapped.indexOf('agent.behaviour'), j = swapped.indexOf('agent.integrate');
-  [swapped[i], swapped[j]] = [swapped[j], swapped[i]];
-  control('order check rejects a swapped expectation', JSON.stringify(ids) !== JSON.stringify(swapped));
-
-  // (b) Cells-before-agents would be caught.
-  control('agent-before-cell check is real',
-    ids.indexOf('agent.behaviour') < ids.indexOf('cell.step'));
-
-  // (c) A resolver-mismatched activity bit is detectable: flipping the config
-  //     MUST flip the phase. If the panel hard-coded `true`, this fails.
-  const off = agentModel({ collision: 'off' });
-  const on = agentModel({ collision: 'soft' });
-  control('soft-collision bit genuinely follows the config',
-    activeOf(M.describeGenerationPipeline(off), 'agent.softCollision') === false
-    && activeOf(M.describeGenerationPipeline(on), 'agent.softCollision') === true);
-
-  // (d) Same for growth — and specifically the growthRate > 0 half, which a
-  //     naive `capabilities.growth` read would get WRONG.
-  const gCapNoRate = agentModel({ growth: true }, { growthRate: 0 });
-  const gCapRate = agentModel({ growth: true }, { growthRate: 0.02 });
-  control('growth bit requires BOTH the capability and a positive rate',
-    activeOf(M.describeGenerationPipeline(gCapNoRate), 'agent.growth') === false
-    && activeOf(M.describeGenerationPipeline(gCapRate), 'agent.growth') === true);
-
-  // (e) The queue-drain bit must follow the GRAPH, not the config.
-  const noVerb = agentModel({ bonds: 'physics' });
-  const verb = agentModel({ bonds: 'physics' }, {}, [node('b1', 'behaviourStep'), node('f1', 'formBond')]);
-  control('drain bit genuinely follows the graph contents',
-    activeOf(M.describeGenerationPipeline(noVerb), 'structural.drain') === false
-    && activeOf(M.describeGenerationPipeline(verb), 'structural.drain') === true);
-
-  // (f) The Δt shown must be the CLAMPED one — a naive `cbNum(cfg,'timeStep')`
-  //     would print 0.5 here.
-  const clamped = agentModel({}, { timeStep: 0.5, repulsionStiffness: 2, bondStiffness: 1.2 });
-  const f = M.integrationFormula(clamped.centerBased);
-  control('integration formula shows the clamped Δt, not the requested one', !f.includes('(0.5/'));
-}
-
-// ---------------------------------------------------------------------------
-console.log('');
-if (missed > 0) console.error(`NEGATIVE CONTROLS: ${missed} not caught`);
-console.log(`GENERATION PIPELINE: ${pass} passed, ${fail} failed · negative controls ${caught} caught, ${missed} missed`);
+// A change in the worker is noticed too.
+if (!order(M, worker.replaceAll('s.killRequest[i]', '')).some(b => /killRequest/.test(b))) { problems++; console.log('FAIL  control: a worker without deaths'); }
 rmSync(dir, { recursive: true, force: true });
-process.exit(fail === 0 && missed === 0 ? 0 : 1);
+console.log(problems === 0 ? '\nTHE LIST SAYS WHAT HAPPENS ✓' : `\n${problems} PROBLEM(S)`);
+process.exit(problems === 0 ? 0 : 1);

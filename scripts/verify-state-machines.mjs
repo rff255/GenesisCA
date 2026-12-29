@@ -1249,7 +1249,7 @@ function scanRows(M) {
     ['resolveEngines', gpu, 'updateIndicator', { indicatorId: 'flag', operation: 'toggle' }, m => M.resolveEngines(m)],
     ['diagnoseTargets, cells', cell, 'updateIndicator', { indicatorId: 'flag', operation: 'toggle' }, m => M.diagnoseTargets(m)],
     ['diagnoseTargets, agents', agent, 'updateIndicator', { indicatorId: 'flag', operation: 'toggle' }, m => M.diagnoseTargets(m)],
-    ['describeGenerationPipeline', agent, 'killAgent', {}, m => M.describeGenerationPipeline(m)],
+    ['describeGenerationPipeline', agent, 'killAgent', {}, m => M.describeGenerationPipeline(m).map(p => [p.id, p.state, p.why, p.detail, p.reasons.length])], // where a node is differs, and is no matter here
     ['analyzeGeometryTaint', agent, 'getSelfPosition', {}, m => M.analyzeGeometryTaint(m)],
     ['ruleUse', cell, 'getIndicator', { indicatorId: 'count' }, m => M.ruleUse(m)],
     ['ruleUse, a formula', cell, 'getIndicator', { indicatorId: 'count' }, m => M.ruleUse(m),
@@ -1977,7 +1977,7 @@ const CONTROLS = [
   breaks('scan blind: ruleScan', 'E resolveAgentFieldGates', ["if (type === 'runStateMachine') machine(", "if (type === 'nothing') machine(", 'src/model/ruleScan.ts']),
   breaks('scan blind: agentCapabilities', 'E completeProfile', ['  model = stateMachineView({ ...model, centerBased: undefined });\n', '', 'src/model/agentCapabilities.ts']),
   breaks('scan blind: engineResolution', 'E gridWebgpuBlockers', [VIEW, '', 'src/model/engineResolution.ts']),
-  breaks('scan blind: generationPipeline', 'E describeGenerationPipeline', [VIEW, '', 'src/model/generationPipeline.ts']),
+  breaks('scan blind: ruleScan, for the pipeline', 'E describeGenerationPipeline', ["if (type === 'runStateMachine') machine(", "if (type === 'nothing') machine(", 'src/model/ruleScan.ts']),
   breaks('scan blind: targetDiagnosis', 'E diagnoseTargets', [VIEW, '', 'src/model/targetDiagnosis.ts']),
   breaks('scan blind: geometryTaint', 'E analyzeGeometryTaint', [VIEW, '', 'src/modeler/vpl/compiler/geometryTaint.ts']),
   breaks('scan blind: the two of the simulator', 'E agentGraphUsesField', ['const m = stateMachineView(model);', 'const m = model;', 'src/modeler/vpl/compiler/graphScans.ts']),

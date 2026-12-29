@@ -3,6 +3,7 @@ import type { AgentChoices, BondsMode, CAModel, MotionMode } from '../../model/t
 import { CENTER_BASED_DEFAULTS, cbNum } from '../../model/centerBased';
 import { countsInRange, otherUses, withoutEffect, type AgentNumber } from '../../model/agentEffects';
 import { agentSettings, settingsOf, type AgentSetting } from '../../model/agentSettings';
+import { MOTION_NAME } from '../../model/ruleNames';
 import type { CenterBasedConfig } from '../../model/types';
 import { AgentSearchRow } from './AgentSearchRow';
 import { Reasons } from './RuleLink';
@@ -11,8 +12,6 @@ import styles from './PanelContent.module.css';
 
 /** A row for a number, if the engine reads it now (`numbersInUse`). */
 export type NumberRow = (k: AgentNumber, label: string, title: string, limits?: { min?: number; max?: number; step?: number; integer?: boolean }) => ReactNode;
-
-export const MOTION_TEXT: Record<MotionMode, string> = { force: 'Force', velocity: 'Velocity', static: 'Static' };
 
 /**
  * WHAT THE RULES USE, and because of which node: how agents move, how far they look, bonds,
@@ -51,11 +50,11 @@ export function AgentRulesSection({ model, choose, row }: {
               className={`${styles.selectInput} ${styles.selectSmall}`} aria-label="Motion" value={motion.byHand ? motion.value : ''}
               onChange={e => choose({ motion: (e.target.value || undefined) as MotionMode | undefined })}
             >
-              <option value="">Automatic ({MOTION_TEXT[motion.automatic]})</option>
-              {(['static', 'velocity', 'force'] as const).map(m => <option key={m} value={m}>{MOTION_TEXT[m]}</option>)}
+              <option value="">Automatic ({MOTION_NAME[motion.automatic]})</option>
+              {(['static', 'velocity', 'force'] as const).map(m => <option key={m} value={m}>{MOTION_NAME[m]}</option>)}
             </select>
           </FieldRow>
-          {origin('motion', motion, v => MOTION_TEXT[v], 'No rule moves the agents yet.')}
+          {origin('motion', motion, v => MOTION_NAME[v], 'No rule moves the agents yet.')}
           {lost.motion.length > 0 && <Hint warn>⚠ Without effect because of this: <Reasons model={model} reasons={lost.motion} /></Hint>}
           {lost.momentum.length > 0 && (
             <Hint warn>⚠ <LinkButton onClick={() => showSetting('agents.motion', 'momentum')} title="Show it below">Momentum ›</LinkButton> is 0, which stops the agents in each step. Without effect because of that: <Reasons model={model} reasons={lost.momentum} /></Hint>

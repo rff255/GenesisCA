@@ -1,4 +1,4 @@
-import type { CAModel, DiagramArrow, DiagramInput, GraphEdge, GraphNode, MacroOwner } from './types';
+import type { CAModel, DiagramArrow, DiagramInput, GraphEdge, GraphNode, MacroDef, MacroOwner, StateDiagram } from './types';
 import { nodesRunBy } from '../modeler/vpl/compiler/divisionUse';
 import { expandMacros } from '../modeler/vpl/compiler/macroExpand';
 import { OTHER_EVENTS, WHOLE_MODEL_ROOTS } from '../modeler/vpl/compiler/modelAttrWrites';
@@ -46,6 +46,38 @@ export interface RunningNode {
   feeds: (output: string) => boolean;
 }
 
+/** A graph with its macros opened, and where the user finds each node of it. */
+function opened(model: CAModel, given: GraphNode[], wires: GraphEdge[], at: RulePlace) {
+  const open = expandMacros(given, wires, model);
+  const { nodes, edges } = collapseReroutes(open.nodes, open.edges);
+  const placeOf = (id: string): RulePlace => {
+    const origin = open.origin?.get(id), graphs = [...at.graphs];
+    let list: readonly GraphNode[] = given;
+    for (const instance of origin?.macroPath ?? []) {
+      const def = model.macroDefs?.find(d => d.id === list.find(n => n.id === instance)?.data.config?.macroDefId);
+      if (!def) break;
+      graphs.push(def.id);
+      list = def.nodes;
+    }
+    return { ...at, graphs, node: origin?.nodeId ?? id };
+  };
+  return { nodes, edges, placeOf };
+}
+
+const diagramOf = (model: CAModel, attributeId: string): StateDiagram | undefined =>
+  (model.agentAttributes?.find(a => a.id === attributeId) ?? model.attributes.find(a => a.id === attributeId && a.isModelAttribute))?.diagram;
+
+/** The graphs of a diagram that run: under a Division Event only those under "when divided". A
+ *  graph whose state, arrow or exit is gone does not count. */
+function graphsOf(model: CAModel, attributeId: string, d: StateDiagram, divided: boolean): MacroDef[] {
+  const owns = ({ role, elementId }: MacroOwner): boolean => (role === 'divided') === divided && (
+    role === 'check' ? d.arrows.some(a => a.id === elementId && a.check.kind === 'graph')
+      : role === 'action' ? d.arrows.some(a => a.exits.some(x => x.id === elementId))
+        : d.states.some(s => s.id === elementId) || d.groups.some(g => g.id === elementId));
+  return (model.macroDefs ?? []).filter(def => def.owner?.attributeId === attributeId && owns(def.owner));
+}
+const DIAGRAM_START = (type: string): boolean => type === 'macroInput' || type === 'macroOutput';
+
 function scan(model: CAModel): RunningNode[] {
   const found: RunningNode[] = [];
   const done = new Set<string>();
@@ -54,22 +86,8 @@ function scan(model: CAModel): RunningNode[] {
   const graph = (
     given: GraphNode[], wires: GraphEdge[], starts: (type: string) => When | undefined, at: RulePlace,
   ): void => {
-    const open = expandMacros(given, wires, model);
-    const { nodes, edges } = collapseReroutes(open.nodes, open.edges);
+    const { nodes, edges, placeOf } = opened(model, given, wires, at);
     const byId = new Map(nodes.map(n => [n.id, n]));
-
-    const placeOf = (id: string): RulePlace => {
-      const origin = open.origin?.get(id), graphs = [...at.graphs];
-      let list: readonly GraphNode[] = given;
-      for (const instance of origin?.macroPath ?? []) {
-        const def = model.macroDefs?.find(d => d.id === list.find(n => n.id === instance)?.data.config?.macroDefId);
-        if (!def) break;
-        graphs.push(def.id);
-        list = def.nodes;
-      }
-      return { ...at, graphs, node: origin?.nodeId ?? id };
-    };
-
     const runs = WHEN.map(when => ({ when, all: nodesRunBy(nodes.filter(r => starts(r.data?.nodeType) === when), nodes, edges) }));
     const running = new Set(runs.flatMap(r => r.all.map(n => n.id)));
     for (const { when, all } of runs) {
@@ -96,18 +114,11 @@ function scan(model: CAModel): RunningNode[] {
     const key = `${attributeId} ${when}`, divided = when === 'divided';
     if (done.has(key)) return; // also a diagram that runs itself, which is an error
     done.add(key);
-    const attr = model.agentAttributes?.find(a => a.id === attributeId) ?? model.attributes.find(a => a.id === attributeId && a.isModelAttribute);
-    const d = attr?.diagram;
+    const d = diagramOf(model, attributeId);
     if (!d) return;
     if (!divided) d.arrows.forEach(a => { if (a.exits.length > 0) formula(a, attributeId, when); });
-    const owns = ({ role, elementId }: MacroOwner): boolean => (role === 'divided') === divided && (
-      role === 'check' ? d.arrows.some(a => a.id === elementId && a.check.kind === 'graph')
-        : role === 'action' ? d.arrows.some(a => a.exits.some(x => x.id === elementId))
-          : d.states.some(s => s.id === elementId) || d.groups.some(g => g.id === elementId));
-    for (const def of model.macroDefs ?? []) {
-      if (def.owner?.attributeId !== attributeId || !owns(def.owner)) continue;
-      graph(def.nodes, def.edges,
-        type => (type === 'macroInput' || type === 'macroOutput' ? when : undefined), { diagram: attributeId, graphs: [def.id] });
+    for (const def of graphsOf(model, attributeId, d, divided)) {
+      graph(def.nodes, def.edges, type => (DIAGRAM_START(type) ? when : undefined), { diagram: attributeId, graphs: [def.id] });
     }
   };
   const formula = ({ id, check }: DiagramArrow, diagram: string, when: When): void => {
@@ -140,4 +151,44 @@ export function runningNodes(model: CAModel): RunningNode[] {
   const list = scan(model);
   scans.set(nodes, { of, list });
   return list;
+}
+
+// --- the events ------------------------------------------------------------------
+
+/** An event node of the rules. */
+export interface RuleEvent {
+  rules: 'cells' | 'agents';
+  type: string;
+  config: Readonly<Record<string, unknown>>;
+  place: RulePlace;
+  /** Nothing is connected to it, so it runs nothing. */
+  empty: boolean;
+  /** The tags whose diagrams it runs, also from inside other diagrams. */
+  diagrams: string[];
+}
+
+/** Every event in the graph of the cells or of the agents, with the diagrams it runs. They are
+ *  read as drawn here too: a diagram with an error does not vanish. */
+export function ruleEvents(model: CAModel, rules: 'cells' | 'agents'): RuleEvent[] {
+  const [given, wires] = rules === 'cells' ? [model.graphNodes, model.graphEdges] : [model.agentGraphNodes, model.agentGraphEdges];
+  const { nodes, edges, placeOf } = opened(model, given ?? NONE, wires ?? [], { graphs: [] });
+  const runBy = (starts: GraphNode[], all: GraphNode[], wired: GraphEdge[]): string[] =>
+    nodesRunBy(starts, all, wired).filter(n => n.data?.nodeType === 'runStateMachine').map(n => String(n.data.config?.attributeId ?? ''));
+  return nodes.filter(n => OTHER_EVENTS.has(n.data?.nodeType) || WHOLE_MODEL_ROOTS.has(n.data?.nodeType)).map(event => {
+    const type = event.data.nodeType, found = new Set<string>();
+    const follow = (ids: string[]): void => ids.forEach(id => {
+      const d = found.has(id) ? undefined : diagramOf(model, id);
+      if (!d) return;
+      found.add(id);
+      for (const def of graphsOf(model, id, d, type === 'divisionEvent')) {
+        const inside = opened(model, def.nodes, def.edges, { diagram: id, graphs: [def.id] });
+        follow(runBy(inside.nodes.filter(n => DIAGRAM_START(n.data?.nodeType)), inside.nodes, inside.edges));
+      }
+    });
+    follow(runBy([event], nodes, edges));
+    return {
+      rules, type, config: event.data.config ?? {}, place: placeOf(event.id), diagrams: [...found],
+      empty: !edges.some(e => e.source === event.id && e.sourceHandle?.startsWith('output_flow_')),
+    };
+  });
 }

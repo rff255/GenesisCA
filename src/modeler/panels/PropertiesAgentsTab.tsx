@@ -8,7 +8,8 @@ import {
 import { countsInRange, hiddenStiffness, numbersInUse } from '../../model/agentEffects';
 import { agentSettings, settingsOf } from '../../model/agentSettings';
 import { NumberField } from '../vpl/widgets/InlineWidgets';
-import { AgentRulesSection, MOTION_TEXT, type NumberRow } from './AgentRulesSection';
+import { MOTION_NAME, whyText } from '../../model/ruleNames';
+import { AgentRulesSection, type NumberRow } from './AgentRulesSection';
 import { CheckRow, Field, FieldRow, Hint, LinkButton, Section, Segmented, SubBlock } from './propertiesWidgets';
 import styles from './PanelContent.module.css';
 
@@ -36,8 +37,8 @@ export function PropertiesAgentsTab() {
   /** A kind of physics that starts with a strength of 0 would do nothing. */
   const strength = (k: keyof typeof START, on: boolean): Partial<CenterBasedConfig> => (on && cbNum(cfg, k) === 0 ? { [k]: START[k] } : {});
   const collision = choices.collision ?? 'off', noForces = motion.byHand && !force;
-  const why = `Motion is set by hand to ${MOTION_TEXT[motion.value]}, where nothing pushes or pulls. Set it to Automatic or Force to use this.`;
-  const idle = (on: boolean) => on && !force && <Hint warn>⚠ Without effect: Motion is set by hand to {MOTION_TEXT[motion.value]}.</Hint>;
+  const why = `Motion is set by hand to ${MOTION_NAME[motion.value]}, where nothing pushes or pulls. Set it to Automatic or Force to use this.`;
+  const idle = (on: boolean) => on && !force && <Hint warn>⚠ Without effect: Motion is set by hand to {MOTION_NAME[motion.value]}.</Hint>;
   const noBonds = bonds.byHand && bonds.value === 'off';
   const range = chargeRangeOf(cfg), pattern = cfg?.seedPattern ?? 'compact', noSeeds = pattern === 'none';
   const step = effectiveAgentDt(cfg), hidden = hiddenStiffness(model), stiff = (['repulsionStiffness', 'bondStiffness'] as const).filter(k => cbNum(cfg, k) > 0);
@@ -121,7 +122,7 @@ export function PropertiesAgentsTab() {
             />
             {choices.springs && (noBonds
               ? <Hint warn>⚠ Without effect: Bonds are set by hand to None.</Hint>
-              : !force && <Hint warn>⚠ They pull nothing: Motion is set by hand to {MOTION_TEXT[motion.value]}.</Hint>)}
+              : !force && <Hint warn>⚠ They pull nothing: Motion is set by hand to {MOTION_NAME[motion.value]}.</Hint>)}
             {choices.springs && !noBonds && (
               <SubBlock>
                 {row('bondStiffness', 'Stiffness', 'How strongly a stretched or pressed bond pulls back. A bond that Form Bond makes can have its own. The rest length comes from Form Bond, or is the distance at which the two agents touch.', { min: 0, step: 0.1 })}
@@ -146,7 +147,7 @@ export function PropertiesAgentsTab() {
             {used.has('timeStep') && step.clamped && (
               <Hint>
                 {short(step.dt)} is used, the most that is stable with {stiff.map(k => `${STIFF[k]} ${short(cbNum(cfg, k))}`).join(' and ')}.
-                {hidden.map(({ number, although }) => <span key={number}> {STIFF[number]} counts although {although}. <LinkButton onClick={() => updateCenterBased({ [number]: 0 })} title={`Set ${STIFF[number]} to 0`}>Leave it out</LinkButton></span>)}
+                {hidden.map(({ number, although }) => <span key={number}> {STIFF[number]} counts although {whyText(model, although)}. <LinkButton onClick={() => updateCenterBased({ [number]: 0 })} title={`Set ${STIFF[number]} to 0`}>Leave it out</LinkButton></span>)}
               </Hint>
             )}
             {row('drag', 'Drag', 'How hard it is to push an agent: a force changes its velocity by force × time step / drag.', { min: 0.01, step: 0.1 })}

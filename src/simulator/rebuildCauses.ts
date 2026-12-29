@@ -13,7 +13,7 @@ import { withoutEffect } from '../model/agentEffects';
 import { motionModeCode, resolveAgentFieldGates } from '../model/agentFieldGating';
 import { resolveMaxBonds } from '../model/centerBased';
 import { ENGINE_CHOICE_LABEL, enginesKey, selectedAgentEngine, selectedGridEngine } from '../model/engineResolution';
-import { reasonNames } from '../model/ruleNames';
+import { MOTION_NAME, reasonNames } from '../model/ruleNames';
 import type { AgentSettingName, Attribute, CAModel, EngineId, MotionMode, SettledModel } from '../model/types';
 import { bondReqSlotsForModel, BOND_REQUEST_NODE_TYPES } from '../modeler/vpl/compiler/bondRequestQueue';
 import { hasGlyphsInModel } from '../modeler/vpl/compiler/glyphsUsage';
@@ -114,7 +114,6 @@ function listed<T extends { id: string; name: string }>(one: string, many: strin
   return direct(...(said.length > 0 ? said : [`The order of the ${many} changed.`]));
 }
 
-const MOTION: Record<MotionMode, string> = { force: 'Force', velocity: 'Velocity', static: 'Static' };
 const RANK: Record<MotionMode, number> = { static: 0, velocity: 1, force: 2 };
 
 /** What changed in the settings of the agents: Motion, the bonds, and what is kept for each agent. */
@@ -130,7 +129,7 @@ function agentCauses(a: SettledModel, b: SettledModel): RebuildCause[] {
 
   if (motionModeCode(a.centerBased) !== motionModeCode(b.centerBased)) {
     const to = is.motion.value, less = !was.motion.byHand && RANK[to] < RANK[was.motion.value];
-    setting('motion', `Motion becomes ${MOTION[to]}`, to === 'static' ? `as no rule moves the agents${less ? ' any more' : ''}` : less ? 'as nothing pushes or pulls the agents any more' : by(is.motion.reasons));
+    setting('motion', `Motion becomes ${MOTION_NAME[to]}`, to === 'static' ? `as no rule moves the agents${less ? ' any more' : ''}` : less ? 'as nothing pushes or pulls the agents any more' : by(is.motion.reasons));
     const stopped = withoutEffect(b).momentum;
     if (stopped.length > 0) said[0]!.text += ` Momentum is 0, so ${reasonNames(b, stopped)} does nothing: raise Momentum to keep the velocity.`;
   }

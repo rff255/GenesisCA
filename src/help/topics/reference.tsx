@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import { GROUPS } from '../../components/KeyboardShortcutsOverlay';
 import { defaultCenterBasedConfig } from '../../model/centerBased';
 import { EMPTY_MODEL } from '../../model/defaultModel';
-import { describeGenerationPipeline, describePipelineGroups, TEMPO_LABEL } from '../../model/generationPipeline';
+import { describeGenerationPipeline, describePipelineGroups, TEMPO_LABEL, type PipelineGroupId } from '../../model/generationPipeline';
 import type { CAModel, GraphNode } from '../../model/types';
 import { AGENT_NODE_MATRIX, CAPACITY_LIMITS, WEBGPU_GRID_REJECTS } from '../capabilityMatrix.gen';
 import { Graph } from '../Graph';
@@ -101,11 +101,11 @@ const EVERYTHING: CAModel = {
 
 function pipeline() {
   const groups = describePipelineGroups(EVERYTHING);
-  let last: string | undefined;
+  let last: PipelineGroupId | undefined;
   return (
     <ol>
       {describeGenerationPipeline(EVERYTHING).map(p => {
-        const head = p.group && p.group !== last ? groups[p.group]?.title : null;
+        const head = p.group && p.group !== last ? groups[p.group].title : null;
         last = p.group;
         return <li key={p.id}><Said>{head && <i>{head}: </i>}{p.owner === 'graph' ? <><b>{p.title}</b> (your graph)</> : p.title}, {TEMPO_LABEL[p.tempo]}</Said></li>;
       })}
