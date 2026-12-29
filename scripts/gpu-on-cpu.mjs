@@ -31,7 +31,7 @@ class Buffer {
   destroy() {}
 }
 
-/** Puts `navigator.gpu` and its constants in place. The device counts its passes in `passes` and
+/** Puts `navigator.gpu` and its constants in place. The device counts its passes in `passes`, by entry point and by label, and
  *  keeps the last buffer of every name in `named`. For every picture on a canvas (`canvasOf`) `frames`
  *  gets the agents and colors it was made of. `rough`: numbers as rough as on a card. */
 export function installGpu({ rough = false } = {}) {
@@ -81,10 +81,10 @@ export function installGpu({ rough = false } = {}) {
         clearBuffer: b => commands.push(() => new Uint8Array(b.memory).fill(0)),
         copyBufferToBuffer: (...a) => commands.push(() => copy(...a)),
         beginRenderPass: ({ label }) => ({ setPipeline() {}, setBindGroup() {}, setVertexBuffer() {}, draw() {}, end() { commands.push(() => frames.push({ label, agents: new Float32Array(named.agentF32.memory.slice(0)), colors: new Uint8Array(named.agentColors.memory.slice(0)) })); } }),
-        beginComputePass() {
+        beginComputePass({ label } = {}) {
           let pipeline, group;
           return { setPipeline: p => { pipeline = p; }, setBindGroup: (_, g) => { group = g; }, end() {},
-            dispatchWorkgroups(x, y = 1) { const [p, g] = [pipeline, group]; commands.push(() => dispatch(p, g, x, y)); } };
+            dispatchWorkgroups(x, y = 1) { const [p, g] = [pipeline, group]; commands.push(() => { passes[label] = (passes[label] ?? 0) + 1; dispatch(p, g, x, y); }); } };
         },
       };
     },

@@ -120,7 +120,8 @@ The runtime that makes the WebGPU agent target SELECTABLE + RUNNABLE — the GPU
     the generations it still owes. Whoever writes something to the CPU before that reading makes it happen twice.
   - **The card's engine stays**, as the surface the picture is drawn on. JavaScript and not WebAssembly, because only its store is the same one; the message
     offers WebAssembly if the model can run on it. `tryCardAgain` ends it: Reset, a loaded state, an edited rule, each run of an experiment.
-  - A color alone never causes it: colors of such a model are made on the CPU, with full lists.
+  - A color alone never causes it: a color that could fill a list (`canFillLists`) is made on the CPU, with full lists. Any other is made on the card
+    after the flag was read (`showResidentBatch`).
   - Held by `verify-full-lists.mjs`.
 - **The step-batch async branch** (sim.worker.ts `step` handler): the sync `for` loop can't `await`, so a JS/WASM grid + WebGPU agents model (Boids) routes to an async COPY of the batch loop when `agentTarget === 'webgpu' && agentWebgpuRuntime` — it awaits `runAgentStepWebGPU()` per step, runs the cell `runStep()` synchronously (the grid is JS/WASM here), then the colour pass + `sendColors`. The pre-existing sync JS/WASM-agent loop is UNTOUCHED (the new branch is gated + early-`break`s before it). (A WebGPU GRID + WebGPU agents model would route through the existing `webgpuActive` async branch — but Boids uses a JS/WASM grid.)
 - **`agentTargetOf(cfg, wasmSupported, webgpuSupported)`** ([centerBased.ts](src/model/centerBased.ts)) gained a 3rd arg: a `'webgpu'` config resolves to `'webgpu'` ONLY when `isAgentGraphWebGPUSupported(model)`, else clamps to `'js'` (the always-runnable fallback — NOT 'wasm'). The worker-side `resolveAgentTarget` (sim.worker.ts) is the safety net mirror: `'webgpu'` demotes to `'js'` if either shader is missing from the message.

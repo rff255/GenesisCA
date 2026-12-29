@@ -486,7 +486,7 @@ const CONTROLS = [
   breaks('moves', 'js', 'a move to nowhere hides the moves before it', WALK, '_moved = d >= 0 ? d : Infinity', '_moved = d'),
   breaks('moves', 'wasm', 'a move to nowhere hides the moves before it', WASM, 'em.localGet(dL); em.f64Const(Infinity); em.localGet(dL); em.f64Const(0); em.op(OP_F64_GE); em.op(OP_SELECT);', 'em.localGet(dL);'),
   ...['js', 'wasm', 'webgpu'].map(engine => breaks('colors', engine, 'colors that use the index of the step', WORKER, 'if (om.searches) indexAgentsNow(s);', '')),
-  { ...breaks('colors', 'webgpu', 'colors on the card that use the index of the step', CARD, 'if (activeOmOf(rt)?.searches) encodeHash();', ''), hits: 'made on the card' },
+  { ...breaks('colors', 'webgpu', 'colors on the card that use the index of the step', CARD, 'if (activeOmOf(rt)?.searches) encodeResidentHash(res, enc, Math.max(1, highWater), hp);', ''), hits: 'made on the card' },
   breaks('trace', 'js', 'a trace that uses the index of the last step', WORKER, 'traceFns.get(omKey)?.usesAgentHash) indexAgentsNow(s);', 'traceFns.get(omKey)?.usesAgentHash) void 0;'),
   breaks('forces', 'js', 'an agent outside a torus looks around at the edge', BIN, 'if (!torus) return', 'return'),
   breaks('forces', 'wasm', 'an agent outside a torus looks around at the edge', WASM, 'em.localGet(torusL);\n    em.ifThenElse(', 'em.i32Const(0);\n    em.ifThenElse('),

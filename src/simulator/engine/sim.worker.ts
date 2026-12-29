@@ -66,7 +66,7 @@ import {
   uploadAgentField, readbackAgentField,
   primeAgentFieldFromGrid, foldAgentFieldToGrid,
   uploadAgentAux, uploadAgentIndicators, readbackAgentIndicators, uploadAgentBondStore, readbackAgentBondStore,
-  ensureAgentResident, computeResidentHashParams, uploadAgentHashParams, dispatchResidentBatch, readbackAgentFrame,
+  ensureAgentResident, computeResidentHashParams, uploadAgentHashParams, dispatchResidentBatch, showResidentBatch, readbackAgentFrame,
   setupAgentDirectRender, uploadAgentRenderView, uploadAgentRenderView3D, uploadAgentViz, presentAgentsOnce, presentAgentsFromStore,
   setupAgentCompositeRender, presentAgentCompositeFromStore, debugReadCompositePixels,
   createAgentRenderOnlyRuntime, presentAgentRenderFromStore, destroyAgentRenderSurface,
@@ -3530,6 +3530,9 @@ async function runAgentBatchResident(count: number, bumpGeneration: boolean = tr
   const s = agentStore, rt = agentWebgpuRuntime, cfg = centerBasedConfig;
   if (!s || !rt || !cfg) return false;
   agentGpuStepInFlight = true;
+  // A model that could fill a list was read back after its last batch: the CPU store has all but the colors.
+  // So should this batch not count, the agents go on from there, and their picture is made from it.
+  if (rt.listsCanFill) agentStoreStale = agentBatchPresented = false;
   try {
     // B1: the ENGINE force pass runs its neighbour scan (bonding || collision ||
     // a density consumer). Only then does the resident hash build scatter the
@@ -3637,15 +3640,17 @@ async function runAgentBatchResident(count: number, bumpGeneration: boolean = tr
     // one-shot rule in the message dispatcher pulls state down for any consumer.
     // A model that could fill a list is always read back, and shown only then: nothing of a batch
     // with a full list may be seen, and to repeat it the store of before the batch is needed.
+    // If the card then colors and draws, the CPU store lacks the new colors, so it counts as stale.
     if (agentRenderActive && !agentUiSync && !rt.listsCanFill) {
       agentStoreStale = true;
       agentBatchPresented = true;   // the batch's submit included the present
     } else {
       if (!await readbackAgentFrame(rt, s)) { goOnWithoutCard(); return false; }
-      agentStoreStale = false;
+      const shown = rt.listsCanFill && agentRenderActive && !agentUiSync && showResidentBatch(rt, hw, hp);
+      agentStoreStale = shown;
       // The batch still presented internally (render active) — flag it so
       // sendColors doesn't re-present from the (now-fresh) store redundantly.
-      agentBatchPresented = agentRenderActive && !rt.listsCanFill;
+      agentBatchPresented = shown || (agentRenderActive && !rt.listsCanFill);
     }
     // Sprite frames advance CPU-side (independent of the GPU SoA) — one tick/gen.
     if (hasAgentSprites) {
@@ -7372,7 +7377,8 @@ function sendColors(): void {
     // Agent Output Mappings: recolour from the active agent viewer before
     // snapshotting (no-op when the model has no agent mappings ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â agents are then
     // coloured by the behaviour's Set Cell Looks during the step).
-    runAgentColorPass();
+    // A stale store is of an older picture, and the card has made the colors of this one.
+    if (!agentStoreStale) runAgentColorPass();
     // Present the current frame when direct render is active and the resident
     // batch didn't already present it (per-gen path, mutations). Reads the CPU
     // store, so skip when a free-mode batch left it stale (already presented).

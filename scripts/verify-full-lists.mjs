@@ -120,6 +120,7 @@ const near = radius => g => g.length([g.node('getNearbyAgents', {}, { radius: ra
 /** Looks a step farther each generation, `from` at first. */
 const farther = from => near(g => g.math(`a + ${from}`, g.now()));
 const ALL = 1000;
+const VIEWED = { scalePx: 1, oxPx: 0, oyPx: 0, torus: true, copiesX: 1, copiesY: 1, canvasW: 8, canvasH: 8 };
 
 // --- the worker, started as the app starts it ------------------------------------
 const pause = ms => new Promise(done => setTimeout(done, ms));
@@ -253,21 +254,26 @@ const sections = {
       await check(`${what}, one generation at a time`, () => both(M, { ...spec, set: { agentUpdateMode: 'sync' } }, steps(at + 5)));
     }
     // One picture for every answer, of that generation and in its colors, before, during and after the change. `sync`: the
-    // page wants the numbers too, as for a recording. Without it the card draws and nothing is read back, if it may.
+    // page wants the numbers too, as for a recording. Without it the card also colors, before the change (`byCard` pictures),
+    // unless the color itself could fill a list.
     const share = x => g => g.math('floor(a / 40)', x(g)), found = share(g => g.own('found'));
     const pictures = { 'a rule fills a list': { ...FLAT, look: farther(21), color: found }, 'a rule fills a list, 3D': { ...DEEP, look: farther(5), color: found }, 'only the color fills a list': { W: 40, H: 60, count: 2300, max: 2400, color: share(near(() => ALL)) } };
     for (const [what, spec] of Object.entries(pictures)) for (const sync of [false, true]) await check(`the picture, ${what}${sync ? ', and the numbers' : ''}`, async () => {
-      const counts = [3, 4, 3, 1], js = await start(M, spec, JS), wants = [], bad = [];
+      const counts = [2, 1, 4, 3, 1], byCard = spec.look && !sync ? 2 : 0, js = await start(M, spec, JS), wants = [], bad = [];
       for (const n of counts) { await js.step(n); wants.push(await js.state()); }
       const it = await start(M, spec, CARD, { canvas: true }), { x } = M.compileAgentGraphWebGPUForModel(it.model).layout.f32Base;
       it.tell({ type: 'setAgentUiSync', on: sync });
       await pause(20);
+      const before = device.passes['agent-om-pass'] ?? 0;
       for (const [k, n] of counts.entries()) {
         device.frames.length = 0;
-        const { agents } = await it.step(n), frames = device.frames.slice(), want = wants[k], some = list => list.slice(0, 200);
-        bad.push(same('pictures', frames.length, 1), same('numbers sent', !!agents, sync), sync && same('x sent', some([...agents.x]), some(want.x)));
+        const { agents } = await it.step(n);
+        it.tell({ type: 'setAgentCamera', view: VIEWED }); // the user moves the view: the same picture again
+        const frames = device.frames.slice(), want = wants[k], some = list => list.slice(0, 200);
+        bad.push(same('pictures', frames.length, 2), same('numbers sent', !!agents, sync), sync && same('x sent', some([...agents.x]), some(want.x)));
         for (const f of frames) bad.push(same('x in the picture', some([...f.agents.slice(x)]), some(want.x)), same('colors in the picture', some([...f.colors].filter((_, i) => i % 4 < 2)), some(want.red)));
       }
+      bad.push(same('pictures the card colored', (device.passes['agent-om-pass'] ?? 0) - before, byCard));
       // Paused, and an agent is painted: a new picture at once, with the color that this agent has now.
       device.frames.length = 0; it.said.length = 0;
       it.tell({ type: 'paintAgents', ids: [5], sets: [{ attrId: 'gens', value: 150 }], torus: true, activeViewer: 'look' });
@@ -388,8 +394,12 @@ const CONTROLS = [
   breaks('when', 'inside a batch', 'the flag is looked at after the batch is taken over', [CARDS, 'LIST_FULL_BIT) { release(); return false; }', 'LIST_FULL_BIT) { (rt as { late?: boolean }).late = true; }'], [CARDS, '  release();\n  return true;', '  release();\n  if ((rt as { late?: boolean }).late) { (rt as { late?: boolean }).late = false; return false; }\n  return true;']),
   breaks('when', 'a later part of a batch', 'all is done again, not only what is missing', [WORKER, 'remainingCount = msg.count - doneGens', 'remainingCount = msg.count']),
   breaks('when', 'inside a batch', 'the worker forgets that a list was full', [WORKER, '  agentListFull = true;\n', '']),
-  breaks('when', 'the picture, a rule', 'the picture comes before the flag', [CARDS, 'if (rt.listsCanFill) { rt.device.queue.submit([enc.finish()]); return; }', '']),
+  breaks('when', 'the picture, a rule', 'the picture comes before the flag', [CARDS, 'if (!rt.listsCanFill) encodeColorsAndPresent(', 'encodeColorsAndPresent(']),
   breaks('when', 'the picture, a rule', 'nobody reads the flag while the card draws', [WORKER, 'if (agentRenderActive && !agentUiSync && !rt.listsCanFill) {', 'if (agentRenderActive && !agentUiSync) {']),
+  breaks('when', 'only the color', 'the card also makes a color that can fill a list', [CARDS, ' || activeOmOf(rt)?.canFillLists', '']),
+  breaks('when', 'the picture, a rule', 'the picture shows the colors of the one before', [CARDS, '  dispatchAgentOMEncode(rt, enc, highWater);\n', '']),
+  breaks('when', 'the picture, a rule', 'moving the view shows the colors of the CPU, which are older', [WORKER, 'agentStoreStale = shown;', 'agentStoreStale = false;'], [WORKER, 'if (!agentStoreStale) runAgentColorPass();', 'if (!agentBatchPresented) runAgentColorPass();']),
+  breaks('when', 'the picture, a rule', 'after a full list the store still counts as older than the card', [WORKER, 'if (rt.listsCanFill) agentStoreStale = agentBatchPresented = false;', '']),
   breaks('when', 'only the color', 'a color that can fill a list does not count', [WGSL, 'emit.listsCanFill || omCanFill', 'emit.listsCanFill']),
   breaks('when', 'the first generation', 'the panel names the card', [WORKER, 'rt?.ready && !agentListFull', 'rt?.ready']),
   breaks('beside', 'a Stop Event', 'a generation with a full list counts all the same', [WORKER, 'if (rb.listFull) { goOnWithoutCard(); return false; }', 'if (rb.listFull) { goOnWithoutCard(); }']),

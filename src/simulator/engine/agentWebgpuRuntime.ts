@@ -483,6 +483,7 @@ export interface AgentOMShaderInput {
   usesAux: boolean;
   /** L2 — this OM colour pass reads Get Generation (binding 15). */
   usesGeneration?: boolean;
+  canFillLists?: boolean;
 }
 
 /** A built OM colour-pass pipeline (shares the runtime's SoA/control buffers). */
@@ -491,6 +492,8 @@ interface AgentOMPipeline {
   bindGroup: GPUBindGroup;
   /** It looks for nearby agents, so the bins must be those of where the agents are now. */
   searches: boolean;
+  /** It could fill a list, which nobody would notice on the card: such a color is made on the CPU. */
+  canFillLists: boolean;
 }
 
 export async function createAgentWebGPURuntime(
@@ -809,7 +812,7 @@ export async function createAgentWebGPURuntime(
       if (input.usesBondStore && bondStoreBuf) omBgEntries.push({ binding: 11, resource: { buffer: bondStoreBuf } });
       if (input.usesGeneration) omBgEntries.push({ binding: 15, resource: { buffer: genCounterBuf } });
       const omBindGroup = device.createBindGroup({ label: `agent-om-bg-${input.mappingId}`, layout: omBGL, entries: omBgEntries });
-      omPipelines.set(input.mappingId, { pipeline: omPipeline, bindGroup: omBindGroup, searches: input.code.includes('control.hashValid') });
+      omPipelines.set(input.mappingId, { pipeline: omPipeline, bindGroup: omBindGroup, searches: input.code.includes('control.hashValid'), canFillLists: !!input.canFillLists });
     } catch (e) {
       // eslint-disable-next-line no-console
       console.warn(`[agents/webgpu] OM "${input.mappingId}" pipeline build failed (color pass disabled): ` + ((e as Error)?.message || e));
@@ -5072,17 +5075,7 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
   if (!res) throw new Error('resident pipelines not built');
   const enc = rt.device.createCommandEncoder({ label: 'agent-resident-batch' });
   const total = Math.max(1, highWater);
-  const nBins = hp.nBinsX * hp.nBinsY * hp.nBinsZ;
-  const encodeHash = (): void => {
-    if (!hp.hashValid) return;
-    enc.clearBuffer(res.countsBuf, 0, nBins * 4);
-    const pc = enc.beginComputePass({ label: 'agent-hash-count' });
-    pc.setPipeline(res.countPipeline); pc.setBindGroup(0, res.countBind); dispatchAgents(pc, total); pc.end();
-    const ps = enc.beginComputePass({ label: 'agent-hash-scan' });
-    ps.setPipeline(res.scanPipeline); ps.setBindGroup(0, res.scanBind); ps.dispatchWorkgroups(1); ps.end();
-    const px = enc.beginComputePass({ label: 'agent-hash-scatter' });
-    px.setPipeline(res.scatterPipeline); px.setBindGroup(0, res.scatterBind); dispatchAgents(px, total); px.end();
-  };
+  const encodeHash = (): void => encodeResidentHash(res, enc, total, hp);
   for (let g = 0; g < gens; g++) {
     encodeHash();
     if (rt.forceScatterBuf) enc.clearBuffer(rt.forceScatterBuf);
@@ -5124,10 +5117,26 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
   // the present, so the presented frame carries the OM colours (the resident
   // fast-path fix for OM-coloured models — Particle Life).
   // A MODEL THAT COULD FILL A LIST shows nothing yet: first the worker reads the batch back and looks
-  // whether a list was full. Then it colors and presents from the CPU store, like after single generations.
-  if (rt.listsCanFill) { rt.device.queue.submit([enc.finish()]); return; }
+  // whether a list was full (`showResidentBatch`).
+  if (!rt.listsCanFill) encodeColorsAndPresent(rt, res, enc, highWater, hp);
+  rt.device.queue.submit([enc.finish()]);
+}
+
+/** The bins of where the agents are now, and with them the mirror. */
+function encodeResidentHash(res: NonNullable<AgentWebGPURuntime['resident']>, enc: GPUCommandEncoder, total: number, hp: ResidentHashParams): void {
+  if (!hp.hashValid) return;
+  enc.clearBuffer(res.countsBuf, 0, hp.nBinsX * hp.nBinsY * hp.nBinsZ * 4);
+  const pc = enc.beginComputePass({ label: 'agent-hash-count' });
+  pc.setPipeline(res.countPipeline); pc.setBindGroup(0, res.countBind); dispatchAgents(pc, total); pc.end();
+  const ps = enc.beginComputePass({ label: 'agent-hash-scan' });
+  ps.setPipeline(res.scanPipeline); ps.setBindGroup(0, res.scanBind); ps.dispatchWorkgroups(1); ps.end();
+  const px = enc.beginComputePass({ label: 'agent-hash-scatter' });
+  px.setPipeline(res.scatterPipeline); px.setBindGroup(0, res.scatterBind); dispatchAgents(px, total); px.end();
+}
+
+function encodeColorsAndPresent(rt: AgentWebGPURuntime, res: NonNullable<AgentWebGPURuntime['resident']>, enc: GPUCommandEncoder, highWater: number, hp: ResidentHashParams): void {
   // The bins are of before the last move: a colour that looks for nearby agents needs new ones.
-  if (activeOmOf(rt)?.searches) encodeHash();
+  if (activeOmOf(rt)?.searches) encodeResidentHash(res, enc, Math.max(1, highWater), hp);
   dispatchAgentOMEncode(rt, enc, highWater);
   // A1 direct render: present the FINAL frame in the SAME submit (posCommit ran,
   // so agentF32[x] holds the committed position; the behaviour wrote agentColors).
@@ -5136,7 +5145,16 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
   // clear-first pass would wipe. Reviving E2 for residency therefore needs a
   // composite-aware batch present here, not just flipping the gate back on.
   presentAgentsEncode(rt, enc, highWater);
+}
+
+/** The colors and the picture of a batch that was read back first, because a list could have been full.
+ *  False when the active color could itself fill one: that color is made on the CPU. */
+export function showResidentBatch(rt: AgentWebGPURuntime, highWater: number, hp: ResidentHashParams): boolean {
+  if (!rt.resident || activeOmOf(rt)?.canFillLists) return false;
+  const enc = rt.device.createCommandEncoder({ label: 'agent-resident-show' });
+  encodeColorsAndPresent(rt, rt.resident, enc, highWater, hp);
   rt.device.queue.submit([enc.finish()]);
+  return true;
 }
 
 /** The once-per-FRAME readback for the resident path: pull the f32 SoA + colours

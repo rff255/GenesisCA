@@ -252,6 +252,8 @@ export interface AgentWebGPUOMShader {
   usesAux: boolean;
   /** L2 — this OM colour pass reads Get Generation (binding 15). */
   usesGeneration: boolean;
+  /** This color could fill a list. A color pass has no flag for that, so it is not run on the card. */
+  canFillLists: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -4797,7 +4799,7 @@ export function compileAgentOutputMappingsWebGPU(
       mappingId, code: emit.shaderCode,
       usesBondStore: emit.usesBondStore, usesBondStoreWrite: emit.usesBondStoreWrite,
       usesIndicators: emit.usesIndicators, usesAux: emit.usesAux,
-      usesGeneration: emit.usesGeneration,
+      usesGeneration: emit.usesGeneration, canFillLists: emit.listsCanFill,
     });
   }
   return { omShaders: shaders, omSupported: true, omCanFill };
