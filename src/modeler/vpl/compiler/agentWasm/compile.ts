@@ -62,7 +62,7 @@
 // agent-memory views by the worker each step (an O(nBins + liveCount) copy); the
 // hash DIMENSIONS (valid flag + nBins + binSize per axis) ride the behaviour ARG
 // list (so they need no per-step memory write). `getNearbyAgents` queries the
-// in-memory hash via the SAME 3×3[×3] stencil + torus wrap the JS emit uses.
+// in-memory hash by the SAME walk the JS emit uses (../agentHashWalk.ts).
 // ===========================================================================
 
 import type { GraphNode, GraphEdge, CAModel } from '../../../../model/types';
@@ -127,6 +127,7 @@ import { engineIndicators } from '../graphScans';
 import { withStep } from '../emptyStep';
 import { collapseReroutes } from '../rerouteCollapse';
 import { listsBehind, makeProducesArray } from '../arrayRelay';
+import { HASH_PAD_F64, tracksMoves } from '../agentHashWalk';
 import { expandMultiAttrs } from '../multiAttrExpand';
 import { markModelAttrWrites } from '../modelAttrWrites';
 import { expandForceToAgents } from '../forceToAgentsExpand';
@@ -425,6 +426,9 @@ interface AgentWasmCtx {
    *  for an unused local, so the usage gate is what keeps a model without a verb
    *  byte-identical. */
   bondReqCursorLocal: number;
+  /** f64 local: the largest move of an agent since the bins were made (`_moved` in JS,
+   *  ../agentHashWalk.ts). -1, and never allocated, unless this behavior moves AND searches. */
+  movedLocal: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -3229,6 +3233,7 @@ function compileFlowNode(ctx: AgentWasmCtx, nodeId: string): void {
         pushF64ElemAddr(em, ctx.layout.f64['x']!, aLocal); pushValueInputF64(ctx, node, 'x', 0); em.f64Store();
         pushF64ElemAddr(em, ctx.layout.f64['y']!, aLocal); pushValueInputF64(ctx, node, 'y', 0); em.f64Store();
         if (ctx.is3d) { pushF64ElemAddr(em, ctx.layout.f64['z']!, aLocal); pushValueInputF64(ctx, node, 'z', 0); em.f64Store(); }
+        if (ctx.movedLocal >= 0) emitNoteMove(ctx, aLocal);
       });
       compileFlowChain(ctx, node.id, 'next');
       break;
@@ -4250,7 +4255,7 @@ function forceAddAt(ctx: AgentWasmCtx, regionOffset: number, aLocal: number, pus
 /** Compile getNearbyAgents (the source feeding this forEach's `array`) — fills the
  *  node's scratch slot with matched ids; returns `{ baseLocal, lenLocal }` (i32
  *  byte-address base + element count). Mirrors GetNearbyAgentsNode's JS emit (the
- *  3×3[×3] hash stencil + torus wrap + the all-pairs fallback). */
+ *  walk over the bins in reach + the all-pairs fallback). */
 function emitNearbyFill(ctx: AgentWasmCtx, naNode: GraphNode): { baseLocal: number; lenLocal: number } {
   const em = ctx.em;
   const L = ctx.layout;
@@ -4359,10 +4364,10 @@ function emitNearbyFill(ctx: AgentWasmCtx, naNode: GraphNode): { baseLocal: numb
     });
   };
 
-  // if (_hashValid) { 3x3[x3] bin stencil } else { all-pairs }
+  // if (_hashValid) { the bins in reach } else { all-pairs }
   em.localGet(ctx.hashValidLocal);
   em.ifThenElse(
-    () => emitHashStencil(ctx, test, xiL, yiL, ziL),
+    () => emitHashStencil(ctx, test, xiL, yiL, ziL, r2L),
     () => emitAllPairs(ctx, test),
   );
   return { baseLocal, lenLocal };
@@ -4515,7 +4520,7 @@ function emitSenseHemifieldGather(ctx: AgentWasmCtx, node: GraphNode): void {
 
   em.localGet(ctx.hashValidLocal);
   em.ifThenElse(
-    () => emitHashStencil(ctx, test, xiL, yiL, ziL),
+    () => emitHashStencil(ctx, test, xiL, yiL, ziL, r2L),
     () => emitAllPairs(ctx, test),
   );
 
@@ -4547,105 +4552,181 @@ function emitSenseHemifieldArray(ctx: AgentWasmCtx, node: GraphNode, portId: str
   return allocScratch(ctx, lenL, 0, 4, false);
 }
 
-/** The 3×3[×3] hash-bin stencil over the in-memory binStart/binAgents, torus-
- *  wrapped exactly like the JS emit. Calls `test(jLocal)` for each candidate. */
-function emitHashStencil(ctx: AgentWasmCtx, test: (jL: number) => void, xiL: number, yiL: number, ziL: number): void {
+/** Where every agent was when the bins were made (`moveTrackingDecl` in ../agentHashWalk.ts). It is
+ *  kept in xNext/yNext[/zNext]: nothing reads them during a behavior, and the force pass writes all
+ *  of them before the positions are committed. */
+const MOVE_AXES: ReadonlyArray<{ now: string; from: string }> = [
+  { now: 'x', from: 'xNext' }, { now: 'y', from: 'yNext' }, { now: 'z', from: 'zNext' },
+];
+function emitMoveTracking(ctx: AgentWasmCtx): void {
+  const em = ctx.em;
+  ctx.movedLocal = em.allocLocal(F64);
+  em.f64Const(0); em.localSet(ctx.movedLocal);
+  const iL = em.allocLocal(I32); em.i32Const(0); em.localSet(iL);
+  em.block(() => {
+    em.loop(() => {
+      em.localGet(iL); em.localGet(ctx.highWaterLocal); em.op(OP_I32_GE_S); em.brIf(1);
+      for (const { now, from } of MOVE_AXES.slice(0, ctx.is3d ? 3 : 2)) {
+        pushF64ElemAddr(em, ctx.layout.f64[from]!, iL); pushF64Elem(em, ctx.layout.f64[now]!, iL); em.f64Store();
+      }
+      em.localGet(iL); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(iL);
+      em.br(0);
+    });
+  });
+}
+
+/** After agent `aL` got a new place: `_noteMove` of ../agentHashWalk.ts, for each axis. */
+function emitNoteMove(ctx: AgentWasmCtx, aL: number): void {
+  const em = ctx.em;
+  const sizes = [ctx.fieldWLocal, ctx.fieldHLocal, ctx.fieldDLocal];
+  em.localGet(aL); em.localGet(ctx.highWaterLocal); em.op(OP_I32_LT_S);
+  em.ifThen(() => {
+    em.localGet(aL); em.i32Const(ctx.layout.u8['alive']!); em.op(OP_I32_ADD); em.i32Load8U();
+    em.ifThen(() => MOVE_AXES.slice(0, ctx.is3d ? 3 : 2).forEach(({ now, from }, k) => {
+      const dL = em.allocLocal(F64), sizeL = sizes[k]!;
+      pushF64Elem(em, ctx.layout.f64[now]!, aL); pushF64Elem(em, ctx.layout.f64[from]!, aL); em.op(OP_F64_SUB); em.op(OP_F64_ABS); em.localSet(dL);
+      em.localGet(ctx.fieldTorusLocal);
+      em.ifThen(() => {
+        em.localGet(dL); em.localGet(dL); em.localGet(sizeL); em.op(OP_F64_DIV); em.f64Const(0.5); em.op(OP_F64_ADD); em.op(OP_F64_FLOOR);
+        em.localGet(sizeL); em.op(OP_F64_MUL); em.op(OP_F64_SUB); em.op(OP_F64_ABS); em.localSet(dL);
+      });
+      em.localGet(dL); em.localGet(ctx.movedLocal); em.op(OP_F64_LE); em.op(OP_I32_EQZ);
+      em.ifThen(() => {
+        em.localGet(dL); em.f64Const(Infinity); em.localGet(dL); em.f64Const(0); em.op(OP_F64_GE); em.op(OP_SELECT); em.localSet(ctx.movedLocal);
+      });
+    }));
+  });
+}
+
+/** The bins in reach of this agent, over the in-memory binStart/binAgents. Calls `test(jLocal)`
+ *  for each agent in them. The rule and why it is right for every radius: ../agentHashWalk.ts.
+ *  The same operations in the same order as `hashWalkJs`, so both engines visit the same bins
+ *  in the same order. */
+function emitHashStencil(ctx: AgentWasmCtx, test: (jL: number) => void, xiL: number, yiL: number, ziL: number, r2L: number): void {
   const em = ctx.em;
   const L = ctx.layout;
   const binStartOff = L.hashBinStartOffset, binAgentsOff = L.hashBinAgentsOffset;
-  // bx = clamp(((xi-originX)/binSizeX)|0, 0, nBinsX-1); same for by[,bz].
-  const clampBin = (coordL: number, originL: number, sizeL: number, nBinsL: number): number => {
-    const b = em.allocLocal(I32);
-    em.localGet(coordL); em.localGet(originL); em.op(OP_F64_SUB); em.localGet(sizeL); em.op(OP_F64_DIV); em.f64ToI32(); em.localSet(b);
-    // if (b < 0) b = 0
-    em.localGet(b); em.i32Const(0); em.op(OP_I32_LT_S);
-    em.ifThenElse(
-      () => { em.i32Const(0); em.localSet(b); },
-      () => {
-        // else if (b >= nBins) b = nBins-1
-        em.localGet(b); em.localGet(nBinsL); em.op(OP_I32_GE_S);
-        em.ifThen(() => { em.localGet(nBinsL); em.i32Const(1); em.op(OP_I32_SUB); em.localSet(b); });
-      },
-    );
-    return b;
-  };
-  const bx = clampBin(xiL, ctx.originXLocal, ctx.binSizeXLocal, ctx.nBinsXLocal);
-  const by = clampBin(yiL, ctx.originYLocal, ctx.binSizeYLocal, ctx.nBinsYLocal);
-  const bz = ctx.is3d ? clampBin(ziL, ctx.originZLocal, ctx.binSizeZLocal, ctx.nBinsZLocal) : -1;
 
-  // wrapped neighbour-bin coordinate: torus → ((nb % n) + n) % n; else range-check.
-  // We loop ddz (3D) / ddy / ddx in [-1,1].
-  const ezL = em.allocLocal(I32), eyL = em.allocLocal(I32), exL = em.allocLocal(I32);
+  // reach = sqrt(r2), 0 for a radius that is not a number; plus the largest move so far.
+  const reachL = em.allocLocal(F64);
+  em.localGet(r2L); em.op(OP_F64_SQRT); em.localTee(reachL); em.f64Const(0); em.op(OP_F64_GE); em.op(OP_I32_EQZ);
+  em.ifThen(() => { em.f64Const(0); em.localSet(reachL); });
+  if (ctx.movedLocal >= 0) { em.localGet(reachL); em.localGet(ctx.movedLocal); em.op(OP_F64_ADD); em.localSet(reachL); }
 
-  const innerBody = () => {
-    // nbx = bx + ex; nby = by + ey; nbz = bz + ez (3D)
-    const nbx = em.allocLocal(I32), nby = em.allocLocal(I32);
-    em.localGet(bx); em.localGet(exL); em.op(OP_I32_ADD); em.localSet(nbx);
-    em.localGet(by); em.localGet(eyL); em.op(OP_I32_ADD); em.localSet(nby);
-    let nbz = -1;
-    if (ctx.is3d) { nbz = em.allocLocal(I32); em.localGet(bz); em.localGet(ezL); em.op(OP_I32_ADD); em.localSet(nbz); }
-    // skipFlag (i32): 1 ⇒ this neighbour bin is out of range (non-torus); skip.
-    const skipL = em.allocLocal(I32); em.i32Const(0); em.localSet(skipL);
+  /** first and last bin of one axis, as i32 locals. */
+  const axis = (pL: number, originL: number, sizeL: number, nBinsL: number): [number, number] => {
+    const nL = em.allocLocal(F64), padL = em.allocLocal(F64), loL = em.allocLocal(F64), hiL = em.allocLocal(F64);
+    em.localGet(nBinsL); em.op(OP_F64_CONVERT_I32_S); em.localSet(nL);
+    // pad = reach + (reach + |p| + n*size) * HASH_PAD_F64
+    em.localGet(reachL);
+    em.localGet(reachL); em.localGet(pL); em.op(OP_F64_ABS); em.op(OP_F64_ADD);
+    em.localGet(nL); em.localGet(sizeL); em.op(OP_F64_MUL); em.op(OP_F64_ADD);
+    em.f64Const(HASH_PAD_F64); em.op(OP_F64_MUL); em.op(OP_F64_ADD); em.localSet(padL);
+    // lo = floor((p - pad - origin) / size), hi = floor((p + pad - origin) / size)
+    const edge = (op: Uint8Array, outL: number) => {
+      em.localGet(pL); em.localGet(padL); em.op(op); em.localGet(originL); em.op(OP_F64_SUB);
+      em.localGet(sizeL); em.op(OP_F64_DIV); em.op(OP_F64_FLOOR); em.localSet(outL);
+    };
+    edge(OP_F64_SUB, loL); edge(OP_F64_ADD, hiL);
     em.localGet(ctx.fieldTorusLocal);
     em.ifThenElse(
       () => {
-        wrapMod(em, nbx, ctx.nBinsXLocal);
-        wrapMod(em, nby, ctx.nBinsYLocal);
-        if (ctx.is3d && nbz >= 0) wrapMod(em, nbz, ctx.nBinsZLocal);
-      },
-      () => {
-        // if (nbx<0||nbx>=nx||nby<0||nby>=ny[||nbz...]) skip=1
-        rangeBad(em, nbx, ctx.nBinsXLocal, skipL);
-        rangeBad(em, nby, ctx.nBinsYLocal, skipL);
-        if (ctx.is3d && nbz >= 0) rangeBad(em, nbz, ctx.nBinsZLocal, skipL);
-      },
-    );
-    em.localGet(skipL); em.op(OP_I32_EQZ);
-    em.ifThen(() => {
-      // b = is3d ? (nbz*nBinsY + nby)*nBinsX + nbx : nby*nBinsX + nbx
-      const bIdx = em.allocLocal(I32);
-      if (ctx.is3d && nbz >= 0) {
-        em.localGet(nbz); em.localGet(ctx.nBinsYLocal); em.op(OP_I32_MUL); em.localGet(nby); em.op(OP_I32_ADD);
-        em.localGet(ctx.nBinsXLocal); em.op(OP_I32_MUL); em.localGet(nbx); em.op(OP_I32_ADD); em.localSet(bIdx);
-      } else {
-        em.localGet(nby); em.localGet(ctx.nBinsXLocal); em.op(OP_I32_MUL); em.localGet(nbx); em.op(OP_I32_ADD); em.localSet(bIdx);
-      }
-      // p = binStart[b]; end = binStart[b+1]; for (; p<end; p++) { j = binAgents[p]; test(j) }
-      const pL = em.allocLocal(I32), endL = em.allocLocal(I32);
-      // p = binStart[b] : load i32 at binStartOff + b*4
-      em.localGet(bIdx); em.i32Const(4); em.op(OP_I32_MUL); em.i32Const(binStartOff); em.op(OP_I32_ADD); em.i32Load(); em.localSet(pL);
-      em.localGet(bIdx); em.i32Const(1); em.op(OP_I32_ADD); em.i32Const(4); em.op(OP_I32_MUL); em.i32Const(binStartOff); em.op(OP_I32_ADD); em.i32Load(); em.localSet(endL);
-      em.block(() => {
-        em.loop(() => {
-          em.localGet(pL); em.localGet(endL); em.op(OP_I32_GE_S); em.brIf(1);
-          const jL = em.allocLocal(I32);
-          em.localGet(pL); em.i32Const(4); em.op(OP_I32_MUL); em.i32Const(binAgentsOff); em.op(OP_I32_ADD); em.i32Load(); em.localSet(jL);
-          test(jL);
-          em.localGet(pL); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(pL);
-          em.br(0);
+        const cL = em.allocLocal(F64);
+        em.localGet(hiL); em.localGet(loL); em.op(OP_F64_SUB); em.localTee(cL);
+        em.localGet(nL); em.op(OP_F64_LT); em.op(OP_I32_EQZ);
+        em.ifThen(() => {
+          em.localGet(pL); em.localGet(originL); em.op(OP_F64_SUB); em.localGet(sizeL); em.op(OP_F64_DIV); em.op(OP_F64_FLOOR);
+          em.localGet(nBinsL); em.i32Const(1); em.op(OP_I32_SUB); em.i32Const(1); em.op(OP_I32_SHR_U); em.op(OP_F64_CONVERT_I32_S);
+          em.op(OP_F64_SUB); em.localSet(loL);
+          em.localGet(nL); em.f64Const(1); em.op(OP_F64_SUB); em.localSet(cL);
         });
-      });
-    });
+        wrapBinF64(em, loL, nL);
+        em.localGet(loL); em.localGet(cL); em.op(OP_F64_ADD); em.localSet(hiL);
+      },
+      () => { for (const vL of [loL, hiL]) limitBinF64(em, vL, nL, vL === hiL); },
+    );
+    const a = em.allocLocal(I32), b = em.allocLocal(I32);
+    em.localGet(loL); em.op(OP_I32_TRUNC_SAT_F64_S); em.localSet(a);
+    em.localGet(hiL); em.op(OP_I32_TRUNC_SAT_F64_S); em.localSet(b);
+    return [a, b];
   };
+  const [x0, x1] = axis(xiL, ctx.originXLocal, ctx.binSizeXLocal, ctx.nBinsXLocal);
+  const [y0, y1] = axis(yiL, ctx.originYLocal, ctx.binSizeYLocal, ctx.nBinsYLocal);
+  const [z0, z1] = ctx.is3d ? axis(ziL, ctx.originZLocal, ctx.binSizeZLocal, ctx.nBinsZLocal) : [-1, -1];
 
-  // for ez in [-1,1] (3D) { for ey { for ex { innerBody } } }
-  const ddLoop = (varL: number, body: () => void) => {
-    em.i32Const(-1); em.localSet(varL);
+  /** for (e = from; e <= to; e++) body(e < n ? e : e - n) */
+  const loop = (fromL: number, toL: number, nBinsL: number, body: (binL: number) => void) => {
+    const eL = em.allocLocal(I32), binL = em.allocLocal(I32);
+    em.localGet(fromL); em.localSet(eL);
     em.block(() => {
       em.loop(() => {
-        em.localGet(varL); em.i32Const(1); em.op(OP_I32_GT_S); em.brIf(1);
-        body();
-        em.localGet(varL); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(varL);
+        em.localGet(eL); em.localGet(toL); em.op(OP_I32_GT_S); em.brIf(1);
+        em.localGet(eL); em.localGet(eL); em.localGet(nBinsL); em.op(OP_I32_SUB);
+        em.localGet(eL); em.localGet(nBinsL); em.op(OP_I32_LT_S); em.op(OP_SELECT); em.localSet(binL);
+        body(binL);
+        em.localGet(eL); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(eL);
         em.br(0);
       });
     });
   };
-  if (ctx.is3d) {
-    ddLoop(ezL, () => ddLoop(eyL, () => ddLoop(exL, innerBody)));
-  } else {
-    em.i32Const(0); em.localSet(ezL); // ez fixed 0 in 2D (innerBody ignores it)
-    ddLoop(eyL, () => ddLoop(exL, innerBody));
-  }
+  const visit = (nbx: number, nby: number, nbz: number) => {
+    // b = is3d ? (nbz*nBinsY + nby)*nBinsX + nbx : nby*nBinsX + nbx
+    const bIdx = em.allocLocal(I32), pL = em.allocLocal(I32), endL = em.allocLocal(I32);
+    if (nbz >= 0) { em.localGet(nbz); em.localGet(ctx.nBinsYLocal); em.op(OP_I32_MUL); em.localGet(nby); em.op(OP_I32_ADD); }
+    else em.localGet(nby);
+    em.localGet(ctx.nBinsXLocal); em.op(OP_I32_MUL); em.localGet(nbx); em.op(OP_I32_ADD); em.localSet(bIdx);
+    // p = binStart[b]; end = binStart[b+1]; for (; p<end; p++) { j = binAgents[p]; test(j) }
+    em.localGet(bIdx); em.i32Const(4); em.op(OP_I32_MUL); em.i32Const(binStartOff); em.op(OP_I32_ADD); em.i32Load(); em.localSet(pL);
+    em.localGet(bIdx); em.i32Const(1); em.op(OP_I32_ADD); em.i32Const(4); em.op(OP_I32_MUL); em.i32Const(binStartOff); em.op(OP_I32_ADD); em.i32Load(); em.localSet(endL);
+    em.block(() => {
+      em.loop(() => {
+        em.localGet(pL); em.localGet(endL); em.op(OP_I32_GE_S); em.brIf(1);
+        const jL = em.allocLocal(I32);
+        em.localGet(pL); em.i32Const(4); em.op(OP_I32_MUL); em.i32Const(binAgentsOff); em.op(OP_I32_ADD); em.i32Load(); em.localSet(jL);
+        test(jL);
+        em.localGet(pL); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(pL);
+        em.br(0);
+      });
+    });
+  };
+  const rows = (nbz: number) => loop(y0, y1, ctx.nBinsYLocal, nby => loop(x0, x1, ctx.nBinsXLocal, nbx => visit(nbx, nby, nbz)));
+  if (ctx.is3d) loop(z0, z1, ctx.nBinsZLocal, rows); else rows(-1);
+}
+
+/** v, a whole number in f64, → v - floor(v/n)*n, and 0 for what cannot be wrapped (not a number,
+ *  infinite). The same operations as `hashBinOf` (engine/hashBin.ts) and `hashWalkJs`. */
+function wrapBinF64(em: WasmEmitter, vL: number, nL: number): void {
+  em.localGet(vL); em.localGet(vL); em.localGet(nL); em.op(OP_F64_DIV); em.op(OP_F64_FLOOR); em.localGet(nL); em.op(OP_F64_MUL);
+  em.op(OP_F64_SUB); em.localSet(vL);
+  em.localGet(vL); em.f64Const(0); em.op(OP_F64_GE); em.localGet(vL); em.localGet(nL); em.op(OP_F64_LT); em.op(OP_I32_AND); em.op(OP_I32_EQZ);
+  em.ifThen(() => { em.f64Const(0); em.localSet(vL); });
+}
+
+/** v limited to [0, n-1]. Not a number gives 0, or n-1 when `up`. */
+function limitBinF64(em: WasmEmitter, vL: number, nL: number, up: boolean): void {
+  const low = () => { em.f64Const(0); em.localSet(vL); };
+  const high = () => { em.localGet(nL); em.f64Const(1); em.op(OP_F64_SUB); em.localSet(vL); };
+  const above0 = () => { em.localGet(vL); em.f64Const(0); em.op(OP_F64_GT); em.op(OP_I32_EQZ); };
+  const belowN = () => { em.localGet(vL); em.localGet(nL); em.op(OP_F64_LT); em.op(OP_I32_EQZ); };
+  if (up) { belowN(); em.ifThenElse(high, () => { above0(); em.ifThen(low); }); }
+  else { above0(); em.ifThenElse(low, () => { belowN(); em.ifThen(high); }); }
+}
+
+/** The bin an agent stands in: `hashBinOf((p - origin) / size, n, torus)` (engine/hashBin.ts),
+ *  which is what the index was made with. */
+function emitBinOf(em: WasmEmitter, pL: number, originL: number, sizeL: number, nBinsL: number, torusL: number, outL: number): void {
+  const qL = em.allocLocal(F64), nL = em.allocLocal(F64);
+  em.localGet(pL); em.localGet(originL); em.op(OP_F64_SUB); em.localGet(sizeL); em.op(OP_F64_DIV); em.localSet(qL);
+  em.localGet(nBinsL); em.op(OP_F64_CONVERT_I32_S); em.localSet(nL);
+  em.localGet(qL); em.f64Const(0); em.op(OP_F64_GE); em.localGet(qL); em.localGet(nL); em.op(OP_F64_LT); em.op(OP_I32_AND); em.op(OP_I32_EQZ);
+  em.ifThen(() => {
+    em.localGet(torusL);
+    em.ifThenElse(
+      () => { em.localGet(qL); em.op(OP_F64_FLOOR); em.localSet(qL); wrapBinF64(em, qL, nL); },
+      () => limitBinF64(em, qL, nL, false),
+    );
+  });
+  em.localGet(qL); em.op(OP_I32_TRUNC_SAT_F64_S); em.localSet(outL);
 }
 
 /** `n = ((n % m) + m) % m` (positive modulo) in place on i32 local n. */
@@ -5395,10 +5476,10 @@ function emitForcePass(
   // --- the 3×3(×3) hash stencil over the in-memory binStart/binAgents ---
   function emitForceStencil(): void {
     const binStartOff = L.hashBinStartOffset, binAgentsOff = L.hashBinAgentsOffset;
-    // bx = clamp(((xi-originX)/binSizeX)|0, 0, nBinsX-1); same by[,bz]
-    clampToBin(xi, P.originX, P.binSizeX, P.nBinsX, bx);
-    clampToBin(yi, P.originY, P.binSizeY, P.nBinsY, by);
-    if (is3d) clampToBin(zi, P.originZ, P.binSizeZ, P.nBinsZ, bz); else { em.i32Const(0); em.localSet(bz); }
+    // the agent's own bin on each axis, as the index sorted it
+    emitBinOf(em, xi, P.originX, P.binSizeX, P.nBinsX, P.torus, bx);
+    emitBinOf(em, yi, P.originY, P.binSizeY, P.nBinsY, P.torus, by);
+    if (is3d) emitBinOf(em, zi, P.originZ, P.binSizeZ, P.nBinsZ, P.torus, bz); else { em.i32Const(0); em.localSet(bz); }
 
     const innerBin = () => {
       // nbx = bx+ddx; nby = by+ddy; [nbz = bz+ddz]
@@ -5451,18 +5532,6 @@ function emitForcePass(
   }
 
   // bIdx-out: store clamp((coord/size)|0, 0, n-1) into outLocal.
-  function clampToBin(coordL: number, originL: number, sizeL: number, nL: number, outLocal: number): void {
-    em.localGet(coordL); em.localGet(originL); em.op(OP_F64_SUB); em.localGet(sizeL); em.op(OP_F64_DIV); em.f64ToI32(); em.localSet(outLocal);
-    em.localGet(outLocal); em.i32Const(0); em.op(OP_I32_LT_S);
-    em.ifThenElse(
-      () => { em.i32Const(0); em.localSet(outLocal); },
-      () => {
-        em.localGet(outLocal); em.localGet(nL); em.op(OP_I32_GE_S);
-        em.ifThen(() => { em.localGet(nL); em.i32Const(1); em.op(OP_I32_SUB); em.localSet(outLocal); });
-      },
-    );
-  }
-
   // --- C10 / P11a — the GLOBAL (Barnes–Hut) charge traversal ------------------
   // A line-for-line mirror of the JS block in `runAgentStep`, including the
   // accumulate-unscaled-then-multiply-by-k order, so the two are f64 bit-identical.
@@ -5974,6 +6043,7 @@ export function compileAgentGraphWasm(
     drawsBefore: new Map<string, string[]>(),
     drawn: new Set<string>(),
     bondReqCursorLocal: -1,
+    movedLocal: -1,
   };
 
   // One scratch slot per getNearbyAgents / getAgentsInView (reachable only), in order —
@@ -6085,6 +6155,8 @@ export function compileAgentGraphWasm(
     const scratchBaseLocal = em.allocLocal(I32); em.localGet(ctx.scratchTopLocal); em.localSet(scratchBaseLocal);
     const idxLocal = em.allocLocal(I32);
     ctx.idxLocal = idxLocal;
+
+    if (tracksMoves([...adj.nodeMap.values()])) emitMoveTracking(ctx);
 
     // for (idx = 0; idx < highWater; idx++) { if (alive[idx]==0) continue; <body> }
     em.i32Const(0); em.localSet(idxLocal);

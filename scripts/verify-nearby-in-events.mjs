@@ -8,7 +8,8 @@
 //   Get Nearby Agents, Get Agents In View, Sense Hemifield and Neighbor Density with a Radius,
 //   run by the simulation worker itself, compared with a plain loop over all agents: JS and
 //   WASM, synchronous and asynchronous, 2D and 3D, torus and bounded; events that leave the
-//   agents where they are, that move them, and that make new ones.
+//   agents where they are, that move them, and that make new ones. (Every radius with every size
+//   of the bins: verify-neighbor-search.mjs.)
 //   Each control breaks the shipped source and must make the test fail.
 //
 // Run from the repo root:  node scripts/verify-nearby-in-events.mjs
@@ -186,7 +187,6 @@ const CONTROLS = [
   breaks('painting uses the index of the step', 'Input Mapping', WORKER, "  if (im.nearby === 'hash' && targets.length > 0) indexAgentsNow(s);\n", ''),
   breaks('an event that moves agents trusts the index', 'Input Mapping', WORKER, '/_agentX\\[\\w+\\] = |_agentAddToWorld\\(/', '/_agentAddToWorld\\(/'),
   breaks('an event that creates agents trusts the index', 'Input Mapping', WORKER, '/_agentX\\[\\w+\\] = |_agentAddToWorld\\(/', '/_agentX\\[\\w+\\] = /'),
-  breaks('the bins are smaller than the radius', 'Input Mapping', WORKER, "indexAgentsNow(s: AgentStore): void {\n  currentAgentHash = buildSpatialHash(s, Math.max(1e-3, agentBinEdges(s).binEdge)", "indexAgentsNow(s: AgentStore): void {\n  currentAgentHash = buildSpatialHash(s, 1"),
   breaks('the index has no third dimension', 'Division Event', ABI, '...(is3d ? HASH_FIELDS_3D : [])', ''),
 ];
 

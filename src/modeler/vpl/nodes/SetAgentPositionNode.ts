@@ -1,5 +1,6 @@
 import type { NodeTypeDef } from '../types';
 import { agentRootRelaxesGuard } from '../types';
+import { noteMoveJs } from '../compiler/agentHashWalk';
 import { is3dModelLike } from '../compiler/niCodec';
 
 /** Set Agent Position — set an agent's position by id (Generic Agent Platform).
@@ -34,6 +35,6 @@ export const SetAgentPositionNode: NodeTypeDef = {
       ? `__sp >= 0 && __sp < _agentMaxAgents`
       : `__sp >= 0 && __sp < highWater && _alive[__sp]`;
     const zWrite = ctx?.is3d ? ` _agentZ[__sp] = ${inputs['z'] || '0'};` : '';
-    return `{ const __sp = ${id}; if (${guard}) { _agentX[__sp] = ${inputs['x'] || '0'}; _agentY[__sp] = ${inputs['y'] || '0'};${zWrite} } }\n`;
+    return `{ const __sp = ${id}; if (${guard}) { _agentX[__sp] = ${inputs['x'] || '0'}; _agentY[__sp] = ${inputs['y'] || '0'};${zWrite}${ctx?.tracksMoves ? noteMoveJs('__sp', !!ctx.is3d) : ''} } }\n`;
   },
 };

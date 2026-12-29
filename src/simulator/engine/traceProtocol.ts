@@ -236,13 +236,11 @@ export interface ClearTraceMsg { type: 'clearTrace' }
  *                     cells' step, changes an indicator that this rule reads
  *  - `periodicEvents` an event of this generation changes the board after the trace
  *                     point, or by chance (model attributes alone are foretold)
- *  - `staleAgentHash` a spatial-hash query against a hash built for an earlier
- *                     generation (the agents have moved since it was binned)
  *  - `rng`            the sandbox draws from its own per-(element, generation)
  *                     stream, so the draws differ from the real run's (D1)
  */
 export type TraceApproximateTerm =
-  | 'asyncCells' | 'asyncAgents' | 'indicators' | 'agentIndicators' | 'agentField' | 'periodicEvents' | 'staleAgentHash' | 'rng';
+  | 'asyncCells' | 'asyncAgents' | 'indicators' | 'agentIndicators' | 'agentField' | 'periodicEvents' | 'rng';
 
 /** One traced root. `events` / `writes` are `traceRunner.ts`'s own types — the
  *  reply is a plain structured-clonable object (no typed arrays, no transfers:

@@ -52,6 +52,7 @@ import { engineIndicators } from '../graphScans';
 import { withStep } from '../emptyStep';
 import { collapseReroutes } from '../rerouteCollapse';
 import { listsBehind, makeProducesArray } from '../arrayRelay';
+import { hashRangeWgsl } from './hashBin';
 import { expandMultiAttrs } from '../multiAttrExpand';
 import { markModelAttrWrites } from '../modelAttrWrites';
 import { expandForceToAgents } from '../forceToAgentsExpand';
@@ -3261,7 +3262,7 @@ function emitSetAgentSprite(ctx: AgentWgpuCtx, node: GraphNode): void {
 // getNearbyAgents fills a per-thread `var<function> array<i32, min(maxAgents,
 // AGENT_GPU_ARRAY_CAP)>` with
 // the matched agent ids + a length local, queried against the in-buffer CSR hash
-// (3×3 bin stencil + torus wrap) with an all-pairs fallback. forEachInArray loops
+// (the bins in reach, ../agentHashWalk.ts) with an all-pairs fallback. forEachInArray loops
 // it. Mirrors GetNearbyAgentsNode's JS emit exactly (2D Boids subset).
 // ---------------------------------------------------------------------------
 
@@ -3272,9 +3273,10 @@ function emitNearbyFill(ctx: AgentWgpuCtx, naNode: GraphNode): AgentArrayRef {
   const { arrName } = arraySlotName(ctx, naNode.id); // the per-thread var array (declared at fn top)
   const lenName = fresh(ctx, 'naLen');
   const r2 = fresh(ctx, 'naR2'), xi = fresh(ctx, 'naXi'), yi = fresh(ctx, 'naYi'), zi = fresh(ctx, 'naZi');
-  const qr = castTo(resolveValueInput(ctx, naNode, 'radius', 5), 'f32');
+  const qr = fresh(ctx, 'naQr');
+  ctx.lines.push(`  let ${qr}: f32 = ${castTo(resolveValueInput(ctx, naNode, 'radius', 5), 'f32')};`);
   ctx.lines.push(`  var ${lenName}: i32 = 0;`);
-  ctx.lines.push(`  let ${r2}: f32 = (${qr}) * (${qr});`);
+  ctx.lines.push(`  let ${r2}: f32 = ${qr} * ${qr};`);
   ctx.lines.push(`  let ${xi}: f32 = ${f32At(ctx, 'x', 'idx')};`);
   ctx.lines.push(`  let ${yi}: f32 = ${f32At(ctx, 'y', 'idx')};`);
   if (is3d) ctx.lines.push(`  let ${zi}: f32 = ${f32At(ctx, 'z', 'idx')};`);
@@ -3340,7 +3342,7 @@ function emitNearbyFill(ctx: AgentWgpuCtx, naNode: GraphNode): AgentArrayRef {
   };
 
   ctx.lines.push(`  if (control.hashValid != 0u) {`);
-  emitHashStencil(ctx, test, xi, yi, zi);
+  emitHashStencil(ctx, test, xi, yi, zi, qr);
   ctx.lines.push(`  } else {`);
   emitAllPairs(ctx, test);
   ctx.lines.push(`  }`);
@@ -3373,8 +3375,9 @@ function emitSenseHemifieldGather(ctx: AgentWgpuCtx, node: GraphNode): void {
   const left = fresh(ctx, 'shL'), right = fresh(ctx, 'shR'), cr = fresh(ctx, 'shCr');
   ctx.lines.push(`  var ${left}: i32 = 0; var ${right}: i32 = 0;`);
   const r2 = fresh(ctx, 'shR2'), xi = fresh(ctx, 'shXi'), yi = fresh(ctx, 'shYi'), zi = fresh(ctx, 'shZi');
-  const qr = castTo(resolveValueInput(ctx, node, 'radius', 5), 'f32');
-  ctx.lines.push(`  let ${r2}: f32 = (${qr}) * (${qr});`);
+  const qr = fresh(ctx, 'shQr');
+  ctx.lines.push(`  let ${qr}: f32 = ${castTo(resolveValueInput(ctx, node, 'radius', 5), 'f32')};`);
+  ctx.lines.push(`  let ${r2}: f32 = ${qr} * ${qr};`);
   ctx.lines.push(`  let ${xi}: f32 = ${f32At(ctx, 'x', 'idx')};`);
   ctx.lines.push(`  let ${yi}: f32 = ${f32At(ctx, 'y', 'idx')};`);
   if (is3d) ctx.lines.push(`  let ${zi}: f32 = ${f32At(ctx, 'z', 'idx')};`);
@@ -3438,7 +3441,7 @@ function emitSenseHemifieldGather(ctx: AgentWgpuCtx, node: GraphNode): void {
   };
 
   ctx.lines.push(`  if (control.hashValid != 0u) {`);
-  emitHashStencil(ctx, test, xi, yi, zi);
+  emitHashStencil(ctx, test, xi, yi, zi, qr);
   ctx.lines.push(`  } else {`);
   emitAllPairs(ctx, test);
   ctx.lines.push(`  }`);
@@ -3478,51 +3481,43 @@ function emitSenseHemifieldArray(ctx: AgentWgpuCtx, node: GraphNode, portId: str
   return ref;
 }
 
-/** The 3×3 (2D) / 3×3×3 (3D) hash-bin stencil over the in-buffer binStart/binAgents
- *  (CSR), torus-wrapped like the JS/WASM emit. Calls `test(jExpr)` per candidate.
- *  The 3D bin index is `(nbz·nBinsY + nby)·nBinsX + nbx`. */
-function emitHashStencil(ctx: AgentWgpuCtx, test: (jExpr: string) => void, xi: string, yi: string, zi: string): void {
+/** The bins in reach of this agent, over the in-buffer binStart/binAgents (CSR). Calls
+ *  `test(jExpr)` for each agent in them. The rule and why it is right for every radius:
+ *  ../agentHashWalk.ts. `radius` is the expression of the radius, not its square. */
+function emitHashStencil(ctx: AgentWgpuCtx, test: (jExpr: string) => void, xi: string, yi: string, zi: string, radius: string): void {
   const is3d = ctx.is3d;
   const bsBase = ctx.layout.hashBinStartBase;
   const baBase = ctx.layout.hashBinAgentsBase;
   const binStartAt = (e: string) => bsBase === 0 ? `hashBins[${e}]` : `hashBins[${bsBase}u + ${e}]`;
   const binAgentsAt = (e: string) => baBase === 0 ? `hashBins[${e}]` : `hashBins[${baBase}u + ${e}]`;
-  const bx = fresh(ctx, 'naBx'), by = fresh(ctx, 'naBy'), bz = fresh(ctx, 'naBz');
-  ctx.lines.push(`  var ${bx}: i32 = i32((${xi} - control.originX) / control.binSizeX);`);
-  ctx.lines.push(`  ${bx} = clamp(${bx}, 0, i32(control.nBinsX) - 1);`);
-  ctx.lines.push(`  var ${by}: i32 = i32((${yi} - control.originY) / control.binSizeY);`);
-  ctx.lines.push(`  ${by} = clamp(${by}, 0, i32(control.nBinsY) - 1);`);
-  if (is3d) {
-    ctx.lines.push(`  var ${bz}: i32 = i32((${zi} - control.originZ) / control.binSizeZ);`);
-    ctx.lines.push(`  ${bz} = clamp(${bz}, 0, i32(control.nBinsZ) - 1);`);
+  const reach = fresh(ctx, 'naReach');
+  // Limited, because a shader may take for granted that no number is infinite.
+  ctx.lines.push(`  let ${reach}: f32 = min(abs(${radius}), 1.0e15);`);
+  const axes = (is3d ? [['Z', zi], ['Y', yi], ['X', xi]] : [['Y', yi], ['X', xi]]) as Array<[string, string]>;
+  const bin: Record<string, string> = {};
+  const range = axes.map(([A, p]) => {
+    const first = fresh(ctx, `naB${A}`), last = `${first}_1`;
+    ctx.lines.push(...hashRangeWgsl({
+      first, last, reach, p, origin: `control.origin${A}`, size: `control.binSize${A}`, n: `control.nBins${A}`, torus: 'control.fieldTorus', indent: '  ',
+    }));
+    return { A, first, last };
+  });
+  for (const { A, first, last } of range) {
+    const e = fresh(ctx, `naE${A}`), nb = fresh(ctx, `naNb${A}`);
+    bin[A] = nb;
+    ctx.lines.push(`  for (var ${e}: i32 = ${first}; ${e} <= ${last}; ${e} = ${e} + 1) {`);
+    ctx.lines.push(`    var ${nb}: i32 = ${e}; if (${nb} >= ${first}_n) { ${nb} = ${nb} - ${first}_n; }`);
   }
-  const ez = fresh(ctx, 'naEz'), ey = fresh(ctx, 'naEy'), ex = fresh(ctx, 'naEx');
-  if (is3d) ctx.lines.push(`  for (var ${ez}: i32 = -1; ${ez} <= 1; ${ez} = ${ez} + 1) {`);
-  ctx.lines.push(`  for (var ${ey}: i32 = -1; ${ey} <= 1; ${ey} = ${ey} + 1) {`);
-  ctx.lines.push(`  for (var ${ex}: i32 = -1; ${ex} <= 1; ${ex} = ${ex} + 1) {`);
-  const nbx = fresh(ctx, 'naNbx'), nby = fresh(ctx, 'naNby'), nbz = fresh(ctx, 'naNbz'), skip = fresh(ctx, 'naSkip');
-  ctx.lines.push(`    var ${nbx}: i32 = ${bx} + ${ex}; var ${nby}: i32 = ${by} + ${ey}; var ${skip}: bool = false;`);
-  if (is3d) ctx.lines.push(`    var ${nbz}: i32 = ${bz} + ${ez};`);
-  ctx.lines.push(`    if (control.fieldTorus != 0u) {`);
-  ctx.lines.push(`      ${nbx} = ((${nbx} % i32(control.nBinsX)) + i32(control.nBinsX)) % i32(control.nBinsX);`);
-  ctx.lines.push(`      ${nby} = ((${nby} % i32(control.nBinsY)) + i32(control.nBinsY)) % i32(control.nBinsY);`);
-  if (is3d) ctx.lines.push(`      ${nbz} = ((${nbz} % i32(control.nBinsZ)) + i32(control.nBinsZ)) % i32(control.nBinsZ);`);
-  ctx.lines.push(`    } else {`);
-  const oob3d = is3d ? ` || ${nbz} < 0 || ${nbz} >= i32(control.nBinsZ)` : '';
-  ctx.lines.push(`      if (${nbx} < 0 || ${nbx} >= i32(control.nBinsX) || ${nby} < 0 || ${nby} >= i32(control.nBinsY)${oob3d}) { ${skip} = true; }`);
-  ctx.lines.push(`    }`);
-  ctx.lines.push(`    if (!${skip}) {`);
   const b = fresh(ctx, 'naB'), p = fresh(ctx, 'naP'), end = fresh(ctx, 'naEnd');
   const binIdx = is3d
-    ? `(${nbz} * i32(control.nBinsY) + ${nby}) * i32(control.nBinsX) + ${nbx}`
-    : `${nby} * i32(control.nBinsX) + ${nbx}`;
+    ? `(${bin['Z']} * i32(control.nBinsY) + ${bin['Y']}) * i32(control.nBinsX) + ${bin['X']}`
+    : `${bin['Y']} * i32(control.nBinsX) + ${bin['X']}`;
   ctx.lines.push(`      let ${b}: i32 = ${binIdx};`);
   ctx.lines.push(`      let ${p}_start: i32 = ${binStartAt(`u32(${b})`)};`);
   ctx.lines.push(`      let ${end}: i32 = ${binStartAt(`u32(${b}) + 1u`)};`);
   ctx.lines.push(`      for (var ${p}: i32 = ${p}_start; ${p} < ${end}; ${p} = ${p} + 1) {`);
   test(`u32(${binAgentsAt(`u32(${p})`)})`);
   ctx.lines.push(`      }`);
-  ctx.lines.push(`    }`);
   ctx.lines.push(is3d ? `  } } }` : `  } }`);
 }
 

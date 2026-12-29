@@ -30,6 +30,7 @@
 // ===========================================================================
 
 import { SPRING_WORDS, type AgentWebGPULayout } from './layout';
+import { HASH_BIN_WGSL } from './hashBin';
 
 // ===========================================================================
 // B1 — the bin-sorted MIRROR (the resident force pass's coalesced neighbour scan).
@@ -370,9 +371,9 @@ export function emitAgentForcePassWGSL(layout: AgentWebGPULayout, usesForceScatt
   // The hash stencil — 3×3 (2D) or 3×3×3 (3D); the 3D bin index is
   // (nbz·nBinsY + nby)·nBinsX + nbx.
   const stencil = is3d ? `
-    var bx: i32 = clamp(i32((xi - fc.originX) / fc.binSizeX), 0, i32(fc.nBinsX) - 1);
-    var by: i32 = clamp(i32((yi - fc.originY) / fc.binSizeY), 0, i32(fc.nBinsY) - 1);
-    var bz: i32 = clamp(i32((zi - fc.originZ) / fc.binSizeZ), 0, i32(fc.nBinsZ) - 1);
+    let bx: i32 = hashBinOf((xi - fc.originX) / fc.binSizeX, fc.nBinsX, fc.torus);
+    let by: i32 = hashBinOf((yi - fc.originY) / fc.binSizeY, fc.nBinsY, fc.torus);
+    let bz: i32 = hashBinOf((zi - fc.originZ) / fc.binSizeZ, fc.nBinsZ, fc.torus);
     for (var ez: i32 = -1; ez <= 1; ez = ez + 1) {
     for (var ey: i32 = -1; ey <= 1; ey = ey + 1) {
     for (var ex: i32 = -1; ex <= 1; ex = ex + 1) {
@@ -394,10 +395,8 @@ export function emitAgentForcePassWGSL(layout: AgentWebGPULayout, usesForceScatt
         }
       }
     } } }` : `
-    var bx: i32 = i32((xi - fc.originX) / fc.binSizeX);
-    bx = clamp(bx, 0, i32(fc.nBinsX) - 1);
-    var by: i32 = i32((yi - fc.originY) / fc.binSizeY);
-    by = clamp(by, 0, i32(fc.nBinsY) - 1);
+    let bx: i32 = hashBinOf((xi - fc.originX) / fc.binSizeX, fc.nBinsX, fc.torus);
+    let by: i32 = hashBinOf((yi - fc.originY) / fc.binSizeY, fc.nBinsY, fc.torus);
     for (var ey: i32 = -1; ey <= 1; ey = ey + 1) {
     for (var ex: i32 = -1; ex <= 1; ex = ex + 1) {
       var nbx: i32 = bx + ex;
@@ -451,6 +450,8 @@ export function emitAgentForcePassWGSL(layout: AgentWebGPULayout, usesForceScatt
 @group(0) @binding(1) var<storage, read>       agentAlive : array<u32>;
 @group(0) @binding(2) var<storage, read>       hashBins   : array<i32>;
 @group(0) @binding(3) var<uniform>             fc         : ForceControl;${usesForceScatter ? '\n@group(0) @binding(4) var<storage, read>       forceScatter : array<u32>;' : ''}${mirror ? '\n@group(0) @binding(5) var<storage, read>       sorted     : array<f32>;\n@group(0) @binding(6) var<storage, read>       sortedId   : array<u32>;' : ''}${layout.chargeTreeNodes > 0 ? '\n@group(0) @binding(7) var<storage, read>       chargeTreeF32 : array<f32>;\n@group(0) @binding(8) var<storage, read>       chargeTreeI32 : array<i32>;' : ''}${springs ? '\n@group(0) @binding(9) var<storage, read>       springs    : array<i32>;' : ''}
+
+${HASH_BIN_WGSL}
 
 @compute @workgroup_size(64)
 fn forcePass(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>) {

@@ -214,7 +214,7 @@ export const motion: Topic = {
       Lists of agents can be worked with: <Node type="filterAgents" agents />, <Node type="joinAgents" agents />, <Node type="pickRandomAgent" agents />. <Node type="getAgentsAttribute" agents /> reads one
       attribute of all of them, ready to be added up or counted.
     </p>
-    <Tip care>Set <Ui>Neighbor query radius</Ui> at least as large as the largest radius you use, or some neighbors are not found. But no larger, as that makes it slow.</Tip>
+    <Tip><Ui>Neighbor query radius</Ui> is only about speed: every neighbor is found, whatever radius you use. It is fastest when set to about the largest radius in your rules.</Tip>
 
     <H at="physics">Forces that come built in</H>
     <table>

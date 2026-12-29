@@ -34,10 +34,7 @@
  *    distance is `≤ radius`, this generation, at an ABSOLUTE radius. It costs one
  *    spatial-hash query (the same one `Get Nearby Agents` costs).
  *
- * TWO CAVEATS INHERITED FROM `getNearbyAgents`, both stated on the node:
- *  - the query radius should be ≤ the model's **Neighbor Query Radius**
- *    (Properties › Motion) — the hash's 3×3(×3) stencil is sized to that, so a
- *    larger radius silently UNDER-counts;
+ * ONE CAVEAT INHERITED FROM `getNearbyAgents`:
  *  - the lowering consumes ONE agent-array-producer slot of the per-target budget
  *    (WASM `AGENT_NEARBY_SCRATCH_SLOTS` = 4, WebGPU `AGENT_WEBGPU_NEARBY_SLOTS` = 6).
  *    Both gates see the FLATTENED graph, so it counts exactly like a hand-wired Get

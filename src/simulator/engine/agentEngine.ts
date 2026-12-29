@@ -29,6 +29,7 @@
 import type { CenterBasedConfig } from '../../model/types';
 import { normalizeFieldGates, type AgentFieldGates } from '../../model/agentFieldGating';
 import { cbNum, resolveBondRequestDepth, resolveMaxBonds } from '../../model/centerBased';
+import { hashBinOf } from './hashBin';
 import { BOND_REQ_ID_BIAS } from '../../modeler/vpl/compiler/bondRequestQueue';
 import type { DividePartitionSpec } from '../../modeler/vpl/compiler/dividePartition';
 import { DEFAULT_DIVIDE_PARTITION } from '../../modeler/vpl/compiler/dividePartition';
@@ -2214,7 +2215,8 @@ export function divideAgent(
 // Bins the world into a CSR-style grid (binStart prefix-sums + binAgents grouped
 // by bin) so each agent tests only its own bin + the 8 (2D) adjacent bins
 // instead of every other agent. Box edge ≥ the max pair-interaction distance,
-// so the 3×3 stencil is guaranteed to find every interacting pair. Returns null
+// so the force pass finds every interacting pair in its 3×3 bins. A search of a rule walks
+// as many bins as its radius needs (vpl/compiler/agentHashWalk.ts). Returns null
 // for a world too small to tile into ≥3 bins per axis (the caller falls back to
 // the all-pairs O(N²) loop, which is correct + cheap at that scale).
 //
@@ -2576,18 +2578,18 @@ export function buildSpatialHash(
   const binStart = sc.binStart, binAgents = sc.binAgents, cursor = sc.cursor;
   binStart.fill(0, 0, nBins + 1);
 
-  // binOf — `floor((pos-origin)/binSize)` (origin 0 on a torus → byte-identical
-  // to the old `floor(pos/binSize)`). z-major `(bz*nBinsY+by)*nBinsX+bx` in 3D.
+  // binOf — `floor((pos-origin)/binSize)` per axis, wrapped on a torus and limited in a
+  // bounded world (hashBin.ts). z-major `(bz*nBinsY+by)*nBinsX+bx` in 3D.
   const binOf = is3d
     ? (i: number): number => {
-        let bx = ((x[i]! - ox) / binSizeX) | 0; if (bx < 0) bx = 0; else if (bx >= nBinsX) bx = nBinsX - 1;
-        let by = ((y[i]! - oy) / binSizeY) | 0; if (by < 0) by = 0; else if (by >= nBinsY) by = nBinsY - 1;
-        let bz = ((z[i]! - oz) / binSizeZ) | 0; if (bz < 0) bz = 0; else if (bz >= nBinsZ) bz = nBinsZ - 1;
+        const bx = hashBinOf((x[i]! - ox) / binSizeX, nBinsX, torus);
+        const by = hashBinOf((y[i]! - oy) / binSizeY, nBinsY, torus);
+        const bz = hashBinOf((z[i]! - oz) / binSizeZ, nBinsZ, torus);
         return (bz * nBinsY + by) * nBinsX + bx;
       }
     : (i: number): number => {
-        let bx = ((x[i]! - ox) / binSizeX) | 0; if (bx < 0) bx = 0; else if (bx >= nBinsX) bx = nBinsX - 1;
-        let by = ((y[i]! - oy) / binSizeY) | 0; if (by < 0) by = 0; else if (by >= nBinsY) by = nBinsY - 1;
+        const bx = hashBinOf((x[i]! - ox) / binSizeX, nBinsX, torus);
+        const by = hashBinOf((y[i]! - oy) / binSizeY, nBinsY, torus);
         return by * nBinsX + bx;
       };
   // count → prefix sum → fill
@@ -2634,9 +2636,9 @@ export function resolvePositionalCollisions(
         const xi = x[i]!, yi = y[i]!, zi = zz[i]!, ri = rad[i]!;
         let cx = 0, cy = 0, cz = 0;
         if (hash) {
-          let bx = ((xi - oX) / bsX) | 0; if (bx < 0) bx = 0; else if (bx >= nBinsX) bx = nBinsX - 1;
-          let by = ((yi - oY) / bsY) | 0; if (by < 0) by = 0; else if (by >= nBinsY) by = nBinsY - 1;
-          let bz = ((zi - oZ) / bsZ) | 0; if (bz < 0) bz = 0; else if (bz >= nBinsZ) bz = nBinsZ - 1;
+          const bx = hashBinOf((xi - oX) / bsX, nBinsX, torus);
+          const by = hashBinOf((yi - oY) / bsY, nBinsY, torus);
+          const bz = hashBinOf((zi - oZ) / bsZ, nBinsZ, torus);
           for (let ddz = -1; ddz <= 1; ddz++) for (let ddy = -1; ddy <= 1; ddy++) for (let ddx = -1; ddx <= 1; ddx++) {
             let nbx = bx + ddx, nby = by + ddy, nbz = bz + ddz;
             if (torus) { nbx = ((nbx % nBinsX) + nBinsX) % nBinsX; nby = ((nby % nBinsY) + nBinsY) % nBinsY; nbz = ((nbz % nBinsZ) + nBinsZ) % nBinsZ; }
@@ -2687,8 +2689,8 @@ export function resolvePositionalCollisions(
         const xi = x[i]!, yi = y[i]!, ri = rad[i]!;
         let cx = 0, cy = 0;
         if (hash) {
-          let bx = ((xi - oX) / bsX) | 0; if (bx < 0) bx = 0; else if (bx >= nBinsX) bx = nBinsX - 1;
-          let by = ((yi - oY) / bsY) | 0; if (by < 0) by = 0; else if (by >= nBinsY) by = nBinsY - 1;
+          const bx = hashBinOf((xi - oX) / bsX, nBinsX, torus);
+          const by = hashBinOf((yi - oY) / bsY, nBinsY, torus);
           for (let ddy = -1; ddy <= 1; ddy++) for (let ddx = -1; ddx <= 1; ddx++) {
             let nbx = bx + ddx, nby = by + ddy;
             if (torus) { nbx = ((nbx % nBinsX) + nBinsX) % nBinsX; nby = ((nby % nBinsY) + nBinsY) % nBinsY; }

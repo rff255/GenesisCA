@@ -35,6 +35,7 @@ import { AGENT_GPU_F32_FIELDS, AGENT_GPU_F32_FIELDS_3D, AGENT_GPU_I32_FIELDS, AG
 import { AGENT_SPRITE_MAX_LAYERS, type AgentSpriteAtlasPayload } from './agentSpriteAtlas';
 export { AGENT_SPRITE_ATLAS_CELL, AGENT_SPRITE_MAX_LAYERS } from './agentSpriteAtlas';
 export type { AgentSpriteAtlasPayload, AgentSpriteSlot } from './agentSpriteAtlas';
+import { HASH_BIN_WGSL } from '../../modeler/vpl/compiler/agentWebgpu/hashBin';
 import { emitAgentForcePassWGSL, agentMirrorFields, emitForceControlStruct } from '../../modeler/vpl/compiler/agentWebgpu/forcePass';
 import { acquireSharedGpuDevice, NoGpuDevice, releaseSharedGpuDevice } from './sharedGpuDevice';
 import { buildSceneWireframeVerts, buildBrushPlaneVerts, SCENE_MSAA_SAMPLES, type SceneViz, type BrushPlaneSpec } from './sceneWireframe';
@@ -257,7 +258,7 @@ export interface AgentWebGPURuntime {
   attrCommitCount: number;
   /** A1.5 — one GPU Agent Output-Mapping colour pass per mapping id (each writes
    *  agentColors from the agent attrs). Empty for a no-OM model (Boids). */
-  omPipelines: Map<string, { pipeline: GPUComputePipeline; bindGroup: GPUBindGroup }>;
+  omPipelines: Map<string, AgentOMPipeline>;
   /** The mapping id of the active agent viewer — the resident batch + present
    *  dispatch `omPipelines.get(activeOmMappingId)` (the worker sets it from
    *  `agentColorViewer`). Empty ⇒ no OM dispatch (behaviour Set Cell Looks or
@@ -483,6 +484,8 @@ export interface AgentOMShaderInput {
 interface AgentOMPipeline {
   pipeline: GPUComputePipeline;
   bindGroup: GPUBindGroup;
+  /** It looks for nearby agents, so the bins must be those of where the agents are now. */
+  searches: boolean;
 }
 
 export async function createAgentWebGPURuntime(
@@ -801,7 +804,7 @@ export async function createAgentWebGPURuntime(
       if (input.usesBondStore && bondStoreBuf) omBgEntries.push({ binding: 11, resource: { buffer: bondStoreBuf } });
       if (input.usesGeneration) omBgEntries.push({ binding: 15, resource: { buffer: genCounterBuf } });
       const omBindGroup = device.createBindGroup({ label: `agent-om-bg-${input.mappingId}`, layout: omBGL, entries: omBgEntries });
-      omPipelines.set(input.mappingId, { pipeline: omPipeline, bindGroup: omBindGroup });
+      omPipelines.set(input.mappingId, { pipeline: omPipeline, bindGroup: omBindGroup, searches: input.code.includes('control.hashValid') });
     } catch (e) {
       // eslint-disable-next-line no-console
       console.warn(`[agents/webgpu] OM "${input.mappingId}" pipeline build failed (color pass disabled): ` + ((e as Error)?.message || e));
@@ -1693,15 +1696,18 @@ export function dispatchAgentStep(rt: AgentWebGPURuntime, highWater: number, lay
   rt.device.queue.submit([enc.finish()]);
 }
 
+/** The colour pass of the active viewer. The FIRST one when that viewer has none built
+ *  (mirrors runAgentColorPass's `?? agentOutputMappingFns[0]`). */
+const activeOmOf = (rt: AgentWebGPURuntime): AgentOMPipeline | undefined =>
+  rt.omPipelines.get(rt.activeOmMappingId) ?? [...rt.omPipelines.values()][0];
+
 /** A1.5 — append the active Agent Output-Mapping colour pass to an encoder (reads
  *  the agent attrs the behaviour wrote → writes agentColors). No-op unless an OM
  *  pipeline for `activeOmMappingId` exists (a no-OM model / no active viewer keeps
  *  agentColors as the behaviour Set Cell Looks / uploaded CPU colours left it).
  *  `control` must already carry the batch's highWater (the caller uploaded it). */
 export function dispatchAgentOMEncode(rt: AgentWebGPURuntime, enc: GPUCommandEncoder, highWater: number): boolean {
-  // Default to the FIRST OM when the active viewer id isn't a built OM pipeline
-  // (mirrors runAgentColorPass's `?? agentOutputMappingFns[0]`).
-  const om = rt.omPipelines.get(rt.activeOmMappingId) ?? [...rt.omPipelines.values()][0];
+  const om = activeOmOf(rt);
   if (!om) return false;
   const pass = enc.beginComputePass({ label: 'agent-om-pass' });
   pass.setPipeline(om.pipeline);
@@ -4606,22 +4612,23 @@ const HASH_PARAMS_WGSL = `struct HashParams {
 };`;
 const HASH_PARAMS_BYTES = 48;
 
-/** The shared WGSL bin index of agent i — MUST mirror the behaviour/force
- *  stencils' bin math (clamped truncation, z-major bin index). */
+/** The bin index of agent i in WGSL, z-major. The bin on each axis comes from the same
+ *  definition as the bin the force pass stands in (agentWebgpu/hashBin.ts). */
 function emitBinOf(layout: AgentWebGPULayout): string {
   const f32 = (field: string, idxExpr: string): string => {
     const base = layout.f32Base[field]!;
     return base === 0 ? `agentF32[${idxExpr}]` : `agentF32[${base}u + ${idxExpr}]`;
   };
   const is3d = layout.gridDepth > 1;
-  return `
+  const bin = (a: 'x' | 'y' | 'z') => {
+    const A = a.toUpperCase();
+    return `let b${a}: i32 = hashBinOf((${f32(a, 'i')} - hp.origin${A}) / hp.binSize${A}, hp.nBins${A}, hp.torus);`;
+  };
+  return `${HASH_BIN_WGSL}
 fn binOf(i: u32) -> u32 {
-  var bx: i32 = i32((${f32('x', 'i')} - hp.originX) / hp.binSizeX);
-  bx = clamp(bx, 0, i32(hp.nBinsX) - 1);
-  var by: i32 = i32((${f32('y', 'i')} - hp.originY) / hp.binSizeY);
-  by = clamp(by, 0, i32(hp.nBinsY) - 1);${is3d ? `
-  var bz: i32 = i32((${f32('z', 'i')} - hp.originZ) / hp.binSizeZ);
-  bz = clamp(bz, 0, i32(hp.nBinsZ) - 1);
+  ${bin('x')}
+  ${bin('y')}${is3d ? `
+  ${bin('z')}
   return u32((bz * i32(hp.nBinsY) + by) * i32(hp.nBinsX) + bx);` : `
   return u32(by * i32(hp.nBinsX) + bx);`}
 }`;
@@ -5041,16 +5048,18 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
   const enc = rt.device.createCommandEncoder({ label: 'agent-resident-batch' });
   const total = Math.max(1, highWater);
   const nBins = hp.nBinsX * hp.nBinsY * hp.nBinsZ;
+  const encodeHash = (): void => {
+    if (!hp.hashValid) return;
+    enc.clearBuffer(res.countsBuf, 0, nBins * 4);
+    const pc = enc.beginComputePass({ label: 'agent-hash-count' });
+    pc.setPipeline(res.countPipeline); pc.setBindGroup(0, res.countBind); dispatchAgents(pc, total); pc.end();
+    const ps = enc.beginComputePass({ label: 'agent-hash-scan' });
+    ps.setPipeline(res.scanPipeline); ps.setBindGroup(0, res.scanBind); ps.dispatchWorkgroups(1); ps.end();
+    const px = enc.beginComputePass({ label: 'agent-hash-scatter' });
+    px.setPipeline(res.scatterPipeline); px.setBindGroup(0, res.scatterBind); dispatchAgents(px, total); px.end();
+  };
   for (let g = 0; g < gens; g++) {
-    if (hp.hashValid) {
-      enc.clearBuffer(res.countsBuf, 0, nBins * 4);
-      const pc = enc.beginComputePass({ label: 'agent-hash-count' });
-      pc.setPipeline(res.countPipeline); pc.setBindGroup(0, res.countBind); dispatchAgents(pc, total); pc.end();
-      const ps = enc.beginComputePass({ label: 'agent-hash-scan' });
-      ps.setPipeline(res.scanPipeline); ps.setBindGroup(0, res.scanBind); ps.dispatchWorkgroups(1); ps.end();
-      const px = enc.beginComputePass({ label: 'agent-hash-scatter' });
-      px.setPipeline(res.scatterPipeline); px.setBindGroup(0, res.scatterBind); dispatchAgents(px, total); px.end();
-    }
+    encodeHash();
     if (rt.forceScatterBuf) enc.clearBuffer(rt.forceScatterBuf);
     const pb = enc.beginComputePass({ label: 'agent-behaviour-pass' });
     pb.setPipeline(rt.behaviourPipeline); pb.setBindGroup(0, rt.behaviourBindGroup); dispatchAgents(pb, total); pb.end();
@@ -5088,6 +5097,8 @@ export function dispatchResidentBatch(rt: AgentWebGPURuntime, gens: number, high
   // colours (Boids). Runs AFTER the gen loop (reads the committed state) and BEFORE
   // the present, so the presented frame carries the OM colours (the resident
   // fast-path fix for OM-coloured models — Particle Life).
+  // The bins are of before the last move: a colour that looks for nearby agents needs new ones.
+  if (activeOmOf(rt)?.searches) encodeHash();
   dispatchAgentOMEncode(rt, enc, highWater);
   // A1 direct render: present the FINAL frame in the SAME submit (posCommit ran,
   // so agentF32[x] holds the committed position; the behaviour wrote agentColors).

@@ -31,9 +31,10 @@ class Buffer {
   destroy() {}
 }
 
-/** Puts `navigator.gpu` and its constants in place. The device counts its passes in `passes`. */
-export function installGpu() {
-  const passes = {}, lost = new Promise(() => {});
+/** Puts `navigator.gpu` and its constants in place. The device counts its passes in `passes` and
+ *  keeps the last buffer of every name in `named`. `rough`: numbers as rough as on a card. */
+export function installGpu({ rough = false } = {}) {
+  const passes = {}, named = {}, lost = new Promise(() => {});
   const bytes = (data, from = 0, count) => {
     const unit = ArrayBuffer.isView(data) ? data.BYTES_PER_ELEMENT : 1, start = (data.byteOffset ?? 0) + from * unit;
     return new Uint8Array(data.buffer ?? data, start, count === undefined ? data.byteLength - from * unit : count * unit);
@@ -51,15 +52,15 @@ export function installGpu() {
       if (!bound.has(+at)) throw new Error(`${entry}: nothing is bound at ${at}`);
       return [name, seenAs(type.trim(), bound.get(+at).memory, code)];
     }));
-    const size = +/@workgroup_size\((\d+)/.exec(code)[1], run = shaderOnCpu(code, entry, buffers, { x, y, z: 1 });
+    const size = +/@workgroup_size\((\d+)/.exec(code)[1], run = shaderOnCpu(code, entry, buffers, { x, y, z: 1 }, rough);
     if (!code.includes('workgroupBarrier')) { for (let row = 0; row < y; row++) for (let i = 0; i < x * size; i++) run(i, row); return; }
     if (x * y !== 1) throw new Error(`${entry}: one workgroup at a time can wait for itself here`);
     for (let waiting = Array.from({ length: size }, (_, i) => run(i)); waiting.length;) waiting = waiting.filter(one => !one.next().done);
   };
   const device = {
-    limits: {}, features: new Set(), lost, addEventListener() {}, destroy() {}, passes,
+    limits: {}, features: new Set(), lost, addEventListener() {}, destroy() {}, passes, named,
     pushErrorScope() {}, popErrorScope: async () => null,
-    createBuffer: ({ size }) => new Buffer(size),
+    createBuffer: ({ size, label }) => (named[label] = new Buffer(size)),
     createShaderModule: ({ code }) => ({ code, getCompilationInfo: async () => ({ messages: [] }) }),
     createBindGroupLayout: x => x, createPipelineLayout: x => x, createBindGroup: x => x,
     createComputePipeline: ({ compute }) => ({ code: compute.module.code, entry: compute.entryPoint }),

@@ -61,8 +61,8 @@ function rng(seed) { let s = seed >>> 0; return () => { s ^= s << 13; s >>>= 0; 
 
 // ---------------------------------------------------------------------------
 // The model. `queryRadius` is an INLINE value on the node; `neighbourQueryRadius`
-// is set >= it so the hash bins are wide enough for the stencil to be complete
-// (the documented sizing rule — a query radius above it under-counts by design).
+// is set >= it, so the bins are wider than the radius (Tier B). A radius larger than the
+// bins is the subject of verify-neighbor-search.mjs.
 // ---------------------------------------------------------------------------
 function buildModel({ W, H, D = 1, is3d = false, torus = true, radius = 2, nqr = 6, nodeType = 'getNearbyAgents', extraCfg = {} }) {
   const used = new Set();
@@ -242,9 +242,11 @@ console.log('=== TORUS SEAM — agent neighbour query (Get Nearby Agents) ===\n'
     ok(r.gpuSupported, `${label}: the WebGPU agent gate accepts the model`);
     ok(!r.wgslError && !!r.wgsl, `${label}: the WGSL compiles (${r.wgslError ?? 'ok'})`);
     if (r.wgsl) {
+      // Only the text. `verify-neighbor-search.mjs` runs the shader and counts what it finds.
       for (const ax of ['X', 'Y']) {
-        ok(new RegExp(`% i32\\(control\\.nBins${ax}\\)\\) \\+ i32\\(control\\.nBins${ax}\\)\\) % i32\\(control\\.nBins${ax}\\)`).test(r.wgsl),
-          `${label}: the WGSL stencil WRAPS the ${ax.toLowerCase()} bin index on a torus`);
+        const first = r.wgsl.match(new RegExp(`let (\\w+)_n: i32 = i32\\(control\\.nBins${ax}\\);`))?.[1];
+        ok(first && r.wgsl.includes(`${first} = ((${first} % ${first}_n) + ${first}_n) % ${first}_n;`),
+          `${label}: the WGSL walk WRAPS the ${ax.toLowerCase()} bin index on a torus`);
       }
       ok(/control\.fieldTorus != 0u/.test(r.wgsl), `${label}: the WGSL folds the candidate delta on a torus`);
     }

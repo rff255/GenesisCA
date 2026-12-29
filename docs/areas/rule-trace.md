@@ -458,23 +458,20 @@ recognise degrades to the generic fallback rather than putting worker prose on s
 | `agentIndicators` | the agents' step, which runs between the trace point and the cells' step, changes an indicator that the rule reads |
 | `agentField` | the agents deposit into a cell field AFTER the trace point |
 | `periodicEvents` | a periodic event of this generation, which also runs AFTER the trace point, changes more than model attributes, or by chance |
-| `staleAgentHash` | a spatial-hash query against a hash built for an earlier generation |
 | `rng` | the sandbox draws from its own per-(element, generation) stream, so the draws differ from the real run's |
 
-Four terms are **STATIC** — read off the emitted text once at install time (`usesRng` tests for the
-inlined PCG step, `usesIndicatorWrite` for an `_indicators[…] =` / `+=` / `-=`, `usesAgentHash` for a
-`_hashBinStart[` read) — and the rest are **DYNAMIC**, read off the run's own state. The order is per
+Two terms are **STATIC** — read off the emitted text once at install time (`usesRng` tests for the
+inlined PCG step, `usesIndicatorWrite` for an `_indicators[…] =` / `+=` / `-=`) — and the rest are **DYNAMIC**, read off the run's own state. The order is per
 side, and it is *how much this moves the answer*:
 
 ```
 cell:   asyncCells → periodicEvents → indicators → agentIndicators → agentField → rng
-agent:  asyncAgents → periodicEvents → indicators → staleAgentHash → rng
+agent:  asyncAgents → periodicEvents → indicators → rng
 ```
 
-*An out-of-order turn beats a shared accumulator beats a deposit that has not landed yet beats a stale
-bin beats a different random draw.* `staleAgentHash` additionally requires `currentAgentHashGen !==
-generation`; `agentField` requires the model's agents to actually deposit into a field, because the agent
-step runs **before** the cell step.
+*An out-of-order turn beats a shared accumulator beats a deposit that has not landed yet beats a
+different random draw.* `agentField` requires the model's agents to actually deposit into a field, because
+the agent step runs **before** the cell step.
 
 A root that runs once (an event, an init) is only ever `rng` or exact: it is traced just before it runs.
 
@@ -897,7 +894,7 @@ Stated up front in the UI (the `approximate` badge), in Help, and here.
 | **f32 on WebGPU** | the trace is f64; values can differ in the last bits | a documented intentional difference of the WebGPU target |
 | **Indicator accumulation** | the trace's indicator write is this element's contribution, not the generation's total. `approximateReason: indicators` | every other element writes the same accumulator this generation |
 | **A cell field the agents deposit into** | the trace reads it before the deposit. `approximateReason: agentField` | the deposit happens after the trace point |
-| **The agent spatial hash** | may be one generation old at the trace point. `approximateReason: staleAgentHash` | the agents have moved since they were binned |
+| **The agent spatial hash** | exact: the bins are made at the trace point when the behavior or the coloring searches (`traceMarkers.usesAgentHash` → `indexAgentsNow`) | |
 | **Everything else** (sync, non-random) | the trace's "next values" **ARE** what the engine writes — the JS reference is bit-identical to WASM. The panel shows the previous trace's prediction against the now-current values as a visible check | |
 
 ## Verification recipe
@@ -961,8 +958,6 @@ None of these is a defect; each is a deliberate boundary. The register with its 
 - ⚠ **A breakpoint set inside a macro arms in EVERY instance of that def.** The editor's scope stack
   names defs, not instances, so a def-scoped mark is the only thing it can express. The honest reading of
   a def-scoped editor — but it surprises anyone who set the mark while looking at one instance.
-- **The agent hash used by a trace is the previous generation's** at the trace point — surfaced as
-  `approximateReason: 'staleAgentHash'` rather than papered over with a rebuild the trace would pay for.
 - **Out of scope** (brainstorm § 5): conditional breakpoints, breakpoints on value nodes, data
   breakpoints; editing a value mid-trace and re-running from the cursor; tracing several elements at
   once; recording a trace history to a file; the Overseer graph (Live already excludes it).

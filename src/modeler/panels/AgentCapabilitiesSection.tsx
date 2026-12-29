@@ -305,7 +305,7 @@ export function AgentCapabilitiesSection({
                 <CheckRow checked={!!profile.sensing} onChange={on => edit('sensing', on)} label={label} title={rowTitle(row)} />
                 {profile.sensing && (
                   <SubBlock>
-                    <FieldRow label="Neighbor query radius" title="The largest Get Nearby Agents / Get Agents In View radius the spatial-hash bin is sized to cover. A query above it silently under-counts.">
+                    <FieldRow label="Neighbor query radius" title="Only about speed: the agents are sorted into boxes of at least this size. A search finds everybody within its radius, also when that is larger, and is fastest when the two are about the same.">
                       {NF('neighbourQueryRadius', { min: 1, step: 0.5 })}
                     </FieldRow>
                   </SubBlock>

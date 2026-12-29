@@ -810,7 +810,6 @@ export function approximateReason(opts: {
     case 'agentIndicators': return 'approximate — agents change an indicator that this rule reads, after this trace';
     case 'agentField': return 'approximate — agents deposit into the field after this trace';
     case 'periodicEvents': return 'approximate — a periodic event of this generation changes something after this trace';
-    case 'staleAgentHash': return 'approximate — the neighbor hash was built a generation ago';
     case 'rng': return 'approximate — the rule draws random numbers';
     default: break;
   }

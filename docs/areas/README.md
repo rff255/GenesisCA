@@ -52,7 +52,7 @@ radius, follow, repeat until a pass turns up nothing new — is *Read to CLOSURE
 | [model-library.md](model-library.md) | 27 KB | The sample models, their generator scripts, and the conventions for adding one. |
 | [rule-trace.md](rule-trace.md) | 63 KB | **Rule Trace**: the trace build of the JS reference compile, the origin table, the write-recording sandbox, the worker protocol and its three cadences, breakpoints, the lit path in the editor, the Trace panel. |
 | [help.md](help.md) | 8 KB | The in-app Help: the rule for whoever changes the UI, how pages, live graphs and pictures are made, the two commands. |
-| [testing-harnesses.md](testing-harnesses.md) | 9 KB | Index of the 85 `scripts/*.mjs` harnesses, grouped, plus the house style that makes them trustworthy. |
+| [testing-harnesses.md](testing-harnesses.md) | 9 KB | Index of the 86 `scripts/*.mjs` harnesses, grouped, plus the house style that makes them trustworthy. |
 
 ## Adding an area
 

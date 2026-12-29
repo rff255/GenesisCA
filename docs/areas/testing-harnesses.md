@@ -1,6 +1,6 @@
 # Verification harnesses (`scripts/*.mjs`)
 
-> Area doc for **GenesisCA**. The project's regression net: 85 Node harnesses that run the SHIPPED
+> Area doc for **GenesisCA**. The project's regression net: 86 Node harnesses that run the SHIPPED
 > modules (esbuild-bundled where needed) rather than re-implementations. Generated from the script
 > headers on 2026-09-06 — regenerate rather than hand-editing when scripts are added.
 >
@@ -60,6 +60,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `verify-agent-webgpu-step.mjs` | ONE WHOLE GENERATION OF THE AGENTS ON WEBGPU — upload, rules, forces, reading back, bonds and divisions, in the real worker on `gpu-on-cpu.mjs`, against JS, WebAssembly and an own calculation. |
 | `verify-async-order.mjs` | THE ROW OF RANDOM NUMBERS IN THE WORKER — which cell comes when, and who draws which number, the same on every engine. |
 | `verify-nearby-in-events.mjs` | NEARBY AGENTS OUTSIDE THE AGENTS' STEP — in a Division Event and while painting, both daughters and agents that were moved are found where they are now. |
+| `verify-neighbor-search.mjs` | AGENTS FIND EVERY NEIGHBOR, FOR EVERY RADIUS — Nearby, In View (also its list) and Hemifield (counts and lists), Census, Density, in the real worker on JS, WebAssembly and WebGPU, against a plain loop: a radius per agent, larger and smaller than the bins, negative, not a number, around and outside a torus, 2D and 3D; after a rule moved agents; newborns; colors; the Rule Trace; forces equal to all pairs, and action equal to reaction. The controls take one thing out per engine. On a real card: `neighbor-search-gpu-page.mjs`. |
 | `verify-3d-depth-precision.mjs` | 3D depth-precision harness — the bond-vs-agent occlusion contract. |
 | `verify-agent-render.mjs` | Agent RENDER-LAYER regression harness. |
 | `verify-graph-rewrite.mjs` | GRAPH-REWRITING AUTOMATA — the invariant + oracle harness. |
@@ -160,8 +161,8 @@ the `stepped` with your `reqId` and check that `generation` went up by the count
 
 | script | what it is |
 |---|---|
-| `wgsl-on-cpu.mjs` | Translates a compute shader to JS, so that Node can run it. |
-| `gpu-on-cpu.mjs` | A graphics device for Node on top of it, enough for the simulation worker to run whole generations, also whole batches of agents on the card. ⚠ After Reset the agents run on JS until their engine is there again: wait for `agentEngineActive`, or a case about WebGPU says nothing. Finds what the shader writes and nobody reads back. |
+| `wgsl-on-cpu.mjs` | Translates a compute shader to JS, so that Node can run it. It calculates in f64; with `rough` every step is rounded to f32, and divisions and roots are off by as much as a card may be. Use it where a margin for rounding is what is tested. |
+| `gpu-on-cpu.mjs` | A graphics device for Node on top of it, enough for the simulation worker to run whole generations, also whole batches of agents on the card. ⚠ After Reset the agents run on JS until their engine is there again: wait for `agentEngineActive`, or a case about WebGPU says nothing. The same for WebAssembly, which is there some milliseconds later, while the diagnostics already name it: let the JavaScript of the rule throw, as `verify-neighbor-search.mjs` does. Finds what the shader writes and nobody reads back. |
 | `wgsl-names.mjs` | Names a shader uses outside their block, and assignments between unlike types: a driver rejects both, a translation does not notice. |
 | `state-machine-interpreter.mjs`, `model-machine-interpreter.mjs` | What a machine means, written without the compilers. The right answer in the state-machine harnesses, in Node and in the app. |
 | `model-machine-follow.mjs` | Gives a script to a running worker and compares it with the interpreter after each part. |
@@ -176,7 +177,7 @@ large change. `--sections=` and, in the second, `--machines=` run a part while w
 
 ## On a real graphics card
 
-WebGPU is not in Node. `state-machine-gpu-page.mjs`, `model-machine-gpu-page.mjs` and
+WebGPU is not in Node. `state-machine-gpu-page.mjs`, `model-machine-gpu-page.mjs`, `neighbor-search-gpu-page.mjs` and
 `kelp-war-gpu-page.mjs` run inside a page of the dev server and compare the worker there with the
 interpreter. How: the header of each. First a harness writes its models (`--write <dir>`), then
 `pick-gpu-models.mjs <dir>` chooses the few that a card has to run (128 of 15,542). **One tab with a

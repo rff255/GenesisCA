@@ -170,6 +170,11 @@ export interface CompileContext {
    *  request arrays are shaped by (`bondReqSlotsForModel`). Absent ⇒ 1 (the pre-P4
    *  single-slot shape, which every model without a queue verb keeps). */
   bondReqSlots?: number;
+  /** This behavior moves agents AND searches for them, so every search looks further by the
+   *  largest move so far (`_moved`, compiler/agentHashWalk.ts). Absent in every other model
+   *  and under every other root: those search in bins of where the agents are now, or look at
+   *  every agent. */
+  tracksMoves?: boolean;
 }
 
 /** Capability requirements for a node type. A node whose requirements aren't

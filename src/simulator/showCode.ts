@@ -940,9 +940,10 @@ function sectionAgentDriver(model: CAModel): string {
   L.push('  //    so the rule\'s neighbor queries and the force pass share it.');
   L.push('  //      maxR    = max(defaultRadius, max radius over live agents)');
   L.push(`  //      binEdge = max(interactionRange*2*maxR, neighbourQueryRadius${charge && !usesGlobalCharge(cfg) ? ', chargeMaxDist' : ''})`);
-  L.push(`  //    Every neighbor query sweeps the ${stencil} bin stencil around the agent, so`);
-  L.push('  //    the bin edge MUST cover the widest force reach — otherwise far pairs are');
-  L.push('  //    silently invisible (wrong physics, no error).');
+  L.push('  //    A neighbor query of the rule walks every bin within its radius, so it is');
+  L.push('  //    right for any radius; the size of the bins only decides how fast it is.');
+  L.push(`  //    The force pass sweeps the ${stencil} bins around the agent, so the bin edge MUST`);
+  L.push('  //    cover the widest force reach.');
   L.push('  //    Fewer than 3 bins on any axis ⇒ no hash; fall back to an all-pairs loop.');
   if (charge && usesGlobalCharge(cfg)) {
     L.push('  //    Also BUILD THE BARNES-HUT OCTREE (global charge), once per generation,');

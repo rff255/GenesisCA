@@ -8,7 +8,10 @@
 //
 // What it does not know it refuses (a name it cannot find is a ReferenceError, which is
 // also how a value declared in the wrong block shows). Whole numbers stay exact; a decimal
-// is rounded to f32 where the shader names a type.
+// is rounded to f32 where the shader names a type. With `rough` EVERY step is rounded, and a
+// division or a root may be a little off, as WGSL allows a card: use it where a border counts.
+import ts from 'typescript';
+
 const word = new DataView(new ArrayBuffer(4));
 const HELPERS = {
   i32: x => Math.trunc(Number(x)) | 0, u32: x => Math.trunc(Number(x)) >>> 0, f32: x => Math.fround(Number(x)), bool: x => !!x,
@@ -25,12 +28,42 @@ const HELPERS = {
   ...Object.fromEntries(['abs', 'min', 'max', 'floor', 'ceil', 'trunc', 'sqrt', 'sin', 'cos', 'tan', 'tanh', 'exp', 'log', 'atan2', 'sign'].map(f => [f, Math[f]])),
 };
 
+const whole = Number.isInteger, F = Math.fround;
+/** 2 units in the last place up or down, by chance but always the same for the same numbers. */
+const off = (x, a, b) => {
+  word.setFloat32(0, x); if (x === 0 || !Number.isFinite(x)) return x;
+  const bits = word.getInt32(0), by = ((Math.imul(Math.floor(Math.abs(a) * 1000), 31) + Math.floor(Math.abs(b) * 1000)) >>> 0) % 5 - 2;
+  word.setInt32(0, bits + by); return word.getFloat32(0);
+};
+const ROUGH = {
+  _add: (a, b) => (whole(a) && whole(b) ? a + b : F(F(a) + F(b))), _sub: (a, b) => (whole(a) && whole(b) ? a - b : F(F(a) - F(b))), _mul: (a, b) => (whole(a) && whole(b) ? a * b : F(F(a) * F(b))),
+  _div: (a, b) => off(F(F(a) / F(b)), a, b), sqrt: x => off(F(Math.sqrt(F(x))), x, 0),
+};
+const STEPS = { '+': '_add', '-': '_sub', '*': '_mul', '/': '_div' };
+/** The same JavaScript with a function in place of every + - * /. A division between whole numbers (inside Math.trunc) stays. */
+function inSteps(js) {
+  const file = ts.createSourceFile('shader.js', js, ts.ScriptTarget.Latest, true);
+  const text = (n, exact) => {
+    if (ts.isBinaryExpression(n)) {
+      const op = n.operatorToken.getText(), [a, b] = [text(n.left), text(n.right)];
+      if (STEPS[op] && !(exact && op === '/')) return `${STEPS[op]}(${a}, ${b})`;
+      if (STEPS[op[0]] && op[1] === '=') return ts.isIdentifier(n.left) ? `${a} = ${STEPS[op[0]]}(${a}, ${b})` : `${a} ${op} ${b}`;
+      return `${a} ${op} ${b}`;
+    }
+    const trunc = ts.isCallExpression(n) && n.expression.getText() === 'Math.trunc';
+    let out = '', at = n.getStart();
+    ts.forEachChild(n, c => { out += js.slice(at, c.getStart()) + text(c, trunc || (exact && ts.isParenthesizedExpression(n))); at = c.end; });
+    return out + js.slice(at, n.end);
+  };
+  return text(file);
+}
+
 /** `entry` of `shader` as a JavaScript function of its buffers, `gid.x` and `gid.y`. `buffers`:
  *  every binding by name; a `u32` buffer holds the bits, an `f32` one the numbers, and a single
  *  atomic is a list of one. `groups`: into how many workgroups the work is divided. A shader
  *  whose workgroup shares a list and waits for itself (`workgroupBarrier`) answers with a
  *  generator that stops at every barrier: run all of the group to one before going on. */
-export function shaderOnCpu(shader, entry, buffers, groups = { x: 1, y: 1, z: 1 }) {
+export function shaderOnCpu(shader, entry, buffers, groups = { x: 1, y: 1, z: 1 }, rough = false) {
   const isDecimal = name => new RegExp(`\\b${name}: f32\\b`).test(shader);
   const zero = type => {
     const list = /^array<(\w+), *(\d+)u?>$/.exec(type);
@@ -63,7 +96,7 @@ export function shaderOnCpu(shader, entry, buffers, groups = { x: 1, y: 1, z: 1 
     // read `a`, so here it stays the same one.
     .replace(/^(\s*\w+) = (\w+);/gm, '$1 = copy($2);')
     .replace(/\bvar(?:<function>)? (\w+): ([^;=]+);/g, (_, name, type) => `let ${name} = ${zero(type.trim())};`);
-  const names = [...Object.keys(HELPERS), ...Object.keys(buffers)];
-  const run = new Function(...names, `${js}\nreturn ${entry};`)(...Object.values(HELPERS), ...Object.values(buffers));
+  const helpers = rough ? { ...HELPERS, ...ROUGH } : HELPERS;
+  const run = new Function(...Object.keys(helpers), ...Object.keys(buffers), `${rough ? inSteps(js) : js}\nreturn ${entry};`)(...Object.values(helpers), ...Object.values(buffers));
   return (x, y = 0) => run({ x, y, z: 0 }, groups);
 }

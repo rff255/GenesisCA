@@ -29,7 +29,7 @@ export const CENTER_BASED_DEFAULTS = {
                              // overdamped (tissue); ~0.9 = flocking inertia; 0.999 (the
                              // clamp) ~= frictionless. See the doc comment in types.ts.
   maxSpeed: 0.0,             // 0 = uncapped
-  neighbourQueryRadius: 5.0, // sizes the spatial-hash bin so Get Nearby Agents within this radius is covered by the 3×3 stencil
+  neighbourQueryRadius: 5.0, // the size of the spatial-hash bins: only speed, a search is right for every radius
   seedCount: 0,
   defaultRadius: 0.5,        // → contact distance 1.0 between two default agents
   growthRate: 0.02,          // radius units per step toward targetRadius

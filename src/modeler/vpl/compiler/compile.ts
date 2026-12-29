@@ -3,6 +3,7 @@ import { agentAttrsOf, bondAttrsOf, cellFieldAttrsOf } from '../../../model/attr
 import { resolveAgentFieldGates } from '../../../model/agentFieldGating';
 import { encodeAttrValue } from '../../../model/attrValueEncoding';
 import { buildAgentAbiParams, findsNearby, type AgentAbiShape } from './agentAbi';
+import { moveTrackingDecl, tracksMoves } from './agentHashWalk';
 import { getAllNodeDefs, getNodeDef } from '../nodes/registry';
 import { CURRENT_VIEWER_SENTINEL } from '../nodes/SetCellLooksNode';
 import { hemifieldArraysUsed } from '../nodes/SenseHemifieldNode';
@@ -570,6 +571,7 @@ function compileRoot(
     // emitters bake. ONE source (`bondReqSlotsForModel`), shared with the store's
     // array shapes and the WASM / WebGPU layouts.
     bondReqSlots: model ? bondReqSlotsForModel(model) : 1,
+    tracksMoves: rootNode.data.nodeType === 'behaviourStep' && tracksMoves(graphNodes),
     // C9 / STEP 4 — THE SAFETY CATCH. A gated-OFF group's ABI params are dropped,
     // so a node that would read one must emit the typed default (0) instead of a
     // dangling `_agentAge[idx]`. The gates are usage-widened, so this only ever
@@ -3427,6 +3429,7 @@ export function compileAgentGraph(
     ...variableBlocks.preLoop,
     ...preLoopValueLines,
     '  let _rs = _rngState[0] || 0x12345678;',
+    ...(tracksMoves(agentNodes) ? moveTrackingDecl(is3d) : []),
     // TRACE BUILD - ONE agent. `return` (not `continue`) because there is no loop
     // to continue; a dead target simply produces an empty trace.
     ...(trace

@@ -26,6 +26,7 @@ import { decodeReductions, gpuHandledIds, gpuHandledAttrIds } from './webgpuRedu
 import { encodeAttrValue } from '../../model/attrValueEncoding';
 import { resolveImageChannelValues, type ImageChannelSource } from '../../model/inputMappingParams';
 import { subAttrInfo, ownersMatch } from '../../modeler/vpl/compiler/subAttribute';
+import { hashBinOf } from './hashBin';
 import { buildActiveOffsets, createActiveSet, rebuildActiveSet, applyTransition, compactActiveSet, type ActiveSet } from './activeSet';
 import { packNI, packNI3 } from '../../modeler/vpl/compiler/niCodec';
 import type { Attribute, CenterBasedConfig, SkipIsolatedEmptyConfig } from '../../model/types';
@@ -1284,7 +1285,7 @@ let agentDivisionFn: Function | null = null;
 let agentDivisionNearby: NearbySearch = 'none';
 /** Agent Output Mappings: one per-agent colour-pass fn per linked agent mapping.
  *  `runAgentColorPass` runs the one whose mappingId matches `agentColorViewer`. */
-let agentOutputMappingFns: Array<{ mappingId: string; fn: Function }> = [];
+let agentOutputMappingFns: Array<{ mappingId: string; fn: Function; searches: boolean }> = [];
 /** Agent INPUT Mappings (C->A): one SINGLE-agent fn per agentInputMapping root.
  *  `paintAgentsColor` runs the one whose mappingId matches the brush's selected
  *  input mapping, once per painted agent. JS-on-CPU on EVERY agent target (the
@@ -1863,6 +1864,8 @@ function runAgentColorPass(): void {
   try {
     // The colour pass guards setCellLooks with `activeViewer === <mappingId>`, so
     // run it with activeViewer = this mapping's id (NOT the global cell viewer).
+    // The step's hash is of before the agents moved, and forming bonds throws it away.
+    if (om.searches) indexAgentsNow(s);
     om.fn(...buildAgentLoopArgs(s, om.mappingId));
   } catch (e) {
     // Drop the failing pass (mirrors the behaviour/division fns nulling
@@ -2032,7 +2035,6 @@ function agentBinEdges(s: AgentStore): { collisionBinEdge: number; binEdge: numb
 /** Index the agents where they are now. It replaces the step's hash: both use one buffer. */
 function indexAgentsNow(s: AgentStore): void {
   currentAgentHash = buildSpatialHash(s, Math.max(1e-3, agentBinEdges(s).binEdge), s.worldWidth, s.worldHeight, s.worldDepth, boundaryTreatment === 'torus', agentHashReserve);
-  currentAgentHashGen = generation;
 }
 
 /** Run the Division Event graph per daughter so the user can reassign daughter
@@ -2545,7 +2547,6 @@ function runAgentStep(): void {
   const { collisionBinEdge, binEdge } = agentBinEdges(s);
   const hash = buildSpatialHash(s, Math.max(1e-3, binEdge), W, H, D, boundaryTreatment === 'torus', agentHashReserve);
   currentAgentHash = hash;
-  currentAgentHashGen = generation;   // RULE TRACE — see traceApproximate
   noteAgentHash(hash, Math.max(1e-3, binEdge), W, H, D, s.liveCount);
   // C10 — the Barnes–Hut octree for GLOBAL charge, built ONCE per generation from
   // the same positions the hash saw (and, like the hash, before the behaviour, so
@@ -2787,9 +2788,9 @@ function runAgentStep(): void {
         if (doScan && hash) {
           const nBinsX = hash.nBinsX, nBinsY = hash.nBinsY, nBinsZ = hash.nBinsZ;
           const binStart = hash.binStart, binAgents = hash.binAgents;
-          let bx = ((xi - hash.originX) / hash.binSizeX) | 0; if (bx < 0) bx = 0; else if (bx >= nBinsX) bx = nBinsX - 1;
-          let by = ((yi - hash.originY) / hash.binSizeY) | 0; if (by < 0) by = 0; else if (by >= nBinsY) by = nBinsY - 1;
-          let bz = ((zi - hash.originZ) / hash.binSizeZ) | 0; if (bz < 0) bz = 0; else if (bz >= nBinsZ) bz = nBinsZ - 1;
+          const bx = hashBinOf((xi - hash.originX) / hash.binSizeX, nBinsX, torus);
+          const by = hashBinOf((yi - hash.originY) / hash.binSizeY, nBinsY, torus);
+          const bz = hashBinOf((zi - hash.originZ) / hash.binSizeZ, nBinsZ, torus);
           for (let ddz = -1; ddz <= 1; ddz++) {
             for (let ddy = -1; ddy <= 1; ddy++) {
               for (let ddx = -1; ddx <= 1; ddx++) {
@@ -2985,8 +2986,8 @@ function runAgentStep(): void {
         if (doScan && hash) {
           const nBinsX = hash.nBinsX, nBinsY = hash.nBinsY;
           const binStart = hash.binStart, binAgents = hash.binAgents;
-          let bx = ((xi - hash.originX) / hash.binSizeX) | 0; if (bx < 0) bx = 0; else if (bx >= nBinsX) bx = nBinsX - 1;
-          let by = ((yi - hash.originY) / hash.binSizeY) | 0; if (by < 0) by = 0; else if (by >= nBinsY) by = nBinsY - 1;
+          const bx = hashBinOf((xi - hash.originX) / hash.binSizeX, nBinsX, torus);
+          const by = hashBinOf((yi - hash.originY) / hash.binSizeY, nBinsY, torus);
           for (let ddy = -1; ddy <= 1; ddy++) {
             for (let ddx = -1; ddx <= 1; ddx++) {
               let nbx = bx + ddx, nby = by + ddy;
@@ -3680,7 +3681,6 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
   const { binEdge } = agentBinEdges(s);
   const hash = buildSpatialHash(s, Math.max(1e-3, binEdge), W, H, s.worldDepth, boundaryTreatment === 'torus', agentHashReserve);
   currentAgentHash = hash;
-  currentAgentHashGen = generation;   // RULE TRACE — see traceApproximate
   noteAgentHash(hash, Math.max(1e-3, binEdge), W, H, s.worldDepth, s.liveCount);
 
   // Prime the sync attr write buffer (no-op in async agent mode). Keeps the CPU
@@ -3982,7 +3982,6 @@ function runAgentStructuralPhase(): void {
     // (Get Nearby Agents in an agent OM graph) falls back to all-pairs instead
     // of querying a dims/content-mismatched hash.
     currentAgentHash = null;
-    currentAgentHashGen = -1;   // RULE TRACE — no hash means no hash generation
     const tryForm = (i: number, j: number) => {
       if (j <= i || !alive[j]) return;
       let dx = x[j]! - x[i]!, dy = y[j]! - y[i]!;
@@ -4008,9 +4007,9 @@ function runAgentStructuralPhase(): void {
         // 3D form pass ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â 3ÃƒÆ’Ã¢â‚¬â€3ÃƒÆ’Ã¢â‚¬â€3 stencil over the z-major hash, torus-wrapped.
         for (let i = 0; i < hw; i++) {
           if (!alive[i]) continue;
-          let bx = ((x[i]! - originX) / binSizeX) | 0; if (bx < 0) bx = 0; else if (bx >= nBinsX) bx = nBinsX - 1;
-          let by = ((y[i]! - originY) / binSizeY) | 0; if (by < 0) by = 0; else if (by >= nBinsY) by = nBinsY - 1;
-          let bz = ((z[i]! - originZ) / binSizeZ) | 0; if (bz < 0) bz = 0; else if (bz >= nBinsZ) bz = nBinsZ - 1;
+          const bx = hashBinOf((x[i]! - originX) / binSizeX, nBinsX, torus);
+          const by = hashBinOf((y[i]! - originY) / binSizeY, nBinsY, torus);
+          const bz = hashBinOf((z[i]! - originZ) / binSizeZ, nBinsZ, torus);
           for (let ddz = -1; ddz <= 1; ddz++) for (let ddy = -1; ddy <= 1; ddy++) for (let ddx = -1; ddx <= 1; ddx++) {
             let nbx = bx + ddx, nby = by + ddy, nbz = bz + ddz;
             if (torus) { nbx = ((nbx % nBinsX) + nBinsX) % nBinsX; nby = ((nby % nBinsY) + nBinsY) % nBinsY; nbz = ((nbz % nBinsZ) + nBinsZ) % nBinsZ; }
@@ -4022,8 +4021,8 @@ function runAgentStructuralPhase(): void {
       } else {
         for (let i = 0; i < hw; i++) {
           if (!alive[i]) continue;
-          let bx = ((x[i]! - originX) / binSizeX) | 0; if (bx < 0) bx = 0; else if (bx >= nBinsX) bx = nBinsX - 1;
-          let by = ((y[i]! - originY) / binSizeY) | 0; if (by < 0) by = 0; else if (by >= nBinsY) by = nBinsY - 1;
+          const bx = hashBinOf((x[i]! - originX) / binSizeX, nBinsX, torus);
+          const by = hashBinOf((y[i]! - originY) / binSizeY, nBinsY, torus);
           for (let ddy = -1; ddy <= 1; ddy++) for (let ddx = -1; ddx <= 1; ddx++) {
             let nbx = bx + ddx, nby = by + ddy;
             if (torus) { nbx = ((nbx % nBinsX) + nBinsX) % nBinsX; nby = ((nby % nBinsY) + nBinsY) % nBinsY; }
@@ -6265,7 +6264,7 @@ function compileAgentFns(behaviourCode?: string, initCode?: string, divisionCode
   for (const om of (outputMappingCodes || [])) {
     try {
       // eslint-disable-next-line no-eval
-      agentOutputMappingFns.push({ mappingId: om.mappingId, fn: eval(om.code) as Function });
+      agentOutputMappingFns.push({ mappingId: om.mappingId, fn: eval(om.code) as Function, searches: findsNearby(om.code) });
     } catch (e) { self.postMessage({ type: 'error', message: `[agents] output mapping '${om.mappingId}' compile failed: ` + ((e as Error)?.message || e) }); }
   }
   // Agent INPUT Mappings (C->A) — the Paint brush's per-agent graphs.
@@ -7553,6 +7552,7 @@ interface TraceFnEntry {
   usesIndicatorWrite: boolean;
   /** Places in `_indicators` that the root reads. */
   readsIndicators: number[];
+  /** It looks for nearby agents. */
   usesAgentHash: boolean;
 }
 
@@ -7604,10 +7604,6 @@ let traceSampleTrailing: ReturnType<typeof setTimeout> | null = null;
  *  must not be run. The main thread's `setTrace` with fresh codes clears it (P3
  *  sends `recompile` first — the engine must not wait on the trace compile). */
 let traceCodesStale = false;
-/** The generation `currentAgentHash` was built for — a trace taken BEFORE an
- *  agent step hands the sandbox the PREVIOUS generation's hash, which only
- *  matters for a graph that queries it (see `traceApproximate`). */
-let currentAgentHashGen = -1;
 
 /** Scan the emitted text ONCE for the things that make a trace an approximation
  *  rather than a prediction. Text tests are exact here because these are the
@@ -7619,7 +7615,7 @@ function traceMarkers(code: string): Pick<TraceFnEntry, 'usesRng' | 'usesIndicat
     usesRng: code.includes('_rs = (_rs ^'),
     usesIndicatorWrite: /_indicators\[[^\]]*\]\s*(?:=[^=]|\+=|-=)/.test(code),
     readsIndicators: [...code.matchAll(/_indicators\[(\d+)\](?!\s*(?:=[^=]|\+=|-=))/g)].map(m => Number(m[1])),
-    usesAgentHash: code.includes('_hashBinStart['),
+    usesAgentHash: findsNearby(code),
   };
 }
 
@@ -7731,8 +7727,6 @@ function traceAgentId(): number | null {
  *   - INDICATOR ACCUMULATION. `updateIndicator` / `setIndicator` mutate one
  *     shared accumulator that every OTHER element also writes this generation;
  *     a single-element trace sees only its own contribution.
- *   - A SPATIAL-HASH QUERY whose hash was built for an earlier generation (see
- *     `currentAgentHashGen`): the agents have moved since it was binned.
  *  DYNAMIC (from the run's state):
  *   - ASYNCHRONOUS cells / agents: the element's real turn comes after some of
  *     its neighbours have already written THIS generation, and the trace reads
@@ -7745,7 +7739,7 @@ function traceAgentId(): number | null {
  *     too runs after the trace was taken (`foretellEvents`).
  *
  *  RETURNS THE TERM, not a boolean (P7b / review finding F6). The main thread can
- *  see the MODEL but not the emitted text nor the run's hash age, so a panel
+ *  see the MODEL but not the emitted text, so a panel
  *  guessing the sentence from the model alone had nothing to say about the
  *  commonest term of all — a synchronous, agent-free rule that accumulates an
  *  indicator — and printed the circular "approximate — see the badge for why".
@@ -7753,7 +7747,7 @@ function traceAgentId(): number | null {
  *
  *  ONE term, first-fired, ordered by how much it moves the answer: an
  *  out-of-order turn beats a shared accumulator beats a deposit that has not
- *  landed yet beats a stale bin beats a different random draw.
+ *  landed yet beats a different random draw.
  */
 function traceApproximateTerm(entry: TraceFnEntry, isRule: boolean): TraceApproximateTerm | null {
   // An event is traced just before it runs, and nobody else has a turn meanwhile.
@@ -7772,7 +7766,6 @@ function traceApproximateTerm(entry: TraceFnEntry, isRule: boolean): TraceApprox
   if (agentStore && !agentStore.syncAttrs) return 'asyncAgents';
   if (eventsAhead) return 'periodicEvents';
   if (entry.usesIndicatorWrite) return 'indicators';
-  if (entry.usesAgentHash && currentAgentHashGen !== generation) return 'staleAgentHash';
   if (entry.usesRng) return 'rng';
   return null;
 }
@@ -8016,9 +8009,11 @@ function traceAgentRoots(id: number): string | null {
   const s = agentStore;
   if (!s) return null;
   const target: TraceTarget = { kind: 'agent', id };
+  const omKey = traceAgentOutputMappingKey(agentColorViewer);
+  // The step will index the agents where they are now, and so do the colours.
+  if (traceFns.get(TRACE_ROOT_AGENT_BEHAVIOUR)?.usesAgentHash || traceFns.get(omKey)?.usesAgentHash) indexAgentsNow(s);
   const hit = traceRootSync(TRACE_ROOT_AGENT_BEHAVIOUR, buildAgentLoopArgs(s), id, target);
   if (hit !== null) traceLastHitRoot = TRACE_ROOT_AGENT_BEHAVIOUR;
-  const omKey = traceAgentOutputMappingKey(agentColorViewer);
   if (traceFns.has(omKey)) {
     traceRootSync(omKey, buildAgentLoopArgs(s, agentColorViewer), id, target);
   }

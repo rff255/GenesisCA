@@ -200,7 +200,7 @@ Nothing here is a defect; each is a deliberate boundary.
 |---|---|---|
 | 1 | **Def-scoped breakpoints arm every instance.** | The honest reading of a def-scoped editor. An instance-scoped mark needs the editor to gain an instance-scoped scope stack first. |
 | 2 | **Macro output bridging is one level deep.** | A macro instance's output wire carries the inner `macroOutput` bridge source's record. A chain of bridges deeper than one is not walked. |
-| 3 | **The agent spatial hash may be one generation old at the trace point.** | Surfaced honestly as `approximateReason: 'staleAgentHash'` rather than papered over with a rebuild the trace would pay for. |
+| 3 | **The agent spatial hash may be one generation old at the trace point.** | Surfaced honestly as `approximateReason: 'staleAgentHash'` rather than papered over with a rebuild the trace would pay for. *(Closed 2026-12-28: the bins are made before the trace, the term is gone.)* |
 | 4 | **Conditional / data breakpoints, breakpoints on value nodes.** | Out of scope (brainstorm § 5). |
 | 5 | **Values painted permanently on wires (a toggle).** | v2 candidate (decision D9). |
 | 6 | **The inspector popover header omits the layer in 3D** where the trace surfaces include it. | Pre-existing asymmetry, left alone rather than changed under a trace commit. |

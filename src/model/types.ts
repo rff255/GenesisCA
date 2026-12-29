@@ -1600,8 +1600,9 @@ export interface CenterBasedConfig {
    *  semantics, reproducing every existing model with NO migration. */
   useBondingPhysics?: boolean;
   /** The radius (cell units) Get Nearby Agents queries are expected to use. It
-   *  sizes the spatial-hash bin so a query within this radius is covered by the
-   *  3×3 bin stencil (a larger value = larger bins = more candidates per bin). */
+   *  sizes the spatial-hash bins, which decides only the speed: a search finds
+   *  everybody within ANY radius (agentHashWalk.ts). Bins about as large as the
+   *  usual radius are fastest. */
   neighbourQueryRadius?: number;
   // --- Seeding (Reset + seed-brush defaults) ---
   /** Agents seeded on Reset (0 = the author seeds via the brush / Init Event). */

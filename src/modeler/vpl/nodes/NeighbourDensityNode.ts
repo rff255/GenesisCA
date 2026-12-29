@@ -15,9 +15,7 @@ import type { NodeTypeDef } from '../types';
  *     alive agents within that ABSOLUTE radius. The node is LOWERED before any
  *     target compiles into `Get Nearby Agents(radius) → Array Length`
  *     (`densityExpand.ts`), so it runs on JS / WASM / WebGPU with zero per-target
- *     emit and costs one spatial-hash query. Keep the radius ≤ the model's
- *     Neighbor Query Radius (Properties › Motion): the hash stencil is sized to
- *     that, so a larger radius silently under-counts. */
+ *     emit and costs one spatial-hash query. Right for every radius. */
 export const NeighbourDensityNode: NodeTypeDef = {
   type: 'neighbourDensity',
   label: 'Neighbor Density',

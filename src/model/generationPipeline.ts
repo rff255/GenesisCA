@@ -375,7 +375,7 @@ export function describeGenerationPipeline(model: CAModel): PipelinePhase[] {
     push({
       id: 'agent.spatialHash', title: 'Build spatial hash', owner: 'engine', tempo: 'generation',
       active: true,
-      detail: `neighbor queries up to radius ${num(cbNum(cfg, 'neighbourQueryRadius'))}${
+      detail: `neighbor queries, fastest around radius ${num(cbNum(cfg, 'neighbourQueryRadius'))}${
         scan && chargeCutoff ? ` (widened to the charge cutoff ${num(chargeMaxDistOf(cfg))})` : ''
       } · O(N), not O(N²)`,
     });
