@@ -1221,6 +1221,39 @@ function tierD() {
       }
     }
     ok(!stale, 'a pre-P2 payload (no bondAttrs) resets every bond attribute to its default');
+
+    // The room for bonds follows from the rules, so a board can meet a model with another one.
+    for (const [room, what] of [[2, 'less room, and enough'], [9, 'more room']]) {
+      const other = createAgentStore(bondCfg(12, room), [], { bondAttrSpecs: BOND_ATTR_SPECS });
+      formBond(other, 6, 7, 1, 0, 0, [42, 42, 1]);
+      const said = deserializeAgentStore(other, serializeAgentStore(src, []));
+      const rows = checkHandshake(other) ?? checkNoDangling(other);
+      let differ = said ? `says "${said}"` : null;
+      for (let i = 0; i < src.highWater && !differ; i++) {
+        if (src.bondCount[i] !== other.bondCount[i]) differ = `agent ${i}: ${other.bondCount[i]} bonds`;
+        for (let k = 0; k < src.bondCount[i] && !differ; k++) {
+          const a = i * src.maxBonds + k, b = i * room + k;
+          for (const f of ['bondPartner', 'bondPartnerEpoch', 'bondRestLength', 'bondStiffness', 'bondTypeLabel']) if (src[f][a] !== other[f][b]) differ = `agent ${i} bond ${k}: ${f} = ${other[f][b]}, want ${src[f][a]}`;
+          for (const { id } of BOND_ATTR_SPECS) if (!Object.is(src.bondAttrs[id][a], other.bondAttrs[id][b])) differ = `agent ${i} bond ${k}: ${id} = ${other.bondAttrs[id][b]}`;
+        }
+      }
+      ok((rows ?? differ) === null, `a board in a model with ${what}: every bond with its values`, String(rows ?? differ));
+    }
+    const full = createAgentStore(bondCfg(12, 4), []), one = createAgentStore(bondCfg(12, 1), []), none = createAgentStore(bondCfg(12, 0), []);
+    seedAgents(full, Array.from({ length: 5 }, (_, i) => ({ x: i, y: 0 })), 0.5);
+    formBond(full, 0, 1, 1); formBond(full, 0, 2, 1); formBond(full, 0, 3, 1);
+    seedAgents(one, [{ x: 7, y: 7 }], 0.5);
+    let refused = '';
+    try { deserializeAgentStore(one, serializeAgentStore(full, [])); } catch (e) { refused = e.message; }
+    ok(/agents with 3 bonds, and the model has room for 1/.test(refused) && one.liveCount === 1 && one.x[0] === 7, 'too many bonds for one agent: refused with a sentence, and nothing is touched', `"${refused}", ${one.liveCount} agents`);
+    const said = deserializeAgentStore(none, serializeAgentStore(full, []));
+    ok(/bonds are left out/.test(said) && none.liveCount === 5 && none.x[3] === 3 && none.bondCount.every(n => n === 0), 'a model without bonds takes the agents without theirs, and says so', `"${said}", ${none.liveCount} agents`);
+    deserializeAgentStore(full, serializeAgentStore(none, []));
+    ok(full.liveCount === 5 && full.bondCount.every(n => n === 0), 'and that board goes back into a model with bonds');
+    const small = createAgentStore(bondCfg(3, 4), []);
+    refused = '';
+    try { deserializeAgentStore(small, serializeAgentStore(full, [])); } catch (e) { refused = e.message; }
+    ok(/room for 5 agents, and the model has room for 3/.test(refused) && small.liveCount === 0, 'more agents than there is room for: refused with a sentence', refused);
   }
 
   // --- THE WEBGPU CAPABILITY GATE: P2 REJECTED a bond-attribute model at model

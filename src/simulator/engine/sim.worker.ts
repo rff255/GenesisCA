@@ -11173,9 +11173,8 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       // "Skip Isolated Empty Cells": rebuild the active set from the restored grid.
       rebuildActiveSetFromGrid();
 
-      // Bond-Graph Agents: restore the agent SoA + bond store. Reject LOUDLY on
-      // a structural mismatch (the holey/ragged store can't be silently
-      // mis-strided) rather than aborting the whole load.
+      // Bond-Graph Agents: restore the agent SoA + bond store. What does not fit, or is
+      // left out, is said (`boardNote`), and the rest of the load goes on.
       //
       // A RESTORE MAKES THE CPU STORE AUTHORITATIVE, so it MUST clear
       // `agentStoreStale` — the DUAL of the documented present rule ("no present may
@@ -11206,13 +11205,14 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       // branch below needs no clear: `initAgents()` already does it.
       if (msg.agents && agentStore) {
         try {
-          deserializeAgentStore(agentStore, msg.agents);
+          const leftOut = deserializeAgentStore(agentStore, msg.agents);
+          self.postMessage({ type: 'boardNote', text: leftOut });
           takeSearchReach();
           agentStoreStale = false;
           tryCardAgain();
           runAgentColorPass();
         } catch (e) {
-          self.postMessage({ type: 'error', message: '[agents] load failed: ' + ((e as Error)?.message || e) });
+          self.postMessage({ type: 'boardNote', text: 'The agents of the board are not loaded. ' + ((e as Error)?.message || e), refused: true });
         }
       } else if (agentStore) {
         // The state file carries no agent payload (pre-agents save, or saved from

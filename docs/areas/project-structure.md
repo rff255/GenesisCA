@@ -287,6 +287,7 @@ genesis-ca/
 │   ├── neighbor-search-gpu-page.mjs  # On a real card, in a page of the dev server, one sitting: the search, full lists, and what reading back costs Particle Life
 │   ├── verify-agent-settings.mjs     # The settings of the agents that follow from the rules (agentSettings.ts), by hand and in files; why an edit starts the world again (rebuildCauses.ts); source-mutation controls
 │   ├── verify-agent-effects.mjs      # Which numbers of the agents change a run, against the list the panel shows (agentEffects.ts); source-mutation controls
+│   ├── verify-app-agent-settings.mjs # The Agents tab, the question in Live, the notice and boards with other room for bonds, in the real app, in a browser without a graphics card
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
 │   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card

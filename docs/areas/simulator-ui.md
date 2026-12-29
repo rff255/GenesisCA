@@ -744,8 +744,10 @@ Apply Force"), and not when the user just chose it (a menu, a size, a new attrib
 - **In the background** nothing asks. A second after the last edit the causes that `follow` are told, compared
   with the model before the first of these edits: over the graph in the Modeler, as a toast in the Simulator.
   Nothing on loading a model, nor when the graphics card changes. Undo and redo are edits like any other.
+- **A board that does not fit the bonds** arrives as `boardNote` from the worker and is told once per board.
 
-Test: `causes` in [verify-agent-settings.mjs](scripts/verify-agent-settings.mjs).
+Tests: `causes` in [verify-agent-settings.mjs](scripts/verify-agent-settings.mjs);
+[verify-app-agent-settings.mjs](scripts/verify-app-agent-settings.mjs) in the real app.
 
 ### UI-doctrine disposition (Phase 3 controls)
 

@@ -2820,8 +2820,8 @@ export function advanceAgentSprites(store: AgentStore): void {
 // dangling-bond ABI (partner-id validity + epoch + alive-mask) is restored
 // exactly because the alive-mask + epoch + free-list all round-trip. Per-agent
 // arrays are sliced to highWater; bond arrays to highWater*maxBonds (stride =
-// maxBonds, carried in the payload so load can reject a mismatched stride
-// loudly rather than silently mis-strided). PR-B1 hardens load validation.
+// maxBonds, carried in the payload, so a load can move them into rows of another
+// length).
 // ---------------------------------------------------------------------------
 
 export interface AgentStatePayload {
@@ -2899,24 +2899,21 @@ export function serializeAgentStore(store: AgentStore, transfers: ArrayBuffer[])
   };
 }
 
-/** Restore a snapshot INTO the existing store (copy-into, never reassign — the
- *  Phase F WASM port will view these over wasmMemory). Throws on a structural
- *  mismatch (maxBonds stride, overflow) so the loader can reject LOUDLY rather
- *  than silently mis-stride a ragged store. Returns nothing; mutates `store`. */
-export function deserializeAgentStore(store: AgentStore, p: AgentStatePayload): void {
-  // A stride mismatch mis-strides a RAGGED restore, so reject it LOUDLY — BUT only
-  // when the saved state actually HAS bonds. STEP 3 (Agent Capability Profiles): a
-  // Bonds=off model now has maxBonds=0, so a state saved before the profile
-  // tightened carries a larger stride but ZERO bonds; the ragged copyInto clamps to
-  // the 0-length store and the bond-free state loads cleanly (the versioned-payload
-  // compat, M1). `copyInto` uses min(dst,src) lengths, so an all-empty bond payload
-  // never mis-strides.
-  if (p.maxBonds !== store.maxBonds && new Int32Array(p.bondCount).some(c => c > 0)) {
-    throw new Error(`agent bond stride mismatch: saved maxBonds=${p.maxBonds} (with live bonds), model maxBonds=${store.maxBonds}`);
-  }
-  const hw = p.highWater;
+/** Restore a snapshot INTO the existing store (copy-into, never reassign: on WebAssembly the
+ *  arrays are views of its memory). It THROWS before it touches the store when the snapshot does
+ *  not fit, with a sentence for the user. It gives back what was left out, also for the user.
+ *
+ *  The bonds of an agent lie in a row of `maxBonds` places, and the snapshot may have rows of
+ *  another length: the room for bonds follows from the rules, so an edit can change it. The
+ *  bonds then go into the new rows. A model without bonds takes the agents without theirs. */
+export function deserializeAgentStore(store: AgentStore, p: AgentStatePayload): string {
+  const hw = p.highWater, from = p.maxBonds, to = store.maxBonds;
+  const most = new Int32Array(p.bondCount).reduce((a, b) => Math.max(a, b), 0);
   if (hw > store.maxAgents) {
-    throw new Error(`agent count ${hw} exceeds model maxAgents=${store.maxAgents}`);
+    throw new Error(`The board needs room for ${hw} agents, and the model has room for ${store.maxAgents}. Raise "Max agents" in Properties > Agents > Limits and solver.`);
+  }
+  if (to > 0 && most > to) {
+    throw new Error(`The board has agents with ${most} bonds, and the model has room for ${to} at each agent. Raise "Max bonds / agent" in Properties > Agents > Limits and solver.`);
   }
   const copyInto = (dst: AgentTypedArray, src: ArrayBuffer, Ctor: new (b: ArrayBuffer) => AgentTypedArray) => {
     const s = new Ctor(src);
@@ -2948,12 +2945,17 @@ export function deserializeAgentStore(store: AgentStore, p: AgentStatePayload): 
   copyInto(store.age, p.age, Float64Array as never);
   copyInto(store.lineage, p.lineage, Int32Array as never);
   copyInto(store.alive, p.alive, Uint8Array as never); copyInto(store.epoch, p.epoch, Int32Array as never);
-  copyInto(store.bondCount, p.bondCount, Int32Array as never);
-  copyInto(store.bondPartner, p.bondPartner, Int32Array as never);
-  copyInto(store.bondPartnerEpoch, p.bondPartnerEpoch, Int32Array as never);
-  copyInto(store.bondRestLength, p.bondRestLength, Float64Array as never);
-  copyInto(store.bondStiffness, p.bondStiffness, Float64Array as never);
-  copyInto(store.bondTypeLabel, p.bondTypeLabel, Int32Array as never);
+  const copyRows = (dst: AgentTypedArray, src: ArrayBuffer, Ctor: new (b: ArrayBuffer) => AgentTypedArray) => {
+    if (from === to) { copyInto(dst, src, Ctor); return; }
+    const s = new Ctor(src);
+    for (let i = 0; i < hw; i++) for (let k = 0; k < Math.min(from, to); k++) (dst as Float64Array)[i * to + k] = s[i * from + k]!;
+  };
+  if (to > 0) copyInto(store.bondCount, p.bondCount, Int32Array as never);
+  copyRows(store.bondPartner, p.bondPartner, Int32Array as never);
+  copyRows(store.bondPartnerEpoch, p.bondPartnerEpoch, Int32Array as never);
+  copyRows(store.bondRestLength, p.bondRestLength, Float64Array as never);
+  copyRows(store.bondStiffness, p.bondStiffness, Float64Array as never);
+  copyRows(store.bondTypeLabel, p.bondTypeLabel, Int32Array as never);
   // P2 — user bond attributes. Reset to the attribute default FIRST (so an
   // attribute missing from an older payload doesn't inherit the previous run's
   // values on live slots), then copy whatever the payload carries.
@@ -2962,7 +2964,7 @@ export function deserializeAgentStore(store: AgentStore, p: AgentStatePayload): 
     (arr as Uint8Array).fill(spec.defaultValue);
     const entry = p.bondAttrs?.[spec.id];
     if (!entry) continue;
-    copyInto(arr, entry.buffer, (entry.kind === 'float64' ? Float64Array : Int32Array) as never);
+    copyRows(arr, entry.buffer, (entry.kind === 'float64' ? Float64Array : Int32Array) as never);
   }
   // colors is Uint8ClampedArray (outside the AgentTypedArray union) — copy directly.
   { const sc = new Uint8ClampedArray(p.colors); const n = Math.min(store.colors.length, sc.length); for (let i = 0; i < n; i++) store.colors[i] = sc[i]!; }
@@ -2978,4 +2980,5 @@ export function deserializeAgentStore(store: AgentStore, p: AgentStatePayload): 
   store.highWater = hw;
   store.liveCount = p.liveCount;
   store.freeTop = p.freeTop;
+  return most > 0 && to === 0 ? 'The agents of the board have bonds, and this model has none, so their bonds are left out.' : '';
 }

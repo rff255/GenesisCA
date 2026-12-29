@@ -7675,6 +7675,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // and guidance. The test is simply "did something go wrong or get skipped?".
   const [agentNotice, setAgentNotice] = useState<{ message: string; severity: NoticeSeverity } | null>(null);
   const agentNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The board that was restored last, and what was said about it. */
+  const lastBoardRef = useRef<SimulationState | null>(null);
+  const boardToldRef = useRef<{ board: SimulationState | null; text: string } | null>(null);
   const showAgentNotice = useCallback((message: string, severity: NoticeSeverity = 'warning', ms = 3500) => {
     setAgentNotice({ message, severity });
     if (agentNoticeTimer.current) clearTimeout(agentNoticeTimer.current);
@@ -8233,6 +8236,16 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       setEndConditionNotice(String(msg.message ?? 'Stop condition reached'));
       if (endNoticeTimer.current) clearTimeout(endNoticeTimer.current);
       endNoticeTimer.current = setTimeout(() => setEndConditionNotice(null), 4000);
+    } else if (msg.type === 'boardNote') {
+      // What a restored board had to leave out. The same board comes back with each Reset,
+      // rebuild and run of an experiment, and is told about once.
+      const text = String(msg.text), board = lastBoardRef.current, before = boardToldRef.current;
+      boardToldRef.current = { board, text };
+      if (msg.refused) setCompileError(text);
+      if (text && !(before && before.board === board && before.text === text)) {
+        if (!activeTabRef.current && !liveRef.current) addRebuildNotice({ causes: [text], restarted: false });
+        else if (!msg.refused) showAgentNotice(text, 'warning', 8000);
+      }
     } else if (msg.type === 'agentOverflow') {
       // Bond-Graph Agents: the worker hit maxAgents/maxBonds during seed or
       // division. Surface it as a transient toast (does NOT pause). Without
@@ -15385,13 +15398,14 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       loadMsg.orderArray = base64ToArrayBuffer(state.orderArray);
     }
 
-    // Bond-Graph Agents: restore the saved agent population. The worker's
-    // loadState validates the bond stride + capacity LOUDLY; when the state has
+    // Bond-Graph Agents: restore the saved agent population. The worker answers
+    // with a `boardNote` when something of it does not fit this model; when the state has
     // NO agent payload (pre-agents save / non-agent model) the worker re-seeds
     // the agent layer to its starting configuration instead of keeping the
     // pre-load run's population.
     if (state.agents) {
       loadMsg.agents = deserializeAgentState(state.agents);
+      lastBoardRef.current = state;
     }
 
     if (loadReqId !== undefined) loadMsg.reqId = loadReqId;
