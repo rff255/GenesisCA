@@ -135,26 +135,27 @@ export const paint: Topic = {
 export const share: Topic = {
   id: 'share', title: 'Capture and share',
   lead: 'Pictures and videos of a run, and a simulation that anyone can open.',
-  words: 'screenshot record video gif webm png clipboard export standalone html publish embed quality resolution',
+  words: 'screenshot record video gif webm png clipboard export standalone html publish embed quality resolution speed fps slow target playback',
   body: () => <>
     <H at="record">Pictures and videos</H>
     <p>
       The buttons are at the bottom right of the grid. The camera takes a picture. The red dot starts a recording, and the same button ends it. You then see the
       result before anything is saved, and the run waits for you. Rest the pointer on the camera to copy the picture without this step.
     </p>
-    <Pic id="capture" alt="The capture settings open above the chip beside the record button: capture area, cursor and highlights, format, resolution, quality, and what to do if the encoder lags." />
+    <Pic id="capture" alt="The capture settings open above the chip beside the record button: capture area, cursor and highlights, format, playback FPS, resolution, quality, and what to do if the encoder lags." />
     <table>
       <tbody>
         <tr><td><Ui>Capture area</Ui></td><td><b>Simulation</b>: always the whole world. <b>View</b>: exactly what you see, with your zoom.</td></tr>
         <tr><td><Ui>Cursor & highlights</Ui></td><td>Show brush and marks as well. For tutorials, together with “View”.</td></tr>
         <tr><td><b>Record format</b></td><td><b>WebM</b> for almost everything. <b>GIF</b> only for short clips: it has 256 colors and stays in memory until you stop.</td></tr>
+        <tr><td><Ui>Playback FPS</Ui></td><td><b>Current</b>: as fast as the model ran here. <b>Target</b>: at the FPS set on the bar below the grid, also when your computer cannot keep up with it. A slow model then still gives a video at full speed. With FPS at ∞ there is no target. A GIF plays at 50 at most, a WebM at 120.</td></tr>
         <tr><td><b>Resolution</b></td><td><b>Native</b> gives one pixel per cell in the area “Simulation”.</td></tr>
         <tr><td><b>Quality</b></td><td><b>Standard</b>, or <b>Archival</b>: six times as large, but you can step through every single picture.</td></tr>
         <tr><td><b>If the encoder lags</b></td><td>When the video cannot keep up: leave out pictures, or slow the model down so that it is smooth.</td></tr>
       </tbody>
     </table>
     <p>
-      A WebM plays as fast as it happened. A picture of a model with agents only has a see-through background; a video is put on black.
+      A picture of a model with agents only has a see-through background; a video is put on black.
     </p>
     <Tip>A recording makes a good <To topic="modeler" at="info">thumbnail</To> for your model in the Library.</Tip>
 

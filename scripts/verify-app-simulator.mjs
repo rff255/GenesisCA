@@ -9,19 +9,23 @@
 //   - an agent that is gone while another one has its place, and so its number: the inspector, Follow
 //     and a later click on the new one;
 //   - leaving the Simulator with "Fuse agents into blobs" on;
-//   - the speed while an experiment sets the board back.
+//   - the speed while an experiment sets the board back;
+//   - how fast a recording plays ("Playback FPS"), also when the encoder leaves pictures out.
 //
 // Each check has its control: the same run on sources with the fix taken out must fail it.
 // The same with a real card: verify-app-card.mjs.
 //
 //   node scripts/verify-app-simulator.mjs            (both runs, side by side, about a minute)
 //   node scripts/verify-app-simulator.mjs --run      (without the controls)
+//   … --only "recording speed"                       (one check, and its control)
 import { fork } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attribute, modelOf } from './search-models.mjs';
 
 const SELF = fileURLToPath(import.meta.url), ROOT = resolve(dirname(SELF), '..');
+
+const at = process.argv.indexOf('--only'), ONLY = at > 0 ? process.argv[at + 1] : null;
 
 /** What the control takes out, and the checks that must then fail. */
 const WITHOUT = [
@@ -31,6 +35,7 @@ const WITHOUT = [
   ['src/simulator/SimulatorView.tsx', 'setGridFitsGpu(tooLargeGrid.current !== gridKey(w, h, d3));', '', ['grid too large']],
   ['src/modeler/vpl/compiler/formulas.ts', 'if (issue) return', 'if (issue && !issue) return', ['half a formula']],
   ['src/simulator/SimulatorView.tsx', 'noteLostAgentsRef.current(before);', '', ['another agent']],
+  ['src/simulator/SimulatorView.tsx', "recordSpeed === 'target' ? recordTargetFps : null;\n", 'null;\n', ['recording speed']],
   ['src/simulator/SimulatorView.tsx', "runtimeFallbackNow.current.delete(String(msg.message));", '', ['a list is full']],
 ];
 const ALWAYS = ['explicit, but not possible'];   // had been right before, too
@@ -47,6 +52,7 @@ if (process.argv[2] === '--run' || process.argv[2] === '--broken') {
       transform(code, id) {
         const mine = WITHOUT.filter(([file]) => id.split('?')[0].replaceAll('\\', '/').endsWith(file));
         for (const [file, from, to] of mine) {
+          code = code.replaceAll('\r\n', '\n');
           if (!code.includes(from)) throw new Error(`the control no longer finds "${from}" in ${file}`);
           code = code.replace(from, to);
         }
@@ -58,6 +64,7 @@ if (process.argv[2] === '--run' || process.argv[2] === '--broken') {
   const app = await startApp(server.resolvedUrls.local[0]);
   const results = {};
   const check = async (name, fn) => {
+    if (ONLY && name !== ONLY) return;
     app.errors.length = 0;
     let bad;
     try { bad = await fn(); } catch (e) { bad = String(e.message ?? e); }
@@ -300,15 +307,60 @@ if (process.argv[2] === '--run' || process.argv[2] === '--broken') {
     return seen.some(s => s.startsWith('-')) ? `it said ${seen.join(', ')}` : seen.every(s => s === '0 g/s') ? 'nothing was computed' : '';
   });
 
+  await check('recording speed', async () => {
+    await load('Game Of Life', 'wasm');
+    const pick = async label => {
+      // Locked until the recording before it is put away, so the pointer comes again until the setting is there.
+      for (let i = 0; i < 20; i++) {
+        await app.move({ x: 300, y: 300 });
+        await app.move('css:button[title^="Capture settings"]');
+        await app.sleep(150);
+        if (await app.eval(l => { const b = [...document.querySelectorAll('[class*=captureSegBtn]')].find(b => b.textContent.startsWith(l)); b?.click(); return !!b; }, label)) return app.sleep(100);
+      }
+      throw new Error(`no setting "${label}"`);
+    };
+    const fps = async n => { await app.move('css:button[title^="Display frame rate"]'); await app.sleep(200); await app.eval(n => { const i = document.querySelector('[class*=speedPopup] input[type=range]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, String(n)); i.dispatchEvent(new Event('input', { bubbles: true })); }, n); await app.sleep(150); };
+    /** Records what `what` does: how long the file lasts, how long it took, and how many generations. */
+    const take = async what => {
+      await app.move({ x: 300, y: 300 });
+      await app.click('css:button[title^="Record "]');
+      const [g0, t0] = [await app.generation(), Date.now()];
+      await what();
+      const took = (Date.now() - t0) / 1000;
+      await app.click('css:button[title^="Stop "]');
+      const lasts = await app.until(() => { const v = document.querySelector('[data-capture-review] video'); return v && v.readyState > 0 && Number.isFinite(v.duration) && v.duration; });
+      const gens = await app.generation() - g0;
+      await app.key('Escape');
+      return { lasts, took, gens };
+    };
+    const slowly = async () => { for (let i = 0; i < 11; i++) { await app.steps(1, 0); await app.sleep(150); } };
+    await pick('WebM');
+    await fps(20);
+    await pick('Current');
+    const as = await take(slowly);
+    await pick('Target');
+    const to = await take(slowly);
+    if (process.env.TELL) console.error(as, to);
+    if (as.lasts < 1.5) return `"Current": ${as.lasts} s for a run of ${as.took} s`;
+    if (Math.abs(to.lasts - 0.5) > 0.06) return `"Target": 11 pictures at 20 FPS last ${to.lasts} s, not 0.5`;
+    // Faster than this computer can: every generation has its place in the file, also one the encoder refused.
+    await fps(120);
+    const run = await take(async () => { await app.eval(() => document.activeElement?.blur()); await app.key('Enter'); await app.sleep(2500); await app.key('Enter'); await app.sleep(300); });
+    if (process.env.TELL) console.error(run);
+    if (Math.abs(run.lasts - (run.gens - 1) / 120) > 0.1) return `"Target" while it plays: ${run.gens} generations at 120 FPS last ${run.lasts} s`;
+    return '';
+  });
+
   await app.stop();
   await server.close();
+  if (ONLY && !(ONLY in results)) { console.error(`there is no check "${ONLY}"`); process.exit(1); }
   if (process.send) await new Promise(r => process.send(results, r));
   process.exit(Object.values(results).some(r => r !== 'ok') ? 1 : 0);
 }
 
 let opened = () => {};
 const run = how => new Promise(done => {
-  const p = fork(SELF, [how], { stdio: ['ignore', how === '--run' ? 'inherit' : 'ignore', 'inherit', 'ipc'] });
+  const p = fork(SELF, ONLY ? [how, '--only', ONLY] : [how], { stdio: ['ignore', how === '--run' ? 'inherit' : 'ignore', 'inherit', 'ipc'] });
   let results = null;
   p.on('message', m => { if (m === 'open') opened(); else results = m; });
   p.on('exit', () => { opened(); done(results); });
@@ -321,8 +373,8 @@ let badControls = 0;
 let bad = !now || Object.values(now).some(r => r !== 'ok') ? 1 : 0;
 if (!broken) { console.log('✗ the control did not come to its end'); bad = 1; }
 else {
-  for (const [file, from, , names] of WITHOUT) for (const n of names) if (broken[n] === 'ok') { console.log(`✗ CONTROL: "${n}" passes without the fix (${file}: ${from})`); bad = badControls = 1; }
-  for (const n of ALWAYS) if (broken[n] !== 'ok') { console.log(`✗ CONTROL: "${n}" fails there too: ${broken[n]}`); bad = badControls = 1; }
+  for (const [file, from, , names] of WITHOUT) for (const n of names) if ((!ONLY || n === ONLY) && broken[n] === 'ok') { console.log(`✗ CONTROL: "${n}" passes without the fix (${file}: ${from})`); bad = badControls = 1; }
+  for (const n of ALWAYS) if (!ONLY && broken[n] !== 'ok') { console.log(`✗ CONTROL: "${n}" fails there too: ${broken[n]}`); bad = badControls = 1; }
   if (!badControls) console.log('✓ the controls fail as they should');
 }
 process.exit(bad);

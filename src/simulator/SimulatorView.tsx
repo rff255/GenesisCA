@@ -87,10 +87,10 @@ import { GEOJSON_PAINT_CHUNK } from './geojsonImport';
 import { GEOTIFF_SUPPORTED } from './geotiffLoader';
 import type { CsvAgentRow } from './csvImport';
 import {
-  encodeFramesToWebM, isWebMSupported, snapRecordWidth, clampRecordFps,
+  encodeFramesToWebM, isWebMSupported, snapRecordWidth, clampRecordFps, MAX_RECORD_FPS,
   RECORD_MAX, RECORD_MAX_3D, DEFAULT_RECORD_QUALITY, type RecordQuality,
 } from './recording/webmEncoder';
-import { encodeFramesToGif, GIF_MAX_DEFAULT, GIF_MAX_HARD, type GifEncodeStats } from './recording/gifEncoder';
+import { encodeFramesToGif, GIF_MAX_DEFAULT, GIF_MAX_HARD, GIF_MAX_FPS, type GifEncodeStats } from './recording/gifEncoder';
 import { beginBusy, type BusyHandle } from '../components/busyState';
 import { WebMStreamEncoder } from './recording/webmStreamEncoder';
 import { getGlyphTile } from './recording/glyphAtlas';
@@ -3038,10 +3038,10 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const [recording, setRecording] = useState(false);
   const recordingRef = useRef(false);
   const recordedFrames = useRef<ImageData[]>([]);
-  /** `performance.now()` at which each buffered frame was CAPTURED, parallel to
-   *  `recordedFrames`. A WebM is timed from these so it plays back at the speed
-   *  it was recorded (see `WebMStreamEncoder`'s TIMING note); the GIF path keeps
-   *  its constant per-frame delay. */
+  /** Where each buffered frame belongs on the file's time line (ms), parallel to
+   *  `recordedFrames`; WebM and GIF are both timed from these. Playback FPS
+   *  "Current": `performance.now()` at its CAPTURE, so the file plays at the speed
+   *  the run had. "Target": its number / the chosen fps (see `recordFixedFpsRef`). */
   const recordedFrameTimes = useRef<number[]>([]);
   // Dedicated CPU-backed scratch canvas for capturing recording frames. Capturing
   // via getImageData DIRECTLY on a LIVE canvas — the visible display canvas (agent
@@ -3277,12 +3277,12 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  Reads only refs, so it is safe to call from the worker message handler.
    *  Every exit path accounts for the frame exactly once (encoded / dropped /
    *  buffered) so the transport counters stay honest. */
-  const acceptRecordedFrame = (frame: ImageData) => {
-    // Capture time, taken ONCE here and carried with the frame all the way to
+  const acceptRecordedFrame = (frame: ImageData, fixedAtMs: number | null) => {
+    // Its place on the file's time line, taken ONCE here and carried with the frame all the way to
     // the encoder — the file's playback timing is built from it. Frames held
     // during the async codec probe are submitted in a burst, so timing them at
     // submission would squash the start of every recording.
-    const capturedAt = performance.now();
+    const capturedAt = fixedAtMs ?? performance.now();
     if (recordStreamModeRef.current) {
       // LOSSLESS: submit unconditionally. The step pipeline is what waits (see
       // the rAF tick in the `stepped` handler), so the encoder queue is still
@@ -3308,7 +3308,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         webmStreamStateRef.current = 'creating';
         webmStreamPendingRef.current = [{ frame, t: capturedAt }];
         WebMStreamEncoder.create(
-          frame.width, frame.height, targetFpsRef.current || 30, recordQualityRef.current,
+          frame.width, frame.height, recordFixedFpsRef.current ?? (targetFpsRef.current || 30), recordQualityRef.current,
         ).then(enc => {
           if (!recordingRef.current || !recordStreamModeRef.current) { enc.cancel(); return; }
           webmStreamRef.current = enc;
@@ -3341,6 +3341,27 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     recordCountRef.current += 1;
   };
 
+  // ── Playback FPS of a recording ──────────────────────────────────────────────
+  // 'current' (default) = as fast as it ran here. 'target' = the FPS chosen on
+  // the transport bar, also when this computer cannot keep up with it, so a heavy
+  // model still gives a video at the speed it is meant to be seen at.
+  type RecordSpeed = 'current' | 'target';
+  const [recordSpeed, setRecordSpeed] = useState<RecordSpeed>(() =>
+    (saved.current.recordSpeed as RecordSpeed | undefined) === 'target' ? 'target' : 'current');
+  /** What 'target' means now: a file plays at most at `MAX_RECORD_FPS`, a GIF at
+   *  `GIF_MAX_FPS`. Null at ∞, which is not a rate: a recording is 'current' then. */
+  const recordTargetFps = unlimitedFps ? null
+    : Math.min(targetFps, recordFormat === 'webm' && webmAvailable ? MAX_RECORD_FPS : GIF_MAX_FPS);
+  /** The rate THIS run plays at, locked at Start (null = as it ran), so moving the
+   *  FPS slider while recording does not change the file's speed. */
+  const recordFixedFpsRef = useRef<number | null>(null);
+  /** At a fixed rate: the number of the next picture, refused ones included. A
+   *  picture the encoder had no time for is then a repeat of the one before it,
+   *  not a jump that makes the model look faster. */
+  const recordSlotRef = useRef(0);
+  /** The generation of the last picture at a fixed rate (see the capture site). */
+  const recordSlotGenRef = useRef(-1);
+
   // Persist simulator settings
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -3349,7 +3370,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           targetFps, unlimitedFps, gensPerFrame, unlimitedGens,
           activeViewer, brushColor, agentPaintColor, brushW, brushH, brushMapping, showBrushCursor, showGridlines, show2dAxes, smoothScaling,
           brushShape, brushRadius, brushRingWidth, brushLineWidth, brush3dVolume, brushBoxDepth,
-          infinityCanvas, indicatorVizModes, recordFormat, captureScope, captureResolution, recordQuality, recordOverload, captureOverlays, brushSectionH, agentsFront3d,
+          infinityCanvas, indicatorVizModes, recordFormat, captureScope, captureResolution, recordQuality, recordOverload, recordSpeed, captureOverlays, brushSectionH, agentsFront3d,
           light3d, cellGaps3d, agentMetaballs, agentGlow,
           agentBrushRadius, agentSeedPacking, agentSeedSpacing, agentNudgeIntensity,
           agentBrushShape, agentBrushW, agentBrushH, agentBrushRingWidth, agentBrushLineWidth,
@@ -3366,7 +3387,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       } catch { /* localStorage full */ }
     }, 300);
     return () => clearTimeout(timer);
-  }, [targetFps, unlimitedFps, gensPerFrame, unlimitedGens, activeViewer, brushColor, agentPaintColor, brushW, brushH, brushMapping, showBrushCursor, showGridlines, show2dAxes, smoothScaling, brushShape, brushRadius, brushRingWidth, brushLineWidth, brush3dVolume, brushBoxDepth, infinityCanvas, indicatorVizModes, recordFormat, captureScope, captureResolution, recordQuality, recordOverload, captureOverlays, brushSectionH, agentsFront3d, light3d, cellGaps3d, agentMetaballs, agentGlow, agentBrushRadius, agentSeedPacking, agentSeedSpacing, agentNudgeIntensity, agentBrushShape, agentBrushW, agentBrushH, agentBrushRingWidth, agentBrushLineWidth, showCaGrid, showAgents, showBonds, simulateCells, simulateAgents, brushTarget, bg2d, agentOutlines, showVision, showBackdrop, backdropOpacity, indicatorHiddenCategories, indicatorChartOverrides]);
+  }, [targetFps, unlimitedFps, gensPerFrame, unlimitedGens, activeViewer, brushColor, agentPaintColor, brushW, brushH, brushMapping, showBrushCursor, showGridlines, show2dAxes, smoothScaling, brushShape, brushRadius, brushRingWidth, brushLineWidth, brush3dVolume, brushBoxDepth, infinityCanvas, indicatorVizModes, recordFormat, captureScope, captureResolution, recordQuality, recordOverload, recordSpeed, captureOverlays, brushSectionH, agentsFront3d, light3d, cellGaps3d, agentMetaballs, agentGlow, agentBrushRadius, agentSeedPacking, agentSeedSpacing, agentNudgeIntensity, agentBrushShape, agentBrushW, agentBrushH, agentBrushRingWidth, agentBrushLineWidth, showCaGrid, showAgents, showBonds, simulateCells, simulateAgents, brushTarget, bg2d, agentOutlines, showVision, showBackdrop, backdropOpacity, indicatorHiddenCategories, indicatorChartOverrides]);
 
   // Manual Brush — signature-keyed merge effect. Re-derives `manualBrush`
   // whenever the cell attribute set (id+type) changes. Surviving attrs carry
@@ -8103,7 +8124,14 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         // output size are LOCKED on the first captured frame (recordCropRef) so
         // mid-record pan/zoom/panel-resize can't change frame dims (the dimension guard
         // would drop them) — the recording keeps a stable framing throughout.
-        if (recordingRef.current) {
+        // At a fixed rate one picture = one result of the simulation. An edit made
+        // WHILE it plays (a brush stroke answers many times between two steps of a
+        // slow model) is seen in the next one; paused, every edit is a picture.
+        const fixedFps = recordFixedFpsRef.current;
+        const sameGen = fixedFps !== null && playingRef.current && gen === recordSlotGenRef.current;
+        if (recordingRef.current && !sameGen) {
+          const slot = recordSlotRef.current++;
+          recordSlotGenRef.current = gen;
           // Don't PAY for a frame the encoder is about to refuse. Under the drop
           // policy `addFrame` applies exactly this predicate and returns false,
           // so asking it first is behaviour-identical (same frame skipped, same
@@ -8213,7 +8241,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
           if (frame && (!expected || (frame.width === expected.w && frame.height === expected.h))) {
             if (!expected) recordDimsRef.current = { w: frame.width, h: frame.height };
-            acceptRecordedFrame(frame);
+            acceptRecordedFrame(frame, fixedFps === null ? null : slot * 1000 / fixedFps);
           }
           // Throttle the visible counter to ~5 Hz so we don't re-render the
           // SimulatorView on every captured frame.
@@ -14278,6 +14306,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     lastRecordCountSet.current = 0;
     recordCropRef.current = null;
     recordDimsRef.current = null;
+    recordFixedFpsRef.current = null;
+    recordSlotRef.current = 0;
+    recordSlotGenRef.current = -1;
     recordOverloadActiveRef.current = 'drop';
     losslessWaitStartRef.current = null;
     setRecordThrottledIfChanged(false);
@@ -14287,13 +14318,14 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
   const startRecording = () => {
     resetRecordingState();
-    // The format / scope / quality / overload selects are only rendered while
-    // NOT recording, so all four are effectively locked for the run — which is
+    // The format / scope / quality / overload / speed selects are only rendered
+    // while NOT recording, so all of them are effectively locked for the run — which is
     // what lets us commit to a streaming WebM encoder (and to a single overload
     // policy) here. GIF keeps the buffered path (gifenc needs the raw pixels of
     // every frame to build its per-frame palette), and has no encoder to be
     // behind, so the overload policy is WebM-only.
     recordStreamModeRef.current = recordFormat === 'webm' && webmAvailable;
+    recordFixedFpsRef.current = recordSpeed === 'target' ? recordTargetFps : null;
     recordOverloadActiveRef.current = recordStreamModeRef.current ? recordOverloadRef.current : 'drop';
     setRecording(true);
     // Tell the worker whether this run consumes the CPU colours mirror, so it can
@@ -14378,7 +14410,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
         const busyHandle = beginBusy('Encoding WebM…');
         try {
           const blob = await encodeFramesToWebM(
-            pending.map(f => f.frame), targetFpsRef.current || 30, recordQualityRef.current,
+            pending.map(f => f.frame), recordFixedFpsRef.current ?? (targetFpsRef.current || 30), recordQualityRef.current,
             pending.map(f => f.t),
           );
           await deliverCapture(blob, `${fname}_recording.webm`, 'webm', review, pending.length);
@@ -14399,7 +14431,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     if (frames.length === 0) { resetRecordingState(); return; }
     // The FPS slider's "unlimited" position is a 999999 sentinel, which made the
     // GIF delay round to 0 ms and the WebM bitrate absurd — see `clampRecordFps`.
-    const fps = clampRecordFps(targetFpsRef.current || 30);
+    const fps = clampRecordFps(recordFixedFpsRef.current ?? (targetFpsRef.current || 30));
 
     // Use the format selected at the moment recording stops. WebM falls back
     // to GIF if the browser doesn't support WebCodecs (defensive — the UI
@@ -14439,6 +14471,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       try {
         ({ blob, stats } = await encodeFramesToGif(frames, fps, {
           maxSize: gifMaxSizeFor(captureResolutionRef.current),
+          frameTimesMs: recordedFrameTimes.current,
           onProgress: (done, total) => busyHandle.progress(done / total, `${done} / ${total} frames`),
         }));
       } finally {
@@ -17049,6 +17082,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           // unmounted, and never as always-visible prose).
           const overlaysSimArea = captureScope === 'simulation';
           const overlaysUnavailable = is3D || overlaysSimArea;
+          // While recording: what THIS run plays at, wherever the slider is by now.
+          const fixedFps = recording ? recordFixedFpsRef.current : recordSpeed === 'target' ? recordTargetFps : null;
           const chipParts = [
             effWebm ? 'WebM' : 'GIF',
             // In 3D the scene fills the frame \u2014 there is no separate area to name.
@@ -17061,6 +17096,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             // Only when it is NOT the default — the chip stays short for the
             // common case, and says so whenever a run is capped by hand.
             ...(captureResolution !== 'auto' ? [captureResolution] : []),
+            ...(fixedFps !== null ? [`${fixedFps} FPS`] : []),
           ];
           // Every setting is frozen from Start to Stop (the encoder requires it),
           // so while recording the chip is a read-only readout of what is running.
@@ -17138,7 +17174,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                   onClick={() => setOverlayPopup(p => (p === 'capture' ? null : 'capture'))}
                   title={settingsLocked
                     ? 'Capture settings are locked for the whole run \u2014 the encoder needs the format, area and quality to hold from Start to Stop.'
-                    : 'Capture settings (capture area for screenshots & recordings, recording format / quality / overload) \u2014 hover or click'}
+                    : 'Capture settings (capture area for screenshots & recordings, recording format / playback FPS / quality / overload) \u2014 hover or click'}
                 >{chipParts.join(' \u00B7 ')} {'\u25BE'}</button>
 
                 {overlayPopup === 'capture' && !settingsLocked && (
@@ -17213,6 +17249,31 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                         ],
                         effWebm ? 'webm' : 'gif',
                         setRecordFormat,
+                        false,
+                      )}
+                    </div>
+
+                    {/* How fast the FILE plays. "Target" is the transport bar's own
+                        FPS: at ∞ there is no such number, so it is greyed (the way
+                        out is one control away) and the recording is "Current";
+                        the choice itself is kept for when there is one again. */}
+                    <div
+                      className={styles.captureRow}
+                      title={recordTargetFps === null
+                        ? 'How fast the recording plays. Target needs a number: FPS on the transport bar is set to \u221E.'
+                        : 'How fast the recording plays.'}
+                    >
+                      <span>Playback FPS</span>
+                      {captureSegment(
+                        [
+                          { label: 'Current', value: 'current' as RecordSpeed, title: 'As fast as it runs here: if the model runs slowly, so does the recording.' },
+                          {
+                            label: recordTargetFps === null ? 'Target' : `Target (${recordTargetFps})`, value: 'target' as RecordSpeed, disabled: recordTargetFps === null,
+                            title: `The FPS set on the transport bar, even if the model runs slower here.${recordTargetFps !== null && recordTargetFps < targetFps ? ` A ${effWebm ? 'WebM' : 'GIF'} plays at most at ${recordTargetFps}.` : ''}${effWebm ? ' For the smoothest result, choose Never skip below.' : ''}`,
+                          },
+                        ],
+                        recordTargetFps === null ? 'current' : recordSpeed,
+                        setRecordSpeed,
                         false,
                       )}
                     </div>

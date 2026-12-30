@@ -53,6 +53,11 @@ import { Muxer, ArrayBufferTarget } from 'webm-muxer';
  * video up. Fast content where the encoder keeps up is unaffected (consecutive
  * captures are ~1/fps apart, which is what the index formula produced anyway).
  *
+ * PLAYBACK FPS "TARGET" is the opt-in exception: the caller then passes positions
+ * on a STEADY time line (frame number / chosen fps, refused frames counted) as
+ * `captureTimeMs`, so the file plays at that rate however slowly the model ran.
+ * Nothing here knows the difference: the encoder only ever sees positions.
+ *
  * LOSSLESS ("never skip") is the opt-in alternative: the caller passes
  * `force` to `addFrame`, which bypasses the cap and the duty gate so a captured
  * frame is ALWAYS submitted, and then throttles its own step pipeline on

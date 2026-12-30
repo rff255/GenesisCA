@@ -17,6 +17,9 @@
  *   • palette drift                   → the `prevRgb` decoded-image compare
  * A negative control at the end proves the comparison can actually fail.
  *
+ * Also here: how long each frame is shown (`frameTimesMs`), read from the bytes
+ * of the file, because the speed of a GIF is nothing but those delays.
+ *
  * Run: node scripts/test-gif-encode-yield.mjs
  */
 import { build } from 'esbuild';
@@ -193,6 +196,35 @@ console.log('== NEG: the comparison is not vacuous ==');
   const dropped = frames.slice(0, frames.length - 1);
   const bDropped = await bytesOf((await M.encodeFramesToGif(dropped, FPS, OPTS)).blob);
   check('NEG: dropping one frame changes the bytes', hex(bDropped) !== hex(bSync));
+}
+
+// --- 6. the speed of the file: the delays that were written ------------------
+console.log('== frame times ==');
+{
+  /** The delay of every written frame, in hundredths of a second. */
+  const delaysOf = async (list, times) => {
+    const b = await bytesOf((await M.encodeFramesToGif(list, FPS, { ...OPTS, frameTimesMs: times })).blob), out = [];
+    // A graphic control extension: 21 F9 04, flags, the delay (2 bytes), the transparent index, 00.
+    for (let i = 0; i + 7 < b.length; i++) if (b[i] === 0x21 && b[i + 1] === 0xf9 && b[i + 2] === 4 && b[i + 7] === 0) out.push(b[i + 4] | (b[i + 5] << 8));
+    return out;
+  };
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  const moving = n => Array.from({ length: n }, (_, k) => mkFrame((x) => (x === k ? [240, 200, 60] : [16, 24, 40])));
+  const at = (n, ms) => Array.from({ length: n }, (_, k) => k * ms);
+  // 30 fps is 3.33 hundredths: rounded one by one, 61 frames would last 1.83 s and not 2.03.
+  const steady = await delaysOf(moving(61), at(61, 1000 / 30));
+  check('30 fps stays 30 fps over 61 frames', steady.length === 61 && sum(steady) === 203, `${steady.length} frames, ${sum(steady)}`);
+  // As it ran: a slow model with a pause. The last frame does not repeat the pause.
+  const slow = await delaysOf(moving(5), [1000, 1200, 1400, 1600, 4600]);
+  check('uneven times are kept', slow.join() === '20,20,20,300,20', slow.join());
+  // 60 fps is more than a GIF can show. Frames are left out, and the speed stays.
+  const fast = await delaysOf(moving(61), at(61, 1000 / 60));
+  check('60 fps: nothing below 2, and still one second', fast.every(d => d >= 2) && fast.length < 61 && Math.abs(sum(fast) - 102) <= 2, `${fast.length} frames, ${sum(fast)}`);
+  // The first three frames of the fixture are alike and become one, with the time of all three.
+  const merged = await delaysOf(frames.slice(0, 5), [0, 100, 250, 700, 800]);
+  check('alike frames become one with the time of all', merged.join() === '70,10,15', merged.join());
+  const one = await delaysOf(moving(1), [5000]);
+  check('a single frame has a delay', one.join() === '5', one.join());
 }
 
 rmSync(dir, { recursive: true, force: true });

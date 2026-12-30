@@ -118,6 +118,40 @@ export const GIF_MAX_DEFAULT = 512;
  *  every frame buffered) — the recording should be WebM. */
 export const GIF_MAX_HARD = 1024;
 
+/** The shortest frame every browser honors, in centiseconds: a GIF frame with a
+ *  delay below 2 is played at 10 (a tenth of a second), i.e. far too SLOWLY. */
+const GIF_MIN_DELAY_CS = 2;
+
+/** The highest frame rate a GIF can play at, from the line above. */
+export const GIF_MAX_FPS = 100 / GIF_MIN_DELAY_CS;
+
+/**
+ * Which frames a GIF shows, and for how long, so that it plays at the speed of
+ * `timesMs` (where each frame belongs on the time line of the recording).
+ *
+ * The rounding to centiseconds is done on the POSITIONS, not on the gaps, so it
+ * never adds up: 30 fps becomes 3, 4, 3, 3 … and not 3, 3, 3 (33 fps). A frame
+ * closer than the minimum delay to the one before it is left out, which keeps
+ * the speed right where keeping it would slow the file down. The last frame has
+ * no successor and gets the median delay, so a pause before it is not repeated.
+ */
+export function gifFrameTiming(timesMs: readonly number[], fps: number): { keep: number[]; delaysMs: number[] } {
+  const keep: number[] = [], starts: number[] = [];
+  for (let i = 0; i < timesMs.length; i++) {
+    const at = Math.round((timesMs[i]! - timesMs[0]!) / 10);
+    if (starts.length > 0 && at - starts[starts.length - 1]! < GIF_MIN_DELAY_CS) continue;
+    keep.push(i);
+    starts.push(at);
+  }
+  const delays = starts.slice(1).map((s, i) => s - starts[i]!);
+  if (starts.length > 0) {
+    delays.push(delays.length > 0
+      ? [...delays].sort((a, b) => a - b)[delays.length >> 1]!
+      : Math.max(GIF_MIN_DELAY_CS, Math.round(100 / clampRecordFps(fps))));
+  }
+  return { keep, delaysMs: delays.map(d => d * 10) };
+}
+
 /** GIF stores the delay as a 16-bit centisecond count. */
 const MAX_DELAY_MS = 65535 * 10;
 
@@ -130,6 +164,9 @@ export interface GifEncodeOptions {
   /** Collapse runs of pixel-identical frames into one longer-delay frame.
    *  Default true. */
   mergeIdentical?: boolean;
+  /** Where each frame belongs on the recording's time line (ms), parallel to
+   *  `frames`: see `gifFrameTiming`. Without it every frame lasts 1 / `fps`. */
+  frameTimesMs?: readonly number[];
   /** Palette size. Defaults to `GIF_DELTA_COLORS` when `delta`, else 256.
    *  Exposed so a test can hold the palette policy fixed while flipping `delta`,
    *  which is what isolates the delta logic in an A/B. */
@@ -146,7 +183,7 @@ export interface GifEncodeOptions {
 export interface GifEncodeStats {
   width: number;
   height: number;
-  /** Frames handed in. */
+  /** Frames handed in (some may be left out: see `gifFrameTiming`). */
   framesIn: number;
   /** Frames actually written to the file. */
   framesWritten: number;
@@ -278,6 +315,12 @@ export async function encodeFramesToGif(
     return probe.bytesView().length;
   };
   const baseDelay = Math.round(1000 / clampRecordFps(fps));
+  let delaysMs: number[] | null = null;
+  if (opts.frameTimesMs && opts.frameTimesMs.length === frames.length) {
+    const timing = gifFrameTiming(opts.frameTimesMs, fps);
+    frames = timing.keep.map(k => frames[k]!);
+    delaysMs = timing.delaysMs;
+  }
   const n = outW * outH;
   // The RGB the decoder currently has on screen. `null` until the first frame is
   // written. This — not the source RGBA — is what a delta pixel is compared
@@ -370,11 +413,13 @@ export async function encodeFramesToGif(
     // (`palette: null` → gifenc emits the image descriptor against the global
     // table). CA content usually has a fixed colour set, so this is the common
     // case and it saves the table on every frame after the first.
+    let delay = baseDelay * reps;
+    if (delaysMs) { delay = 0; for (let k = i; k < i + reps; k++) delay += delaysMs[k]!; }
     const reuseGlobal = !first && samePalette(palette, globalPalette!);
     if (reuseGlobal) stats.globalPaletteFrames++;
     const shared = {
       palette: first || !reuseGlobal ? palette : null,
-      delay: Math.min(MAX_DELAY_MS, baseDelay * reps),
+      delay: Math.min(MAX_DELAY_MS, delay),
     };
     // Note (B): without an explicit dispose a transparent frame would be tagged
     // "restore to background", clearing everything the delta relies on.
