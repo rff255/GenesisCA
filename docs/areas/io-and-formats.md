@@ -131,6 +131,19 @@ The Overseer pairing (`ovLoadAgentsCsv` over a session-scoped named CSV store) �
 
 ---
 
+## SVG and mesh — `src/simulator/export/`
+
+What the board looks like at one moment, for other programs. The UI side: `simulator-ui.md` § *Save SVG (2D) and Export mesh (3D)*. All files here are pure (typed arrays in, bytes or text out) and run in `export.worker.ts`; `exportJob.ts` starts one worker per file, so Cancel just ends it. Like every worker it has an inline twin for the standalone viewer (`createExportWorker.inline.ts`, alias in `vite.config.ts`).
+
+**Mesh** (`cellFaces.ts`, `glb.ts`): binary glTF, because Blender reads it without an add-on, with colors, names and see-through.
+- *One mesh*: a face between two solid cells is left out, and neighboring faces of one color become one rectangle. *Separate cells*: one object per cell, `Cell column row layer`, also the ones inside; all cells of a color share one cube. Up to 20,000 cells, because Blender needs 13 s for those and minutes for more.
+- Agents are objects `Agent i` that share a sphere per color, up to 10,000 agents and 256 colors; beyond that one mesh. Bonds are thin tubes in one mesh; a bond across a wrapped edge is left out.
+- ⚠ **Axes**: glTF is Y-up, the 3D view Z-up with rows going down. A point (x, y, z) of the view is written as (x, z, −y); Blender turns it back. ⚠ **Colors** in glTF are linear, not sRGB.
+- The clip interval removes whole cells by their center, as `gl3d.ts` does. If that rule changes there, change `insideClip` too.
+- More than 400 MB is refused before memory is taken.
+
+**SVG** (`boardSvg.ts`): the cells of a color are one path around their outline, not one square each; agents are circles, bonds lines, glyphs text; sprites and the backdrop map stay pictures. A repeated world (infinity canvas) is drawn once and used again. Only what the view shows is written.
+
 ## The settings of the agents in a file
 The open model holds only what no rule can tell (`centerBased.choices`). A file has the settled values too, for apps that do not know this: `agentCapabilities`, `useBondingPhysics`, and `byHand`, which says which of motion, bonds and growth somebody fixed. `serializeModel` writes them (`centerBasedForFile`), LOAD_MODEL takes them back (`withLoadedSettings`). Loading and saving without a change gives the same text the second time. A file with springs chosen and bonds fixed to none has `springs: true`, which its profile cannot say. **The engine of the agents:** `agentTarget` in a file is always an engine that runs, as older apps take it for a choice by hand. `automaticEngine` beside it, with the same engine, says that Automatic chose it, and the model opens with Automatic again. Where the two differ, somebody chose another engine in an older app, which keeps fields that it does not know. A file without it opens as it always did. → `agent-capabilities.md` § *THE SETTINGS FOLLOW FROM THE RULES*.
 

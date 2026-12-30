@@ -4,7 +4,7 @@ import styles from './CaptureReviewDialog.module.css';
 /** What kind of bytes the review is holding. Drives the preview element AND
  *  which dispositions are offered — only a PNG can go on the clipboard as an
  *  image, so the Copy button is HIDDEN (not disabled) for a recording. */
-export type CaptureKind = 'png' | 'webm' | 'gif';
+export type CaptureKind = 'png' | 'webm' | 'gif' | 'svg';
 
 export interface CaptureReviewData {
   blob: Blob;
@@ -13,7 +13,14 @@ export interface CaptureReviewData {
   kind: CaptureKind;
   /** Frames actually encoded (recordings only). Free: the recorder counted them. */
   frames?: number;
+  /** What the file does not hold, or holds in another way (SVG only). */
+  notes?: string[];
+  /** The PNG of the same moment, when the SVG is large: offered in its place, and shown
+   *  here, because a browser takes long to draw a large SVG. */
+  png?: Blob;
 }
+
+export type SaveOutcome = 'saved' | 'cancelled' | 'failed';
 
 interface Props {
   capture: CaptureReviewData;
@@ -21,7 +28,7 @@ interface Props {
    *  Tauri shell, a blob download on the web) and reports what happened, so a
    *  CANCELLED OS dialog can keep the review open instead of throwing the only
    *  copy of the bytes away. A FAILURE is toasted by the caller. */
-  onSave: (blob: Blob, filename: string) => Promise<'saved' | 'cancelled' | 'failed'>;
+  onSave: (blob: Blob, filename: string) => Promise<SaveOutcome>;
   /** PNG only; absent for a recording. Resolves true on a successful clipboard
    *  write — every failure is toasted by the caller, never silent. */
   onCopy?: (blob: Blob) => Promise<boolean>;
@@ -31,9 +38,9 @@ interface Props {
   onFinished: () => void;
 }
 
-const KIND_LABEL: Record<CaptureKind, string> = { png: 'PNG', webm: 'WebM', gif: 'GIF' };
+const KIND_LABEL: Record<CaptureKind, string> = { png: 'PNG', webm: 'WebM', gif: 'GIF', svg: 'SVG' };
 
-function formatBytes(n: number): string {
+export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 2 : 1)} MB`;
@@ -46,7 +53,7 @@ function formatBytes(n: number): string {
  *  unmount — releases it through the same cleanup. A recording blob can be
  *  hundreds of MB, so nothing here may hold it past the dialog. */
 export function CaptureReviewDialog({ capture, onSave, onCopy, onCancel, onFinished }: Props) {
-  const { blob, filename, kind, frames } = capture;
+  const { blob, filename, kind, frames, notes, png } = capture;
   const [url, setUrl] = useState<string | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [duration, setDuration] = useState<number | null>(null);
@@ -61,13 +68,13 @@ export function CaptureReviewDialog({ capture, onSave, onCopy, onCancel, onFinis
   cancelRef.current = onCancel;
 
   useEffect(() => {
-    const u = URL.createObjectURL(blob);
+    const u = URL.createObjectURL(png ?? blob);
     setUrl(u);
     setDims(null);
     setDuration(null);
     setNote(null);
     return () => URL.revokeObjectURL(u);
-  }, [blob]);
+  }, [blob, png]);
 
   // Escape closes the DIALOG and nothing else. Capture phase + stopPropagation
   // so it can never reach the simulator's own document-level Esc = Reset
@@ -86,11 +93,11 @@ export function CaptureReviewDialog({ capture, onSave, onCopy, onCancel, onFinis
 
   useEffect(() => { saveBtnRef.current?.focus(); }, [url]);
 
-  const doSave = async () => {
+  const doSave = async (what = blob, name = filename) => {
     if (busy) return;
     setBusy(true);
     setNote(null);
-    const result = await onSave(blob, filename);
+    const result = await onSave(what, name);
     setBusy(false);
     if (result === 'saved') { onFinished(); return; }
     // Cancelled / failed: the bytes are still here, so stay put and say so
@@ -111,7 +118,8 @@ export function CaptureReviewDialog({ capture, onSave, onCopy, onCancel, onFinis
   };
 
   const isVideo = kind === 'webm';
-  const title = kind === 'png' ? 'Screenshot' : `Recording (${KIND_LABEL[kind]})`;
+  const isPicture = kind === 'png' || kind === 'svg';
+  const title = kind === 'png' ? 'Screenshot' : kind === 'svg' ? 'Screenshot (SVG)' : `Recording (${KIND_LABEL[kind]})`;
 
   return (
     // Deliberately NO backdrop-click dismissal: a recording's bytes are gone
@@ -147,14 +155,14 @@ export function CaptureReviewDialog({ capture, onSave, onCopy, onCancel, onFinis
               <img
                 className={styles.media}
                 src={url}
-                alt={kind === 'png' ? 'Screenshot preview' : 'Recording preview'}
+                alt={isPicture ? 'Screenshot preview' : 'Recording preview'}
                 onLoad={e => setDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
               />
             ))}
           </div>
           <div className={styles.meta}>
             <span className={styles.metaItem}><span className={styles.metaKey}>Format</span>{KIND_LABEL[kind]}</span>
-            {dims && <span className={styles.metaItem}><span className={styles.metaKey}>Size</span>{dims.w} &times; {dims.h}</span>}
+            {dims && !png && <span className={styles.metaItem}><span className={styles.metaKey}>Size</span>{dims.w} &times; {dims.h}</span>}
             <span className={styles.metaItem}><span className={styles.metaKey}>File</span>{formatBytes(blob.size)}</span>
             {frames != null && <span className={styles.metaItem}><span className={styles.metaKey}>Frames</span>{frames}</span>}
             {duration != null && duration > 0 && (
@@ -164,8 +172,14 @@ export function CaptureReviewDialog({ capture, onSave, onCopy, onCancel, onFinis
           <div className={styles.hint}>
             Nothing has been written yet. <strong>Save</strong> opens the usual file dialog
             {kind === 'png' ? ', or copy the image straight to the clipboard' : ''}.
-            {kind !== 'png' && ' Canceling discards the recording — it cannot be recovered.'}
+            {!isPicture && ' Canceling discards the recording — it cannot be recovered.'}
           </div>
+          {png && (
+            <div className={styles.warning}>
+              This SVG has {formatBytes(blob.size)}, the PNG of the same picture {formatBytes(png.size)}. Other programs can be slow with such a large SVG.
+            </div>
+          )}
+          {!!notes?.length && <ul className={styles.notes}>{notes.map(n => <li key={n}>{n}</li>)}</ul>}
           {note && <div className={styles.note}>{note}</div>}
         </div>
         <div className={styles.actions}>
@@ -174,6 +188,11 @@ export function CaptureReviewDialog({ capture, onSave, onCopy, onCancel, onFinis
           {onCopy && (
             <button className={styles.btnSecondary} disabled={busy} onClick={() => void doCopy()}>
               Copy to clipboard
+            </button>
+          )}
+          {png && (
+            <button className={styles.btnSecondary} disabled={busy} onClick={() => void doSave(png, filename.replace(/\.svg$/, '.png'))}>
+              Save PNG instead…
             </button>
           )}
           <button ref={saveBtnRef} className={styles.btnPrimary} disabled={busy} onClick={() => void doSave()}>

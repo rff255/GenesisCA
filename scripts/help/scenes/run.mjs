@@ -124,6 +124,24 @@ export default [
     },
   },
   {
+    id: 'mesh', shows: ['src/simulator/MeshExportDialog.tsx'], size: [1240, 820],
+    async run(app) {
+      await app.load('Life3D');
+      await app.mode('Simulator');
+      await app.sleep(500);
+      await app.seed();
+      await app.click('css:button[title^="Reset (Esc)"]'); // a new random board, now with the seed
+      await app.sleep(400);
+      await app.steps(3);
+      await app.move('css:button[title^="Export State"]');
+      await app.sleep(200);
+      await app.click('Export mesh (.glb)…');
+      await app.until(() => /File\s*[\d.]+ KB/.test(document.querySelector('[data-capture-review]')?.innerText ?? ''));
+      await app.sleep(400);
+      return 'css:[data-capture-review] > div';
+    },
+  },
+  {
     id: 'csv', shows: ['src/simulator/CsvImportDialog.tsx'], size: [1240, 820],
     async run(app) {
       await board(app, 64, 40);

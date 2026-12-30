@@ -83,6 +83,9 @@ import { CsvExportDialog, type CsvExportResult } from './CsvExportDialog';
 import { GeoTiffImportDialog, type GeoTiffImportResult } from './GeoTiffImportDialog';
 import { GeoJsonImportDialog, type GeoJsonImportResult } from './GeoJsonImportDialog';
 import { CaptureReviewDialog, type CaptureKind, type CaptureReviewData } from './CaptureReviewDialog';
+import { MeshExportDialog, type MeshExportData } from './MeshExportDialog';
+import { runExport } from './exportJob';
+import { LARGE_SVG_BYTES, type SvgAgents, type SvgInput } from './export/boardSvg';
 import { GEOJSON_PAINT_CHUNK } from './geojsonImport';
 import { GEOTIFF_SUPPORTED } from './geotiffLoader';
 import type { CsvAgentRow } from './csvImport';
@@ -223,6 +226,13 @@ function sanitizeAgentMetaballs(raw: unknown): Metaballs3D {
  *  only — a sprite agent's body is its own layer and the metaball blob is a fused
  *  field, so neither is shrunk (documented in HelpView). */
 interface AgentGlow { on: boolean; size: number; intensity: number; steepness: number; core: number }
+/** What the worker answers to `requestBoardSnapshot`: one moment, whatever engine made it. */
+interface BoardSnapshot {
+  generation: number; width: number; height: number; depth: number;
+  colors: Uint8ClampedArray | null;
+  glyphs: { codes: Uint32Array; colors: Uint32Array } | null;
+  agents: AgentRenderSnapshot | null;
+}
 const DEFAULT_AGENT_GLOW: AgentGlow = { on: false, size: 8, intensity: 0.6, steepness: 2, core: 0 };
 function sanitizeAgentGlow(raw: unknown): AgentGlow {
   const d = DEFAULT_AGENT_GLOW;
@@ -6415,7 +6425,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
   // L1 — capture the 3D scene as ImageData for screenshot / recording. In FRAME
   // mode gl3d holds everything, so this is the historical readPixels. In FREE mode
-  // the volume lives in the worker's voxel canvas UNDERNEATH gl3d's overlays-only
+  // the cells (or agents) live in a canvas of the worker UNDERNEATH gl3d's overlays-only
   // output, so the capture must COMPOSITE the two — otherwise a screenshot taken
   // mid-run would be overlays over nothing. (A transferred canvas is still a valid
   // CanvasImageSource — the 2D direct-render blit relies on the same property.)
@@ -6423,7 +6433,8 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     const r = gl3dRef.current;
     if (!r) return null;
     const px = r.readPixels();
-    const vc = voxel3DActiveRef.current ? voxelCanvasRef.current : null;
+    // The cells, or the agents, that the worker has drawn itself (never both).
+    const vc = voxel3DActiveRef.current ? voxelCanvasRef.current : agentSphere3DActiveRef.current ? agentSphereCanvasRef.current : null;
     if (!vc) return px;
     let scratch = capture3dScratchRef.current;
     if (!scratch) { scratch = document.createElement('canvas'); capture3dScratchRef.current = scratch; }
@@ -8476,6 +8487,16 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
 
     // One-shot colors snapshot — used by handleScreenshot under direct render
     // (where the placeholder srcCanvas can't be read on the main thread).
+    if (msg.type === 'boardSnapshot') {
+      const asked = boardRequestRef.current;
+      if (asked && asked.id === msg.id) {
+        boardRequestRef.current = null;
+        if (msg.error) asked.fail(new Error(String(msg.error)));
+        else asked.take(msg as unknown as BoardSnapshot);
+      }
+      return;
+    }
+
     if (msg.type === 'colorsSnapshot') {
       const cb = screenshotPendingRef.current;
       if (cb && msg.tag === 'screenshot') {
@@ -14231,6 +14252,11 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // as the opening click must already be guarded), and every mutation goes
   // through the two setters so it cannot drift from the state.
   const [captureReview, setCaptureReview] = useState<CaptureReviewData | null>(null);
+  /** The mesh dialog: a second face of the review, with the same pause and the same ways out. */
+  const [meshExport, setMeshExport] = useState<MeshExportData | null>(null);
+  /** Counts the exports. A model that is loaded meanwhile counts too, so an old answer is dropped. */
+  const exportSeqRef = useRef(0);
+  const boardRequestRef = useRef<{ id: number; take: (b: BoardSnapshot) => void; fail: (e: Error) => void } | null>(null);
   const captureReviewRef = useRef(false);
   // Did the REVIEW pause the simulation? The dialog is a modal the user reads
   // and clicks through (a native Save As can take seconds), so leaving the world
@@ -14278,6 +14304,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  auto-pause belonged to the PREVIOUS model's run and resuming would start
    *  the freshly-loaded one. */
   const discardCaptureReview = () => {
+    exportSeqRef.current++;
+    boardRequestRef.current = null;
+    setMeshExport(null);
     captureReviewRef.current = false;
     capturePauseHeldRef.current = false;
     captureAutoPausedRef.current = false;
@@ -14288,6 +14317,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const closeCaptureReview = () => {
     captureReviewRef.current = false;
     setCaptureReview(null);
+    setMeshExport(null);
     endCapturePause();
   };
 
@@ -14971,14 +15001,16 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
    *  than writing it straight out. TRUE for every UI path; FALSE for the
    *  Overseer's `ovScreenshot`, which runs unattended (a modal per replicate
    *  would stall the sweep). Ignored for `action === 'copy'`, which IS the
-   *  explicit no-dialog shortcut. */
-  const handleScreenshot = (action: ScreenshotAction = 'save', review = true) => {
+   *  explicit no-dialog shortcut.
+   *  @param take  Gets the PNG in place of all that. */
+  const handleScreenshot = (action: ScreenshotAction = 'save', review = true, take?: (blob: Blob) => void) => {
     // Copy: a deliberate ONE-STEP shortcut — the blob goes straight to the
     // clipboard, no review (the user already said what they want done with it).
     // Save: park it in the review dialog, which then routes the confirmed save
     // through saveBinaryFile (native Save As in the Tauri shell, blob download
     // on the web) exactly as before.
     const downloadBlob = (blob: Blob) => {
+      if (take) { take(blob); return; }
       if (action === 'copy') { void copyBlobToClipboard(blob); return; }
       const name = model.properties.name.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '') || 'genesis';
       void deliverCapture(blob, `${name}_gen${generationRef.current}.png`, 'png', review);
@@ -15051,6 +15083,153 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     compositeCaptureOverlays(octx, off.width, off.height);
     off.toBlob(blob => { if (blob) downloadBlob(blob); }, 'image/png');
   };
+
+  // --- Save SVG (2D) and Export mesh (3D) ---
+  // Both write one moment, so both pause and ask the worker for it: with WebGPU the page's own
+  // copies of the cells and agents can be old. The file is built in a worker of its own.
+  const exportName = (generation: number, ending: string): string =>
+    `${model.properties.name.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '') || 'genesis'}_gen${generation}.${ending}`;
+  const withBoard = async (label: string, failed: string, use: (board: BoardSnapshot, isCurrent: () => boolean) => Promise<void> | void): Promise<void> => {
+    const worker = workerRef.current;
+    if (!worker || captureReviewRef.current) return;
+    captureReviewRef.current = true;
+    beginCapturePause();
+    const id = ++exportSeqRef.current, isCurrent = () => exportSeqRef.current === id;
+    const busy = beginBusy(label);
+    try {
+      const board = await new Promise<BoardSnapshot>((take, fail) => {
+        boardRequestRef.current = { id, take, fail };
+        worker.postMessage({ type: 'requestBoardSnapshot', id });
+        window.setTimeout(() => fail(new Error('the simulation did not answer')), 30_000);
+      });
+      if (isCurrent()) await use(board, isCurrent);
+    } catch (e) {
+      if (isCurrent()) {
+        closeCaptureReview();
+        showAgentNotice(`${failed}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    } finally { busy.end(); }
+  };
+
+  /** The board as the capture area shows it: the whole world, or the view with its zoom. */
+  const svgInputOf = (board: BoardSnapshot): { input: SvgInput; notes: string[] } => {
+    const { width: w, height: h, agents: snap } = board, t = viewXformRef.current, notes: string[] = [];
+    const isView = captureScopeRef.current === 'view' && !!t;
+    const scale = isView ? t.scale : Math.min(2048, Math.max(720, Math.max(w, h))) / Math.max(w, h);
+    const tiles: Array<[number, number]> = [];
+    if (isView && t.infinity) for (let y = t.tyMin; y <= t.tyMax; y++) for (let x = t.txMin; x <= t.txMax; x++) tiles.push([x, y]);
+    else tiles.push([0, 0]);
+    const showGrid = !!board.colors && (!isAgentModelRef.current || showCaGridRef.current);
+    // Too small to read: the screen paints the cell in the color of its glyph, if the rule asked for that.
+    let glyphs = showGrid ? board.glyphs : null;
+    if (glyphs && isView && scale < glyphMinPxRef.current) {
+      const fb = glyphFallbackRef.current;
+      if (fb.all || fb.ids.has(activeViewerRef.current)) {
+        const cells = new Uint32Array(board.colors!.buffer, board.colors!.byteOffset, w * h);
+        for (let i = 0; i < cells.length; i++) if (glyphs.codes[i]) cells[i] = (glyphs.colors[i]! | 0xff000000) >>> 0;
+      }
+      glyphs = null;
+    }
+    const images: string[] = [];
+    let agents: SvgAgents | null = null;
+    if (snap && isAgentModelRef.current && showAgentsRef.current) {
+      const hw = snap.highWater, metas = spriteMetaRef.current, reg = spriteRegistryRef.current;
+      let sprites: SvgAgents['sprites'] = null;
+      if (reg && metas.length > 0 && snap.spriteIds.length === hw && hw > 0) {
+        sprites = { image: new Int32Array(hw).fill(-1), width: new Float32Array(hw), height: new Float32Array(hw), turn: new Float32Array(hw) };
+        const numberOf = new Map<CanvasImageSource, number>();
+        for (let i = 0; i < hw; i++) {
+          const meta = snap.alive[i] && snap.spriteIds[i]! > 0 ? metas[snap.spriteIds[i]! - 1] : undefined;
+          const d = meta && resolveAgentSpriteDraw(snap, i, hw, meta, reg.get(meta.id), Math.max(1.2, snap.radius[i]! * scale), scale).draw;
+          if (!d) continue;
+          let n = numberOf.get(d.bmp);
+          if (n === undefined) {
+            const cv = document.createElement('canvas'), bmp = d.bmp as ImageBitmap | HTMLCanvasElement;
+            cv.width = bmp.width; cv.height = bmp.height;
+            cv.getContext('2d')!.drawImage(bmp, 0, 0);
+            n = images.push(cv.toDataURL('image/png')) - 1;
+            numberOf.set(d.bmp, n);
+          }
+          sprites.image[i] = n; sprites.width[i] = d.dw / scale; sprites.height[i] = d.dh / scale; sprites.turn[i] = d.rotDeg;
+        }
+        if (images.length) notes.push('Sprites are pictures in the file, not shapes.');
+        else sprites = null;
+      }
+      agents = {
+        highWater: hw, x: snap.x, y: snap.y, radius: snap.radius, alive: snap.alive, colors: snap.colors, sprites,
+        bonds: showBondsRef.current ? snap.bonds : new Int32Array(0),
+        torus: boundaryTreatmentRef.current === 'torus', outlines: agentOutlinesRef.current,
+      };
+      if (agentGlowRef.current.on || agentMetaballsRef.current.enabled) {
+        notes.push(`${agentMetaballsRef.current.enabled ? agentGlowRef.current.on ? 'Glow and fused blobs' : 'Fused blobs' : 'Glow'} cannot be shapes. The agents are plain circles.`);
+      }
+    }
+    const map = showBackdropRef.current && backdropImageRef.current?.naturalWidth ? backdropImageRef.current : null;
+    const seen = !!map && !(showGrid && board.colors!.every((v, i) => i % 4 !== 3 || v === 255));
+    if (glyphs) notes.push('Glyphs are text. Other programs draw them with their own fonts, emoji often in one color.');
+    if (seen) notes.push('The backdrop map is a picture in the file, not shapes.');
+    if (showGrid && smoothScalingRef.current) notes.push('The cells are sharp squares, without smooth scaling.');
+    if (isView && showVisionRef.current !== 'off' && agents) notes.push('Vision areas are not in the file.');
+    return {
+      notes,
+      input: {
+        w, h, scale, tiles, images, agents, glyphs,
+        view: isView ? { x: -t.ox / scale, y: -t.oy / scale, w: t.parentW / scale, h: t.parentH / scale } : { x: 0, y: 0, w, h },
+        colors: showGrid ? board.colors : null,
+        background: showGrid ? null : bg2dRef.current,
+        backdrop: seen ? { href: map.src, opacity: Math.min(1, Math.max(0, backdropOpacityRef.current)) } : null,
+        gridlines: isView && showGrid && showGridlinesRef.current && scale >= 4,
+      },
+    };
+  };
+  const handleSvg = () => withBoard('Making the SVG…', 'No SVG', async (board, isCurrent) => {
+    draw();
+    const { input, notes } = svgInputOf(board);
+    const { blob } = await runExport<'svg'>({ kind: 'svg', input }).done;
+    let png: Blob | undefined;
+    if (!blob || blob.size > LARGE_SVG_BYTES) {
+      png = await Promise.race([
+        new Promise<Blob>(take => handleScreenshot('save', true, take)),
+        new Promise<undefined>(r => window.setTimeout(r, 10_000)),
+      ]);
+    }
+    if (!isCurrent()) return;
+    if (blob) openCaptureReview({ blob, filename: exportName(board.generation, 'svg'), kind: 'svg', notes, png });
+    else if (png) openCaptureReview({ blob: png, filename: exportName(board.generation, 'png'), kind: 'png', notes: ['An SVG of this board would have more than 50 MB, so none was made. This is the PNG of it.'] });
+    else throw new Error('it would have more than 50 MB');
+  });
+
+  const handleMesh = () => withBoard('Reading the board…', 'No mesh', board => {
+    const agentModel = isAgentModelRef.current, snap = agentModel && showAgentsRef.current ? board.agents : null;
+    const cells = !agentModel || showCaGridRef.current ? board.colors : null;
+    draw();
+    let picture: string | null = null;
+    const px = capture3dPixels();
+    if (px) {
+      const cv = document.createElement('canvas');
+      cv.width = px.width; cv.height = px.height;
+      cv.getContext('2d')?.putImageData(new ImageData(px.data as Uint8ClampedArray<ArrayBuffer>, px.width, px.height), 0, 0);
+      picture = cv.toDataURL('image/png');
+    }
+    const clip = clip3dRef.current, dir = cameraBasis(cam3dRef.current).dir, notes: string[] = [];
+    if (cells && cellGaps3dRef.current) notes.push('Cell gaps are not in the file: the cells touch.');
+    if (snap) {
+      const sprites = snap.spriteIds.some((s, i) => s > 0 && !!snap.alive[i]), blobs = agentMetaballsRef.current.enabled;
+      if (sprites || blobs) notes.push(`${sprites ? blobs ? 'Sprites and fused blobs' : 'Sprites' : 'Fused blobs'} are not in the file. The agents are plain spheres.`);
+      if (agentGlowRef.current.on) notes.push('Glow is not in the file.');
+    }
+    setMeshExport({
+      filename: exportName(board.generation, 'glb'), picture, notes,
+      input: {
+        W: board.width, H: board.height, D: board.depth, colors: cells, seeThrough: alpha3dRef.current,
+        clip: clip.enabled ? { axis: clip.axis, lo: clip.lo, hi: clip.hi, forward: [-dir[0], -dir[1], -dir[2]] } : null,
+        agents: snap && {
+          highWater: snap.highWater, x: snap.x, y: snap.y, z: snap.z, radius: snap.radius, alive: snap.alive, colors: snap.colors,
+          bonds: showBondsRef.current ? snap.bonds : new Int32Array(0), torus: boundaryTreatmentRef.current === 'torus',
+        },
+      },
+    });
+  });
 
   // Save simulation state
   const handleSaveState = () => {
@@ -17121,7 +17300,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                 <button
                   className={styles.transportBtn}
                   onClick={() => { setOverlayPopup(null); handleScreenshot('save'); }}
-                  title={`Screenshot PNG${is3D ? '' : ` (${captureScope === 'simulation' ? 'simulation' : 'current view'})`} \u2014 click to capture and review it before saving; hover or right-click for Save / Copy; area in the chip to the right`}
+                  title={`Screenshot PNG${is3D ? '' : ` (${captureScope === 'simulation' ? 'simulation' : 'current view'})`} \u2014 click to capture and review it before saving; hover or right-click for ${is3D ? 'Save / Copy' : 'Save / Copy / SVG'}; area in the chip to the right`}
                 >{'\uD83D\uDCF7'}</button>
                 {overlayPopup === 'shot' && (
                   <div className={styles.shotMenu} data-sim-overlay>
@@ -17129,12 +17308,19 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                       className={styles.shotMenuItem}
                       onClick={() => { setOverlayPopup(null); handleScreenshot('save'); }}
                       title="Take the shot and review it before saving (same as clicking the camera)"
-                    >Save{'\u2026'}</button>
+                    >Save PNG{'\u2026'}</button>
                     <button
                       className={styles.shotMenuItem}
                       onClick={() => { setOverlayPopup(null); handleScreenshot('copy'); }}
                       title="Copy the PNG straight to the clipboard — no review dialog"
-                    >Copy</button>
+                    >Copy PNG</button>
+                    {!is3D && (
+                      <button
+                        className={styles.shotMenuItem}
+                        onClick={() => { setOverlayPopup(null); void handleSvg(); }}
+                        title="Save the board as shapes (SVG): sharp at any size, and small when neighboring cells often have the same color"
+                      >Save SVG…</button>
+                    )}
                   </div>
                 )}
               </div>
@@ -17534,7 +17720,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             <button
               className={styles.transportBtn}
               onClick={() => { setOverlayPopup(null); handleSaveState(); }}
-              title="Export State (.gcastate) — click to export, hover or right-click for more export options (CSV, preset)"
+              title="Export State (.gcastate) — click to export, hover or right-click for more export options"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
@@ -17556,6 +17742,13 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                     ? 'Export one attribute as a table — a CSV or an Esri ASCII grid (.asc) for the board, or the agents (a row per agent)'
                     : 'Export one attribute as a CSV table — the board (the table IS the grid) or the agents (a row per agent)'}
                 >{gisTools ? 'Export CSV / ASC…' : 'Export CSV…'}</button>
+                {is3D && (
+                  <button
+                    className={styles.shotMenuItem}
+                    onClick={() => { setOverlayPopup(null); void handleMesh(); }}
+                    title="Export what the 3D view shows as a 3D file for Blender and other 3D programs"
+                  >Export mesh (.glb)…</button>
+                )}
                 {/* Export the current state straight to a .gcapreset file
                     (without adding it to the model's presets). */}
                 <button
@@ -19312,7 +19505,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           onCopy={captureReview.kind === 'png' ? copyBlobToClipboard : undefined}
           onFinished={closeCaptureReview}
           onCancel={() => {
-            const isShot = captureReview.kind === 'png';
+            const isShot = captureReview.kind === 'png' || captureReview.kind === 'svg';
             closeCaptureReview();
             // A discarded screenshot is trivially retaken (info); a discarded
             // recording's bytes are GONE (warning) — the same severity split
@@ -19323,6 +19516,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             );
           }}
         />
+      )}
+      {meshExport && (
+        <MeshExportDialog data={meshExport} onSave={saveBlobFile} onFinished={closeCaptureReview} onCancel={closeCaptureReview} />
       )}
       {presetToOverwrite && (
         <ConfirmDialog

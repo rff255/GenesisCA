@@ -134,13 +134,13 @@ export const paint: Topic = {
 
 export const share: Topic = {
   id: 'share', title: 'Capture and share',
-  lead: 'Pictures and videos of a run, and a simulation that anyone can open.',
-  words: 'screenshot record video gif webm png clipboard export standalone html publish embed quality resolution speed fps slow target playback',
+  lead: 'Pictures, videos and 3D models of a run, and a simulation that anyone can open.',
+  words: 'screenshot record video gif webm png svg vector drawing inkscape mesh glb gltf blender 3d print model clipboard export standalone html publish embed quality resolution speed fps slow target playback',
   body: () => <>
     <H at="record">Pictures and videos</H>
     <p>
       The buttons are at the bottom right of the grid. The camera takes a picture. The red dot starts a recording, and the same button ends it. You then see the
-      result before anything is saved, and the run waits for you. Rest the pointer on the camera to copy the picture without this step.
+      result before anything is saved, and the run waits for you. Rest the pointer on the camera for more: <Ui>Copy PNG</Ui> skips this step.
     </p>
     <Pic id="capture" alt="The capture settings open above the chip beside the record button: capture area, cursor and highlights, format, playback FPS, resolution, quality, and what to do if the encoder lags." />
     <table>
@@ -157,6 +157,26 @@ export const share: Topic = {
     <p>
       A picture of a model with agents only has a see-through background; a video is put on black.
     </p>
+    <H at="svg">A drawing that stays sharp</H>
+    <p>
+      In 2D, the camera also has <Ui>Save SVG…</Ui>. An SVG is made of shapes, not of pixels: it stays sharp at any size, on a poster too, and you can edit it
+      in programs such as Inkscape. It shows the same area as a picture. Sprites and a backdrop map stay pictures inside it. Glow and fused blobs are
+      left out, and the agents are plain circles. The window says so before you save.
+    </p>
+    <p>
+      Boards with large areas of one color give small files. On a large, noisy board the SVG can be much larger than the PNG. You then get to choose.
+    </p>
+    <H at="mesh">A 3D model for Blender</H>
+    <p>
+      In 3D, rest the pointer on the disk in the transport bar and choose <Ui>Export mesh (.glb)…</Ui>. The file has what the 3D view shows at that moment, with
+      its colors: cells, agents as spheres, and bonds. What the clip interval cuts away is left out. Blender opens it with File, Import, glTF 2.0.
+    </p>
+    <Pic id="mesh" alt="The Export mesh window: a picture of the cells, the choice between One mesh and Separate cells, the number of cells and the size of the file." />
+    <ul>
+      <li><Ui>One mesh</Ui>: all cells are one object, and only the outside is in the file. Small and fast.</li>
+      <li><Ui>Separate cells</Ui>: each cell is an object that you can move, also the ones inside. For up to 20,000 cells.</li>
+    </ul>
+    <p>Up to 10,000 agents are objects of their own. Light, glow, sprites and gaps between cells are not in the file.</p>
     <Tip>A recording makes a good <To topic="modeler" at="info">thumbnail</To> for your model in the Library.</Tip>
 
     <H at="standalone">A simulation as one file</H>

@@ -296,6 +296,10 @@ export default defineConfig(({ command, mode }) => {
             find: /^\.\/createSimWorker$/,
             replacement: resolve(__dirname, 'src/simulator/createSimWorker.inline.ts'),
           },
+          {
+            find: /^\.\/createExportWorker$/,
+            replacement: resolve(__dirname, 'src/simulator/createExportWorker.inline.ts'),
+          },
           // Keep geotiff.js OUT of the viewer entirely. viteSingleFile sets
           // `inlineDynamicImports`, so the lazy `import('geotiff')` would NOT be
           // a separate chunk here — it would be folded into the one HTML file and

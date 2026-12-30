@@ -623,6 +623,8 @@ interface AttachCanvasMsg { type: 'attachCanvas'; canvas: OffscreenCanvas; width
  *  2D-context APIs (getImageData, toBlob) all fail; instead it asks the worker
  *  for a fresh colors snapshot, builds an offscreen 2D canvas, and toBlob's. */
 interface RequestColorsSnapshotMsg { type: 'requestColorsSnapshot'; tag?: string }
+/** Everything that a mesh or an SVG of the board shows, of one moment. What the card holds is read first. */
+interface RequestBoardSnapshotMsg { type: 'requestBoardSnapshot'; id: number }
 /** Inspect-cell subscription. The main thread keeps a (possibly empty) set of
  *  cell indices the user is inspecting via the Shift+LMB popup; the worker
  *  echoes attribute values back via `inspectCellsData` after every step and
@@ -859,7 +861,7 @@ interface SetAgentSpriteAtlasMsg { type: 'setAgentSpriteAtlas'; atlas: AgentSpri
  *  refreshDisplay). */
 interface RefreshAgentDisplayMsg { type: 'refreshAgentDisplay' }
 
-type WorkerMsg = SetTraceMsg | SetStateCountsMsg | RequestTraceMsg | ClearTraceMsg | InitMsg | StepMsg | CancelStepMsg | PaintMsg | PaintManualMsg | ResetMsg | RecompileMsg | UpdateModelAttrsMsg | UpdateLookupTableMsg | ImportImageMsg | ImportGridValuesMsg | UpdateIndicatorsMsg | GetStateMsg | LoadStateMsg | ReadRegionMsg | WriteRegionMsg | ClearRegionMsg | SetUseWasmMsg | SetUseWebGPUMsg | ReadbackWebGPUMsg | ColorPassMsg | SetRecordingMsg | AttachCanvasMsg | RequestColorsSnapshotMsg | SetInspectCellsMsg | RefreshDisplayMsg | SeedAgentsMsg | CreateAgentMsg | KillAgentsMsg | PaintAgentsMsg | PaintAgentsColorMsg | SpawnAgentsBrushMsg | ClearAgentsMsg | ReadAgentsMsg | PasteAgentsMsg | FormBondMsg | BreakBondMsg | GetBondStateMsg | SetBondStateMsg | GetAgentStateMsg | MoveAgentsMsg | NudgeAgentsMsg | SetAgentWasmBackedMsg | SetRngSeedMsg | SetSimLayersMsg | SetAgentSnapshotVelocityMsg | AttachAgentCanvasMsg | SetAgentCameraMsg | SetAgentUiSyncMsg | SetAgentVizMsg | SetAgentSpriteAtlasMsg | RefreshAgentDisplayMsg | GetDiagnosticsMsg | E1bCountersMsg | AgentPixelsMsg | GraphIndicatorStatsMsg | CompositeReadbackMsg | AttachVoxelCanvasMsg | SetGridCameraMsg | SetGridUiSyncMsg | SetGridVizMsg | RefreshGridDisplayMsg | VoxelReadbackMsg;
+type WorkerMsg = SetTraceMsg | SetStateCountsMsg | RequestTraceMsg | ClearTraceMsg | InitMsg | StepMsg | CancelStepMsg | PaintMsg | PaintManualMsg | ResetMsg | RecompileMsg | UpdateModelAttrsMsg | UpdateLookupTableMsg | ImportImageMsg | ImportGridValuesMsg | UpdateIndicatorsMsg | GetStateMsg | LoadStateMsg | ReadRegionMsg | WriteRegionMsg | ClearRegionMsg | SetUseWasmMsg | SetUseWebGPUMsg | ReadbackWebGPUMsg | ColorPassMsg | SetRecordingMsg | AttachCanvasMsg | RequestColorsSnapshotMsg | RequestBoardSnapshotMsg | SetInspectCellsMsg | RefreshDisplayMsg | SeedAgentsMsg | CreateAgentMsg | KillAgentsMsg | PaintAgentsMsg | PaintAgentsColorMsg | SpawnAgentsBrushMsg | ClearAgentsMsg | ReadAgentsMsg | PasteAgentsMsg | FormBondMsg | BreakBondMsg | GetBondStateMsg | SetBondStateMsg | GetAgentStateMsg | MoveAgentsMsg | NudgeAgentsMsg | SetAgentWasmBackedMsg | SetRngSeedMsg | SetSimLayersMsg | SetAgentSnapshotVelocityMsg | AttachAgentCanvasMsg | SetAgentCameraMsg | SetAgentUiSyncMsg | SetAgentVizMsg | SetAgentSpriteAtlasMsg | RefreshAgentDisplayMsg | GetDiagnosticsMsg | E1bCountersMsg | AgentPixelsMsg | GraphIndicatorStatsMsg | CompositeReadbackMsg | AttachVoxelCanvasMsg | SetGridCameraMsg | SetGridUiSyncMsg | SetGridVizMsg | RefreshGridDisplayMsg | VoxelReadbackMsg;
 
 // ---------------------------------------------------------------------------
 // C3 (P4) — RUNTIME FALLBACK LOG
@@ -9706,6 +9708,26 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
           { transfer: [snap.buffer] },
         );
       }
+      break;
+    }
+
+    case 'requestBoardSnapshot': {
+      asyncStepBatchInFlight = true;   // one moment: no message in between
+      void (async () => {
+        try {
+          if (webgpuRuntime && gridColorsMirrorStale()) await readbackColors(webgpuRuntime, colors);
+          await ensureAgentStoreFresh();
+          const cells = gridCellsEnabled ? new Uint8ClampedArray(colors) : null;
+          const codes = gridCellsEnabled && glyphCodes?.some(c => c !== 0) ? new Uint32Array(glyphCodes) : null;
+          self.postMessage({
+            type: 'boardSnapshot', id: msg.id, generation, width, height, depth, colors: cells,
+            glyphs: codes && glyphColors ? { codes, colors: new Uint32Array(glyphColors) } : null,
+            agents: agentStore ? snapshotAgentsForRender(agentStore, hasAgentSprites) : null,
+          }, { transfer: cells ? [cells.buffer] : [] });
+        } catch (e) {
+          self.postMessage({ type: 'boardSnapshot', id: msg.id, error: e instanceof Error ? e.message : String(e) });
+        } finally { endAsyncStepBatch(); }
+      })();
       break;
     }
 

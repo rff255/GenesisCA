@@ -95,6 +95,48 @@
   line-height: 1.35;
 }
 
+/* What the file leaves out or does in another way (SVG, mesh). */
+.notes {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  line-height: 1.5;
+}
+
+.warning {
+  color: var(--color-warning, #e8a13a);
+  font-size: var(--font-xs);
+  line-height: 1.4;
+}
+
+/* The choice between one mesh and separate cells. */
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.choice button {
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--font-xs);
+  cursor: pointer;
+}
+
+.choice button[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.choice button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* Inline status after a save attempt (a cancelled OS Save As keeps the capture
    here, so it is said IN the dialog rather than as a toast that flies past). */
 .note {

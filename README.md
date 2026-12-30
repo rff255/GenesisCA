@@ -164,7 +164,7 @@ Paint with a shaped brush, inspect any cell or agent, copy and paste regions, dr
 
 ### Capture and share
 
-Export PNG stills and WebM or GIF recordings, framed either to the whole world or to your current view. **Export standalone simulation** bundles the simulator and one model into a single self-contained `.html` file that runs offline in any browser, and loads back into GenesisCA as a complete, editable model.
+Export PNG stills, WebM or GIF recordings and, in 2D, sharp SVG drawings, framed either to the whole world or to your current view. A 3D scene can also be exported as a mesh for Blender and other 3D programs. **Export standalone simulation** bundles the simulator and one model into a single self-contained `.html` file that runs offline in any browser, and loads back into GenesisCA as a complete, editable model.
 
 ![standalone-simulation](docs/screenshots/Features/standalone-simulation.png)
 > *An exported standalone simulation of a Particle Life setup*

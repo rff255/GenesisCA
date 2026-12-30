@@ -175,6 +175,9 @@ genesis-ca/
 │   │   ├── csvImport.ts              # CSV import core (pure): RFC-4180 parser, delimiter/header detection, per-attr-type decode, agent column auto-map, grid value block
 │   │   ├── CsvImportDialog.tsx       # "Import CSV" dialog — Agents (row = agent) / Grid (the table IS the board) behind one Target switch
 │   │   ├── CsvExportDialog.tsx       # "Export CSV" dialog — the mirror; serialises ONE fresh `getState` snapshot (same Target switch)
+│   │   ├── MeshExportDialog.tsx      # "Export mesh" dialog (3D): one mesh or separate cells, size, what is left out
+│   │   ├── exportJob.ts              # Runs one export in a worker of its own ({done, cancel}); createExportWorker(.inline).ts make that worker
+│   │   ├── export/                   # Files for other programs, pure: cellFaces.ts (outside faces, merged), glb.ts (binary glTF), boardSvg.ts (SVG), export.worker.ts
 │   │   ├── IndicatorDisplay.tsx      # Indicator values display in simulator
 │   │   ├── InspectBondPopover.tsx    # Bond (edge) inspector — select a bond line, read + EDIT its rest length / stiffness / bond attributes
 │   │   ├── indicatorChartSettings.ts # Chart-settings merge/axis/tick helpers (gear popover)
@@ -296,6 +299,8 @@ genesis-ca/
 │   ├── verify-app-agent-settings.mjs # The Agents tab, the question in Live, the notice and boards with other room for bonds, in the real app, in a browser without a graphics card
 │   ├── verify-app-pipeline.mjs    # The Pipeline tab in the real app, in a browser without a graphics card
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
+│   ├── verify-app-export.mjs         # Save SVG and Export mesh in the real app, on every engine (--card, --small)
+│   ├── test-mesh-svg-export.mjs      # The files of both, read back by value; controls built in
 │   ├── verify-app-number-drag.mjs    # Dragging number fields in the real app, in a browser without a graphics card; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
 │   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card
