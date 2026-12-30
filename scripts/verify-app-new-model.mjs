@@ -22,7 +22,7 @@ const FAULTS = [
   ['src/model/ModelContext.tsx', "case 'LOAD_MODEL':\n      clearHistory();", "case 'LOAD_MODEL':\n      if (action.type === 'LOAD_MODEL') clearHistory();", 'each card'],
   ['src/components/FileMenu.tsx', 'setPipeline({ open: false });', '', 'empty'],
   ['src/modeler/vpl/compiler/emptyStep.ts', 'onlyCells(model) && model.graphNodes.length === 0', 'false', 'empty'],
-  ['src/simulator/SimulatorView.tsx', 'setAgentCount(agentLiveCountRef.current);', '', 'empty'],
+  ['src/simulator/SimulatorView.tsx', 'const [, setAgentCount] = useState(0);', 'const setAgentCount = (_n: number) => {};', 'empty'],
   [RULES, "const force = g.add('applyForce', [660, 0]", "const force = g.add('applyForce', [660, 2600]", 'each card'],
   [RULES, "g.add('addAgentToWorld', [890, 130]", "g.add('addAgentToWorld', [890, 0]", 'each card'],
   [RULES, 'defaultDirection: 0', 'defaultDirection: 90', 'the bird'],

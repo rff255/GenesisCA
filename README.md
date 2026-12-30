@@ -126,7 +126,7 @@ Models compile to **WebAssembly** or **WebGPU**; the default **Auto** setting pi
   <tr>
     <td align="center" width="25%"><img src="docs/screenshots/Features/three-engines.png" width="100%"/><br/><sub>WASM or WebGPU. JavaScript always generated</sub></td>
     <td align="center" width="25%"><img src="docs/screenshots/Features/compatibility.png" width="100%"/><br/><sub>Compatibility breakdown per model</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/Features/generation-pipeline.png" width="100%"/><br/><sub>How/when your rule/events runs</sub></td>
+    <td align="center" width="25%"><img src="docs/screenshots/Features/generation-pipeline.png" width="100%"/><br/><sub>What happens in a generation, step by step</sub></td>
   </tr>
 </table>
 
