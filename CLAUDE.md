@@ -14,7 +14,8 @@
 >
 > Full build narratives — measurements, verification logs, phase reports, design rationale — live in
 > `HANDOFF_*.md`, `PLAN_*.md`, `IMPACT_MAP_*.md` and `INVESTIGATION_*.md`, **outside this public repository**,
-> in `../GenesisCA-planning/`. Write new ones there, and never commit one (user rule, 2026-12-30).
+> in `../GenesisCA-planning/`. Write new ones there, also audits, analyses and reviews, and never
+> commit one: `docs/` only describes the current version (user rule, 2026-12-30).
 
 ---
 

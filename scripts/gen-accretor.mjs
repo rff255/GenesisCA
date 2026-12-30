@@ -437,7 +437,7 @@ const properties = {
   // SHIPS ON WEBGPU (deliberate, user-measured — do NOT "fix" this to WASM+SIE):
   // the GPU dispatches all 27M cells in parallel, which beats the CPU+SIE path
   // for this model and pulls further ahead as the accretion structure grows and
-  // at >1 gen/frame. The lattice perf review (docs/PERF_REVIEW_LATTICE.md) shows
+  // at >1 gen/frame. The lattice perf review (PERF_REVIEW_LATTICE.md) shows
   // why the margin is not yet as large as it should be — the GPU simulates a
   // 300³ generation in ~2.35 ms inside a ~540 ms frame, because a 3D grid still
   // round-trips its colours to the CPU every frame for the WebGL2 voxel renderer

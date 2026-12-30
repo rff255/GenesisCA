@@ -10,7 +10,7 @@
 // which had to copy the force loop).
 //
 // WebGPU is NOT covered here (no `navigator.gpu` in Node) — the WebGPU numbers
-// in docs/PERF_REVIEW_LATTICE.md come from the in-browser probes documented
+// in PERF_REVIEW_LATTICE.md come from the in-browser probes documented
 // there.
 //
 // Phases (per generation unless noted):

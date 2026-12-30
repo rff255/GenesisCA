@@ -11,7 +11,7 @@
  * MNCA at 1000²), we upload only the relative coordinate offsets per
  * neighbourhood (`nbr.size × 2 × 4` bytes — a few KB total) and let the WGSL
  * shader compute neighbour cell indices inline via the `nbrCellIdx` helper.
- * See docs/HUGE_GRID_OPTIMIZATIONS.md §2.1 for the rationale.
+ * See HUGE_GRID_OPTIMIZATIONS.md §2.1 for the rationale.
  */
 
 import type { CAModel } from '../../../../model/types';

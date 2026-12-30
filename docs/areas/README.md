@@ -10,7 +10,8 @@ it. Nothing was deleted. The full build narratives (measurements, verification t
 reports, design rationale) live in `HANDOFF_*.md`, `PLAN_*.md`, `IMPACT_MAP_*.md` and
 `INVESTIGATION_*.md`.
 
-**Those planning documents are not in this repository** (since 2026-12-30). The docs and comments still name them;
+**Those planning documents, and the audits, analyses and performance reviews, are not in this repository** (since
+2026-12-30). The docs and comments still name them;
 the author keeps them in the folder `../GenesisCA-planning/`, beside the repository. What is needed to change the
 code safely stands in the area docs themselves. Older versions are in the git history under `docs/`.
 

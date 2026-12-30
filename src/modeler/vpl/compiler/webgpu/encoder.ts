@@ -20,7 +20,7 @@
  * `nbrOffsets[baseOffset + 2k]` / `nbrOffsets[baseOffset + 2k + 1]`, applies
  * the boundary rule (torus wrap or constant-sentinel), and returns the linear
  * cell index. Saves multi-GB of buffer + readback bandwidth on huge grids
- * (see docs/HUGE_GRID_OPTIMIZATIONS.md §2.1).
+ * (see HUGE_GRID_OPTIMIZATIONS.md §2.1).
  *
  * Bool/int/tag/float attrs are all stored as one u32 word per cell on GPU,
  * with bool packed as 0/1, int/tag as bitcast<i32>, float as bitcast<f32>.
