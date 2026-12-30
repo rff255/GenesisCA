@@ -69,6 +69,10 @@ export const simulator: Topic = {
       <li><b>Show Code</b>: the model as readable code, with everything needed to write it again in another language.</li>
       <li><Ui>Recompile</Ui>: hardly ever needed, as changes arrive by themselves.</li>
     </ul>
+    <p>
+      While your rules have an error, the last ones without it go on, and a red message says so. Other changes to the model wait until the error is repaired. A model of
+      cells that has no rule yet says that, too.
+    </p>
     <H at="presets">Presets</H>
     <p>
       Found a good combination of settings? <b>+</b> keeps it under a name, inside the model. With <Ui>Include board state</Ui> it also
@@ -260,7 +264,7 @@ export const live: Topic = {
         <tr><td><Ui>Synced</Ui></td><td>It runs what you see.</td></tr>
         <tr><td><Ui>Stale</Ui></td><td>The graph has an error, so the previous rule goes on. The node with the error has a <b>!</b>.</td></tr>
         <tr><td><Ui>Pending</Ui></td><td>There are changes waiting for you to send them (see below).</td></tr>
-        <tr><td><Ui>Rebuild needed</Ui></td><td>You changed what cells are made of, such as a new attribute. <Ui>Apply</Ui> starts again with it, <Ui>Later</Ui> plays on.</td></tr>
+        <tr><td><Ui>Rebuild needed</Ui></td><td>A change needs a new start: a new attribute, for example, or the first rule that makes bonds. The question names the reason, and what comes back: the saved board or a fresh start. <Ui>Apply</Ui> starts again, <Ui>Later</Ui> plays on.</td></tr>
       </tbody>
     </table>
     <p>

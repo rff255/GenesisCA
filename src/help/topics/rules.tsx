@@ -315,7 +315,7 @@ export const macros: Topic = {
       <ul>
         <li>Tag options and other names are matched by name, not by position. What has no counterpart is left as it was, and reported.</li>
         <li>A tag with a state diagram that you map to one of yours takes the diagram that is here.</li>
-        <li>Things for a part that is switched off, such as bonds, are imported and wait until you switch it on.</li>
+        <li>Things for a part that your model does not have, such as agents, are imported and wait until you switch it on.</li>
         <li><To topic="simulator" at="presets">Presets</To> cannot travel in a macro. Export them on their own.</li>
       </ul>
     </More>

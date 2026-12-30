@@ -48,6 +48,7 @@ export const welcome: Topic = {
       <tbody>
         <tr><td><To topic="library">Open a ready model</To></td><td>The quickest way to see what is possible. 34 models are included.</td></tr>
         <tr><td><To topic="first-model">Build your first model</To></td><td>The Game of Life from nothing, in six short steps.</td></tr>
+        <tr><td><To topic="modeler" at="new">Start from a small example</To></td><td><Ui>File</Ui>, <Ui>New</Ui> has seven rules that work, to change as you like.</td></tr>
         <tr><td><To topic="nodes">Look up a node</To></td><td>Every node, drawn as in the editor, with what it does.</td></tr>
         <tr><td><To topic="shortcuts">Keyboard and mouse</To></td><td>All shortcuts on one page.</td></tr>
       </tbody>
@@ -96,7 +97,10 @@ export const firstModel: Topic = {
     <p>The rule: a living cell stays alive with 2 or 3 living neighbors. A dead cell comes to life with exactly 3. All others are dead.</p>
 
     <H at="new">1. A new model</H>
-    <p>Choose <Ui>File</Ui>, <Ui>New</Ui>, then <Ui>Classic CA (2D)</Ui> and <Ui>Create</Ui>. You are now in the Modeler, with an empty canvas.</p>
+    <p>
+      Choose <Ui>File</Ui>, <Ui>New</Ui>, then <Ui>Empty</Ui> and <Ui>Create</Ui>. You are now in the Modeler, with an empty canvas. (The
+      card <Ui>Classic CA (2D)</Ui> is this game already built, if you want to compare.)
+    </p>
 
     <H at="attribute">2. What a cell knows</H>
     <p>
@@ -120,14 +124,15 @@ export const firstModel: Topic = {
 
     <H at="rule">5. The rule</H>
     <p>
-      Press <Key>Space</Key> over the canvas, type the name of a node and press <Key>Enter</Key> to add it. Drag from one port to another to
+      Click the empty canvas once. Then point where you want a node, press <Key>Space</Key>, type its name and press <Key>Enter</Key>. Drag from one port to another to
       draw a wire. This is the whole rule:
     </p>
     <Graph of={life} alt="Get Neighbors Attribute reads Alive of all neighbors. Count Matching counts those that are equal to a Constant, True. A Logical Expression, n == 3 OR (alive AND n == 2), decides from this number and the cell's own Alive. Generation Step runs Set Attribute, which stores the answer in Alive.">
       The green wire says <b>when</b>: in every generation. The blue ones say <b>what</b>: count the living neighbors, decide, store.
     </Graph>
     <ul>
-      <li>In <Node type="logicalExpression" />, open <Ui>Inputs</Ui> to name the ports <b>n</b> and <b>alive</b>, and <Ui>Edit expression</Ui> to write <code>n == 3 OR (alive AND n == 2)</code>.</li>
+      <li>In the nodes that ask for a neighborhood or an attribute, choose <b>Moore</b> and <b>Alive</b>.</li>
+      <li>In <Node type="logicalExpression" />, open <Ui>Inputs</Ui> to name the ports <b>n</b> and <b>alive</b>. Then write <code>n == 3 OR (alive AND n == 2)</code> into the field above.</li>
       <li>In <Node type="getConstant" />, choose Binary and True. <Node type="groupCounting" /> counts the neighbors that are equal to it.</li>
       <li>An orange <b>!</b> on a node says that something is still missing. Rest the pointer on it to read what.</li>
     </ul>
@@ -137,7 +142,7 @@ export const firstModel: Topic = {
       Go to the <Ui>Simulator</Ui>. On the right, set <b>Alive</b> to True and draw on the grid. Then press <Key>Enter</Key> to play, or <Key>Space</Key> for
       one generation at a time.
     </p>
-    <Pic id="first-run" alt="A few strokes are painted on the black grid with a round brush. Then the pattern runs: it breaks up into the blinking and moving shapes of the Game of Life.">
+    <Pic id="first-run" alt="A few strokes are painted on the black grid. Then the pattern runs: it breaks up into the blinking and moving shapes of the Game of Life.">
       This is the graph above, running.
     </Pic>
     <p><Key>Ctrl + S</Key> saves the model as a file on your computer.</p>
@@ -148,6 +153,7 @@ export const firstModel: Topic = {
       <li>Add a <To topic="indicators">chart</To> of how many cells are alive.</li>
       <li>Open <Model>Game Of Life</Model> in the Library, which uses a <To topic="macros">macro</To> for the decision.</li>
       <li>Draw a rule as <To topic="state-machines">boxes and arrows</To> instead.</li>
+      <li>See <To topic="modeler" at="pipeline">everything that happens in a generation</To> in the tab <Ui>Pipeline</Ui>.</li>
     </ul>
   </>,
 };

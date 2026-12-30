@@ -1,4 +1,4 @@
-import { forest } from '../models.mjs';
+import { card, forest } from '../models.mjs';
 import { panel } from '../panels.mjs';
 
 const PANELS = 'src/modeler/panels/';
@@ -17,9 +17,22 @@ export default [
   {
     id: 'new-model', shows: ['src/components/NewModelDialog.tsx', 'src/model/archetypes.ts'],
     async run(app) {
-      await app.click('File'); await app.click('New');
+      await app.click('File'); await app.click('New'); await app.click('Empty');
       await app.sleep(300);
       return 'css:[role=dialog] > div';
+    },
+  },
+  {
+    id: 'pipeline', shows: ['src/modeler/pipeline/PipelineView.tsx', 'src/modeler/pipeline/Pipeline.module.css', 'src/model/pipelineSteps.ts', 'src/model/generationPipeline.ts', 'src/model/archetypes.ts', 'src/model/starterRules.ts'], size: [1240, 900],
+    async run(app) {
+      await app.load(await card(app, 'tissue'));
+      await app.mode('Modeler');
+      await app.click('css:button[title^="Properties"]'); // closes the panel
+      await app.click('Pipeline');
+      await app.click('Collision, soft');
+      await app.move({ x: 20, y: 700 });
+      await app.sleep(300);
+      return { x: 44, y: 36, w: 1196, h: 664 };
     },
   },
   {

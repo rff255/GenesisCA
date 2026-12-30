@@ -34,7 +34,7 @@ the app may be the one that is wrong: say so instead of describing the fault as 
 | Node names, colors, descriptions (`<Node>`, `<NodeList>`) | the registry | nothing |
 | Shortcuts | `GROUPS` in `src/components/KeyboardShortcutsOverlay.tsx` | nothing |
 | Steps of a generation | `src/model/generationPipeline.ts` | nothing |
-| Capabilities, limits, what WebGPU rejects | `src/help/capabilityMatrix.gen.ts` | `node scripts/gen-capability-docs.mjs` |
+| What hides an agent node, limits, what WebGPU rejects | `src/help/capabilityMatrix.gen.ts` | `node scripts/gen-capability-docs.mjs` |
 | Pictures and clips (`<Pic>`) | the real app, by a scene | `npm run help:pictures -- --stale` |
 | Names (`<Ui>`, `<Model>`, `<To>`) | typed, but checked | the check names the ones that are gone |
 | Every other sentence | typed | **read it** |

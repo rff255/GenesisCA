@@ -10,7 +10,7 @@ const scent = attribute({ id: 'scent', name: 'Scent', type: 'float', defaultValu
 const rule = attribute({ id: 'rule', name: 'Rule', type: 'lookupTable', isModelAttribute: true,
   rowKeySource: { kind: 'tagAttribute', attributeId: 'mood' }, colKeySource: { kind: 'custom', labels: ['0', '1', '2', '3'] }, tableValues: {} });
 
-/** Bonds, sensing, birth and death are all on, so that no node of an example is out of place. */
+/** Bonds and springs, so that no example has a node that says something is missing. */
 const agents: Partial<CAModel> = {
   topologyMode: { gridCells: true, agents: true },
   agentAttributes: [energy, mood],
@@ -95,7 +95,7 @@ export const census = example({
 export const agentsTopic: Topic = {
   id: 'agents', title: 'Agents: the basics',
   lead: 'Things that move freely, instead of sitting in a grid: birds, cells of a tissue, particles, the nodes of a network.',
-  words: 'bond graph center based off lattice behavior step capability capabilities profile preset population seed agents tab attribute by id',
+  words: 'bond graph center based off lattice behavior step capability capabilities profile preset population seed start agents tab attribute by id automatic switch on enable set by hand nothing happens without effect does not move max agents full room',
   body: () => <>
     <Pic id="agents-boids" alt="Hundreds of small agents in the Simulator. They start in all directions, and soon fly together in flocks.">
       <Model>Boids - Flocking</Model>: every agent looks at its neighbors, and a flock appears.
@@ -107,14 +107,19 @@ export const agentsTopic: Topic = {
 
     <H at="start">Your first agents</H>
     <ol>
-      <li><b>File → New</b>, and choose one of the kinds with agents. Or, in a model you have, switch on <Ui>Bond-Graph Agents</Ui> in Properties, Setup.</li>
-      <li>In Properties, open the tab <Ui>Agents</Ui>. Pick a <Ui>Preset</Ui> that comes close to what you want.</li>
-      <li>Above the graph there are now two tabs, <Ui>Cells</Ui> and <Ui>Agents</Ui>: a rule for each. Open <Ui>Agents</Ui> and build this:</li>
+      <li>Choose <Ui>File</Ui>, <Ui>New</Ui>, <Ui>Empty</Ui>, and beside <Ui>Start with</Ui> choose <Ui>Agents</Ui>. In a model you have, switch on <Ui>Bond-Graph Agents</Ui> in Properties, Setup.</li>
+      <li>In Properties, open the tab <Ui>Agents</Ui>, then <Ui>Start</Ui>. Set <Ui>Seed pattern</Ui> to <Ui>Scatter</Ui> and <Ui>Seed count</Ui> to 200.</li>
+      <li>A little above, set <Ui>Collision</Ui> to <Ui>Hard</Ui>, so that they do not end up on top of each other.</li>
+      <li>Now the rule. If there are several tabs over the canvas, open <Ui>Agents</Ui>. Build this:</li>
     </ol>
     <Graph of={gather} alt="Behavior Step leads to For Each In Array over the agents from Get Nearby Agents with radius 10. For each, Get Agent Offset gives the way to it, and Apply Force pushes the agent that way.">
       In every generation, each agent looks at all others closer than 10 and pulls itself toward each of them.
     </Graph>
     <p>Press Play in the Simulator: they gather in clumps.</p>
+    <p>
+      Or begin with something that works already: the cards <Ui>Particle system</Ui>, <Ui>Flocking</Ui>, <Ui>Growing tissue</Ui>, <Ui>Growing graph</Ui> and <Ui>CA on agents</Ui> in <To topic="modeler" at="new">File, New</To> each
+      show one thing that agents can do.
+    </p>
 
     <H at="self">Me and the others</H>
     <p>
@@ -126,24 +131,42 @@ export const agentsTopic: Topic = {
       with an id. They show an orange <b>!</b> until they have one.
     </p>
 
-    <H at="capabilities">Capabilities: only what you need</H>
-    <Pic id="agent-capabilities" alt="The Agents tab of Properties with the capability profile: a preset, and below it a row for each capability, such as Motion, Body, Collision and Bonds, some of them with settings underneath." side />
+    <H at="capabilities">Nothing to switch on</H>
+    <Pic id="agent-capabilities" alt="The Agents tab of Properties for a growing tissue. What your rules use has a row for Motion, Bonds, Growth and Division, each with a link to what it comes from. Physics you can add has Collision, Attraction, Charge and Springs, some of them with numbers underneath." side />
     <p>
-      Every ability of agents is a switch: <Ui>Collision</Ui>, <Ui>Bonds</Ui>, <Ui>Growth</Ui>, <Ui>Division</Ui>, <Ui>Sensing</Ui> and more. A preset sets several at once.
-      What is off costs no memory, and its nodes and settings are not shown.
+      <b>Draw the rule, and the settings follow.</b> A rule with <Node type="applyForce" agents /> makes agents move, one with <Node type="formBond" agents /> gives them bonds,
+      one with <Node type="setTargetRadius" agents /> lets them grow. In Properties, the tab <Ui>Agents</Ui> lists this under <Ui>What your rules use</Ui>, and each line has a link to the node it comes from.
     </p>
-    <p><b>A node is missing from the Palette?</b> Its capability is probably off. The <To topic="engines" at="matrix">table of agent nodes</To> says which one it needs.</p>
-    <p>If one needs another, that is switched on as well, and marked with “required by”.</p>
+    <p>
+      Only what no rule can say is yours to choose: <To topic="agent-motion" at="physics">physics</To> that works without a rule, how agents start, and how many there may be.
+    </p>
+    <Tip>
+      <b>Something does nothing?</b> Open the tab <To topic="modeler" at="pipeline">Pipeline</To> over the graph. The step has a ⚠ and says why.
+    </Tip>
+    <More title="Set by hand">
+      <p>
+        <Ui>Motion</Ui> and <Ui>Bonds</Ui> are menus, and begin with “Automatic”. Any other entry is <b>set by hand</b> and stays as it is, whatever your rules do. The line below says what automatic
+        would be, and <Ui>Use automatic</Ui> goes back to it. This is rarely needed. One case: bonds that only you make, with the <To topic="agent-brush">Glue brush</To>.
+      </p>
+      <p>
+        A choice by hand can stop a rule. Then a yellow line names what has no effect because of it, and the Palette leaves out the nodes that could do nothing.
+        The <To topic="engines" at="matrix">table of agent nodes</To> has them all.
+      </p>
+    </More>
 
     <H at="seed">How many, and where?</H>
     <table>
       <tbody>
-        <tr><td><Ui>Max agents</Ui></td><td>The most there can ever be. New ones beyond that are refused. Being generous costs only a little memory.</td></tr>
-        <tr><td><Ui>Seed count</Ui></td><td>How many there are after a reset.</td></tr>
+        <tr><td><Ui>Seed count</Ui></td><td>How many there are after a reset. A new model has 0.</td></tr>
         <tr><td><Ui>Seed pattern</Ui></td><td><Ui>Compact</Ui>: one clump in the middle. <Ui>Scatter</Ui>: anywhere. <b>None</b>: an empty world, which you fill <To topic="agent-life" at="spawn">by a rule</To> or <To topic="agent-brush">by hand</To>.</td></tr>
         <tr><td><Ui>Default radius</Ui></td><td>Their size.</td></tr>
+        <tr><td><Ui>Max agents</Ui></td><td>How many there is room for, under <Ui>Limits and solver</Ui>. Being generous costs only a little memory.</td></tr>
       </tbody>
     </table>
+    <p>
+      When the room is used up, no new agents are made, and a message says so. <Node type="createAgent" agents /> takes a new place every time, also when others have died. So in a world where agents come and go,
+      set <Ui>Max agents</Ui> to all that will be created until the next reset.
+    </p>
 
     <H at="events">Events for agents</H>
     <table>
@@ -172,19 +195,19 @@ export const agentsTopic: Topic = {
 export const motion: Topic = {
   id: 'agent-motion', title: 'Motion, forces and sensing',
   lead: 'Agents move because something pushes them: your rule, their neighbors, or their bonds.',
-  words: 'force velocity momentum friction speed collision repulsion adhesion charge barnes hut layout iterations drag time step nearby agents field of view cone hemifield flocking boids density',
+  words: 'force velocity momentum friction speed collision repulsion adhesion attraction stiffness soft hard positional sphere static charge barnes hut layout iterations drag time step stable neighbor search query radius nearby agents field of view cone hemifield flocking boids density',
   body: () => <>
     <H at="push">Push</H>
     <p>
       <Node type="applyForce" agents /> pushes the agent. Several pushes in one generation add up. <Node type="applyForceToAgent" agents /> pushes another one, and <Node type="setVelocity" agents /> sets
       the speed directly.
     </p>
-    <p>What a push does is a choice in Capabilities, <b>Motion</b>:</p>
+    <p>New agents stand still until something moves them. What your rules use decides how they move. Properties, <Ui>Agents</Ui> shows it as <Ui>Motion</Ui>:</p>
     <table>
       <tbody>
-        <tr><td><Ui>Force</Ui></td><td>Pushes change the speed, the speed changes the place. What you want in most cases.</td></tr>
-        <tr><td><Ui>Velocity</Ui></td><td>Agents keep the speed your rule sets. No pushes.</td></tr>
-        <tr><td><Ui>Static</Ui></td><td>Nothing moves on its own; only <Node type="setAgentPosition" agents /> does.</td></tr>
+        <tr><td><Ui>Force</Ui></td><td>As soon as a rule or physics pushes. Pushes change the speed, the speed changes the place.</td></tr>
+        <tr><td><Ui>Velocity</Ui></td><td>If a rule only sets the speed. Agents keep it.</td></tr>
+        <tr><td><Ui>Static</Ui></td><td>If there is neither. Only <Node type="setAgentPosition" agents /> can move an agent.</td></tr>
       </tbody>
     </table>
     <Tip>
@@ -212,17 +235,27 @@ export const motion: Topic = {
       attribute of all of them, ready to be added up or counted.
     </p>
     <p>
-      Every neighbor is found, whatever radius you use. In Properties, <Ui>Agents</Ui>, the row <Ui>Neighbor search</Ui> under <Ui>Sensing</Ui> says how far your rules look at most. It is only to read: click the
-      name in it to see the node or the arrow, and change the radius there. “At the start” means that the radius comes from a model attribute, which can change during a run. “Calculated while running”
-      means that your rules work it out, so it is not known before.
+      Every neighbor is found, whatever radius you use. In Properties, <Ui>Agents</Ui>, the row <Ui>Neighbor search</Ui> says how far your rules look at most. It is only to read: click the
+      name in it to see the node or the arrow, and change the radius there.
     </p>
+    <More title="What the row says">
+      <ul>
+        <li>“At the start”: the radius comes from a model attribute, which can change during a run.</li>
+        <li>“Calculated while running”: your rules work it out, so it is not known before.</li>
+        <li>A yellow line that begins with “Slow”: the radius is large for this world, and each agent looks at very many others. A smaller one, or a larger world, is faster.</li>
+      </ul>
+    </More>
 
     <H at="physics">Forces that come built in</H>
+    <p>
+      They need no rule. Switch them on in Properties, <Ui>Agents</Ui>, <Ui>Physics you can add</Ui>, or with <Ui>+ Add physics</Ui> in the <To topic="modeler" at="pipeline">Pipeline</To>. They
+      add up with what your rule pushes.
+    </p>
     <table>
       <tbody>
-        <tr><td><Ui>Collision</Ui></td><td>Keeps them apart. <b>Soft-sphere</b>: they push each other softly, like cells. <b>Positional</b>: they never overlap, like billiard balls.</td></tr>
-        <tr><td><Ui>Attraction</Ui></td><td>Those close by stick a little.</td></tr>
-        <tr><td><b>Bonds</b> as springs</td><td>See <To topic="bonds">Bonds and networks</To>.</td></tr>
+        <tr><td><Ui>Collision</Ui></td><td>Keeps them apart. <Ui>Soft</Ui>: they push each other softly, like cells. <Ui>Hard</Ui>: they hardly ever overlap, like billiard balls.</td></tr>
+        <tr><td><Ui>Attraction</Ui></td><td>Those that touch stick together.</td></tr>
+        <tr><td><Ui>Springs</Ui></td><td>Bonds pull and hold at a distance. See <To topic="bonds">Bonds and networks</To>.</td></tr>
         <tr><td><Ui>Charge</Ui></td><td>All push each other over a distance. This spreads a network out, so that you can see it.</td></tr>
       </tbody>
     </table>
@@ -231,14 +264,17 @@ export const motion: Topic = {
         <li>Switch on <b>Charge</b>. If it is still cramped, make its <Ui>Strength</Ui> more negative first (−10 instead of −3). That costs nothing, while a larger <Ui>Cutoff</Ui> costs time, most of all in 3D.</li>
         <li>For large networks set its <Ui>Reach</Ui> to Global: everyone pushes everyone, however far, with distant groups taken together. A smaller <Ui>Group size</Ui> is more exact and slower.</li>
         <li>Give it room: a world of about √(number of agents) × 1.5 × the length of a bond on each side.</li>
-        <li>Give it time: raise <Ui>Layout iterations</Ui>, which lets the forces work several times per generation, or let the rule run only now and then with <Node type="periodicStep" agents />.</li>
+        <li>Give it time: raise <Ui>Layout iterations</Ui> under <Ui>Limits and solver</Ui>, which lets the forces work several times per generation, or let the rule run only now and then with <Node type="periodicStep" agents />.</li>
         <li>Widening <Ui>Interaction range</Ui> does not help. That only looks further, it does not push further.</li>
       </ul>
     </More>
     <More title="Exactly how an agent moves">
       <p><code>speed = momentum × speed + (time step ÷ drag) × all forces</code>, then <code>place = place + speed</code>. <Ui>Max speed</Ui> limits it.</p>
-      <p>The time step is made smaller by itself if strong springs would make it unstable; the panel then shows the number that is really used.</p>
-      <p>Properties, Diagnostics also says whether the movement is <b>part of your rule</b> or only decides where things are drawn.</p>
+      <p>These numbers are in Properties, <Ui>Agents</Ui>, <Ui>How they move</Ui>.</p>
+      <p>
+        The time step is made smaller by itself if strong springs or a strong repulsion would make it unstable. The panel then shows the number that is really used. If a strength counts that nothing uses,
+        <Ui>Leave it out</Ui> sets it to 0.
+      </p>
     </More>
   </>,
 };
@@ -251,7 +287,7 @@ export const bonds: Topic = {
     <Pic id="bonds-tissue" alt="A few cells grow and divide again and again and stay joined, until they are a large tissue. Their colors go from green in the middle to red at the edge." side>
       <Model>Morphogenesis - Differential Tissue</Model>: cells divide and stay joined.
     </Pic>
-    <p>There are <Ui>Bonds</Ui> as soon as a rule uses them. In Properties, Agents you can add springs:</p>
+    <p>There are <Ui>Bonds</Ui> as soon as a rule makes or reads one. In Properties, <Ui>Agents</Ui>, <Ui>Physics you can add</Ui> you can also make them pull:</p>
     <table>
       <tbody>
         <tr><td>Without <Ui>Springs</Ui></td><td>Links that only say who belongs to whom.</td></tr>
@@ -259,7 +295,7 @@ export const bonds: Topic = {
       </tbody>
     </table>
     <H at="make">Make and break them</H>
-    <p>The simplest way: <Ui>Bond by distance</Ui>. Agents that come close are joined, and separated when they are far apart. Or let the rule do it:</p>
+    <p>The simplest way: <Ui>Bond by distance</Ui>, below <Ui>Springs</Ui>. Agents that come close are joined, and separated when they are far apart. Or let the rule do it:</p>
     <table>
       <tbody>
         <tr><td><Node type="formBond" agents /> <Node type="breakBond" agents /></td><td>Between me and another. With the first input, also between two others.</td></tr>
@@ -299,6 +335,7 @@ export const bonds: Topic = {
         <li>An agent can ask for up to 8 changes of bonds in one generation; more with <Ui>Bond requests / agent / step</Ui>. What is too much is left out, and you are told.</li>
         <li>With synchronous agents, attributes of <b>bonds</b> are still changed at once. Rules where both ends calculate the same are not affected.</li>
         <li>On the graphics card, if both ends write <b>different</b> values to the same bond in one generation, either may win. Let only one end write.</li>
+        <li>There is room for 8 bonds at each agent, unless you change <Ui>Max bonds / agent</Ui> under <Ui>Limits and solver</Ui>.</li>
         <li>In <Model>Life on Bonds</Model>, Game of Life runs on agents joined to their eight neighbors.</li>
       </ul>
     </More>
@@ -324,7 +361,7 @@ export const life: Topic = {
       Grow toward size 4, and divide when it is nearly reached.
     </Graph>
     <p>
-      <Node type="setTargetRadius" agents /> says how large an agent wants to be; it gets there step by step (<Ui>Growth rate</Ui>). <Node type="divideAgent" agents /> makes two smaller ones of it. Both
+      <Node type="setTargetRadius" agents /> says how large an agent wants to be; it gets there step by step (<Ui>Growth rate</Ui> in Properties, <Ui>Agents</Ui>). <Node type="divideAgent" agents /> makes two smaller ones of it. Both
       begin with the attributes of the mother.
     </p>
     <p>To make the two different, use <Node type="divisionEvent" agents />. It runs once for each of them:</p>
@@ -351,7 +388,7 @@ export const life: Topic = {
 
     <H at="death">Death</H>
     <p>
-      <Node type="killAgent" agents /> removes the agent and its bonds, or, with an id, another one: that is a predator. With the capability <Ui>Lifespan</Ui>, <Node type="getAge" agents /> tells
+      <Node type="killAgent" agents /> removes the agent and its bonds, or, with an id, another one: that is a predator. <Node type="getAge" agents /> tells
       how many generations old an agent is.
     </p>
   </>,
@@ -399,6 +436,7 @@ export const looks: Topic = {
       As for cells, there are <To topic="mappings">views</To>. In the Mappings panel, press <Ui>+ Add Agent View</Ui> and choose an attribute: that is all. For more freedom set it to <Ui>Standalone</Ui> and
       draw it: <Node type="agentOutputMapping" agents />, then <Node type="setCellLooks" agents />. In the Simulator you choose one view for the cells and one for the agents.
     </p>
+    <p>The card <Ui>Growing tissue</Ui> in <To topic="modeler" at="new">File, New</To> has a small view with nodes: it colors each agent by its number of bonds, and one can see through them a little.</p>
     <H at="sprites">Pictures and animations</H>
     <Pic id="agent-sprites" alt="The sprite sheet dialog: a sheet with four fish in four positions each. The four pictures of the first fish are marked and numbered. Below, the grid can be adjusted, and a preview plays the animation." side>
       A sheet with many pictures: click the ones of your animation, in order.
@@ -450,7 +488,7 @@ export const brush: Topic = {
         <tr><td><b>Move</b></td><td>Drag them. The right button cancels.</td></tr>
         <tr><td><b>Edit</b></td><td>Give those you touch new values.</td></tr>
         <tr><td><b>Push</b>, <b>Pull</b></td><td>Hold the button: away from the pointer, or toward it.</td></tr>
-        <tr><td><b>Glue</b>, <b>Cut</b></td><td>Click two agents to join or separate them (with bonds only).</td></tr>
+        <tr><td><b>Glue</b>, <b>Cut</b></td><td>Click two agents to join or separate them. Only there when the model has bonds; if no rule makes any, set <Ui>Bonds</Ui> to <Ui>On</Ui> in Properties, <Ui>Agents</Ui>.</td></tr>
       </tbody>
     </table>
     <p>

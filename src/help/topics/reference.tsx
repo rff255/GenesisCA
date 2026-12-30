@@ -70,7 +70,10 @@ export const overseer: Topic = {
       The journal has your messages, and each series has its statistics and a histogram. <Node type="ovCollectSpatial" /> collects whole curves, such as a chromatogram, and draws their mean with
       the deviation. Export everything as CSV or JSON. Results are <b>not</b> saved in the model.
     </p>
-    <p>While an experiment runs, you cannot play the simulation by hand, and Live is not available. <Ui>Abort</Ui> ends it.</p>
+    <p>
+      While an experiment runs, you cannot play the simulation by hand, and Live is not available. <Ui>Abort</Ui> ends it. If the rules have an error, no experiment can start, and the
+      panel says why.
+    </p>
 
     <H at="seeds">Same numbers next time?</H>
     <p>
@@ -118,7 +121,7 @@ const MARK = { yes: '✓', exempt: '–', no: '✗' } as const;
 export const engines: Topic = {
   id: 'engines', title: 'Engines and speed',
   lead: 'What calculates your model, how to make it faster, and when a run can be repeated exactly.',
-  words: 'webassembly wasm webgpu javascript debug auto exact statistical reproducibility seed performance slow fast compile target compatibility diagnostics pipeline gpu graphics card skip isolated empty cells sparse',
+  words: 'webassembly wasm webgpu javascript debug auto exact statistical reproducibility seed performance slow fast compile target compatibility diagnostics pipeline gpu graphics card skip isolated empty cells sparse layout only for the eye',
   body: () => <>
     <p>
       Your graphs are translated into a program. There are three kinds, in Properties, Execution, <Ui>Engine</Ui>. You can leave it at <Ui>Auto</Ui>.
@@ -163,7 +166,7 @@ export const engines: Topic = {
       <li>Raise <b>G/F</b> (generations per frame) in the Simulator: less drawing, more calculating.</li>
       <li>Large grid and synchronous? Try <b>WebGPU</b>.</li>
       <li>Most of the grid is empty? See below.</li>
-      <li>Agents: what costs time is how many <b>neighbors</b> each one looks at. Keep radii small, and make the world larger if there are more of them.</li>
+      <li>Agents: what costs time is how many <b>neighbors</b> each one looks at. Keep radii small, and make the world larger if there are more of them. The row <To topic="agent-motion" at="sense">Neighbor search</To> warns you when a radius is slow.</li>
       <li>Agents with bonds or that divide are often faster on <b>WebAssembly</b>, as their changes are always made on the processor.</li>
       <li>Close inspectors, and do not record. Both need the agents on the screen at every frame.</li>
     </ul>
@@ -202,25 +205,30 @@ export const engines: Topic = {
 
     <H at="pipeline">What happens in one generation?</H>
     <p>
-      The tab <Ui>Pipeline</Ui> over the graph shows it for your model, in order: which steps are your rules, and which the program does itself.
+      The tab <To topic="modeler" at="pipeline">Pipeline</To> over the graph shows it for your model, in order: which steps are your rules, and which the program does itself.
     </p>
     <More title="All steps there are">{pipeline()}</More>
 
     <More title="Is the layout part of your rule, or only how it looks?">
       <p>
-        Agents need forces to find their places. In a network, that is often only for the eye: the result would be the same with any other arrangement. The app finds out by following the wires: if a
-        place, distance or speed has an influence on an attribute, an indicator or who is joined to whom, the layout is part of the rule. Properties, Diagnostics, Compatibility says which it is, and what makes it so.
+        Agents need forces to find their places. In a network, that is often <Ui>only for the eye</Ui>: the result would be the same with any other arrangement. The app finds out by following the wires: if a
+        place, distance or speed has an influence on an attribute, an indicator or who is joined to whom, the layout is part of the rule.
+      </p>
+      <p>
+        Properties, Diagnostics, Compatibility says which it is, and what makes it so. In the Pipeline, the frame <Ui>Movement</Ui> has a mark when it is only for the eye. Where agents do nothing but
+        move, as in a flock, neither says anything: there the movement is the result.
       </p>
     </More>
 
     <H at="matrix">Tables</H>
-    <More title="Agent nodes: which capability, which engine">
+    <More title="Agent nodes: which engine, and what hides them">
       <p>✓ runs there. ✗ does not: the agents are then calculated on the processor. – runs anyway, as it is turned into other nodes or always works on the processor.</p>
+      <p>All of them are in the Palette, unless a setting that you made <To topic="agents" at="capabilities">by hand</To> would leave a node without effect. The last column says which.</p>
       <table>
-        <thead><tr><th>Node</th><th>Needs</th><th>WASM</th><th>WebGPU</th></tr></thead>
+        <thead><tr><th>Node</th><th>WASM</th><th>WebGPU</th><th>Hidden by</th></tr></thead>
         <tbody>
           {[...AGENT_NODE_MATRIX].sort((a, b) => a.label.localeCompare(b.label)).map(r => (
-            <tr key={r.type}><td><Node type={r.type} agents /></td><td>{r.capabilityLabel ?? ''}</td><td>{MARK[r.wasmStatus]}</td><td>{MARK[r.webgpuStatus]}</td></tr>
+            <tr key={r.type}><td><Node type={r.type} agents /></td><td>{MARK[r.wasmStatus]}</td><td>{MARK[r.webgpuStatus]}</td><td><Said>{r.hiddenBy}</Said></td></tr>
           ))}
         </tbody>
       </table>
@@ -292,6 +300,15 @@ export const files: Topic = {
     <p>
       In the Simulator, the disk and the folder in the bar at the bottom save and load the state. Loaded into the same model, the simulation goes on from there.
     </p>
+    <More title="A board that does not fit">
+      <ul>
+        <li>
+          Change the size or the boundary of the model, and the board saved in it is put aside, with a message. It comes back when you go back to its size and boundary, as long as the
+          model stays open and you save no other board.
+        </li>
+        <li>A board of agents also loads if the model has another <Ui>Max bonds / agent</Ui> or <Ui>Max agents</Ui>. If there is too little room, a message says which number to raise. If the model has no bonds, those of the board are left out.</li>
+      </ul>
+    </More>
     <More title="Inside a .gcaproj">
       <p>
         Text (JSON), so it works well with version control. It contains the parts of the model under their names: <code>properties</code>, <code>attributes</code>, <code>neighborhoods</code>, <code>mappings</code>, <code>graphNodes</code>, <code>graphEdges</code>, <code>macroDefs</code>, …, and <code>simulationState</code> if

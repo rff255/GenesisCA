@@ -34,7 +34,7 @@ export const brushPass = example({
 export const modeler: Topic = {
   id: 'modeler', title: 'The Modeler',
   lead: 'Where a model is built: panels on the left say what exists, the canvas in the middle says what happens.',
-  words: 'panels properties info setup execution diagnostics new archetype grid size dimension boundary torus thumbnail author',
+  words: 'panels properties info setup execution diagnostics new archetype card template example start empty grid size dimension boundary torus walls thumbnail author pipeline order steps of a generation phase physics nothing happens without effect undo',
   body: () => <>
     <Pic id="modeler" alt="The Modeler. A bar of icons at the left edge, the Properties panel beside it, the rule graph in the middle with a small overview map, and two icons at the right edge." />
     <table>
@@ -50,45 +50,81 @@ export const modeler: Topic = {
     </table>
     <p>
       On the right are the <Ui>Node Explorer</Ui>, which finds nodes in your graph, the <Ui>Palette</Ui> with all nodes and macros, and the tab for
-      a <To topic="state-machines">state diagram</To> while one is open. <Key>F</Key> hides all panels.
+      a <To topic="state-machines">state diagram</To> while one is open. <Key>F</Key> hides all panels. The tabs over the canvas change between the
+      rules, such as <Ui>Cells</Ui> and <Ui>Agents</Ui>, and the <To topic="modeler" at="pipeline">Pipeline</To>.
     </p>
     <Tip>Almost every setting explains itself: rest the pointer on it. A gray one says there what it is waiting for.</Tip>
 
     <H at="new">Start a new model</H>
-    <p><Ui>File</Ui>, <Ui>New</Ui> asks what you want to build. The card only fills in sensible settings; you can change all of them later.</p>
-    <Pic id="new-model" alt="The New model window with eight cards: Classic CA (2D), 3D CA, Particle system, Flocking, Bonded tissue / morphogenesis, Graph automaton (GRA), CA on agents, and Empty." />
+    <p>
+      <Ui>File</Ui>, <Ui>New</Ui> shows eight cards. Each one but <Ui>Empty</Ui> opens with a small rule that works. Press Play, then change it: a note
+      in the graph says what the rule does and what to try first.
+    </p>
+    <Pic id="new-model" alt="The New model window with eight cards, each with a small drawing and a sentence: Classic CA (2D), 3D CA, Particle system, Flocking, Growing tissue, Growing graph, CA on agents, and Empty. Empty is selected, and below it one can choose to start with cells, agents or both." />
     <table>
       <tbody>
-        <tr><td><Ui>Classic CA (2D)</Ui>, <Ui>3D CA</Ui></td><td>A grid of cells. The 3D one begins with 50 × 50 × 50.</td></tr>
-        <tr><td><Ui>Particle system</Ui>, <Ui>Flocking</Ui></td><td><To topic="agents">Agents</To> that push each other, or that see and steer.</td></tr>
-        <tr><td><Ui>Growing tissue</Ui></td><td>Agents that join, grow and divide.</td></tr>
-        <tr><td><Ui>Growing graph</Ui></td><td>Agents as the nodes of a network whose <To topic="bonds">connections change</To>.</td></tr>
-        <tr><td><Ui>CA on agents</Ui></td><td>Agents that stand still and follow a rule like that of cells.</td></tr>
-        <tr><td><Ui>Empty</Ui></td><td>A plain 2D grid.</td></tr>
+        <tr><td><Ui>Classic CA (2D)</Ui></td><td>The Game of Life, the best-known rule for cells.</td></tr>
+        <tr><td><Ui>3D CA</Ui></td><td>A crystal that grows <To topic="three-d">in space</To>, colored by age.</td></tr>
+        <tr><td><Ui>Particle system</Ui></td><td><To topic="agents">Agents</To> that attract each other and form drops, until it gets too hot.</td></tr>
+        <tr><td><Ui>Flocking</Ui></td><td>Birds that see each other and steer, with a <To topic="agent-looks" at="sprites">picture</To> for each.</td></tr>
+        <tr><td><Ui>Growing tissue</Ui></td><td>Cells that <To topic="agent-life" at="divide">grow and divide</To> while there is room, and show by their color who still has some.</td></tr>
+        <tr><td><Ui>Growing graph</Ui></td><td>A network that grows by a rule for its <To topic="bonds">bonds</To>.</td></tr>
+        <tr><td><Ui>CA on agents</Ui></td><td>A snowflake. Agents stand still in a honeycomb and follow a rule like that of cells.</td></tr>
+        <tr><td><Ui>Empty</Ui></td><td>No rule yet. <Ui>Start with</Ui> asks for cells, agents or both; you can change it later in Properties, Setup.</td></tr>
       </tbody>
     </table>
 
     <H at="properties">Properties</H>
     <h3>Setup: what the model is made of</h3>
     <ul>
-      <li><Ui>Layers</Ui>: <Ui>Grid Cells</Ui>, <Ui>Bond-Graph Agents</Ui>, or both. Each brings its own nodes.</li>
+      <li><Ui>Layers</Ui>: <Ui>Grid Cells</Ui>, <Ui>Bond-Graph Agents</Ui>, or both. Each brings its own nodes and its own tab over the canvas.</li>
       <li><Ui>Space</Ui>: 2D or 3D, and the size. Cells and agents share the same space.</li>
       <li>
         <Ui>Boundary</Ui>: with <Ui>Torus</Ui>, what leaves on one side comes back on the other. With <Ui>Constant</Ui>, the world ends,
-        and beyond the edge every attribute has its <To topic="attributes" at="boundary">boundary value</To>.
+        and beyond the edge every attribute has its <To topic="attributes" at="boundary">boundary value</To>. With agents only, this is
+        called <Ui>Walls</Ui>, as nobody gets past them.
       </li>
       <li><Ui>Extensions</Ui>: <To topic="variegated">Variegated Cells</To>, the <To topic="overseer">Overseer</To> and <To topic="data" at="maps">Geographic tools</To>.</li>
     </ul>
-    <p>If a node you look for is not in the Palette, its part is probably switched off here. The Palette says how many nodes are hidden.</p>
+    <p>If a node you look for is not in the Palette, its part is probably switched off here. The Palette says how many nodes are hidden, with a link to the switch.</p>
     <h3>Execution: how it runs</h3>
     <p>
       <Ui>Synchronous</Ui> or <To topic="async">Asynchronous</To>, and the <To topic="engines">engine</To>. <Ui>Auto</Ui> picks the fastest one that can run your
       model and says which. For a rule that grows from a small seed on a huge grid, <To topic="engines" at="skip">Skip Isolated Empty Cells</To> saves most of the work.
     </p>
     <h3>Agents</h3>
-    <p>Only with agents: <To topic="agents" at="capabilities">what they can do</To>, how many there may be, and how they move.</p>
+    <p>
+      Only with agents: <To topic="agents" at="capabilities">what your rules use</To>, physics you can add, how agents move, and how many there may be. <Key>Ctrl + Z</Key> takes
+      back a change here too.
+    </p>
     <h3>Diagnostics</h3>
-    <p>Only to read: which engines could run this model and why not the others, what happens in which order in a generation, and how much memory agents take.</p>
+    <p>Only to read: which engines could run this model and why not the others, and how much memory agents take.</p>
+
+    <H at="pipeline">Pipeline: what happens, in order</H>
+    <p>
+      The last tab over the canvas shows everything that happens in <b>your</b> model: at the start, in every generation, and for every picture. Steps with a colored edge are your
+      rules, those with a gray one the program does by itself. Look here first when <b>something does nothing</b>.
+    </p>
+    <Pic id="pipeline" alt="The Pipeline tab. On the left, At the start: make room and place the first agents. In the middle, Every generation: a box for the agents with the steps Find who is near whom, Behavior Step, a frame Movement with Collision and Springs, which are added up, and then Grow, Divide and Bond by distance. On the right, Every picture. An arrow leads back from the end of the generation to its beginning. The step Collision is open and shows its settings." />
+    <ul>
+      <li>Click a step to read what it does and to change its settings. <Ui>Open ›</Ui> leads to its rule.</li>
+      <li>A step with <b>⚠</b> does nothing at the moment. It says why, with a link to what you can do about it.</li>
+      <li><Ui>+ Add physics</Ui>, in the frame <Ui>Movement</Ui>, adds <To topic="agent-motion" at="physics">forces that need no rule</To>.</li>
+      <li><Ui>Not used by this model</Ui>, at the bottom, opens a list of all other steps and says what brings each one in.</li>
+    </ul>
+    <p>The settings here are the same as in Properties, <Ui>Agents</Ui>. You can change them in either place.</p>
+    <More title="Can I change the order?">
+      <p>
+        No, it is the same for every model and on every engine. Agents go before cells, so that the cells answer in the same generation to what agents leave in
+        them. Bonds, deaths and divisions wait until all agents have moved. Press <Ui>Why this order?</Ui> to read more.
+      </p>
+    </More>
+
+    <H at="restart">A change that starts the simulation again</H>
+    <p>
+      Most changes arrive while the simulation runs. A few need a new start, such as a new attribute, or the first rule that makes bonds. In the Modeler it then starts again by itself, and a
+      note over the canvas says what the reason was. In <To topic="live">Live</To> you are asked first.
+    </p>
 
     <H at="info">Info</H>
     <p>What somebody else should know about your model. The Library, and a <To topic="share" at="standalone">simulation exported as a web page</To>, show it.</p>

@@ -10,7 +10,7 @@
 // This emits a COMMITTED module (src/help/capabilityMatrix.gen.ts) that HelpView
 // imports, built from the SAME objects the engine enforces with:
 //
-//   • AGENT_NODE_REQUIREMENT          — node -> capability
+//   • offeredProfile                  — PROBED: which setting made by hand hides a node
 //   • the node registry               — labels, categories, which nodes are agent nodes
 //   • AGENT_WASM_SUPPORTED_TYPES      — the WASM agent gate's OWN set
 //   • AGENT_WEBGPU_SUPPORTED_TYPES    — the WebGPU agent gate's OWN set
@@ -43,7 +43,8 @@ const OUT = join(ROOT, 'src', 'help', 'capabilityMatrix.gen.ts');
 // write a temp entry into scripts/ (so its relative ../src specifiers resolve),
 // esbuild-bundle it, dynamic-import the bundle by file URL (required on Windows).
 const ENTRY = `
-export { AGENT_NODE_REQUIREMENT, capReqLabel } from '../src/model/agentCapabilities.ts';
+export { nodeSatisfiesCapabilities } from '../src/model/agentCapabilities.ts';
+export { offeredProfile } from '../src/model/agentSettings.ts';
 export { getAllNodeDefs } from '../src/modeler/vpl/nodes/registry.ts';
 export { AGENT_WASM_SUPPORTED_TYPES, AGENT_WASM_CPU_ROOT_TYPES } from '../src/modeler/vpl/compiler/agentWasm/compile.ts';
 export { AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS } from '../src/modeler/vpl/compiler/agentWebgpu/compile.ts';
@@ -66,7 +67,7 @@ const m = await import(pathToFileURL(outPath).href);
 rmSync(entryPath, { force: true });
 
 const {
-  AGENT_NODE_REQUIREMENT, capReqLabel,
+  nodeSatisfiesCapabilities, offeredProfile,
   getAllNodeDefs,
   AGENT_WASM_SUPPORTED_TYPES, AGENT_WASM_CPU_ROOT_TYPES,
   AGENT_WEBGPU_SUPPORTED_TYPES, AGENT_WEBGPU_NEARBY_SLOTS, AGENT_GPU_ARRAY_CAP,
@@ -113,6 +114,19 @@ function isLowered(type) {
   return false;
 }
 
+// --- what hides a node -------------------------------------------------------
+// The settings of the agents follow from the rules, so only one that is made by hand keeps a
+// node away. Each of them is tried with the function the Palette asks.
+const BY_HAND = [
+  ['Motion', { Static: { motion: 'static' }, Velocity: { motion: 'velocity' }, Force: { motion: 'force' } }],
+  ['Bonds', { None: { bonds: false }, On: { bonds: true } }],
+  ['Growth', { Off: { growth: false }, On: { growth: true } }],
+];
+const hiddenBy = (type) => BY_HAND.flatMap(([setting, values]) => {
+  const hides = Object.keys(values).filter((v) => !nodeSatisfiesCapabilities(type, offeredProfile({ centerBased: { choices: values[v] } })));
+  return hides.length ? [`${setting}: ${hides.join(', ')}`] : [];
+}).join('; ');
+
 // --- the per-target agent matrix -------------------------------------------
 // Support is membership in the gate's OWN set — the same lookup
 // `isAgentGraphWasmSupported` / `isAgentGraphWebGPUSupported` perform per node.
@@ -126,7 +140,6 @@ function isLowered(type) {
 //                agent init and the spawn pair).
 // What survives all three is a genuine per-target gap.
 const agentRows = agentDefs.map((d) => {
-  const cap = AGENT_NODE_REQUIREMENT[d.type];
   const entryPoint = d.category === 'event';
   const lowered = isLowered(d.type);
   const cpuRoot = AGENT_WASM_CPU_ROOT_TYPES.has(d.type);
@@ -137,8 +150,7 @@ const agentRows = agentDefs.map((d) => {
     type: d.type,
     label: d.agentLabel ?? d.label,
     category: d.category ?? '',
-    capability: cap ?? null,
-    capabilityLabel: cap ? capReqLabel(cap) : null,
+    hiddenBy: hiddenBy(d.type),
     wasm, webgpu, entryPoint, lowered, cpuRoot,
     // What the Help matrix should SHOW per target: 'yes' | 'exempt' | 'no'.
     wasmStatus: wasm ? 'yes' : exempt ? 'exempt' : 'no',
@@ -239,7 +251,7 @@ const source = `// =============================================================
 // AUTO-GENERATED — DO NOT EDIT BY HAND.
 //
 // Produced by \`node scripts/gen-capability-docs.mjs\` from the tables the engine
-// actually enforces with (AGENT_NODE_REQUIREMENT, the node registry, the two
+// actually enforces with (what the Palette offers, the node registry, the two
 // agent supported-type sets, the WebGPU grid gate, and the capacity constants).
 // Run \`node scripts/gen-capability-docs.mjs --check\` to fail on staleness.
 //
@@ -247,15 +259,14 @@ const source = `// =============================================================
 // --check gate will flag whatever you wrote. Change the SOURCE table instead.
 // =============================================================================
 
-/** One agent node's per-target support + the capability that reveals it. */
+/** One agent node's per-target support + the settings that hide it. */
 export interface CapabilityNodeRow {
   type: string;
   label: string;
   category: string;
-  /** The capability key that must be enabled for this node to appear. */
-  capability: string | null;
-  /** Human label for that key (e.g. "Motion = Force"). */
-  capabilityLabel: string | null;
+  /** Settings made by hand that keep the node out of the Palette ("Motion: Static, Velocity"),
+   *  or empty: nothing does. */
+  hiddenBy: string;
   /** Raw membership in each target's supported-type set. */
   wasm: boolean;
   webgpu: boolean;

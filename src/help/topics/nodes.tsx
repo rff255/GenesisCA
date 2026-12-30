@@ -50,8 +50,8 @@ const NOTES: Record<string, ReactNode> = {
   setAgentSprite: <p>See <To topic="agent-looks" at="sprites">Pictures and animations</To>.</p>,
 };
 
-const needs = new Map(AGENT_NODE_MATRIX.map(r => [r.type, r.capabilityLabel]));
-const isAgents = (d: NodeTypeDef): boolean => needs.has(d.type);
+const hiddenBy = new Map(AGENT_NODE_MATRIX.map(r => [r.type, r.hiddenBy]));
+const isAgents = (d: NodeTypeDef): boolean => hiddenBy.has(d.type);
 const isOverseer = (d: NodeTypeDef): boolean => d.type === 'experiment' || /^ov[A-Z]/.test(d.type);
 
 /** One node: its name and sentence, and opened, the node itself and what else there is to know.
@@ -65,7 +65,7 @@ function Entry({ def, agents, children }: { def: NodeTypeDef; agents?: boolean; 
     window.addEventListener(OPEN_HELP_EVENT, show);
     return () => window.removeEventListener(OPEN_HELP_EVENT, show);
   }, [def]);
-  const need = needs.get(def.type), name = (agents && def.agentLabel) || def.label;
+  const hidden = hiddenBy.get(def.type), name = (agents && def.agentLabel) || def.label;
   return (
     <details id={`node-${def.type}`} name="node" open={open} onToggle={e => setOpen(e.currentTarget.open)} className={styles.entry}>
       <summary><span className={styles.entryName} style={{ background: def.color, color: inkOn(def.color) }}>{name}</span> <span>{nodeSays(def, agents)}</span></summary>
@@ -73,7 +73,7 @@ function Entry({ def, agents, children }: { def: NodeTypeDef; agents?: boolean; 
         <div>
           <Graph of={of} alt={`The node ${name}`} />
           {children}
-          {need && <p>Needs the <To topic="agents" at="capabilities">capability</To> <b>{need}</b>.</p>}
+          {hidden && <p>Not in the Palette while this is <To topic="agents" at="capabilities">set by hand</To>: <b>{hidden}</b>.</p>}
         </div>
       )}
     </details>

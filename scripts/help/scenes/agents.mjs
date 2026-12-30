@@ -1,3 +1,4 @@
+import { card } from '../models.mjs';
 import { panel } from '../panels.mjs';
 import { number } from './run.mjs';
 
@@ -48,14 +49,14 @@ export default [
     },
   },
   {
-    id: 'agent-capabilities', shows: [CAPS, 'src/modeler/panels/AgentSettingRows.tsx'], size: [1200, 1500],
+    id: 'agent-capabilities', shows: [CAPS, 'src/modeler/panels/AgentRulesSection.tsx', 'src/modeler/panels/AgentSettingRows.tsx', 'src/model/archetypes.ts', 'src/model/starterRules.ts'], size: [1200, 1500],
     async run(app) {
-      await app.load('Morphogenesis - Growing Tissue');
+      await app.load(await card(app, 'tissue'));
       await panel(app, 'Properties');
       await app.click('Agents', { root: 'css:[class*=anel]' });
       await app.sleep(300);
-      const from = await app.box('Preset');
-      return { x: 44, y: from.y - 40, w: 340, h: 820 };
+      const from = await app.box('What your rules use'), to = await app.box('How they move');
+      return { x: 44, y: from.y - 14, w: 340, h: to.y - from.y + 4 };
     },
   },
   {

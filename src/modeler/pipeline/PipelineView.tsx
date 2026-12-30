@@ -1,4 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { HelpLink } from '../../components/HelpLink';
 import { useModel } from '../../model/ModelContext';
 import type { Why } from '../../model/agentEffects';
 import { describeGenerationPipeline, describePipelineGroups, eventText } from '../../model/generationPipeline';
@@ -68,6 +69,7 @@ function Page() {
           <span><i className={`${styles.key} ${styles.yours}`} />Your rules</span>
           <span><i className={styles.key} />The engine</span>
           <LinkButton onClick={() => setWhyOrder(!whyOrder)}>Why this order?</LinkButton>
+          <HelpLink topic="modeler" at="pipeline" />
         </div>
         {whyOrder && (
           <p className={styles.order}>

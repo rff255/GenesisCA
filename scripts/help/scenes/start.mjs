@@ -21,9 +21,9 @@ export default [
     },
   },
   {
-    id: 'first-attribute', clip: true, shows: ['src/modeler/panels/AttributesPanelContent.tsx'], size: [1100, 620],
+    id: 'first-attribute', clip: true, shows: ['src/modeler/panels/AttributesPanelContent.tsx', 'src/components/NewModelDialog.tsx'], size: [1100, 620],
     async run(app) {
-      await app.click('File'); await app.click('New'); await app.click('Create');
+      await app.click('File'); await app.click('New'); await app.click('Empty'); await app.click('Create');
       await app.sleep(700);
       await app.record({ x: 0, y: 36, w: 760, h: 440 });
       await app.click('css:button[title^="Attributes"]');

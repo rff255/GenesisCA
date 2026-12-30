@@ -78,3 +78,6 @@ export const example = (app, page, name, move = {}, more = {}) => app.make(['/sr
   return { ...structuredClone(base.EMPTY_MODEL), ...model, graphNodes: nodes, graphEdges: edges, ...more,
     properties: { ...base.EMPTY_MODEL.properties, ...model.properties, name: 'Example', gridWidth: 40, gridHeight: 40 } };
 }, name, move, more);
+
+/** The model of a card of File > New. */
+export const card = (app, id) => app.make(['/src/model/archetypes.ts'], (a, id) => a.buildArchetypeModel(id), id);
