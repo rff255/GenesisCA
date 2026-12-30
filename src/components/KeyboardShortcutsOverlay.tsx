@@ -20,6 +20,7 @@ export const GROUPS: { title: string; rows: Row[]; wide?: boolean }[] = [
     title: 'Global',
     rows: [
       ['Ctrl + S', 'Save project (opens the Save dialog)'],
+      ['Drag a number field', 'Change it, left / right (Shift: finer, Esc: cancel); a click opens it for typing'],
       ['?', 'Show / hide this cheat sheet'],
     ],
   },

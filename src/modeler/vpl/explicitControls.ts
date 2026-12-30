@@ -26,6 +26,7 @@
  */
 
 import type { PortDef, NodeConfig } from './types';
+import type { DragLimits } from './widgets/numberDrag';
 import { handleId } from './types';
 import type { CAModel, MacroDef, MacroControl, MacroInterfaceGroup, ControlTarget, GraphNode, Attribute } from '../../model/types';
 import { getNodeDef } from './nodes/registry';
@@ -114,6 +115,8 @@ export interface ControlDescriptor {
   value: string;
   label: string;
   options?: ReadonlyArray<ControlOption>;
+  /** `number`: what dragging the field keeps to. */
+  limits?: DragLimits;
   /** class D only, and only when NOT blocked: the multi-key editor's whole
    *  value, parsed by the node's OWN reader (D11). `value` stays `''` — a
    *  gradient has no one string. */
@@ -555,7 +558,18 @@ export interface InlineWidgetResolution {
   /** the option list a `tag` widget renders (already resolved for the slot / the
    *  Compare operand / the node's own attribute). */
   tagOptions?: string[];
+  /** `number`: what dragging the field keeps to. */
+  limits?: DragLimits;
 }
+
+const WHOLE: DragLimits = { step: 1 };
+/** Number settings that are whole or have a limit, by key: the nodes that have one mean the
+ *  same by it. The compilers clamp to the same limits. */
+const LIMITS_OF_KEY: Record<string, DragLimits> = {
+  period: { min: 1, step: 1 }, phase: { min: 0, step: 1 }, halfAngle: { min: 0, max: 180, step: 1 }, steps: { min: 1, step: 1 },
+};
+/** The same for a number setting on a node and for a macro's control of it. */
+export const settingLimits = (key: string): DragLimits | undefined => LIMITS_OF_KEY[key];
 
 /**
  * THE inline-widget resolution for one input port of one node — the widget kind
@@ -599,11 +613,9 @@ export function inlineWidgetFor(
   // null for every non-vector case, so calling it generically is precise.
   if (port.id === 'value' && vectorPortDims(nodeType, config, model)) kind = undefined;
 
-  let slotTagOptions: string[] | undefined;
-  if (MULTI_ATTR_SET_TYPES.has(nodeType) && kind === 'tag' && port.id !== 'value') {
-    const slotM = /^value_(\d+)$/.exec(port.id);
-    if (slotM) slotTagOptions = resolveSlotAttr(nodeType, model, config[`attr_${slotM[1]}`])?.tagOptions || [];
-  }
+  const slotM = MULTI_ATTR_SET_TYPES.has(nodeType) ? /^value_(\d+)$/.exec(port.id) : null;
+  const slotAttr = slotM ? resolveSlotAttr(nodeType, model, config[`attr_${slotM[1]}`]) : undefined;
+  const slotTagOptions = slotM && kind === 'tag' ? slotAttr?.tagOptions || [] : undefined;
 
   let statementTagOptions: string[] | undefined;
   if (nodeType === 'statement' && (port.id === 'x' || port.id === 'y')) {
@@ -617,7 +629,11 @@ export function inlineWidgetFor(
   }
 
   if (!kind) return { kind: null };
-  return { kind, tagOptions: statementTagOptions ?? slotTagOptions ?? (setAttr?.tagOptions || []) };
+  const type = (port.id === 'value' ? setAttr : slotAttr)?.type ?? port.dataType;
+  return {
+    kind, tagOptions: statementTagOptions ?? slotTagOptions ?? (setAttr?.tagOptions || []),
+    limits: kind === 'number' && type === 'integer' ? WHOLE : undefined,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1540,10 +1556,10 @@ export function resolveControlDescriptor(
   if (built.wired) {
     return { ...built, label, resolved: at, block: 'wired', reason: CONTROL_BLOCK_REASON.wired };
   }
-  return { kind: built.kind, value: built.value, label, options: built.options, resolved: at };
+  return { kind: built.kind, value: built.value, label, options: built.options, limits: built.limits, resolved: at };
 }
 
-interface BuiltKey { kind: ControlWidgetKind; value: string; options?: ReadonlyArray<ControlOption>; wired?: boolean }
+interface BuiltKey { kind: ControlWidgetKind; value: string; options?: ReadonlyArray<ControlOption>; limits?: DragLimits; wired?: boolean }
 
 /** Resolve ONE (nodeType, configKey) to its live kind / value / options. The
  *  shared core of `resolveControlDescriptor`; `null` ⇒ the key is not a
@@ -1565,7 +1581,7 @@ function describeKey(
     if (!w.kind) return null;
     const wired = connectedHandlesOf(ownerDef, nodeId).has(handleId(port));
     const value = (config[configKey] as string) ?? port.defaultValue ?? '';
-    const out: BuiltKey = { kind: w.kind, value: String(value), wired };
+    const out: BuiltKey = { kind: w.kind, value: String(value), limits: w.limits, wired };
     if (w.kind === 'tag') out.options = (w.tagOptions ?? []).map((t, i) => opt(String(i), t));
     return out;
   }
@@ -1578,7 +1594,7 @@ function describeKey(
     const options = typeof spec.options === 'function' ? spec.options(config, model) : spec.options;
     const raw = config[configKey];
     const value = raw === undefined ? (spec.defaultValue ?? '') : String(raw);
-    return options ? { kind, value, options } : { kind, value };
+    return options ? { kind, value, options } : { kind, value, limits: settingLimits(configKey) };
   }
 
   // --- class C ------------------------------------------------------------

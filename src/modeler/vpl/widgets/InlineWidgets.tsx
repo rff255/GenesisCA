@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useNumberDrag } from './numberDrag';
 
 /**
  * Centralized inline-widget primitives used by the VPL node editor.
@@ -26,7 +27,8 @@ interface InlineNumberInputProps {
   onClick?: (e: React.MouseEvent) => void;
   title?: string;
   placeholder?: string;
-  /** Advisory only (type="text" doesn't enforce); kept for future-proofing. */
+  /** What DRAGGING the field keeps to (`numberDrag.ts`); typing is not limited. `step={1}`:
+   *  whole numbers. */
   min?: number;
   max?: number;
   step?: number | 'any';
@@ -37,8 +39,7 @@ interface InlineNumberInputProps {
    *
    * Forwarded verbatim onto the rendered `<input>` so CaNode's overlay pass can
    * MEASURE it (see the `data-ctl-key` block there). It is inert everywhere
-   * else, exactly like the `data-min` / `data-max` advisories below; the widget
-   * itself knows nothing about controls.
+   * else; the widget itself knows nothing about controls.
    */
   'data-ctl-key'?: string;
 }
@@ -100,23 +101,32 @@ export function InlineNumberInput(props: InlineNumberInputProps) {
     }
   };
 
+  const drag = useNumberDrag({
+    min: props.min, max: props.max, step: typeof props.step === 'number' ? props.step : undefined,
+    show: n => setDraft(n === null ? lastCommittedRef.current : String(n)),
+    commit: n => {
+      const text = String(n);
+      setDraft(text);
+      lastCommittedRef.current = text;
+      props.onChange(text);
+    },
+  });
+
   return (
     <input
       type="text"
       inputMode="decimal"
       lang="en"
-      className={props.className}
+      {...drag}
+      className={`${props.className ?? ''} ${drag.className}`}
       value={draft}
       onChange={onChange}
       onBlur={onBlur}
-      onMouseDown={props.onMouseDown}
+      onMouseDown={e => { drag.onMouseDown(e); props.onMouseDown?.(e); }}
       onClick={props.onClick}
       title={props.title}
       placeholder={props.placeholder}
       style={props.style}
-      data-min={props.min}
-      data-max={props.max}
-      data-step={props.step}
       data-ctl-key={props['data-ctl-key']}
     />
   );
@@ -146,6 +156,9 @@ interface NumberFieldProps {
   placeholder?: string;
   title?: string;
   disabled?: boolean;
+  /** Commit WHILE the field is dragged. Only where a change is cheap, such as a value of the
+   *  running simulation: by default a drag is one change, made when the button is released. */
+  dragLive?: boolean;
 }
 
 /**
@@ -223,6 +236,20 @@ export function NumberField(props: NumberFieldProps) {
     }
   };
 
+  const commit = (n: number) => {
+    const canonical = String(n);
+    setDraft(canonical);
+    lastCommittedRef.current = canonical;
+    props.onNumber(n);
+  };
+
+  const drag = useNumberDrag({
+    min: props.min, max: props.max, step: props.step, integer: props.integer,
+    disabled: props.disabled, live: props.dragLive,
+    show: n => setDraft(n === null ? lastCommittedRef.current : String(n)),
+    commit,
+  });
+
   /** Step the value by ±step (spinner click / Arrow key / wheel), clamped. */
   const stepBy = (dir: 1 | -1) => {
     if (props.disabled) return;
@@ -233,11 +260,7 @@ export function NumberField(props: NumberFieldProps) {
     // De-fuzz float drift to the step's decimal precision (0.1 + 0.2 → 0.3).
     const decimals = (String(stepAmt).split('.')[1] || '').length;
     if (decimals > 0) next = Number(next.toFixed(decimals));
-    next = clamp(next);
-    const canonical = String(next);
-    setDraft(canonical);
-    lastCommittedRef.current = canonical;
-    props.onNumber(next);
+    commit(clamp(next));
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -274,6 +297,7 @@ export function NumberField(props: NumberFieldProps) {
         type="text"
         inputMode="decimal"
         lang="en"
+        {...drag}
         value={draft}
         onChange={onChange}
         onBlur={onBlur}

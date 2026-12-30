@@ -296,6 +296,7 @@ export function VariablesPanelSection({ mode = 'list', selectedId, onSelect }: {
                 <InlineNumberInput
                   className={styles.numberInput}
                   value={selected.initialValue}
+                  step={selected.dataType === 'integer' ? 1 : undefined}
                   onChange={next => updateVariable(selected.id, { initialValue: next })}
                 />
               )}

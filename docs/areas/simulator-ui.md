@@ -1041,6 +1041,8 @@ root-delegated handlers — dispatch on `document.activeElement` instead.
 
 ## The VIEWER CONTROL — the Output-Mapping choice lives on the TRANSPORT bar (2026-09-07)
 
+**A Model Attribute's number can be dragged** and reaches the run while it is (`dragLive`); every other number field here commits on release. → [`modeler-ui.md`](modeler-ui.md) § *Number fields are dragged*.
+
 **Model Attribute controls follow the rules.** Where a rule sets a Model Attribute its control shows ◉ and takes the values that come with `stepped` (`showRuleValues`). Every change from outside goes through `changeModelAttrs`: it numbers the change, and an answer sent before the worker had it (`modelAttrsSeq`) is not shown, or a slider would jump back under the user's hand.
 
 **The centred top viewer bar is GONE, in every mode.** From the first release the Attribute→Color choice

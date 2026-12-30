@@ -73,7 +73,7 @@ import { is3dModelLike } from './compiler/niCodec';
 import { MULTI_ATTR_TYPES, multiAttrExtraCount, buildExtraSlotPorts } from './compiler/multiAttrExpand';
 // Explicit Controls: the ONE inline-widget resolution + the two attribute
 // scopes, dually consumed here and by a control bound to the same key.
-import { diagramAttrListFor, inlineWidgetFor, ownAttrListFor, tagAttrScopeFor, eligibleControlKeys, partitionPickTargets, controlTargetOf, describeControlTarget, applyInterfaceEdit, groupSections, interfaceRows, resolveControlDescriptor, applyControlValue, applyControlFacet, elementOptionsFor, settableAttrListFor, attrListLabel, resolveTarget, collapsedGroupIds, toggleCollapsedGroup, CTL_COLLAPSED_KEY, CONTROL_BLOCK_REASON, CONTROL_BLOCK_NEEDS_ATTENTION } from './explicitControls';
+import { diagramAttrListFor, inlineWidgetFor, settingLimits, ownAttrListFor, tagAttrScopeFor, eligibleControlKeys, partitionPickTargets, controlTargetOf, describeControlTarget, applyInterfaceEdit, groupSections, interfaceRows, resolveControlDescriptor, applyControlValue, applyControlFacet, elementOptionsFor, settableAttrListFor, attrListLabel, resolveTarget, collapsedGroupIds, toggleCollapsedGroup, CTL_COLLAPSED_KEY, CONTROL_BLOCK_REASON, CONTROL_BLOCK_NEEDS_ATTENTION } from './explicitControls';
 import type { ControlKeyDescriptor, InterfaceEdit, ControlDescriptor, FacetValue } from './explicitControls';
 import { isAboutSelf } from './compiler/machineProblems';
 import { exitName, isThereNow, isUnderDivision, openDiagram, ownedGraph, startName } from './ownedGraph';
@@ -332,6 +332,7 @@ function MacroControlRow({ desc, onChange, onFacetChange, needsAttention, chainI
             className={`${styles.input} ${w} nodrag`}
             value={desc.value}
             onChange={onChange}
+            {...desc.limits}
             {...guards}
           />
         );
@@ -2607,6 +2608,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
                   className={styles.input}
                   value={(nodeData.config.constValue as string) || '0'}
                   onChange={v => updateConfig('constValue', v)}
+                  step={nodeData.config.constType === 'integer' ? 1 : undefined}
                 />
               )}
             </>
@@ -2623,12 +2625,14 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
               className={styles.input}
               value={(nodeData.config.period as string) ?? '10'}
               onChange={v => updateConfig('period', v)}
+              {...settingLimits('period')}
             />
             <label style={{ fontSize: '0.6rem', color: '#999' }}>Phase (0…Period−1)</label>
             <InlineNumberInput data-ctl-key="phase"
               className={styles.input}
               value={(nodeData.config.phase as string) ?? '0'}
               onChange={v => updateConfig('phase', v)}
+              {...settingLimits('phase')}
             />
           </>
         )}
@@ -2640,6 +2644,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
               className={styles.input}
               value={(nodeData.config.halfAngle as string) ?? '60'}
               onChange={v => updateConfig('halfAngle', v)}
+              {...settingLimits('halfAngle')}
             />
             <label style={{ fontSize: '0.6rem', color: '#999' }}>Heading</label>
             <select data-ctl-key="headingSource"
@@ -2677,6 +2682,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
               className={styles.input}
               value={(nodeData.config.halfAngle as string) ?? '90'}
               onChange={v => updateConfig('halfAngle', v)}
+              {...settingLimits('halfAngle')}
             />
             <label style={{ fontSize: '0.6rem', color: '#999' }}>Heading</label>
             <select data-ctl-key="headingSource"
@@ -2951,15 +2957,13 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
                 </select>
               )}
               {choice === 'number' && (
-                <input
+                <InlineNumberInput
                   className={styles.input}
-                  type="number"
                   step={1}
                   placeholder="Which number..."
                   value={category}
-                  onChange={e => updateConfig('category', e.target.value)}
+                  onChange={v => updateConfig('category', v)}
                   onMouseDown={stopDrag}
-                  onDoubleClick={stopAll}
                   title="Which whole number to read: how many cells have exactly this value."
                 />
               )}
@@ -3509,6 +3513,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
                   placeholder="steps"
                   value={(nodeData.config.steps as string) || '5'}
                   onChange={v => updateConfig('steps', v)}
+                  {...settingLimits('steps')}
                 />
               </>
             )}
@@ -3614,13 +3619,13 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
                   style={{ height: 24, width: '100%' }}
                 />
               </div>
-              <InlineNumberInput className={styles.input} placeholder="R" min={0} max={255}
+              <InlineNumberInput className={styles.input} placeholder="R" min={0} max={255} step={1}
                 value={(nodeData.config.r as string) || '128'}
                 onChange={v => updateConfig('r', v)} />
-              <InlineNumberInput className={styles.input} placeholder="G" min={0} max={255}
+              <InlineNumberInput className={styles.input} placeholder="G" min={0} max={255} step={1}
                 value={(nodeData.config.g as string) || '128'}
                 onChange={v => updateConfig('g', v)} />
-              <InlineNumberInput className={styles.input} placeholder="B" min={0} max={255}
+              <InlineNumberInput className={styles.input} placeholder="B" min={0} max={255} step={1}
                 value={(nodeData.config.b as string) || '128'}
                 onChange={v => updateConfig('b', v)} />
             </>
@@ -5030,6 +5035,7 @@ function CaNodeComponent({ id, data, selected }: NodeProps) {
                     className={styles.inlineWidget}
                     value={val}
                     onChange={next => updateConfig(configKey, next)}
+                    {...inlineW.limits}
                     onClick={e => e.stopPropagation()}
                     onMouseDown={stopDrag}
                   />

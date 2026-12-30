@@ -113,7 +113,7 @@ export const editor: Topic = {
     <H at="read">Read a node</H>
     <ul>
       <li><b>Green triangles</b> say <b>when</b>: the action wires. <b>Blue dots</b> carry <b>values</b>. Neighbor indexes have amber dots.</li>
-      <li>An input without a wire often has a small field beside it. A wire takes its place.</li>
+      <li>An input without a wire often has a small field beside it. A wire takes its place. To change a number, drag it left or right, or click it and type.</li>
       <li>An orange <b>!</b> means that something is missing. Rest the pointer on it to read what.</li>
       <li>Rest the pointer on a node, and its wires and neighbors light up: on the left part what it reads, on the right part what uses it. On a port or a wire, exactly that one.</li>
       <li>A double-click makes a node small, and large again.</li>

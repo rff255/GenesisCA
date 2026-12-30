@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Attribute, GeoReference } from '../model/types';
-import { InlineNumberInput } from '../modeler/vpl/widgets/InlineWidgets';
+import { InlineNumberInput, NumberField } from '../modeler/vpl/widgets/InlineWidgets';
 import {
   parseCsvTable, detectDelimiter, detectHeader, parseCsvRows,
   autoMapAgentColumns, agentTargetOptions, buildAgentSpecs,
@@ -475,8 +475,7 @@ export function CsvImportDialog({
                 {is3d && (
                   <label style={{ ...label, gap: 6 }}>
                     Layer
-                    <input type="number" min={0} max={Math.max(0, world.d - 1)} value={layer}
-                      onChange={e => setLayer(Math.max(0, Math.min(world.d - 1, Math.round(Number(e.target.value) || 0))))}
+                    <NumberField value={layer} onNumber={setLayer} min={0} max={Math.max(0, world.d - 1)} integer
                       style={{ width: 64, fontSize: 12 }} />
                     <span style={{ fontSize: 10.5, color: '#8090a0' }}>of {world.d}</span>
                   </label>

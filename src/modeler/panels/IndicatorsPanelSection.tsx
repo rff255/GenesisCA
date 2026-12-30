@@ -203,6 +203,7 @@ export function IndicatorsPanelSection({ mode = 'list', selectedId, onSelect, hi
                     <InlineNumberInput
                       className={styles.numberInput}
                       value={selected.defaultValue || '0'}
+                      step={selected.dataType === 'integer' ? 1 : undefined}
                       onChange={next => updateIndicator(selected.id, { defaultValue: next })}
                     />
                   )}

@@ -64,7 +64,7 @@ export const simulator: Topic = {
 
     <H at="settings">Settings</H>
     <ul>
-      <li><Ui>Model Attributes</Ui>: turn them while it runs. This changes only the run, not the model; <Ui>Reset to Default</Ui> brings them back.</li>
+      <li><Ui>Model Attributes</Ui>: turn them while it runs. Hold the mouse button on a number and drag left or right, or click it and type. This changes only the run, not the model; <Ui>Reset to Default</Ui> brings them back.</li>
       <li><Ui>Grid Dimensions</Ui> and <Ui>Boundary</Ui>: also only for the run. <Ui>Resize</Ui> starts it again.</li>
       <li><b>Show Code</b>: the model as readable code, with everything needed to write it again in another language.</li>
       <li><Ui>Recompile</Ui>: hardly ever needed, as changes arrive by themselves.</li>

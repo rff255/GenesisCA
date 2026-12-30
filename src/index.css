@@ -43,6 +43,12 @@ input[type="radio"] {
   accent-color: var(--color-accent);
 }
 
+/* A number field can be dragged sideways (numberDrag.ts). Once it is open for typing, the
+ * mouse selects text in it. */
+input[data-number-drag]:not(:focus):not(:disabled) {
+  cursor: ew-resize;
+}
+
 /* Scrollbars — applied globally so every scrollable region inherits the
  * dark-theme look. WebKit/Blink rules use ::-webkit-scrollbar; Firefox
  * uses the scrollbar-* properties. */

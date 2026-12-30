@@ -16747,7 +16747,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                         min={a.hasBounds && a.min != null ? a.min : undefined}
                         max={a.hasBounds && a.max != null ? a.max : undefined}
                         value={runtimeModelAttrs[a.id] ?? 0}
-                        onNumber={n => handleModelAttrChange(a.id, n)} />
+                        dragLive onNumber={n => handleModelAttrChange(a.id, n)} />
                     </div>
                   ) : a.type === 'float' ? (
                     <div style={{ display: 'flex', gap: 4, alignItems: 'center', flex: sliderNumberWidth(a) ? `1 1 ${sliderNumberWidth(a) + 36}px` : 2, minWidth: 0 }}>
@@ -16761,7 +16761,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                         min={a.hasBounds && a.min != null ? a.min : undefined}
                         max={a.hasBounds && a.max != null ? a.max : undefined}
                         value={runtimeModelAttrs[a.id] ?? 0}
-                        onNumber={n => handleModelAttrChange(a.id, n)} />
+                        dragLive onNumber={n => handleModelAttrChange(a.id, n)} />
                     </div>
                   ) : a.type === 'tag' ? (
                     <select className={styles.brushInput} style={{ width: 'auto' }}
@@ -16854,7 +16854,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                   ) : (
                     <NumberField className={styles.brushInput}
                       value={runtimeModelAttrs[a.id] ?? 0}
-                      onNumber={n => handleModelAttrChange(a.id, n)} />
+                      dragLive onNumber={n => handleModelAttrChange(a.id, n)} />
                   )}
                 </div>
               ))}

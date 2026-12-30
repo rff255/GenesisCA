@@ -112,7 +112,7 @@ genesis-ca/
 │   │       │   ├── GridPeriodicEventNode.ts   # Cells: the GLOBAL periodic root (runs ONCE per firing generation, not per cell)
 │   │       │   ├── AgentPeriodicEventNode.ts  # Agents: the GLOBAL periodic root (once per firing, NO self — spawn/sweep/stop)
 │   │       │   └── colorScalePresets.ts # Named palettes (Viridis/Magma/Rainbow/…) for Color Scale + Linked mappings
-│   │       ├── widgets/              # Shared inline editors (InlineWidgets.tsx, GradientStopsEditor.tsx, CategoricalPaletteEditor.tsx, ExpressionFormula.tsx)
+│   │       ├── widgets/              # Shared inline editors (InlineWidgets.tsx, numberDrag.ts: dragging a number field, GradientStopsEditor.tsx, CategoricalPaletteEditor.tsx, ExpressionFormula.tsx)
 │   │       └── compiler/
 │   │           ├── compile.ts        # Two-pass compiler (hoisted values + flow). Also THE TRACE BUILD (`opts.trace`) — per-node value records, per-flow-node execution records, a single-element body, CSE + fusion off; absent ⇒ byte-identical to the pre-trace compiler
 │   │           ├── traceOrigin.ts    # Rule Trace: the ORIGIN table (lowered id → user node / port / composite component / macro path) folded from the ADDITIVE `origin` map each lowering pass returns (no id is ever renamed) + `resolveTraceOrigin` + THE ONE definition of the trace ROOT KEYS (re-exported by traceProtocol.ts) + `CompileOptions`
@@ -296,6 +296,7 @@ genesis-ca/
 │   ├── verify-app-agent-settings.mjs # The Agents tab, the question in Live, the notice and boards with other room for bonds, in the real app, in a browser without a graphics card
 │   ├── verify-app-pipeline.mjs    # The Pipeline tab in the real app, in a browser without a graphics card
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
+│   ├── verify-app-number-drag.mjs    # Dragging number fields in the real app, in a browser without a graphics card; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
 │   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card
 │   ├── used-places-models.mjs       # Worlds where agents come and go, for verify-agent-limit.mjs and verify-app-card.mjs
