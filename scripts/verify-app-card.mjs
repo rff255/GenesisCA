@@ -4,7 +4,7 @@
 //   - the cells (2D and 3D) and the agents run on it, and the cells do exactly what they do
 //     without it;
 //   - agents that are gone and newborns in their places, as without the card, and births and
-//     deaths for 1,000 generations;
+//     deaths for 1,000 generations; and what a rule asks a newborn;
 //   - the runs of an experiment with agents, started by its button, are different runs and all on the card;
 //   - a grid that does not fit starts again without the card, and a smaller one with it;
 //   - the card stops in the middle of a run: the process of this browser that talks to it is
@@ -19,7 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { startApp } from './help/app.mjs';
-import { alike, birthsAndDeaths, family, people, world } from './used-places-models.mjs';
+import { ANSWERS, alike, asksNewborn, birthsAndDeaths, family, people, world } from './used-places-models.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LIMIT = 'Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize)';
@@ -125,18 +125,18 @@ await check('Boids - Flocking: the agents move', async () => {
   return before.agents === after.agents ? 'they stand still' : (await red()) || (/⚠|✗/.test(await chip()) ? `the chip says "${await chip()}"` : '');
 });
 /** The agents, as `people` reads them. */
-const agents = () => app.eval(() => new Promise((done, no) => {
+const agents = () => app.eval(decimals => new Promise((done, no) => {
   const w = window.__simWorker, on = e => {
     if (e.data?.type !== 'state') return;
     w.removeEventListener('message', on);
     const a = e.data.agents, n = a.highWater, f = b => [...new Float64Array(b)].slice(0, n), i = b => [...new Int32Array(b)];
     done({ generation: e.data.generation, alive: [...new Uint8Array(a.alive)].slice(0, n), x: f(a.x), y: f(a.y), vx: f(a.vx), vy: f(a.vy), radius: f(a.radius), bondCount: i(a.bondCount), bondPartner: i(a.bondPartner), maxBonds: a.maxBonds,
-      ...Object.fromEntries(Object.entries(a.attrs).map(([id, x]) => [id, id === 'felt' ? f(x.buffer) : i(x.buffer).slice(0, n)])) });
+      ...Object.fromEntries(Object.entries(a.attrs).map(([id, x]) => [id, decimals.includes(id) ? f(x.buffer) : i(x.buffer).slice(0, n)])) });
   };
   setTimeout(() => no(new Error('the simulation did not answer')), 8000);
   w.addEventListener('message', on);
   w.postMessage({ type: 'getState' });
-}));
+}), ['felt', ...ANSWERS]);
 /** A model of used-places-models.mjs on this engine. */
 const open = async (m, engine) => {
   Object.assign(m.properties, { engine: engine === 'webgpu' ? 'webgpu' : 'js', useWasm: false, useWebGPU: engine === 'webgpu', reproducibility: 'statistical' });
@@ -156,6 +156,18 @@ for (const [name, more] of [['', {}], [', 3D, sync, in rounds', { d3: true, sync
   }
   const k = seen[0].findIndex((s, g) => !alike(s, seen[1][g], 1e-3));
   return k < 0 ? '' : `generation ${k + 1}: ${JSON.stringify(seen[1][k])}, without the card ${JSON.stringify(seen[0][k])}`;
+});
+for (const [name, options] of [['', {}], [', 3D, sync', { d3: true, sync: true }]]) await check(`what a rule asks a newborn${name}: as without the card`, async () => {
+  const seen = [];
+  for (const engine of ['js', 'webgpu']) {
+    await open(asksNewborn(options), engine);
+    await app.steps(3, 0);
+    const s = await agents();
+    if (await red() || await notice()) return `on ${engine}: ${await red()} ${await notice()}`;
+    seen.push([...s.alive.keys()].filter(i => s.alive[i] && s.who[i] === 9).map(i => ANSWERS.map(id => s[id][i])).sort((a, b) => a[0] - b[0]));
+  }
+  if (process.argv.includes('--tell')) console.log(JSON.stringify(seen));
+  return seen[0].length === 2 && alike(...seen, 1e-4) ? '' : `${JSON.stringify(seen[1])}, without the card ${JSON.stringify(seen[0])}`;
 });
 await check('births and deaths go on for 1,000 generations', async () => {
   // Made three times as often as they die, so that the end is not a matter of luck: nearly full, always.

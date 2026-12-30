@@ -3980,7 +3980,9 @@ function computeVolatile(ctx: AgentWgpuCtx, extraSeeds?: Set<string>): void {
   while (changed) {
     changed = false;
     for (const [, node] of nodeMap) {
-      if (volatileSet.has(node.id)) continue;
+      // The `handle` is made once, where Create Agent runs: what its place was computed from
+      // does not make it another number at the next branch.
+      if (volatileSet.has(node.id) || node.data.nodeType === 'createAgent') continue;
       for (const [, srcs] of wiresOf(inputToSources, node.id)) {
         if (srcs.some(s => volatileSet.has(s.nodeId))) { volatileSet.add(node.id); changed = true; break; }
       }

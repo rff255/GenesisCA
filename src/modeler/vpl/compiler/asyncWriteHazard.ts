@@ -19,10 +19,13 @@
  * "volatile" set (see volatileHoist.ts); membership excludes them from
  * sink-to-cell-top and forces emission at the use site — AFTER the write.
  *
+ * The `handle` of a CREATE AGENT is not there before that node has run, so every value
+ * computed from it is returned too, in every mode and under every root (`asksNewborn`).
+ *
  * PRECISE: a reader is flagged ONLY when a matching write may precede its use.
  * Readers of never-written attributes, and readers that precede every write,
  * are not flagged → byte-identical output (zero regression). In sync mode
- * (`isAsync === false`) only reads of indicators are looked at.
+ * (`isAsync === false`) only reads of indicators, and of a newborn, are looked at.
  *
  * Attribute matching is at the attribute-id granularity (a synthetic
  * `__orientation__` key matches orientation read/write pairs). We deliberately
@@ -240,10 +243,24 @@ export interface AsyncHazardInput {
   ownersOf: (attrId: string) => string[];
 }
 
-/** Returns the ids of DIRECT-READER nodes that have a may-write-before hazard. */
+/** Every value computed from the `handle` of a Create Agent. The number exists only once
+ *  Create Agent has run, in every update mode and under every root, so such a value has its
+ *  place in the flow as well: at the top of the loop there is no handle yet. */
+function asksNewborn(nodeMap: AsyncHazardInput['nodeMap'], inputToSources: AsyncHazardInput['inputToSources']): Set<string> {
+  const out = new Set<string>();
+  for (const [key, sources] of inputToSources) {
+    if (!sources.some(s => nodeMap.get(s.nodeId)?.data.nodeType === 'createAgent')) continue;
+    const id = key.slice(0, key.indexOf(':'));
+    if (!getNodeDef(nodeMap.get(id)?.data.nodeType ?? '')?.ports.some(p => p.category === 'flow')) out.add(id);
+  }
+  return out;
+}
+
+/** Returns the ids of the nodes that must not be computed above the flow: DIRECT READERS
+ *  that have a may-write-before hazard, and what asks a newborn (`asksNewborn`). */
 export function computeAsyncReadWriteHazards(input: AsyncHazardInput): Set<string> {
-  const hazards = new Set<string>();
   const { nodeMap, inputToSource, inputToSources, flowOutputToTargets, rootNodeId, rootFlowPortId, isAsync, ownersOf } = input;
+  const hazards = asksNewborn(nodeMap, inputToSources);
   if (!isAsync && ![...nodeMap.values()].some(n => n.data.nodeType === 'getIndicator')) return hazards;
 
   /** Value-input source node ids of `nodeId` — static def ports + dynamic

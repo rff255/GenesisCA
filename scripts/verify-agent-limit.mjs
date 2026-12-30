@@ -14,11 +14,16 @@
 // every generation. In the narrow one the newborns lie BETWEEN the others, ahead of the loop. So this also
 // says that a newborn does nothing in the step it is born in, that no old bond means it, and the rest.
 //
+// WHAT A RULE ASKS A NEWBORN: the `handle` is a number only after Create Agent has run, and what is computed
+// from it was placed above that line: "Cannot access '_v…_handle' before initialization" on JS. On WASM and
+// WebGPU the handle was lost in a branch when its place came from the number of a loop. Every kind of node
+// that can take the handle, under every root that can make agents.
+//
 // Each control changes the source in memory and must be caught.
 //
-//   node scripts/verify-agent-limit.mjs [--part told|places|controls]    (without: all of it)
+//   node scripts/verify-agent-limit.mjs [--part told|places|asks|controls]    (without: all of it)
 import { modelOf } from './search-models.mjs';
-import { alike, birthsAndDeaths, chance, create, family, people, when, world } from './used-places-models.mjs';
+import { ANSWERS, alike, asksNewborn, birthsAndDeaths, chance, create, family, people, when, world } from './used-places-models.mjs';
 import { load, start } from './run-model.mjs';
 
 const WORKER = 'src/simulator/engine/sim.worker.ts';
@@ -94,13 +99,12 @@ function byEvents({ max, brush }) {
 }
 
 const count = s => s.alive.reduce((a, b) => a + b, 0);
-/** [the model, given its room; how many fit exactly; generations; the engines, without: all]. JavaScript
- *  cannot ask a newborn for an attribute in sync mode: it reads that before Create Agent has run. */
+/** [the model, given its room; how many fit exactly; generations]. */
 const TWINS = {
   'a family': [max => family({ max }), 4, 14],
   'a family that settles in rounds, 3D, sync': [max => family({ max, d3: true, sync: true, rounds: 3 }), 4, 14],
   'a family on a field': [max => family({ max, field: true, sync: true }), 4, 14],
-  'a family that asks the newborn, sync': [max => family({ max, sync: true, asks: true }), 4, 14, ['wasm', 'webgpu']],
+  'a family that asks the newborn, sync': [max => family({ max, sync: true, asks: true }), 4, 14],
   'an event': [max => byEvents({ max }), 6, 20],
   'a brush': [max => byEvents({ max, brush: true }), 6, 20],
 };
@@ -109,9 +113,9 @@ async function places(edits, only) {
   let passed = 0;
   const check = (what, ok, seen = '') => { if (ok) passed++; else bad.push(`${what}${seen && `: ${JSON.stringify(seen)}`}`); };
   const wanted = name => !only || only.includes(name);
-  for (const [name, [make, room, generations, engines = ENGINES]] of Object.entries(TWINS)) {
+  for (const [name, [make, room, generations]] of Object.entries(TWINS)) {
     const seen = {};
-    for (const engine of engines) {
+    for (const engine of ENGINES) {
       if (!wanted(`${name}, ${engine}`)) continue;
       const near = engine === 'webgpu' ? 1e-4 : 1e-12, label = `${name}, ${engine}`;
       try {
@@ -187,15 +191,49 @@ async function places(edits, only) {
   return { passed, bad };
 }
 
+// ---- WHAT A RULE ASKS A NEWBORN ----
+
+/** The two newborns that were asked, made at 20 and 30, both moved by 1; the one with the default 7 of `n`. */
+const FIRST = { shared: 20, again: 20, default: 7, moved: 21, grown: 1, speed: 3, offset: 21, formula: 1, largest: 0, chosen: 4, list: 1, found: 1, beside: 23 };
+const SECOND = { ...FIRST, shared: 30, again: 30, moved: 31, offset: 31, beside: 33 };
+/** [the model; the engines]. The code of an event is JavaScript on every engine. */
+const ASKED = {
+  'Behavior Step, 3D, sync': [{ sync: true, d3: true }, ENGINES],
+  'Behavior Step, async': [{}, ENGINES],
+  'Agent Init Event': [{ root: 'agentInit', sync: true }, ['js']],
+  'Population Periodic Event': [{ root: 'agentPeriodic', sync: true }, ['js']],
+  'Spawner brush': [{ root: 'agentInputMapping', sync: true }, ['js']],
+};
+async function asks(edits, only) {
+  const M = await load(edits), bad = [];
+  let passed = 0;
+  for (const [name, [options, engines]] of Object.entries(ASKED)) for (const engine of engines) {
+    if (only && !only.includes(`${name}, ${engine}`)) continue;
+    try {
+      const it = await start(M, asksNewborn(options), engine);
+      await it.step(2);
+      if (options.root === 'agentInputMapping') it.tell({ type: 'spawnAgentsBrush', mappingId: 'b', points: [{ x: 5, y: 5 }], radius: 1, values: [0], activeViewer: '' });
+      await it.step(1);
+      const s = await it.state(), ids = [...s.alive.keys()].filter(i => s.alive[i]);
+      const [got, want] = options.root ? [ids.map(i => [s.x[i], s.radius[i]]).filter(([x]) => x > 18), [[25, 0.75], [35, 0.75], [50, 0.5], [50, 0.5]]]
+        : [ids.filter(i => s.who[i] === 9).map(i => ANSWERS.map(id => s[id][i])), [FIRST, SECOND].map(a => ANSWERS.map(id => a[id]))];
+      got.sort((a, b) => a[0] - b[0]);
+      if (JSON.stringify(got) === JSON.stringify(want)) passed++; else bad.push(`${name}, ${engine}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+    } catch (e) { bad.push(`${name}, ${engine}: ${e.message}`); }
+  }
+  return { passed, bad };
+}
+
 const part = process.argv.includes('--part') ? process.argv[process.argv.indexOf('--part') + 1] : null;
 let failed = 0, passed = 0;
-for (const [name, run] of [['told', suite], ['places', places]]) if (!part || part === name) {
+for (const [name, run] of [['told', suite], ['places', places], ['asks', asks]]) if (!part || part === name) {
   const r = await run([]);
   for (const b of r.bad) console.log(`✗ ${b}`);
   failed += r.bad.length; passed += r.passed;
 }
 /** [what, from, to, the cases that must then fail] */
-const ENGINE = 'src/simulator/engine/agentEngine.ts', CARD = 'src/simulator/engine/agentWebgpuRuntime.ts', SHADER = 'src/modeler/vpl/compiler/agentWebgpu/compile.ts';
+const ENGINE = 'src/simulator/engine/agentEngine.ts', CARD = 'src/simulator/engine/agentWebgpuRuntime.ts', SHADER = 'src/modeler/vpl/compiler/agentWebgpu/compile.ts', MODULE = 'src/modeler/vpl/compiler/agentWasm/compile.ts', HAZARD = 'src/modeler/vpl/compiler/asyncWriteHazard.ts';
+const PLACED = 'const hazards = asksNewborn(nodeMap, inputToSources);', MADE_ONCE = "if (volatileSet.has(node.id) || node.data.nodeType === 'createAgent') continue;";
 const CONTROLS = [
   [suite, 'Create Agent stops without a word', ENGINE, '{ none = true; return -1; }', 'return -1;', ['Create Agent in the behavior, js', 'Create Agent in the behavior, wasm', 'Create Agent in a periodic event, webgpu']],
   [suite, 'the worker forgets what it said', WORKER, '  toldFull.add(message);\n', '', ['a division, js', 'Create Agent in the behavior, webgpu']],
@@ -211,6 +249,10 @@ const CONTROLS = [
   [places, 'the card is told of no free place', CARD, 'u[1] = s.freeTop;', 'u[1] = 0;', ['a family, webgpu', '1,000 generations, webgpu']],
   [places, 'the card: the marks are not read', CARD, 'if (marks![k] === 1) takeIn(k);', 'if (false) takeIn(k);', ['a family, webgpu', '1,000 generations, webgpu']],
   [places, 'the card: a newborn keeps the numbers of the one before', SHADER, "if (ctx.layout.syncAttrs) ctx.lines.push(`    ${attrAt(ctx, attr, at, 'read')} = ${wgslFloatLit(def)};`);", '', ['a family that asks the newborn, sync, webgpu']],
+  [places, 'what asks a newborn is computed above Create Agent', HAZARD, PLACED, 'const hazards = new Set<string>();', ['a family that asks the newborn, sync, js']],
+  [asks, 'the same under every root', HAZARD, PLACED, 'const hazards = new Set<string>();', ['Behavior Step, 3D, sync, js', 'Behavior Step, 3D, sync, wasm', 'Behavior Step, 3D, sync, webgpu', 'Behavior Step, async, js', 'Agent Init Event, js', 'Population Periodic Event, js', 'Spawner brush, js']],
+  [asks, 'WASM loses the handle in a branch', MODULE, MADE_ONCE, 'if (volatileSet.has(node.id)) continue;', ['Behavior Step, async, wasm']],
+  [asks, 'WebGPU loses the handle in a branch', SHADER, MADE_ONCE, 'if (volatileSet.has(node.id)) continue;', ['Behavior Step, async, webgpu']],
 ];
 if (!part || part === 'controls') for (const [run, what, file, from, to, cases] of CONTROLS) {
   const r = await run([{ file, from, to }], cases), caught = cases.filter(c => r.bad.some(b => b.startsWith(`${c}:`)));

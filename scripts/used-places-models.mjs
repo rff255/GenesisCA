@@ -68,6 +68,73 @@ export function family({ max, d3 = false, sync = false, field = false, rounds = 
   if (field) { m.topologyMode.gridCells = true; m.attributes = [attribute('f', 'float', '0', { agentAccess: 'readWrite' })]; m.graphNodes = [{ id: 's', type: 'caNode', position: { x: 0, y: 0 }, data: { nodeType: 'step', config: {} } }]; }
   return m;
 }
+/** A rule under `root` makes two agents in a loop and asks each newborn for all that a node can tell of
+ *  it, before and after it changed it. Four of the six agents at the start die first, so the newborns lie in
+ *  used places, where every engine can read them. A root that runs once for all has no node that reads an
+ *  agent: there the place, the size and whether to go on are computed from the `handle`. */
+export const ANSWERS = ['shared', 'again', 'default', 'moved', 'grown', 'speed', 'offset', 'formula', 'largest', 'chosen', 'list', 'found', 'beside'];
+export function asksNewborn({ root = 'behaviourStep', sync = false, d3 = false }) {
+  const self = root === 'behaviourStep', brush = root === 'agentInputMapping';
+  const m = modelOf(g => {
+    const of = (type, output, inputs = {}, config = {}) => [g.node(type, config, inputs), output];
+    const math = (x, operation, y) => of('arithmeticOperator', 'result', { x, y }, { operation }), is = (x, operation, y) => of('statement', 'result', { x, y }, { operation });
+    const then = (at, type, inputs, config) => { const n = g.node(type, config, inputs); g.wire('flow', at, n, 'do'); return [n, 'next']; };
+    const make = (at, inputs) => { const made = then(at, 'createAgent', { y: 21, z: 5, radius: 0.5, ...inputs }); return [made, [made[0], 'handle']]; };
+    const start = [g.node('agentInit'), 'do'], step = g.node('sequence');
+    g.wire('flow', [g.node('behaviourStep'), 'do'], step, 'do');
+    if (root !== 'agentInit') {
+      let at = start, h;
+      for (let who = 1; who <= 6; who++) { [at, h] = make(at, { x: who * 3 }); at = then(then(at, 'setAttribute', { value: who, agentId: h }, { attributeId: 'who' }), 'addAgentToWorld', { handle: h }); }
+      const who = of('getAgentAttribute', 'value', {}, { attributeId: 'who' });
+      then(when(g, when(g, [step, 'first'], is([g.node('getGeneration'), 'value'], '==', 0)), of('logicOperator', 'result', { a: is(who, '>', 1), b: is(who, '<', 6) }, { operation: 'AND' })), 'killAgent', {});
+    }
+    const from = self ? when(g, when(g, [step, 'then'], is([g.node('getGeneration'), 'value'], '==', 2)), is(of('getAgentAttribute', 'value', {}, { attributeId: 'who' }), '==', 1))
+      : root === 'agentInit' ? start : [g.node(root, brush ? { mappingId: 'b' } : { period: 100, phase: 2 }), 'do'];
+    const loop = g.node('loop', {}, { count: 2 });
+    g.wire('flow', from, loop, 'do');
+    let [at, h] = make([loop, 'body'], { x: math(20, '+', math([loop, 'index'], '*', 10)) });
+    at = when(g, at, is(h, '>=', 0));
+    const zero = () => math(h, '-', h), formula = () => math(of('expression', 'result', { a: h }, { expression: 'a*2+1', visibleCount: 1 }), '-', math(h, '*', 2));
+    if (self) {
+      const x = () => of('getAgentPosition', 'x', { agentId: h }), size = () => of('getAgentRadius', 'value', { agentId: h }), far = () => math(size(), '*', 100);
+      const answer = (id, value) => { at = then(at, 'setAttribute', { value, agentId: h }, { attributeId: id }); };
+      // One node, used in a branch and again after the newborn was moved: it is read once.
+      const shared = x(), branch = g.node('conditional', {}, { condition: is(size(), '>', 0) });
+      g.wire('flow', at, branch, 'check');
+      at = [branch, 'then']; answer('shared', shared); at = [branch, 'next'];
+      answer('default', of('getAgentAttribute', 'value', { agentId: h }, { attributeId: 'n' }));
+      at = then(at, 'setAgentPosition', { agentId: h, x: math(x(), '+', 1), y: 21, z: 5 });
+      answer('again', shared); answer('moved', x());
+      at = then(at, 'setAgentRadius', { agentId: h, radius: math(size(), '*', 2) });
+      answer('grown', size());
+      at = then(at, 'setVelocity', { agentId: h, vx: 3, vy: 0 });
+      answer('speed', of('getVelocity', 'vx', { agentId: h }));
+      answer('offset', math(of('getAgentOffset', 'dx', { agentId: h }), '+', of('getSelfPosition', 'x')));
+      answer('formula', formula());
+      answer('largest', math(of('aggregate', 'result', { values: h }, { operation: 'max' }), '-', h));
+      answer('chosen', of('valueSwitch', 'result', { condition: is(h, '>=', 0), ifValue: math(zero(), '+', 4), elseValue: 1 }));
+      const near = () => of('getNearbyAgents', 'agents', { radius: far() });
+      answer('list', of('arrayLength', 'length', { array: of('valueSwitch', 'result', { condition: is(h, '>=', 0), ifValue: near(), elseValue: of('getBondedAgents', 'agents') }) }));
+      answer('found', of('arrayLength', 'length', { array: of('senseHemifield', 'leftAgents', { radius: far(), headingX: 1, headingY: 0 }, { halfAngle: '90', headingSource: 'wired' }) }));
+      at = then(at, 'setAttribute', { value: 9, agentId: h }, { attributeId: 'who' });
+      const [next, second] = make(at, { x: math(x(), '+', 2) });
+      at = next; answer('beside', of('getAgentPosition', 'x', { agentId: second }));
+      at = then(at, 'addAgentToWorld', { handle: second });
+    } else {
+      at = then(at, 'setAgentPosition', { agentId: h, x: math(formula(), '+', math(math([loop, 'index'], '*', 10), '+', 24)), y: 21, z: 5 });
+      at = then(at, 'setAgentRadius', { agentId: h, radius: of('valueSwitch', 'result', { condition: is(h, '>=', 0), ifValue: 0.75, elseValue: 0.1 }) });
+      const [next, second] = make(at, { x: math(zero(), '+', 50) });
+      at = then(next, 'addAgentToWorld', { handle: second });
+    }
+    then(at, 'addAgentToWorld', { handle: h });
+  }, {
+    agentAttributes: [attribute('n', 'integer', '7'), attribute('who', 'integer'), ...ANSWERS.map(id => attribute(id, 'float', '-5'))],
+    centerBased: { enabled: true, maxAgents: 6, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, agentUpdateMode: sync ? 'sync' : 'async', choices: {} },
+  });
+  if (brush) m.agentMappings = [{ id: 'b', name: 'b', isAttributeToColor: false, brushKind: 'spawner', parameters: [{ key: 'p', name: 'p', type: 'float' }] }];
+  if (d3) Object.assign(m.properties, { dimension: '3d', gridDepth: 12 });
+  return m;
+}
 /** The agents without their ids: one line of numbers for each, bonds as the `who` at the other end. */
 export function people(s) {
   const all = [];

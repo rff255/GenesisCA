@@ -617,9 +617,10 @@ function compileRoot(
   // orientation reads whose value is used after a write to the SAME attribute in
   // flow order. In async mode r_/w_ alias one buffer, so such a read must be
   // emitted at its use site (after the write), NOT hoisted by sink analysis.
-  // Seed them into the volatile set so the existing machinery pins them. Empty
-  // for sync mode and for inputColor/outputMapping roots (no single-buffer step
-  // hazard) → byte-identical there.
+  // Seed them into the volatile set so the existing machinery pins them. For sync
+  // mode and for inputColor/outputMapping roots (no single-buffer step hazard)
+  // only indicators, and what is computed from a Create Agent's `handle`, which
+  // does not exist before that line in ANY mode or root.
   // Bond-Graph Agents: the behaviour loop's own-attr reads alias the write
   // buffer in ASYNC agent mode (the default), and the engine buffers (velocity /
   // position / radius) are live in BOTH modes — so a behaviour read after a
