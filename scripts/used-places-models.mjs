@@ -17,7 +17,7 @@ export const birthsAndDeaths = (g, birth, death) => { const step = [g.node('beha
  *  Four agents in a row, `who` 1 to 4, from the Agent Init Event. Then: 1 and 3 bind to 2. 2 dies, with its
  *  bonds. 1 makes 5 in its place, puts it somewhere else, gives it numbers and binds to it. 4 dies, and 5
  *  divides. When 5 is old enough it stops the run. Everybody counts its steps and who is near. */
-export function family({ max, d3 = false, sync = false, field = false, rounds = 1, asks = false, looks = true, first = 'agentInit', motion = {} }) {
+export function family({ max, d3 = false, sync = false, field = false, rounds = 1, asks = false, first = 'agentInit', motion = {} }) {
   const m = modelOf(g => {
     const sum = (x, y) => [g.node('arithmeticOperator', { operation: '+' }, { x, y }), 'result'];
     const is = (x, y) => [g.node('statement', { operation: '==' }, { x, y }), 'result'];
@@ -34,7 +34,7 @@ export function family({ max, d3 = false, sync = false, field = false, rounds = 
     g.wire('flow', [step, 'do'], all, 'do');
     const at_ = (k, who, generation) => when(g, when(g, arm(k), is([g.node('getGeneration'), 'value'], generation)), is(mine('who'), who));
     set(arm(0), 'n', sum(mine('n'), 1));
-    if (looks) g.use(set(arm(1), 'seen', 0), g.near(3));
+    g.use(set(arm(1), 'seen', 0), g.near(3));
     const second = [g.node('getConstant', { constType: 'integer', constValue: '1' }), 'value'];
     then(at_(2, 1, 0), 'formBond', { targetAgent: second, restLength: 1.2, stiffness: 0.4 });
     then(at_(3, 3, 0), 'formBond', { targetAgent: second, restLength: 1.2, stiffness: 0.4 });

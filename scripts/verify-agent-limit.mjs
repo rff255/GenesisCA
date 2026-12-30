@@ -140,7 +140,7 @@ async function places(edits, only) {
   // Rule Trace: agent 1 dies and another one gets its place, both before the next trace.
   if (wanted('the traced agent')) try {
     const lost = async more => {
-      const it = await start(M, family({ max: 4, looks: false }), 'js');   // the trace cannot run a rule that looks for agents and moves one
+      const it = await start(M, family({ max: 4 }), 'js');
       const codes = M.traceCodesFromCompile(null, M.compileAgentGraph(it.model.agentGraphNodes, it.model.agentGraphEdges, it.model, 0, { trace: true }));
       await it.step(1);
       it.tell({ type: 'setTrace', target: { kind: 'agent', id: 1 }, codes, breakpoints: [], everyGen: false });

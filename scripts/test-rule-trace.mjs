@@ -28,7 +28,8 @@
 //      trace and must be byte-identical — the trace is a READER.
 //
 //   E. AGENTS. Boids' behaviour traced for one agent records the SAME force the
-//      real behaviour fn writes for it.
+//      real behaviour fn writes for it. A rule that moves an agent and then looks
+//      for agents, in 2D and 3D, records exactly what the real one changes.
 //
 //   F. THE RUNNER. The event cap sets `truncated`; `.subarray` on a wrapped
 //      argument throws `TraceSandboxEscape`; a throwing fn is captured, not
@@ -67,12 +68,14 @@
 //      The claim is the same either way — the check detects the fault.
 //
 // Run from the repo root:  node scripts/test-rule-trace.mjs
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 import { writeFileSync, readFileSync, readdirSync, mkdtempSync, rmSync } from 'fs';
 import { createHash } from 'crypto';
 import { tmpdir } from 'os';
 import { join, dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { attribute, modelOf } from './search-models.mjs';
+import { when } from './used-places-models.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = `
@@ -296,6 +299,14 @@ function checkParamNames(f, meta, roots) {
     }
   }
 }
+/** Every `parameter.method(` in a root. The sandbox wraps the parameters, and knows only `.slice`. */
+const methodsOnParams = (code) => {
+  const names = new Set(sigParams(code));
+  return [...code.slice(code.indexOf('{')).matchAll(/(?<![\w.$])([A-Za-z_$][\w$]*)\s*\.\s*(\w+)\s*\(/g)]
+    .filter(m => names.has(m[1]) && m[1] !== '_tr').map(m => `${m[1]}.${m[2]}`);
+};
+const unknownMethods = (code) => methodsOnParams(code).filter(m => !m.endsWith('.slice'));
+const refused = [];
 for (const f of modelFiles) {
   const model = M.migrateForHarness(JSON.parse(readFileSync(join(modelsDir, f), 'utf8')));
   let bad = [], records = 0;
@@ -303,6 +314,7 @@ for (const f of modelFiles) {
   const scan = (codes, kind, ids) => {
     for (const code of codes) {
       if (!code) continue;
+      refused.push(...unknownMethods(code).map(m => `${f}: ${m}`));
       RECORD_ID.lastIndex = 0;
       let m;
       while ((m = RECORD_ID.exec(code)) !== null) {
@@ -374,6 +386,10 @@ check(`all ${modelFiles.length} models: every emitted root has a paramNames entr
   paramProblems.length === 0, paramProblems.slice(0, 4).join(' | '));
 check(`all ${modelFiles.length} models: every recorded id resolves`, totalUnresolved === 0, `${totalUnresolved} dark ids`);
 check('the record scan actually saw records', totalRecords > 500, `${totalRecords} records`);
+check(`all ${modelFiles.length} models: no root calls a method of an engine buffer that the sandbox refuses`, refused.length === 0, refused.slice(0, 4).join(' | '));
+expectFail('a root that calls another method of an engine buffer', () => {
+  check('no root calls a method that the sandbox refuses', unknownMethods('(function(_agentX, _tr) { const a = _agentX.subarray(0, 2); })').length === 0);
+});
 console.log(`  (${totalRecords} records scanned across ${modelFiles.length} models)`);
 
 // ---------------------------------------------------------------------------
@@ -885,9 +901,89 @@ section('E. AGENTS — a traced agent records the force the real behaviour write
   }
 }
 
+// A RULE THAT MOVES AN AGENT AND THEN LOOKS FOR AGENTS. It begins with a copy of all positions
+// (`_agentX.slice(0, highWater)`), and the search reaches further by the largest move since. The sandbox
+// refused `.slice`, so no such rule could be traced. One agent takes a far one to its side and counts who
+// is near. Only that one does anything, so what the real step changes is what its trace must say.
+/** What is wrong when `runTrace` traces that rule: nothing is an empty list. */
+function moverProblems(runTrace, d3) {
+  const bad = [], W = 60, H = 45, D = d3 ? 12 : 1, N = 40, near = 3;
+  const model = M.migrateForHarness(modelOf(g => {
+    const step = g.node('behaviourStep'), beside = port => [g.node('arithmeticOperator', { operation: '+' }, { x: [step, port], y: 1 }), 'result'];
+    const mine = id => [g.node('getAgentAttribute', { attributeId: id }), 'value'];
+    const move = g.node('setAgentPosition', {}, { agentId: mine('other'), x: beside('myX'), y: beside('myY'), ...(d3 && { z: beside('myZ') }) });
+    g.wire('flow', when(g, [step, 'do'], [g.node('statement', { operation: '==' }, { x: mine('go'), y: 1 }), 'result']), move, 'do');
+    g.use([move, 'next'], g.near(near));
+  }, { agentAttributes: [attribute('n', 'integer'), attribute('go', 'integer'), attribute('other', 'integer')] }));
+  if (d3) Object.assign(model.properties, { dimension: '3d', gridDepth: D });
+  const [real, traced] = [undefined, { trace: true }].map(opts => M.compileAgentGraph(model.agentGraphNodes, model.agentGraphEdges, model, 0, opts));
+  if (real.error || traced.error) return [`it does not compile: ${real.error ?? traced.error}`];
+  const copies = methodsOnParams(traced.behaviourCode).join();
+  if (copies !== `_agentX.slice,_agentY.slice${d3 ? ',_agentZ.slice' : ''}`) bad.push(`the rule does not copy the positions: ${copies}`);
+  const s = M.createAgentStore(model.centerBased, M.agentAttrsOf(model).map(a => ({ id: a.id, type: a.type, defaultValue: 0 })), { wasmBacked: false, syncAttrs: false, bondAttrSpecs: [], fieldGates: M.resolveAgentFieldGates(model) });
+  Object.assign(s, { worldWidth: W, worldHeight: H, worldDepth: D });
+  M.seedAgents(s, Array.from({ length: N }, (_, i) => ({ x: (i * 7.3) % W, y: (i * 4.1) % H, z: d3 ? (i * 2.7) % D : 0, radius: 0.5 })), 0.5);
+  const hash = M.buildSpatialHash(s, near, W, H, D, true);
+  if (!hash) return ['there are no bins'];
+  const args = M.buildAgentAbiArgs('loop', { is3d: d3, agentAttrs: s.attrSpecs, fieldAttrs: [], hasLookupTables: false, bondAttrs: [], usesGeneration: true, gates: s.fieldGates }, s, {
+    hash, emptyI32: new Int32Array(0), modelAttrs: {}, viewer: '', indicators: new Float64Array(0), rngState: new Uint32Array([1]), stopFlag: new Uint32Array(1), glyphCodes: new Uint32Array(1), glyphColors: new Uint32Array(1), lookupTables: {},
+    width: W, height: H, total: W * H * D, torus: true, fieldArray: () => new Float64Array(0), generation: 0, agentCreate: () => -1, agentAddToWorld: () => {},
+  });
+  const paramNames = traced.trace.paramNames.agentBehaviour, buffers = [...new Set(args.filter(ArrayBuffer.isView))], [normal, trace] = [real, traced].map(r => (0, eval)(r.behaviourCode));
+  // The first and the last agent, one that moves the other around the torus, and one whose helper comes later in the loop.
+  for (const [id, other] of [[0, 21], [39, 4], [8, 9], [17, 30]]) {
+    s.attrRead.go.fill(0); s.attrRead.go[id] = 1; s.attrRead.other[id] = other; s.attrRead.n.fill(-1);
+    const before = buffers.map(b => b.slice()), hashed = buffers.map(hashArr).join();
+    normal(...args);
+    const after = buffers.map(b => b.slice());
+    // How many are near, counted without any bins.
+    const gap = (a, i, size) => { const d = Math.abs(after[buffers.indexOf(a)][i] - after[buffers.indexOf(a)][id]); return Math.min(d, size - d); };
+    const count = Array.from({ length: N }, (_, i) => i).filter(i => i !== id && Math.hypot(gap(s.x, i, W), gap(s.y, i, H), d3 ? gap(s.z, i, D) : 0) <= near).length;
+    if (s.attrRead.n[id] !== count || count === 0) bad.push(`agent ${id}: the real step counts ${s.attrRead.n[id]}, ${count} are near`);
+    buffers.forEach((b, k) => b.set(before[k]));
+    try {
+      const r = runTrace({ fn: trace, args, paramNames, elementIdx: id, generation: 0 }), told = before.map(b => b.slice());
+      if (r.error) bad.push(`agent ${id}: ${r.error}`);
+      for (const w of r.writes) told[buffers.indexOf(args[paramNames.indexOf(w.param)])][w.index] = w.value;
+      const wrong = told.flatMap((b, k) => (hashArr(b) === hashArr(after[k]) ? [] : [paramNames[args.indexOf(buffers[k])]]));
+      if (wrong.length) bad.push(`agent ${id}: another result than the real step: ${wrong}`);
+    } catch (e) { bad.push(`agent ${id}: ${e.name}`); }
+    if (buffers.map(hashArr).join() !== hashed) bad.push(`agent ${id}: the trace changed the engine's arrays`);
+    buffers.forEach((b, k) => b.set(before[k]));
+  }
+  return bad;
+}
+for (const d3 of [false, true]) {
+  const bad = moverProblems(M.runTrace, d3);
+  check(`a rule that moves an agent and looks for agents, ${d3 ? '3D' : '2D'}: the trace says what the real step does, and changes nothing`, bad.length === 0, bad.slice(0, 3).join(' | '));
+}
+
 // ===========================================================================
 section('F. THE RUNNER — cap, escape, error capture, private RNG, shadow reads');
 // ===========================================================================
+/** The same code on a wrapped array and on a plain copy of it must see the same. */
+function sliceProblems(runTrace) {
+  const bad = [];
+  for (const base of [new Float64Array([1, 2, 3, 4, 5]), new Int32Array([1, 2, 3, 4, 5]), [1, 2, 3, 4, 5]]) {
+    const kind = base.constructor.name, before = Array.from(base).join();
+    const use = arr => {
+      arr[1] = 20; arr[4] = 50;
+      const parts = [[], [0, 3], [1], [-2], [-4, -1], [0, 99], [3, 1], [-99, 2]].map(range => arr.slice(...range));
+      parts[0][0] = 7;   // the copy is its own
+      arr[2] = 30;       // and stays as it was
+      return parts.map(p => `${p.constructor.name} ${Array.from(p).join()}`).join(' / ');
+    };
+    let seen = '';
+    try {
+      const { writes, error } = runTrace({ fn: arr => { seen = use(arr); }, args: [base], paramNames: ['arr', '_tr'], generation: 0 });
+      if (error || writes.map(w => `${w.index}:${w.value}`).join() !== '1:20,4:50,2:30') bad.push(`${kind}: ${error ?? JSON.stringify(writes)}`);
+    } catch (e) { bad.push(`${kind}: ${e.name}`); }
+    const want = use(base.slice());
+    if (seen !== want) bad.push(`${kind}: ${seen}, want ${want}`);
+    if (Array.from(base).join() !== before) bad.push(`${kind}: the base array changed`);
+  }
+  return bad;
+}
 {
   const base = new Float64Array([1, 2, 3, 4, 5]);
   const paramNames = ['arr', '_rngState', 'fn', '_traceIdx', '_tr'];
@@ -944,6 +1040,8 @@ section('F. THE RUNNER — cap, escape, error capture, private RNG, shadow reads
     check('runner: .subarray on a wrapped buffer throws TraceSandboxEscape',
       threw instanceof M.TraceSandboxEscape, String(threw));
   }
+  // `.slice` is the one method the sandbox knows: a copy, with what this trace wrote in it.
+  check('runner: .slice on a wrapped buffer is that of an array with the writes of the trace', sliceProblems(M.runTrace).length === 0, sliceProblems(M.runTrace).join(' | '));
   // Errors are captured, never rethrown.
   {
     const r = M.runTrace({ fn: () => { throw new Error('boom'); }, args: [base, rng, stub], paramNames, elementIdx: 0, generation: 0 });
@@ -1011,6 +1109,23 @@ section('G. NEGATIVE CONTROLS — each fault must FAIL a named check');
     ((arr) => { arr[0] = 42; })(...brokenArgs);
     check('the sandbox left every engine buffer byte-identical', hashArr(base) === before);
   });
+
+  // (2b) `.slice`: the SHIPPED runner with a fault in its source.
+  const RUNNER = join(ROOT, 'src', 'simulator', 'engine', 'traceRunner.ts'), source = readFileSync(RUNNER, 'utf8').replace(/\r\n/g, '\n');
+  const TAUGHT = "        if (prop === 'slice') return (a?: number, b?: number) => sliceThroughShadow(target as unknown as ArrayLike<number>, shadow, a, b);\n";
+  const slices = [run => sliceProblems(run)], both = [...slices, run => moverProblems(run, false), run => moverProblems(run, true)];
+  for (const [what, from, to, mustFail] of [
+    ['the sandbox does not know .slice', TAUGHT, '', both],
+    ['.slice hands out the wrapped buffer and not a copy', TAUGHT, "        if (prop === 'slice') return () => recv;\n", both],
+    // A rule makes its copy before it writes anything, so only the runner's own check can see this.
+    ['.slice reads around the shadow', '  for (const [i, value] of shadow) if (i >= first && i - first < copy.length) copy[i - first] = value;\n', '', slices],
+  ]) {
+    check(`control: the place to change is there (${what})`, source.split(from).length === 2);
+    const file = join(dir, `runner-${what.replace(/\W+/g, '-')}.mjs`);
+    writeFileSync(file, (await transform(source.replace(from, () => to), { loader: 'ts', format: 'esm' })).code);
+    const { runTrace } = await import(pathToFileURL(file).href);
+    mustFail.forEach((problems, k) => expectFail(`${what} (${['the runner', 'a rule in 2D', 'a rule in 3D'][k]})`, () => check(what, problems(runTrace).length === 0)));
+  }
 
   // (3) A pass's origin fold dropped.
   let lowered = null, model3 = null, tr3 = null;
@@ -1895,7 +2010,6 @@ section('K. P7b — the review findings: the write-side name, the root record, t
   escapes('.unshift()', (w) => w.unshift(7), [1, 2, 3, 4]);
   escapes('.indexOf() (a READ-ONLY method would read around the shadow)', (w) => w.indexOf(2), [1, 2, 3, 4]);
   escapes('.subarray()', (w) => w.subarray(0, 1), new Float64Array([1, 2, 3]));
-  escapes('.slice()', (w) => w.slice(0, 1), new Float64Array([1, 2, 3]));
 
   // …while the BULK WRITERS stay deliberate no-ops (dropping the whole-grid copy
   // is the trace build's own design, not an escape).

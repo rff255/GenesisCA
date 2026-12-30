@@ -115,6 +115,7 @@ export async function start(M, model, engine, seed = 7) {
     said.splice(0, Infinity, ...said.filter(m => !['stepped', 'state', 'colors', 'diagnostics'].includes(m.type)));
   };
   await pause(20); // what the model before had on its way
+  tell({ type: 'clearTrace' }); // the app gives each model a worker of its own; here a trace of the one before would go on
   said.length = 0;
   const init = compiled(M, model, engine), view = init.activeViewer;
   tell({ type: 'setRngSeed', seed });

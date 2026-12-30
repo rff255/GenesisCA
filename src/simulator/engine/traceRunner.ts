@@ -29,17 +29,20 @@
  *   - `NOOP_METHODS` (`set` / `fill` / `copyWithin` / `sort` / `reverse`) are
  *     deliberate no-ops: harmless to ignore (the trace build drops the bulk
  *     `w.set(r)` copy anyway) but catastrophic to let through.
+ *   - `slice` answers with a COPY that has this trace's writes in it
+ *     (`sliceThroughShadow`). A behavior that moves agents and searches keeps the
+ *     positions it began with (`moveTrackingDecl`, agentHashWalk.ts), and it is the
+ *     only method that emitted code calls on a PARAMETER: every other `.indexOf` /
+ *     `.sort` is on an array declared INSIDE the function, which is never wrapped.
+ *     `scripts/test-rule-trace.mjs` § A reads the code of every model for this.
  *   - EVERY OTHER function-valued property throws `TraceSandboxEscape` when
- *     CALLED (reading it is harmless). That covers the view producers
- *     `.subarray` / `.slice` this file always guarded AND the mutators that used
- *     to leak — one rule instead of two lists, so a method nobody thought of is
- *     loud rather than silent.
+ *     CALLED (reading it is harmless). That covers the view producer `.subarray`
+ *     this file always guarded AND the mutators that used to leak — one rule
+ *     instead of two lists, so a method nobody thought of is loud rather than
+ *     silent.
  *
- * There is deliberately NO read-only allow-list: no shipped node emitter calls
- * any method on a PARAMETER (every `.indexOf` / `.sort` in emitted code is on a
- * `_scr_<id>` scratch array declared INSIDE the function, which is never
- * wrapped). Teaching a read-only method to the sandbox means implementing it
- * over this proxy's own numeric gets — never `.bind(target)`, which would read
+ * Teaching another read-only method to the sandbox means writing it so that it
+ * answers with the SHADOW's values — never `.bind(target)`, which would read
  * around the shadow.
  *
  * DOM-free on purpose: the worker imports it, and so does the Node harness
@@ -100,14 +103,14 @@ export interface TraceResult {
 
 /** Thrown when emitted code calls a METHOD on a wrapped engine buffer. A method
  *  neither reads through the shadow nor writes into it, so letting one run would
- *  either hand out a live view (`.subarray` / `.slice`), mutate the base
+ *  either hand out a live view (`.subarray`), mutate the base
  *  (`.push` / `.splice`) or answer pre-state for an index this trace already
  *  wrote. Not a user-facing condition — it means a node emitter started calling
  *  a method on a PARAMETER and the sandbox must be taught how to wrap it. */
 export class TraceSandboxEscape extends Error {
   constructor(param: string, method: string) {
     super(`Rule Trace sandbox escape: the traced code called .${method}() on "${param}". `
-      + 'The sandbox allows only indexed reads and indexed writes on a wrapped engine buffer — '
+      + 'The sandbox allows only indexed reads, indexed writes and .slice() on a wrapped engine buffer — '
       + 'teach traceRunner.ts how to wrap this method (a read-only one must read through the '
       + 'SHADOW, never through the base array).');
     this.name = 'TraceSandboxEscape';
@@ -158,6 +161,16 @@ export function encodeTraceValue(v: unknown): TraceValue {
  *  would rewrite the whole grid. */
 const NOOP_METHODS = new Set(['set', 'fill', 'copyWithin', 'sort', 'reverse']);
 
+/** `base.slice(start, end)` as the traced code must see it: a copy of its own, with the
+ *  writes of this trace in it. The base is only read, in one go: a rule copies the
+ *  positions of ALL agents, and one read through the proxy for each would be slow. */
+function sliceThroughShadow(base: ArrayLike<number>, shadow: Map<number, number>, start?: number, end?: number): ArrayLike<number> {
+  const copy = (base as unknown as { slice(a?: number, b?: number): number[] }).slice(start, end);
+  const from = Math.trunc(Number(start)) || 0, first = from < 0 ? Math.max(0, base.length + from) : from;
+  for (const [i, value] of shadow) if (i >= first && i - first < copy.length) copy[i - first] = value;
+  return copy;
+}
+
 interface ShadowEntry { param: string; base: ArrayLike<number>; shadow: Map<number, number> }
 
 function wrapArray(
@@ -179,6 +192,7 @@ function wrapArray(
         }
         if (prop === 'length') return (target as unknown as ArrayLike<number>).length;
         if (NOOP_METHODS.has(prop)) return noop;
+        if (prop === 'slice') return (a?: number, b?: number) => sliceThroughShadow(target as unknown as ArrayLike<number>, shadow, a, b);
       }
       if (prop === Symbol.iterator) {
         // `for..of` must see the SHADOW values, so iterate through this proxy's

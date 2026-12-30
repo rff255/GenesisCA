@@ -7878,8 +7878,8 @@ function traceRootSync(
     });
   } catch (e) {
     if (e instanceof TraceSandboxEscape) {
-      // A node emitter started calling `.subarray` / `.slice` on a parameter —
-      // i.e. the sandbox can no longer promise I2. LOUD, and the session stops:
+      // A node emitter started calling a method on a parameter that the sandbox
+      // does not know: it can no longer promise I2. LOUD, and the session stops:
       // running on would be running unsandboxed.
       traceFns.clear();
       traceCellTarget = null; traceAgentTarget = null;

@@ -215,7 +215,7 @@ writes, truncated, error? }`. Every argument is wrapped **by kind** before the c
 
 | Arg kind | Wrapper |
 |---|---|
-| typed array / `Array` | **shadow proxy** — an indexed read sees a write made in THIS trace, every other index reads live state, and nothing lands on the base array. `length` reads the base; `Symbol.iterator` iterates **through the proxy's own numeric get**, so `for..of` sees the shadow. |
+| typed array / `Array` | **shadow proxy** — an indexed read sees a write made in THIS trace, every other index reads live state, and nothing lands on the base array. `length` reads the base; `Symbol.iterator` iterates **through the proxy's own numeric get**, so `for..of` sees the shadow. `.slice()` gives a copy with this trace's writes in it. |
 | plain object | shallow copy + one level of array copies (`modelAttrs`, `_linkedResults`, `_lookupTables`, `cachedInteractionTables`) |
 | function | recording stub that logs a `['q', name, args]` event; `_agentCreate` returns `-1`, its documented "no slot" answer, so a traced spawn configures nothing |
 | `_rngState` | **REPLACED**, not wrapped: a private one-element stream seeded by `traceRngSeed(elementIdx, generation)` |
@@ -249,13 +249,20 @@ array, and `.push` / `.splice` on a wrapped plain Array wrote **straight through
 answers pre-state for an index this trace already wrote.
 
 - `NOOP_METHODS` = `set` / `fill` / `copyWithin` / `sort` / `reverse` are deliberate **no-ops**.
+- **`.slice()` is the one method it knows** (`sliceThroughShadow`): a copy of the base with the shadow's
+  values put over it. A behavior that moves agents AND searches begins with
+  `const _fromX = _agentX.slice(0, highWater)` (`moveTrackingDecl`, `agent-nodes.md` § *A RULE THAT MOVES
+  AGENTS AND THEN SEARCHES*). It must be a copy: were it the wrapped buffer itself, every move would seem to
+  be 0 long and the search would miss agents. The base is read in one go and not through the proxy, because
+  the copy holds the positions of ALL agents.
 - **Every other function-valued property throws `TraceSandboxEscape` when CALLED.** Reading it is
   harmless (so a `typeof arr.push === 'function'` guard in future emitted code still answers truthfully);
   the throw happens on the call.
-- **There is deliberately NO read-only allow-list.** No shipped node emitter calls any method on a
-  *parameter* — every `.indexOf` / `.sort` in emitted code is on a `_scr_<id>` scratch array declared
-  INSIDE the function, which is never wrapped. **To teach the sandbox a read-only method, implement it
-  over this proxy's own numeric gets — never `.bind(target)`.**
+- Emitted code calls no other method on a *parameter*: every `.indexOf` / `.sort` is on an array declared
+  INSIDE the function, which is never wrapped. `test-rule-trace.mjs` § A reads the code of every shipped
+  model for this, but **no shipped model moves agents and searches**, so a new emit needs a rule of its own
+  there (§ E has the one for `.slice`). **To teach the sandbox another read-only method, make it answer with
+  the shadow's values — never `.bind(target)`.**
 
 `TraceSandboxEscape` is a **programming error, not a user condition**: it means a node emitter started
 calling a method on a parameter. `runTrace` rethrows it (every other throw is captured into
@@ -919,8 +926,8 @@ exists in that shape for exactly this reason) and every claim is negative-contro
 | B | **Values** — a traced cell's own-cell writes equal the real step, on shipped models |
 | C | **Flow** — the recorded branch is the one the data selects |
 | D | **Isolation** — the sandbox is a reader; buffers hash-identical around a batch of traces (I2) |
-| E | **Agents** — a traced agent records the force the real behaviour writes |
-| F | **The runner** — the event cap, the escape, error capture, the private RNG, shadow reads |
+| E | **Agents** — a traced agent records the force the real behaviour writes; a rule that moves an agent and then searches (2D, 3D) records exactly what the real step changes |
+| F | **The runner** — the event cap, the escape, `.slice`, error capture, the private RNG, shadow reads |
 | G | **Negative controls** — each injected fault must FAIL a *named* check |
 | H | **Scope mapping** — `originInScope` |
 | I | **The editor graph maths** — edge / reroute origins, value cones, `originInEditorScope` |
