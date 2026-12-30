@@ -7,6 +7,110 @@ https://github.com/rff255/GenesisCA/releases
 The version at the top of `package.json` is the single source of truth; each
 entry below is cut when that version is tagged (see `.github/workflows/release.yml`).
 
+## [1.34.0] - 2026-12-30
+
+The largest release so far. **State machines** let you draw a rule as a diagram of
+states and arrows. **Rule Trace** follows one cell or agent through its rule while the
+model runs. The settings of the **agents** now follow from the rules, and a new
+**Pipeline** tab shows and edits what happens in one generation. The **Help** is new
+from the first page to the last, and models can leave the app as **SVG** and **3D
+meshes**. Many faults that made the engines disagree are fixed.
+
+### Results that can differ from 1.33.0
+- Some rules gave a wrong or engine-dependent result before. A model that relied on one
+  of the cases under *Engines* or *Agents — fixes* below can run differently now.
+- Seeded runs can differ where cells, events and agents draw random numbers in the same
+  model: on JavaScript and WebAssembly they now share one sequence, so both give the
+  same run.
+
+### State machines
+- A tag attribute of cells or agents can have a **diagram**: its options are the states,
+  states sit in groups, and arrows say when one becomes another. The node **Run State
+  Machine** runs it. It works on every engine, in 2D and 3D.
+- An arrow fires on a **formula**, always, or on a graph of nodes. States, groups and
+  arrows can have actions: on entering, while in the state, on leaving.
+- **Formulas can calculate**, such as `blue > red + waste` or `max(a, b) / 2 >= 3`, in
+  arrows and in the Logical Expression node.
+- Attributes can **belong to states**, so a cell or agent only has them while it is there.
+- A tag among the **Model Attributes** can have a diagram too: one state for the whole
+  model, such as a season or the phase of an experiment. Rules that run once per event can
+  now set model attributes.
+- In **Live**, the diagram shows how many cells or agents are in each state and which
+  arrow the traced one takes. Arrows and states can have breakpoints.
+- States can have colors, and diagrams can have comments.
+
+### Rule Trace
+- In Live, open a cell or an agent with Shift + click and press the button with the
+  steps. The path its rule takes lights up on the graph, and pointing at a node shows its
+  values.
+- The **Trace panel** lists the steps and values, and you can step through them. A
+  breakpoint on a node pauses the run when the rule reaches it.
+
+### Agents
+- **Settings follow from the rules.** Motion, bonds, growth and age switch on when a node
+  needs them, and each says where its value comes from. You can still set them by hand.
+- How far agents look for others is read from the rules too, so there is no query radius
+  to keep up to date.
+- The new **Pipeline** tab shows what the model does at the start, in every generation and
+  for every picture, in the engine's order. The physics can be changed in its steps, and
+  steps that do nothing say why.
+- When an edit has to start the world again, the message names the cause. Undo now covers
+  the settings of the agents.
+- **Bond springs run on WebGPU**, and linked indicators can count agents.
+
+### Agents — fixes
+- An agent finds every neighbor for any radius. Before, a radius larger than a search bin
+  lost some of them.
+- Create Agent uses the places of agents that are gone, so a world with births and deaths
+  no longer dies out. Max agents is now how many can live at the same time.
+- Forces use the places and sizes agents have after the rule, in every round of forces.
+- On the graphics card, an agent that finds more than 2,048 others gets the right result,
+  and what a rule writes to an agent lasts.
+- Replicates of an experiment with agents on WebGPU are different runs. Before, the seed
+  did not reach them.
+- A rule can use the agent it has just made, in every update mode.
+- A full world is reported once, and a saved board fits a model with other room for bonds.
+
+### Modeler
+- **Organize** arranges a graph or a selection in three styles, in one undo step (`O`).
+- Pointing at a node, port or wire **highlights** what it is connected to.
+- **Number fields can be dragged** left and right. Shift is finer, Escape takes it back.
+- **File › New** has seven small examples that already work, and Empty asks for cells,
+  agents or both.
+- Ctrl+D on a macro asks whether the copy is linked or independent, and the right button
+  moves the canvas while you drag a wire.
+- An unfinished formula or arrow no longer stops the run: the last working rule goes on.
+- A node under an event that cannot run it is marked, instead of a raw error in the run.
+- Renaming, reordering or deleting the options of a tag keeps every place that uses them
+  right.
+- Large graphs respond much faster while nodes are dragged.
+
+### Simulator
+- **Save SVG** for 2D models and **Export mesh (.glb)** for 3D models, ready for Blender
+  and other 3D programs. Cells can be one surface or separate objects.
+- Recordings have a **playback speed**: as fast as the model ran here, or the FPS that is
+  set, also when the computer cannot keep up.
+- The glow of agents in 2D is drawn much faster.
+- Changing the grid size no longer deletes the saved board, and the generation shown at the
+  end of a run is the right one.
+
+### Engines
+- A computer **without WebGPU** runs every model. If the graphics card stops during a run,
+  the run starts again, without the card if necessary.
+- JavaScript, WebAssembly and WebGPU now agree in many cases where they did not: decimals
+  used as yes or no, whole numbers changed by decimals, powers of negative numbers, lists
+  made of several wires, positions, medians and random picks.
+- Where branches of a rule meet again, each path uses the values it stored itself. Local
+  variables, indicators and attributes read after a change give the new value.
+- Wires between two macros arrive, and a leftover macro definition no longer changes a rule.
+- Count Matching can count with ≥ and ≤.
+
+### Library and Help
+- New models: **Organism**, **Kelp War - State Machine** and **Chromatography - Automatic
+  Run**. Every card of the Library shows a picture and plays its animation in view.
+- The **Help** has 34 short pages with pictures and clips from the app, a search, and all
+  155 nodes as they look in the editor. A **?** on the panels opens the page about them.
+
 ## [1.33.0] - 2026-09-09
 
 Headlined by **Live mode** — a third top-level mode that mounts the graph editor

@@ -1,4 +1,4 @@
-# GenesisCA <sup>v1.33.0</sup>
+# GenesisCA <sup>v1.34.0</sup>
 
 A free online integrated development environment (IDE) for code-free modeling and simulation of cellular automata (CA) and agents, in 2D and 3D, and of emergent complex systems in general.
 
