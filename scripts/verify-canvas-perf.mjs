@@ -136,8 +136,8 @@ section('A — <ReactFlow> props keep a stable identity');
     ['RF_PAN_ON_DRAG', 'panOnDrag'], ['RF_DELETE_KEY_CODES', 'deleteKeyCode'], ['RF_PRO_OPTIONS', 'proOptions'],
   ]) {
     ok(new RegExp(`^const ${c}\\b`, 'm').test(head), `A7: ${c} is a module-scope constant`);
-    // The Delete keys are off while a state diagram covers the canvas; null is as stable.
-    ok(tag.includes(`${prop}={${c}}`) || (prop === 'deleteKeyCode' && tag.includes(`${prop}={openDiagramId ? null : ${c}}`)), `A7: <ReactFlow ${prop}> is bound to ${c}`);
+    // The Delete keys are off while a state diagram or the Pipeline tab covers the canvas; null is as stable.
+    ok(tag.includes(`${prop}={${c}}`) || (prop === 'deleteKeyCode' && tag.includes(`${prop}={openDiagramId || inPipeline ? null : ${c}}`)), `A7: <ReactFlow ${prop}> is bound to ${c}`);
   }
   // The four callbacks are useCallback-bound and are what the tag passes.
   const body = editor.slice(componentAt);
