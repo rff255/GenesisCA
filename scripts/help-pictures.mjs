@@ -79,6 +79,8 @@ async function take(app, s) {
     app.errors.length = 0;
     // Clips have many pictures, so theirs are smaller.
     await app.size(s.size?.[0] ?? 1280, s.size?.[1] ?? 800, s.clip ? 1 : undefined);
+    // What the scene before it chose (the brush, the speed) is remembered: without this a picture depends on which others are taken.
+    await app.eval(() => { try { localStorage.clear(); } catch { /* no page yet */ } });
     await app.open();
     const area = await s.run(app);
     let w, h, different = false, bytes = 0;
