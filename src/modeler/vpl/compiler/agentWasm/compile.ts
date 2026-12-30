@@ -129,6 +129,7 @@ import { withStep } from '../emptyStep';
 import { collapseReroutes } from '../rerouteCollapse';
 import { listsBehind, makeProducesArray } from '../arrayRelay';
 import { HASH_PAD_F64, tracksMoves } from '../agentHashWalk';
+import { readsNewborns } from '../newbornReads';
 import { expandMultiAttrs } from '../multiAttrExpand';
 import { markModelAttrWrites } from '../modelAttrWrites';
 import { expandForceToAgents } from '../forceToAgentsExpand';
@@ -430,6 +431,9 @@ interface AgentWasmCtx {
   /** f64 local: the largest move of an agent since the bins were made (`_moved` in JS,
    *  ../agentHashWalk.ts). -1, and never allocated, unless this behavior moves AND searches. */
   movedLocal: number;
+  /** i32 local: the bound of a read by id behind the newborns (`_bornEnd` in JS, ../newbornReads.ts).
+   *  -1, and never allocated, unless this behavior makes agents AND reads by id. */
+  bornEndLocal: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -1195,7 +1199,7 @@ function compileValueNode(ctx: AgentWasmCtx, nodeId: string, portId: string): Va
       }
       const aLocal = emitAgentIdLocal(ctx, node, 'agentId');
       // Range-guarded (mirrors the JS emit): -1 / oob → 0.
-      const guard = emitAgentIdGuard(ctx, aLocal);
+      const guard = emitReadIdGuard(ctx, aLocal);
       result = f64Result(() => pushGuardedF64(ctx, guard, safe => pushF64Elem(em, region, safe)));
       break;
     }
@@ -1208,7 +1212,7 @@ function compileValueNode(ctx: AgentWasmCtx, nodeId: string, portId: string): Va
         break;
       }
       const aLocal = emitAgentIdLocal(ctx, node, 'agentId');
-      const guard = emitAgentIdGuard(ctx, aLocal);
+      const guard = emitReadIdGuard(ctx, aLocal);
       result = f64Result(() => pushGuardedF64(ctx, guard, safe => pushF64Elem(em, ctx.layout.f64['radius']!, safe)));
       break;
     }
@@ -1222,7 +1226,7 @@ function compileValueNode(ctx: AgentWasmCtx, nodeId: string, portId: string): Va
         break;
       }
       const aLocal = emitAgentIdLocal(ctx, node, 'agentId');
-      const guard = emitAgentIdGuard(ctx, aLocal);
+      const guard = emitReadIdGuard(ctx, aLocal);
       result = f64Result(() => pushGuardedF64(ctx, guard, safe => pushF64Elem(em, region, safe)));
       break;
     }
@@ -1263,7 +1267,7 @@ function compileValueNode(ctx: AgentWasmCtx, nodeId: string, portId: string): Va
       }
       const aLocal = emitAgentIdLocal(ctx, node, 'agentId');
       // Range-guarded (mirrors GetAgentAttributeNode's JS emit): -1 / oob → 0.
-      const guard = emitAgentIdGuard(ctx, aLocal);
+      const guard = emitReadIdGuard(ctx, aLocal);
       result = f64Result(() => pushGuardedF64(ctx, guard, safe => pushAgentAttrReadF64(ctx, attrId, safe)));
       break;
     }
@@ -1418,15 +1422,20 @@ function emitAgentIdLocal(ctx: AgentWasmCtx, node: GraphNode, portId: string): n
 /** Range-guard an agent id: `ok = id >= 0 && id < highWater`, `safe = ok ? id : 0`.
  *  Mirrors the JS readers' guard (−1 sentinel / oob → 0 result, never an
  *  adjacent-memory read — WASM select evaluates both arms, so loads use `safe`). */
-function emitAgentIdGuard(ctx: AgentWasmCtx, idLocal: number): { okLocal: number; safeLocal: number } {
+function emitAgentIdGuard(ctx: AgentWasmCtx, idLocal: number, boundLocal = ctx.highWaterLocal): { okLocal: number; safeLocal: number } {
   const em = ctx.em;
   const ok = em.allocLocal(I32);
   em.localGet(idLocal); em.i32Const(0); em.op(OP_I32_GE_S);
-  em.localGet(idLocal); em.localGet(ctx.highWaterLocal); em.op(OP_I32_LT_S);
+  em.localGet(idLocal); em.localGet(boundLocal); em.op(OP_I32_LT_S);
   em.op(OP_I32_AND); em.localSet(ok);
   const safe = em.allocLocal(I32);
   em.localGet(idLocal); em.i32Const(0); em.localGet(ok); em.op(OP_SELECT); em.localSet(safe);
   return { okLocal: ok, safeLocal: safe };
+}
+
+/** The guard of a node that READS an agent by id: a newborn answers too (../newbornReads.ts). */
+function emitReadIdGuard(ctx: AgentWasmCtx, idLocal: number): { okLocal: number; safeLocal: number } {
+  return emitAgentIdGuard(ctx, idLocal, ctx.bornEndLocal >= 0 ? ctx.bornEndLocal : ctx.highWaterLocal);
 }
 
 /** Push `ok ? <load via emitLoad(safe)> : 0.0` (f64). */
@@ -1863,7 +1872,7 @@ function compileAgentOffset(ctx: AgentWasmCtx, node: GraphNode, portId: string):
   if (cachedSibling !== undefined) return ctx.valueCache.get(`${node.id}:${portId}`) ?? cachedSibling;
   const aLocal = emitAgentIdLocal(ctx, node, 'agentId');
   // Range-guarded (mirrors the JS emit): -1 / oob → zero vector + zero distance.
-  const guard = emitAgentIdGuard(ctx, aLocal);
+  const guard = emitReadIdGuard(ctx, aLocal);
   const dxL = em.allocLocal(F64), dyL = em.allocLocal(F64), distL = em.allocLocal(F64);
   let dzL = -1;
   // dx = ax[a]-ax[idx]; dy = ay[a]-ay[idx]  (loads use the clamped safe id)
@@ -1916,8 +1925,8 @@ function compileAgentRelativePosition(ctx: AgentWasmCtx, node: GraphNode, portId
   const refSrc = ctx.adj.inputToSource.get(`${node.id}:refId`);
   const refLocal = refSrc ? emitAgentIdLocal(ctx, node, 'refId') : ctx.idxLocal;
   // Range-guard BOTH ids (mirrors the JS emit; self is trivially in range).
-  const gA = emitAgentIdGuard(ctx, aLocal);
-  const gR = emitAgentIdGuard(ctx, refLocal);
+  const gA = emitReadIdGuard(ctx, aLocal);
+  const gR = emitReadIdGuard(ctx, refLocal);
   const okBoth = em.allocLocal(I32);
   em.localGet(gA.okLocal); em.localGet(gR.okLocal); em.op(OP_I32_AND); em.localSet(okBoth);
   const oxL = em.allocLocal(F64), oyL = em.allocLocal(F64);
@@ -3369,6 +3378,10 @@ function compileFlowNode(ctx: AgentWasmCtx, nodeId: string): void {
       const hLocal = em.allocLocal(I32);
       em.localSet(hLocal);
       setCachedPort(ctx, node.id, 'handle', { localIdx: hLocal, valtype: I32 });
+      if (ctx.bornEndLocal >= 0) {   // `noteBornJs` of ../newbornReads.ts
+        em.localGet(hLocal); em.localGet(ctx.bornEndLocal); em.op(OP_I32_GE_S);
+        em.ifThen(() => { em.localGet(hLocal); em.i32Const(1); em.op(OP_I32_ADD); em.localSet(ctx.bornEndLocal); });
+      }
       compileFlowChain(ctx, node.id, 'next');
       break;
     }
@@ -6047,6 +6060,7 @@ export function compileAgentGraphWasm(
     drawn: new Set<string>(),
     bondReqCursorLocal: -1,
     movedLocal: -1,
+    bornEndLocal: -1,
   };
 
   // One scratch slot per getNearbyAgents / getAgentsInView (reachable only), in order —
@@ -6160,6 +6174,10 @@ export function compileAgentGraphWasm(
     ctx.idxLocal = idxLocal;
 
     if (tracksMoves([...adj.nodeMap.values()])) emitMoveTracking(ctx);
+    if (readsNewborns(nodes.filter(n => reachable.has(n.id)), edges)) {
+      ctx.bornEndLocal = em.allocLocal(I32);
+      em.localGet(P_highWater); em.localSet(ctx.bornEndLocal);
+    }
 
     // for (idx = 0; idx < highWater; idx++) { if (alive[idx]==0) continue; <body> }
     em.i32Const(0); em.localSet(idxLocal);

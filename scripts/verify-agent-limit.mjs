@@ -17,7 +17,8 @@
 // WHAT A RULE ASKS A NEWBORN: the `handle` is a number only after Create Agent has run, and what is computed
 // from it was placed above that line: "Cannot access '_v…_handle' before initialization" on JS. On WASM and
 // WebGPU the handle was lost in a branch when its place came from the number of a loop. Every kind of node
-// that can take the handle, under every root that can make agents.
+// that can take the handle, under every root that can make agents. And with room for more: a newborn in a
+// new place lies beyond the agents of this step, and every node that reads by id said 0.
 //
 // WHAT AN EVENT WRITES: with "Agent Update Mode" Synchronous, a Set Attribute in a periodic event or under a
 // Spawner brush was lost: it went into the numbers of the next step, which begins by filling them anew.
@@ -197,12 +198,15 @@ async function places(edits, only) {
 // ---- WHAT A RULE ASKS A NEWBORN ----
 
 /** The two newborns that were asked, made at 20 and 30, both moved by 1; the one with the default 7 of `n`. */
-const FIRST = { shared: 20, again: 20, default: 7, moved: 21, grown: 1, speed: 3, offset: 21, formula: 1, largest: 0, chosen: 4, list: 1, found: 1, beside: 23 };
+const FIRST = { shared: 20, again: 20, default: 7, moved: 21, grown: 1, speed: 3, offset: 21, formula: 1, largest: 0, chosen: 4, list: 1, found: 1, beside: 23, between: 2, nobody: 0 };
 const SECOND = { ...FIRST, shared: 30, again: 30, moved: 31, offset: 31, beside: 33 };
 /** [the model; the engines]. The code of an event is JavaScript on every engine. */
 const ASKED = {
   'Behavior Step, 3D, sync': [{ sync: true, d3: true }, ENGINES],
   'Behavior Step, async': [{}, ENGINES],
+  'Behavior Step, new places, 3D, sync': [{ sync: true, d3: true, max: 40 }, ENGINES],
+  'Behavior Step, new places, async': [{ max: 40 }, ENGINES],
+  'Editor brush, new places': [{ root: 'agentInputMapping', editor: true, max: 40 }, ['js']],
   'Agent Init Event': [{ root: 'agentInit', sync: true }, ['js']],
   'Population Periodic Event': [{ root: 'agentPeriodic', sync: true }, ['js']],
   'Spawner brush': [{ root: 'agentInputMapping', sync: true }, ['js']],
@@ -215,10 +219,11 @@ async function asks(edits, only) {
     try {
       const it = await start(M, asksNewborn(options), engine);
       await it.step(2);
-      if (options.root === 'agentInputMapping') it.tell({ type: 'spawnAgentsBrush', mappingId: 'b', points: [{ x: 5, y: 5 }], radius: 1, values: [0], activeViewer: '' });
+      if (options.editor) it.tell({ type: 'paintAgentsColor', mappingId: 'b', ids: [0], values: [0], activeViewer: '' });
+      else if (options.root === 'agentInputMapping') it.tell({ type: 'spawnAgentsBrush', mappingId: 'b', points: [{ x: 5, y: 5 }], radius: 1, values: [0], activeViewer: '' });
       await it.step(1);
       const s = await it.state(), ids = [...s.alive.keys()].filter(i => s.alive[i]);
-      const [got, want] = options.root ? [ids.map(i => [s.x[i], s.radius[i]]).filter(([x]) => x > 18), [[25, 0.75], [35, 0.75], [50, 0.5], [50, 0.5]]]
+      const [got, want] = options.root && !options.editor ? [ids.map(i => [s.x[i], s.radius[i]]).filter(([x]) => x > 18), [[25, 0.75], [35, 0.75], [50, 0.5], [50, 0.5]]]
         : [ids.filter(i => s.who[i] === 9).map(i => ANSWERS.map(id => s[id][i])), [FIRST, SECOND].map(a => ANSWERS.map(id => a[id]))];
       got.sort((a, b) => a[0] - b[0]);
       if (JSON.stringify(got) === JSON.stringify(want)) passed++; else bad.push(`${name}, ${engine}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
@@ -275,7 +280,7 @@ for (const [name, run] of [['told', suite], ['places', places], ['asks', asks], 
   failed += r.bad.length; passed += r.passed;
 }
 /** [what, from, to, the cases that must then fail] */
-const ENGINE = 'src/simulator/engine/agentEngine.ts', CARD = 'src/simulator/engine/agentWebgpuRuntime.ts', SHADER = 'src/modeler/vpl/compiler/agentWebgpu/compile.ts', MODULE = 'src/modeler/vpl/compiler/agentWasm/compile.ts', HAZARD = 'src/modeler/vpl/compiler/asyncWriteHazard.ts';
+const ENGINE = 'src/simulator/engine/agentEngine.ts', CARD = 'src/simulator/engine/agentWebgpuRuntime.ts', SHADER = 'src/modeler/vpl/compiler/agentWebgpu/compile.ts', MODULE = 'src/modeler/vpl/compiler/agentWasm/compile.ts', HAZARD = 'src/modeler/vpl/compiler/asyncWriteHazard.ts', NEWBORN = 'src/modeler/vpl/compiler/newbornReads.ts';
 const PLACED = 'const hazards = asksNewborn(nodeMap, inputToSources);', MADE_ONCE = "if (volatileSet.has(node.id) || node.data.nodeType === 'createAgent') continue;";
 const CONTROLS = [
   [suite, 'Create Agent stops without a word', ENGINE, '{ none = true; return -1; }', 'return -1;', ['Create Agent in the behavior, js', 'Create Agent in the behavior, wasm', 'Create Agent in a periodic event, webgpu']],
@@ -297,6 +302,10 @@ const CONTROLS = [
   [asks, 'WASM loses the handle in a branch', MODULE, MADE_ONCE, 'if (volatileSet.has(node.id)) continue;', ['Behavior Step, async, wasm']],
   [asks, 'WebGPU loses the handle in a branch', SHADER, MADE_ONCE, 'if (volatileSet.has(node.id)) continue;', ['Behavior Step, async, webgpu']],
   [writes, 'an event writes into the next step', 'src/modeler/vpl/compiler/agentAbi.ts', "kind === 'loop' ? s => s.attrWrite[id]", "kind === 'loop' || setupKind ? s => s.attrWrite[id]", ['Agent Init Event', 'Population Periodic Event', 'Spawner brush'].flatMap(name => ENGINES.map(engine => `${name}, sync, ${engine}`))],
+  [asks, 'a read by id ends where the step began', NEWBORN, "if (!run.some(n => n.data.nodeType === 'createAgent')) return false;", 'return false;',
+    ['Behavior Step, new places, 3D, sync, js', 'Behavior Step, new places, 3D, sync, wasm', 'Behavior Step, new places, 3D, sync, webgpu', 'Behavior Step, new places, async, js', 'Behavior Step, new places, async, wasm', 'Behavior Step, new places, async, webgpu', 'Editor brush, new places, js']],
+  [asks, 'a read by id goes as far as there is room, JS', NEWBORN, "let _bornEnd = highWater;", 'let _bornEnd = _agentMaxAgents;', ['Behavior Step, new places, async, js']],
+  [asks, 'the same on WASM', MODULE, 'em.localGet(P_highWater); em.localSet(ctx.bornEndLocal);', 'em.i32Const(agentLayout.maxAgents); em.localSet(ctx.bornEndLocal);', ['Behavior Step, new places, async, wasm']],
 ];
 if (!part || part === 'controls') for (const [run, what, file, from, to, cases] of CONTROLS) {
   const r = await run([{ file, from, to }], cases), caught = cases.filter(c => r.bad.some(b => b.startsWith(`${c}:`)));

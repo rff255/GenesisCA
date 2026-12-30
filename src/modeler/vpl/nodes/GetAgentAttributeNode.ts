@@ -1,5 +1,6 @@
 import type { NodeTypeDef } from '../types';
 import { agentRootHasSelf } from '../types';
+import { readBound } from '../compiler/newbornReads';
 
 /** Get Agent Attribute — read an agent's attribute by id (Bond-Graph Agents).
  *  The agent analogue of Get Neighbor Attribute By Index: feed a neighbour id
@@ -41,6 +42,6 @@ export const GetAgentAttributeNode: NodeTypeDef = {
     // silently poisoning downstream math (WASM would read adjacent memory).
     const a = `((${inputs['agentId']}) | 0)`;
     const read = ctx ? ctx.readAttrExpr(attr, `__gaa${nodeId}`) : `r_${attr}[__gaa${nodeId}]`;
-    return `const __gaa${nodeId} = ${a}; const _v${nodeId} = (__gaa${nodeId} >= 0 && __gaa${nodeId} < highWater) ? ${read} : 0;\n`;
+    return `const __gaa${nodeId} = ${a}; const _v${nodeId} = (__gaa${nodeId} >= 0 && __gaa${nodeId} < ${readBound(ctx)}) ? ${read} : 0;\n`;
   },
 };

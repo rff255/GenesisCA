@@ -69,12 +69,13 @@ export function family({ max, d3 = false, sync = false, field = false, rounds = 
   return m;
 }
 /** A rule under `root` makes two agents in a loop and asks each newborn for all that a node can tell of
- *  it, before and after it changed it. Four of the six agents at the start die first, so the newborns lie in
- *  used places, where every engine can read them. A root that runs once for all has no node that reads an
- *  agent: there the place, the size and whether to go on are computed from the `handle`. */
-export const ANSWERS = ['shared', 'again', 'default', 'moved', 'grown', 'speed', 'offset', 'formula', 'largest', 'chosen', 'list', 'found', 'beside'];
-export function asksNewborn({ root = 'behaviourStep', sync = false, d3 = false }) {
-  const self = root === 'behaviourStep', brush = root === 'agentInputMapping';
+ *  it, before and after it changed it. Four of the six agents at the start die first: with room for 6 the
+ *  newborns lie in used places, with more room in new ones. `nobody` asks for an id that was given to no one.
+ *  An `editor` brush runs the same rule on the agents it paints. A root that runs once for all has no node
+ *  that reads an agent: there the place, the size and whether to go on are computed from the `handle`. */
+export const ANSWERS = ['shared', 'again', 'default', 'moved', 'grown', 'speed', 'offset', 'formula', 'largest', 'chosen', 'list', 'found', 'beside', 'between', 'nobody'];
+export function asksNewborn({ root = 'behaviourStep', sync = false, d3 = false, max = 6, editor = false }) {
+  const self = root === 'behaviourStep' || editor, brush = root === 'agentInputMapping';
   const m = modelOf(g => {
     const of = (type, output, inputs = {}, config = {}) => [g.node(type, config, inputs), output];
     const math = (x, operation, y) => of('arithmeticOperator', 'result', { x, y }, { operation }), is = (x, operation, y) => of('statement', 'result', { x, y }, { operation });
@@ -88,7 +89,7 @@ export function asksNewborn({ root = 'behaviourStep', sync = false, d3 = false }
       const who = of('getAgentAttribute', 'value', {}, { attributeId: 'who' });
       then(when(g, when(g, [step, 'first'], is([g.node('getGeneration'), 'value'], '==', 0)), of('logicOperator', 'result', { a: is(who, '>', 1), b: is(who, '<', 6) }, { operation: 'AND' })), 'killAgent', {});
     }
-    const from = self ? when(g, when(g, [step, 'then'], is([g.node('getGeneration'), 'value'], '==', 2)), is(of('getAgentAttribute', 'value', {}, { attributeId: 'who' }), '==', 1))
+    const from = self && !editor ? when(g, when(g, [step, 'then'], is([g.node('getGeneration'), 'value'], '==', 2)), is(of('getAgentAttribute', 'value', {}, { attributeId: 'who' }), '==', 1))
       : root === 'agentInit' ? start : [g.node(root, brush ? { mappingId: 'b' } : { period: 100, phase: 2 }), 'do'];
     const loop = g.node('loop', {}, { count: 2 });
     g.wire('flow', from, loop, 'do');
@@ -119,6 +120,8 @@ export function asksNewborn({ root = 'behaviourStep', sync = false, d3 = false }
       at = then(at, 'setAttribute', { value: 9, agentId: h }, { attributeId: 'who' });
       const [next, second] = make(at, { x: math(x(), '+', 2) });
       at = next; answer('beside', of('getAgentPosition', 'x', { agentId: second }));
+      answer('between', of('getAgentPosition', 'x', { agentId: second, refId: h }, { mode: 'relative' }));
+      answer('nobody', of('getAgentAttribute', 'value', { agentId: math(h, '+', 20) }, { attributeId: 'n' }));
       at = then(at, 'addAgentToWorld', { handle: second });
     } else {
       at = then(at, 'setAgentPosition', { agentId: h, x: math(formula(), '+', math(math([loop, 'index'], '*', 10), '+', 24)), y: 21, z: 5 });
@@ -129,9 +132,9 @@ export function asksNewborn({ root = 'behaviourStep', sync = false, d3 = false }
     then(at, 'addAgentToWorld', { handle: h });
   }, {
     agentAttributes: [attribute('n', 'integer', '7'), attribute('who', 'integer'), ...ANSWERS.map(id => attribute(id, 'float', '-5'))],
-    centerBased: { enabled: true, maxAgents: 6, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, agentUpdateMode: sync ? 'sync' : 'async', choices: {} },
+    centerBased: { enabled: true, maxAgents: max, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, agentUpdateMode: sync ? 'sync' : 'async', choices: {} },
   });
-  if (brush) m.agentMappings = [{ id: 'b', name: 'b', isAttributeToColor: false, brushKind: 'spawner', parameters: [{ key: 'p', name: 'p', type: 'float' }] }];
+  if (brush) m.agentMappings = [{ id: 'b', name: 'b', isAttributeToColor: false, brushKind: editor ? 'editor' : 'spawner', parameters: [{ key: 'p', name: 'p', type: 'float' }] }];
   if (d3) Object.assign(m.properties, { dimension: '3d', gridDepth: 12 });
   return m;
 }

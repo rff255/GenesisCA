@@ -1,5 +1,6 @@
 import type { NodeTypeDef } from '../types';
 import { is3dModelLike } from '../compiler/niCodec';
+import { readBound } from '../compiler/newbornReads';
 
 /** Get Agent Offset — the torus-SHORTEST displacement (dX, dY) from THIS agent
  *  to a target agent by id, plus Distance (Bond-Graph Agents). Use this — NOT
@@ -39,7 +40,7 @@ export const GetAgentOffsetNode: NodeTypeDef = {
       // sqrt-of-sum form (same associativity as the WASM ops) keeps JS↔WASM
       // bit-parity for Distance consumers (Particle Life's force law).
       return `const __go${nodeId}=${a};`
-        + `const ${ok}=__go${nodeId}>=0&&__go${nodeId}<highWater;`
+        + `const ${ok}=__go${nodeId}>=0&&__go${nodeId}<${readBound(ctx)};`
         + `let __odx${nodeId}=0,__ody${nodeId}=0,__odz${nodeId}=0;`
         + `if(${ok}){`
         + `__odx${nodeId}=_agentX[__go${nodeId}]-_agentX[idx];__ody${nodeId}=_agentY[__go${nodeId}]-_agentY[idx];__odz${nodeId}=_agentZ[__go${nodeId}]-_agentZ[idx];`
@@ -50,7 +51,7 @@ export const GetAgentOffsetNode: NodeTypeDef = {
         + `const ${V}_dx=__odx${nodeId},${V}_dy=__ody${nodeId},${V}_dz=__odz${nodeId},${V}_distance=${ok}?Math.sqrt(__odx${nodeId}*__odx${nodeId}+__ody${nodeId}*__ody${nodeId}+__odz${nodeId}*__odz${nodeId}):0;\n`;
     }
     return `const __go${nodeId}=${a};`
-      + `const ${ok}=__go${nodeId}>=0&&__go${nodeId}<highWater;`
+      + `const ${ok}=__go${nodeId}>=0&&__go${nodeId}<${readBound(ctx)};`
       + `let __odx${nodeId}=0,__ody${nodeId}=0;`
       + `if(${ok}){`
       + `__odx${nodeId}=_agentX[__go${nodeId}]-_agentX[idx];__ody${nodeId}=_agentY[__go${nodeId}]-_agentY[idx];`

@@ -1,5 +1,6 @@
 import type { NodeTypeDef } from '../types';
 import { is3dModelLike } from '../compiler/niCodec';
+import { readBound } from '../compiler/newbornReads';
 
 /** Get Velocity — an agent's current velocity (Vx, Vy) (Bond-Graph Agents).
  *  Reads SELF when the Agent input is unwired, or a SPECIFIC agent when fed a
@@ -29,7 +30,7 @@ export const GetVelocityNode: NodeTypeDef = {
     }
     const a = `((${inputs['agentId']}) | 0)`;
     const ok = `__gvOk${nodeId}`;
-    return `const __gv${nodeId}=${a}; const ${ok} = __gv${nodeId} >= 0 && __gv${nodeId} < highWater;`
+    return `const __gv${nodeId}=${a}; const ${ok} = __gv${nodeId} >= 0 && __gv${nodeId} < ${readBound(ctx)};`
       + ` const _v${nodeId}_vx = ${ok} ? _agentVX[__gv${nodeId}] : 0; const _v${nodeId}_vy = ${ok} ? _agentVY[__gv${nodeId}] : 0;`
       + `${ctx?.is3d ? ` const _v${nodeId}_vz = ${ok} ? _agentVZ[__gv${nodeId}] : 0;` : ''}\n`;
   },

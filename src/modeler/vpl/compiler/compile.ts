@@ -28,7 +28,8 @@ import { expandNeighbourCensus, buildCensusPorts } from './censusExpand';
 import { expandDensityRadius } from './densityExpand';
 import { expandPeriodicSteps, periodicParams } from './periodicExpand';
 import { cellUsesGeneration, agentUsesGeneration } from './generationUse';
-import { agentUsesDivisionSibling, agentUsesDivisionRequests } from './divisionUse';
+import { agentUsesDivisionSibling, agentUsesDivisionRequests, nodesRunBy } from './divisionUse';
+import { BORN_END_DECL, noteBornJs, readsNewborns } from './newbornReads';
 import { expandComposites } from './expandComposites';
 import { BOND_REQUEST_NODE_TYPES, bondReqSlotsForModel } from './bondRequestQueue';
 import { assignDividePartitionCodes, type DividePartitionSpec } from './dividePartition';
@@ -572,6 +573,9 @@ function compileRoot(
     // array shapes and the WASM / WebGPU layouts.
     bondReqSlots: model ? bondReqSlotsForModel(model) : 1,
     tracksMoves: rootNode.data.nodeType === 'behaviourStep' && tracksMoves(graphNodes),
+    // The two roots that have agents to read AND can make new ones: the Behavior Step, an Editor brush.
+    readsNewborns: (rootNode.data.nodeType === 'behaviourStep' || rootNode.data.nodeType === 'agentInputMapping')
+      && readsNewborns(nodesRunBy([rootNode], graphNodes, graphEdges), graphEdges),
     // C9 / STEP 4 — THE SAFETY CATCH. A gated-OFF group's ABI params are dropped,
     // so a node that would read one must emit the typed default (0) instead of a
     // dangling `_agentAge[idx]`. The gates are usage-widened, so this only ever
@@ -582,7 +586,7 @@ function compileRoot(
 
   const compiled = new Set<string>();
   const valueLines: string[] = [];
-  const preLoopValueLines: string[] = [];
+  const preLoopValueLines: string[] = ctx.readsNewborns ? [BORN_END_DECL] : [];
   const scratchNodes: Array<{ scratchVarName: string; nbrId?: string; attrId?: string; initExpr?: string }> = [];
 
   // Sink-scope analysis: tells us, for every value node referenced in this
@@ -1452,7 +1456,7 @@ function compileRoot(
           const inline = port ? getInlineValue(port, node.data.config) : undefined;
           return inline ?? dflt;
         };
-        flowLines.push(`${indent}const _v${node.id}_handle = _agentCreate(${inP('x', '0')}, ${inP('y', '0')}, ${inP('z', '0')}, ${inP('radius', '1')});`);
+        flowLines.push(`${indent}const _v${node.id}_handle = _agentCreate(${inP('x', '0')}, ${inP('y', '0')}, ${inP('z', '0')}, ${inP('radius', '1')});${ctx.readsNewborns ? noteBornJs(`_v${node.id}_handle`) : ''}`);
         flowLines.push(...traceFlowValueRecord(node.id, 'handle', `_v${node.id}_handle`, indent));
       } else if (node.data.nodeType === 'switch') {
         const switchMode = (node.data.config.mode as string) || 'conditions';

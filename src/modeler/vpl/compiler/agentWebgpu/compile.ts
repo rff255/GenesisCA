@@ -70,6 +70,7 @@ import { lowerFacingSource } from '../facingSource';
 import { canonicalizeAccessorEdges } from '../accessorCSE';
 import { ownerIdsOf, subAttrInfo, undefinedNumber } from '../subAttribute';
 import { computeAsyncReadWriteHazards } from '../asyncWriteHazard';
+import { readsNewborns } from '../newbornReads';
 import { listOwner, walksCopy } from '../flowCopies';
 import { fitStoredKinds } from '../storedKinds';
 import { unshareFlow } from '../unshareFlow';
@@ -417,6 +418,9 @@ interface AgentWgpuCtx {
    *  preamble. Gated because an unused `var` still changes the emitted WGSL, and a
    *  model with no queue verb must stay byte-identical. */
   usesBondReqQueue: boolean;
+  /** This rule makes agents AND reads agents by id: `bornEnd` is declared, the bound of such a
+   *  read behind the newborns of THIS invocation (`_bornEnd` in JS, ../newbornReads.ts). */
+  readsNewborns: boolean;
   /** Set when an Apply Force To Agent emitter runs — declares the forceScatter
    *  atomic binding (14) + emits the forceScatterAdd f32-CAS helper. */
   usesForceScatter: boolean;
@@ -822,7 +826,7 @@ function compileValueNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Va
         result = emitLet(ctx, 'f32', f32At(ctx, field, 'idx'), 'gp');
         break;
       }
-      const g = emitAgentIdGuarded(ctx, node, 'agentId');
+      const g = emitReadIdGuarded(ctx, node, 'agentId');
       result = emitLet(ctx, 'f32', `select(0.0, ${f32At(ctx, field, g.name)}, ${g.ok})`, 'gp');
       break;
     }
@@ -833,7 +837,7 @@ function compileValueNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Va
         result = emitLet(ctx, 'f32', f32At(ctx, 'radius', 'idx'), 'gr');
         break;
       }
-      const g = emitAgentIdGuarded(ctx, node, 'agentId');
+      const g = emitReadIdGuarded(ctx, node, 'agentId');
       result = emitLet(ctx, 'f32', `select(0.0, ${f32At(ctx, 'radius', g.name)}, ${g.ok})`, 'gr');
       break;
     }
@@ -846,7 +850,7 @@ function compileValueNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Va
         result = emitLet(ctx, 'f32', f32At(ctx, field, 'idx'), 'gv');
         break;
       }
-      const g = emitAgentIdGuarded(ctx, node, 'agentId');
+      const g = emitReadIdGuarded(ctx, node, 'agentId');
       result = emitLet(ctx, 'f32', `select(0.0, ${f32At(ctx, field, g.name)}, ${g.ok})`, 'gv');
       break;
     }
@@ -862,7 +866,7 @@ function compileValueNode(ctx: AgentWgpuCtx, nodeId: string, portId: string): Va
         result = emitLet(ctx, 'f32', attrRead(ctx, attr, 'idx'), 'gaa1');
         break;
       }
-      const g = emitAgentIdGuarded(ctx, node, 'agentId');
+      const g = emitReadIdGuarded(ctx, node, 'agentId');
       result = emitLet(ctx, 'f32', `select(0.0, ${attrRead(ctx, attr, g.name)}, ${g.ok})`, 'gaa1');
       break;
     }
@@ -949,13 +953,18 @@ function emitBehaviourStep(ctx: AgentWgpuCtx, portId: string): ValueRef {
 /** Range-guarded agent id (the READER nodes): unwired → -1 (the empty sentinel),
  *  `ok = id in [0, highWater)`, index clamped for the eager load. Mirrors the
  *  JS/WASM readers' guard — an invalid id yields 0, never agent 0's value. */
-function emitAgentIdGuarded(ctx: AgentWgpuCtx, node: GraphNode, portId: string): { name: string; ok: string } {
+function emitAgentIdGuarded(ctx: AgentWgpuCtx, node: GraphNode, portId: string, bound = 'i32(control.highWater)'): { name: string; ok: string } {
   const ref = resolveValueInput(ctx, node, portId, -1);
   const raw = fresh(ctx, 'aidRaw'); const ok = fresh(ctx, 'aidOk'); const nm = fresh(ctx, 'aid');
   ctx.lines.push(`  let ${raw}: i32 = ${castTo(ref, 'i32')};`);
-  ctx.lines.push(`  let ${ok}: bool = (${raw} >= 0 && ${raw} < i32(control.highWater));`);
+  ctx.lines.push(`  let ${ok}: bool = (${raw} >= 0 && ${raw} < ${bound});`);
   ctx.lines.push(`  let ${nm}: u32 = u32(select(0, ${raw}, ${ok}));`);
   return { name: nm, ok };
+}
+
+/** The guard of a node that READS an agent by id: a newborn answers too (../newbornReads.ts). */
+function emitReadIdGuarded(ctx: AgentWgpuCtx, node: GraphNode, portId: string): { name: string; ok: string } {
+  return emitAgentIdGuarded(ctx, node, portId, ctx.readsNewborns ? 'bornEnd' : undefined);
 }
 
 /** Get Constant — numeric / bool only in the supported set. */
@@ -1283,7 +1292,7 @@ function compileAgentOffset(ctx: AgentWgpuCtx, node: GraphNode, portId: string):
   const cachedSibling = ctx.valueCache.get(`${node.id}:dx`);
   if (cachedSibling !== undefined) return ctx.valueCache.get(`${node.id}:${portId}`) ?? cachedSibling;
   // Range-guarded (mirrors JS/WASM): an invalid id yields a zero vector.
-  const g = emitAgentIdGuarded(ctx, node, 'agentId');
+  const g = emitReadIdGuarded(ctx, node, 'agentId');
   const aName = g.name;
   const dx = fresh(ctx, 'odx'), dy = fresh(ctx, 'ody'), dz = fresh(ctx, 'odz'), dist = fresh(ctx, 'odist');
   ctx.lines.push(`  var ${dx}: f32 = select(0.0, ${f32At(ctx, 'x', aName)} - ${f32At(ctx, 'x', 'idx')}, ${g.ok});`);
@@ -1321,10 +1330,10 @@ function compileAgentRelativePosition(ctx: AgentWgpuCtx, node: GraphNode, portId
   const cachedSibling = ctx.valueCache.get(`${node.id}:x`);
   if (cachedSibling !== undefined) return ctx.valueCache.get(`${node.id}:${portId}`) ?? cachedSibling;
   // Range-guarded BOTH ids (mirrors JS/WASM; self is trivially in range).
-  const gA = emitAgentIdGuarded(ctx, node, 'agentId');
+  const gA = emitReadIdGuarded(ctx, node, 'agentId');
   const aName = gA.name;
   const refSrc = ctx.adj.inputToSource.get(`${node.id}:refId`);
-  const gR = refSrc ? emitAgentIdGuarded(ctx, node, 'refId') : null;
+  const gR = refSrc ? emitReadIdGuarded(ctx, node, 'refId') : null;
   const refName = gR ? gR.name : 'idx';
   const okBoth = gR ? `(${gA.ok} && ${gR.ok})` : gA.ok;
   const ox = fresh(ctx, 'rpx'), oy = fresh(ctx, 'rpy'), oz = fresh(ctx, 'rpz');
@@ -2921,6 +2930,7 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
       // Opaque, in the colour every agent begins with: Set Agent Sprite can change the
       // alpha alone, by the handle, and the colour is read back with it.
       const [red, green, blue] = DEFAULT_AGENT_COLOR;
+      if (ctx.readsNewborns) ctx.lines.push(`    if (${h} >= bornEnd) { bornEnd = ${h} + 1; }`);
       ctx.lines.push(`    agentColors[${at}] = ${(255 << 24 | blue << 16 | green << 8 | red) >>> 0}u;`);
       // Reset the child's agent attributes to their compile-time defaults (the
       // GPU analogue of initAgentSlot's attr reset — the CPU never runs it here).
@@ -4533,6 +4543,7 @@ function emitAgentRootModule(
     usesGeneration: false,
     usesSpriteWrite: false,
     usesStructural: false, usesRadiusWrite: false, usesBondReqQueue: false,
+    readsNewborns: readsNewborns(nodes.filter(n => reachable.has(n.id)), edges),
   };
 
   // Assign array-producer scratch slots (separate i32 + f32 `var<function>` pools)
@@ -4658,6 +4669,7 @@ function emitAgentRootModule(
   // each thread appends only to its OWN agent's queue rows (every request emitter
   // writes `idx`-based addresses), so there is no cross-thread contention here.
   if (ctx.usesBondReqQueue) varDecls.push('  var brqC: i32 = 0;');
+  if (ctx.readsNewborns) varDecls.push('  var bornEnd: i32 = i32(control.highWater);');
   for (const v of (model.agentVariables ?? [])) {
     if (v.kind === 'array') {
       const av = ctx.arrayVarNames.get(v.id)!;

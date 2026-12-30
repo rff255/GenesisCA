@@ -1,5 +1,6 @@
 import type { NodeTypeDef } from '../types';
 import { agentRootHasSelf } from '../types';
+import { readBound } from '../compiler/newbornReads';
 
 /** Get Agent Radius — an agent's radius by id (Bond-Graph Agents). For
  *  size-aware neighbour interactions (e.g. a separation force scaled by the
@@ -32,6 +33,6 @@ export const GetAgentRadiusNode: NodeTypeDef = {
     }
     // A WIRED id is range-guarded: -1 (the empty sentinel) / out-of-range → 0,
     // not a NaN from `_agentRadius[-1]` (WASM would read adjacent memory).
-    return `const __gar${nodeId} = ((${inputs['agentId']}) | 0); const _v${nodeId} = (__gar${nodeId} >= 0 && __gar${nodeId} < highWater) ? _agentRadius[__gar${nodeId}] : 0;\n`;
+    return `const __gar${nodeId} = ((${inputs['agentId']}) | 0); const _v${nodeId} = (__gar${nodeId} >= 0 && __gar${nodeId} < ${readBound(ctx)}) ? _agentRadius[__gar${nodeId}] : 0;\n`;
   },
 };

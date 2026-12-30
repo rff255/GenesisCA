@@ -1,6 +1,7 @@
 import type { NodeTypeDef } from '../types';
 import { agentRootHasSelf } from '../types';
 import { is3dModelLike } from '../compiler/niCodec';
+import { readBound } from '../compiler/newbornReads';
 
 /** Get Agent Position — a specific agent's position by id (Bond-Graph Agents),
  *  with an absolute / relative `mode`:
@@ -58,7 +59,7 @@ export const GetAgentPositionNode: NodeTypeDef = {
       const ok = `__gaOk${nodeId}`;
       if (ctx?.is3d) {
         return `const __ga${nodeId}=${a}; const __gr${nodeId}=${ref};`
-          + `const ${ok}=__ga${nodeId}>=0&&__ga${nodeId}<highWater&&__gr${nodeId}>=0&&__gr${nodeId}<highWater;`
+          + `const ${ok}=__ga${nodeId}>=0&&__ga${nodeId}<${readBound(ctx)}&&__gr${nodeId}>=0&&__gr${nodeId}<${readBound(ctx)};`
           + `let __ox${nodeId}=0,__oy${nodeId}=0,__oz${nodeId}=0;`
           + `if(${ok}){`
           + `__ox${nodeId}=_agentX[__ga${nodeId}]-_agentX[__gr${nodeId}];__oy${nodeId}=_agentY[__ga${nodeId}]-_agentY[__gr${nodeId}];__oz${nodeId}=_agentZ[__ga${nodeId}]-_agentZ[__gr${nodeId}];`
@@ -69,7 +70,7 @@ export const GetAgentPositionNode: NodeTypeDef = {
           + `const ${V}_x=__ox${nodeId},${V}_y=__oy${nodeId},${V}_z=__oz${nodeId};\n`;
       }
       return `const __ga${nodeId}=${a}; const __gr${nodeId}=${ref};`
-        + `const ${ok}=__ga${nodeId}>=0&&__ga${nodeId}<highWater&&__gr${nodeId}>=0&&__gr${nodeId}<highWater;`
+        + `const ${ok}=__ga${nodeId}>=0&&__ga${nodeId}<${readBound(ctx)}&&__gr${nodeId}>=0&&__gr${nodeId}<${readBound(ctx)};`
         + `let __ox${nodeId}=0,__oy${nodeId}=0;`
         + `if(${ok}){`
         + `__ox${nodeId}=_agentX[__ga${nodeId}]-_agentX[__gr${nodeId}];__oy${nodeId}=_agentY[__ga${nodeId}]-_agentY[__gr${nodeId}];`
@@ -92,7 +93,7 @@ export const GetAgentPositionNode: NodeTypeDef = {
     // A WIRED id is range-guarded.
     const ok = `__gaOk${nodeId}`;
     const z = ctx?.is3d ? ` const _v${nodeId}_z=${ok}?_agentZ[__ga${nodeId}]:0;` : '';
-    return `const __ga${nodeId}=${a}; const ${ok}=__ga${nodeId}>=0&&__ga${nodeId}<highWater;`
+    return `const __ga${nodeId}=${a}; const ${ok}=__ga${nodeId}>=0&&__ga${nodeId}<${readBound(ctx)};`
       + ` const _v${nodeId}_x=${ok}?_agentX[__ga${nodeId}]:0; const _v${nodeId}_y=${ok}?_agentY[__ga${nodeId}]:0;${z}\n`;
   },
 };

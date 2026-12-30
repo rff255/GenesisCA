@@ -175,6 +175,9 @@ export interface CompileContext {
    *  and under every other root: those search in bins of where the agents are now, or look at
    *  every agent. */
   tracksMoves?: boolean;
+  /** This root makes agents AND reads agents by id, so the bound of such a read follows Create
+   *  Agent (`_bornEnd`, compiler/newbornReads.ts). Absent everywhere else: the bound is `highWater`. */
+  readsNewborns?: boolean;
 }
 
 /** Capability requirements for a node type. A node whose requirements aren't
