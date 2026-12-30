@@ -50,7 +50,7 @@ mapping now declares **`brushKind: 'editor' | 'spawner'`** (`Mapping.brushKind`,
   brush ports for a spawner, and BOTH consumers (`CaNode` + `effectivePorts`) get them from that one
   builder (the dual-consumption rule).
 - **ABI: a FIFTH kind, `spawner` = `init` + the brush block + `_killRequest`.** Mirroring `init`
-  (not `input`) is what gives it the grow-only spawn closures and no `idx`/`_alive`/`highWater`;
+  (not `input`) is what gives it the spawn closures and no `idx`/`_alive`/`highWater`;
   **`_brushZ` rides the TRAILING 3D block**, not with its x/y, so *2D stays a strict PREFIX of 3D* —
   the invariant `audit-agent-layout` asserts. `buildAgentSpawnerParams` ↔ `buildAgentSpawnerArgs` is
   the FIFTH ABI mirror; the worker's DEV arity assert branches on the SHIPPED `spawner` flag and
@@ -58,10 +58,10 @@ mapping now declares **`brushKind: 'editor' | 'spawner'`** (`Mapping.brushKind`,
   exists to catch).
 - **The EDITOR kind gained the lifecycle verbs too** — the `input` ABI now carries
   `_agentCreate` / `_agentAddToWorld` / `_agentMaxAgents` + `_killRequest`, so an editor brush can
-  spawn agents AROUND the one it painted and remove agents. Both kinds' spawn closures are
-  **grow-only** (`makeBrushSpawnClosures`, the behaviour-graph precedent): a Create appends at
-  `highWater` and never reuses a free-list hole, so a slot freed by a Kill EARLIER IN THE SAME
-  APPLICATION can never be handed straight back out. A Created-but-never-Added handle is swept.
+  spawn agents AROUND the one it painted and remove agents. Both use the births of the behaviour
+  graph (`makeAgentBirths`; `agent-engine.md` § *THE PLACE OF AN AGENT THAT IS GONE*). A place freed
+  by a Kill IN THE SAME APPLICATION is never handed straight back out, as the kills are drained
+  after the last one. A Created-but-never-Added handle is swept.
 - **⚠ THE KILL SEMANTICS, decided deliberately: DRAINED IMMEDIATELY, not next generation.** A paint
   is a user gesture BETWEEN generations, so deferring the death to the next structural phase would
   mean "I clicked erase and nothing happened until I pressed Play" — and on a PAUSED model, never.
@@ -233,6 +233,7 @@ User-reported right after the batch: every cone drew as a circle. **Root cause: 
 - **The EDIT-target cone now follows the Edit brush.** The `inspected` scope added `editTargetIdRef` unconditionally, so after switching away from Edit the cone lingered on that agent while its dashed highlight (correctly gated on `brushTarget==='agents' && mode==='edit' && scope==='single'` in `drawCursorLayer`) had already vanished. The cone now uses the SAME three-term condition, so highlight and cone appear/disappear together; the target itself is preserved, so returning to Edit restores both. Verified in-app: Edit → 3 cones (one per FOV node), switch to Add → **0**, back to Edit → 3.
 - **Dotted centre line.** Each wedge draws a faint dashed bisector along the heading (skipped for an omnidirectional cone, which has no left/right split) so the halves Sense Hemifield counts are readable. Verified: 900 dashed strokes = one per cone (3 nodes × 300 agents).
 - **Agent inspectors are now MULTI + DRAGGABLE + Close all** — the agent-layer twin of the cell inspect popovers, in a new [InspectAgentPopover.tsx](src/simulator/InspectAgentPopover.tsx) (reuses `InspectCellPopover.module.css`; header-drag with viewport clamp, Esc-closes-the-focused-one, Close all). `agentInspect`/`agentState` (one popover, one state) became **`agentPopovers[]` (pinned) + `agentSweepPopover` (transient) + an id-keyed `agentStatesRef` map**, with ONE ~3 Hz poll covering every open id. Dimension- and target-agnostic by construction: both the 2D and 3D pick paths feed the same state, and the data comes from `getAgentState`, which the worker answers identically on JS/WASM/WebGPU (and which already joins the one-shot GPU staleness readers). The 3D inspect RINGS are derived from every open popover, so all pinned agents stay ringed — and an agent-move no longer wipes the rings. (Round 3 below moved that derivation into `draw()` so a ring also FOLLOWS its agent.)
+- ⚠ **THE PAGE HOLDS IDS, AND AN ID CAN BECOME ANOTHER AGENT'S** when the place of a dead one is used again (`agent-engine.md` § *THE PLACE OF AN AGENT THAT IS GONE*). `HeldAgents` ([heldAgents.ts](src/simulator/heldAgents.ts)) remembers which one the user meant, by the snapshot's `epoch` and `world`; `noteLostAgentsRef` tells it of every new picture. The inspector and that of a bond then say "no longer exists", also in the 3 Hz poll (`agentState` has both numbers), their rings and the vision cone go, Follow, the Edit target and a staged Glue / Cut end. Shift+click on the new one opens a new inspector in place of the old. **Whatever new thing holds an id over several pictures needs a holder there.** Test: `another agent` in [verify-app-simulator.mjs](scripts/verify-app-simulator.mjs).
   - **Fast-click bug found + fixed by that work:** `commitAgentSweep` read the sweep from a ref MIRRORED AT RENDER, but a real click fires `mousedown`+`mouseup` inside one frame — before any re-render — so the commit saw `null` and **silently pinned nothing**. The ref is now assigned SYNCHRONOUSLY in `openAgentInspector`/`clear`/`commit` (it LEADS the state instead of mirroring it). This is the general trap: **a pointer handler that reads state written by an earlier handler in the same gesture must read a synchronously-written ref, never a render-time mirror.** Verified with zero-delay clicks: 3 popovers pin (#5/#60/#140), Close all clears them; header-drag moves a popover by exactly the drag delta.
 - **Guarded permanently** by the **B12** block in [scripts/verify-agent-render.mjs](scripts/verify-agent-render.mjs) (6 source invariants: the engine flag + the `includeSprites || includeVelocity` rule + the worker's pass-through + the message handler + the toggle post + the reinit re-publish). **Generalise the rule: a render-snapshot consumer must REQUEST every field it reads — an un-requested field is a length-0 array that silently reads as 0, not an error.**
 

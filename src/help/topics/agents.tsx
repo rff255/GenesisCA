@@ -160,12 +160,11 @@ export const agentsTopic: Topic = {
         <tr><td><Ui>Seed count</Ui></td><td>How many there are after a reset. A new model has 0.</td></tr>
         <tr><td><Ui>Seed pattern</Ui></td><td><Ui>Compact</Ui>: one clump in the middle. <Ui>Scatter</Ui>: anywhere. <b>None</b>: an empty world, which you fill <To topic="agent-life" at="spawn">by a rule</To> or <To topic="agent-brush">by hand</To>.</td></tr>
         <tr><td><Ui>Default radius</Ui></td><td>Their size.</td></tr>
-        <tr><td><Ui>Max agents</Ui></td><td>How many there is room for, under <Ui>Limits and solver</Ui>. Being generous costs only a little memory.</td></tr>
+        <tr><td><Ui>Max agents</Ui></td><td>How many can live at the same time, under <Ui>Limits and solver</Ui>. Being generous costs only a little memory.</td></tr>
       </tbody>
     </table>
     <p>
-      When the room is used up, no new agents are made, and a message says so. <Node type="createAgent" agents /> takes a new place every time, also when others have died. So in a world where agents come and go,
-      set <Ui>Max agents</Ui> to all that will be created until the next reset.
+      When so many are alive, no new agents are made, and a message says so. As soon as some die, there is room again.
     </p>
 
     <H at="events">Events for agents</H>

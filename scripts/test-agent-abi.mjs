@@ -102,7 +102,7 @@ function expectedInputArgs(s, idx, rt) {
   const args = [
     idx,
     // Brush KINDS: the editor fn may spawn agents around the one it painted and
-    // remove agents, so it carries the grow-only closures + the kill lane.
+    // remove agents, so it carries the spawn closures + the kill lane.
     rt.agentCreate, rt.agentAddToWorld, s.maxAgents, s.killRequest,
     s.alive, s.highWater,
     s.x, s.y, s.radius, s.targetRadius, s.age, s.lineage, s.bondCount, s.density,

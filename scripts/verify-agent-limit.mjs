@@ -1,4 +1,4 @@
-// A WORLD THAT IS FULL IS TOLD ONCE.
+// A WORLD THAT IS FULL IS TOLD ONCE, AND THE PLACE OF AN AGENT THAT IS GONE IS USED AGAIN.
 //
 // WHY THIS EXISTS: the tooltip of "Max agents" promises a message. Create Agent in a Behavior Step stopped
 // without a word on JS and WASM, too many agents at the start on every engine, and a division, or the
@@ -7,27 +7,24 @@
 //
 // Every way to make agents runs in the REAL worker on JS, WASM and WebGPU (run-model.mjs), 100 generations
 // long: what is said, that Reset says it again, and that nothing is said while there is room.
+//
+// USED PLACES: Create Agent never took the place of an agent that was gone, so a world with births and
+// deaths died out. Now it does, once every place was used, and nothing else may change by it: each world
+// here runs twice, with room for just so many agents and with much more, and must have the same agents in
+// every generation. In the narrow one the newborns lie BETWEEN the others, ahead of the loop. So this also
+// says that a newborn does nothing in the step it is born in, that no old bond means it, and the rest.
+//
 // Each control changes the source in memory and must be caught.
 //
-//   node scripts/verify-agent-limit.mjs
-import { graph, modelOf } from './search-models.mjs';
+//   node scripts/verify-agent-limit.mjs [--part told|places|controls]    (without: all of it)
+import { modelOf } from './search-models.mjs';
+import { alike, birthsAndDeaths, chance, create, family, people, when, world } from './used-places-models.mjs';
 import { load, start } from './run-model.mjs';
 
 const WORKER = 'src/simulator/engine/sim.worker.ts';
 const FULL = n => `There is room for ${n} agents, and all of it is used. No new agents are made while it is full.`;
-const GONE = n => `All ${n} places for agents were used, also by agents that are gone now. Create Agent takes a new place each time, so it makes no more agents until a Reset.`;
 
-/** `draw(g)` draws the rules; there is room for `max` agents, and `seeds` at the start. */
-function world(draw, { max = 20, seeds = 4, d3 = false, ...set } = {}) {
-  const m = modelOf(draw, { centerBased: { enabled: true, maxAgents: max, seedCount: seeds, seedPattern: seeds ? 'compact' : 'none', defaultRadius: 0.5, choices: {}, ...set } });
-  if (d3) Object.assign(m.properties, { dimension: '3d', gridDepth: 12 });
-  return m;
-}
-const create = (g, at) => { const made = g.node('createAgent', {}, { x: 5, y: 5, radius: 0.5 }), add = g.node('addAgentToWorld', {}, { handle: [made, 'handle'] }); g.wire('flow', at, made, 'do'); g.wire('flow', [made, 'next'], add, 'do'); };
 const divide = (g, at, config = {}) => g.wire('flow', at, g.node('divideAgent', config), 'do');
-/** Only in this generation, or with this chance. */
-const when = (g, at, condition) => { const id = g.node('conditional', {}, { condition }); g.wire('flow', at, id, 'check'); return [id, 'then']; };
-const chance = (g, probability) => [g.node('getRandom', { randomType: 'bool', probability: String(probability) }), 'value'];
 const behavior = then => g => then(g, [g.node('behaviourStep'), 'do']);
 const CASES = {
   'Create Agent in the behavior': [world(behavior(create)), [FULL(20)]],
@@ -38,7 +35,7 @@ const CASES = {
   'the Agent Init Event': [world(g => { const loop = g.node('loop', {}, { count: 30 }); g.wire('flow', [g.node('agentInit'), 'do'], loop, 'do'); create(g, [loop, 'body']); }, { seeds: 0 }), [FULL(20)]],
   'the start': [world(behavior(() => {}), { seeds: 1500, max: 1200 }), ['Seed count is 1,500, and there is room for 1,200 agents. The rest is left out.']],
   'room is left': [world(g => { const at = [g.node('behaviourStep'), 'do']; create(g, when(g, at, [g.node('statement', { operation: '==' }, { x: [g.node('getGeneration'), 'value'], y: 3 }), 'result'])); }), []],
-  'agents that are gone': [world(g => { const step = [g.node('behaviourStep'), 'do'], both = g.node('sequence'); g.wire('flow', step, both, 'do'); create(g, when(g, [both, 'first'], chance(g, 0.3))); g.wire('flow', when(g, [both, 'then'], chance(g, 0.3)), g.node('killAgent'), 'do'); }, { max: 60, seeds: 20 }), [GONE(60)]],
+  'births and deaths': [world(g => birthsAndDeaths(g, 0.4, 0.2), { max: 60, seeds: 20 }), [FULL(60)]],
   'bonds without room': [world(behavior((g, at) => divide(g, at, { daughterBond: 'always' })), { max: 200, seeds: 1, maxBonds: 1, choices: { bonds: true } }), ['There is room for 1 bond at each agent. An agent whose division needs more does not divide.'], 'maxBonds'],
   'more bonds in a step than fit': [world(behavior((g, at) => { for (const targetAgent of [0, 1]) { const form = g.node('formBond', {}, { targetAgent }); g.wire('flow', at, form, 'do'); at = [form, 'next']; } }), { maxBonds: 4, bondRequestDepth: 1, choices: { bonds: true } }), ['The bonds of an agent can change once in one step, and its rule asked for more. The rest is left out.'], 'bondRequestDepth'],
 };
@@ -77,19 +74,145 @@ async function suite(edits, only) {
   return { passed, bad };
 }
 
-const { passed, bad } = await suite([]);
-for (const b of bad) console.log(`✗ ${b}`);
-let failed = bad.length;
+// ---- USED PLACES ----
+
+/** An event makes two in every second generation, and nobody gets older than six. A brush does the same by hand. */
+function byEvents({ max, brush }) {
+  const m = modelOf(g => {
+    const root = brush ? g.node('agentInputMapping', { mappingId: 'b' }) : g.node('agentPeriodic', { period: 2, phase: 0 });
+    let at = [root, 'do'];
+    for (const x of [4, 9]) {
+      const made = g.node('createAgent', {}, { x, y: 5, radius: 0.5 }), add = g.node('addAgentToWorld', {}, { handle: [made, 'handle'] });
+      g.wire('flow', at, made, 'do'); g.wire('flow', [made, 'next'], add, 'do'); at = [add, 'next'];
+    }
+    const older = g.node('setAttribute', { attributeId: 'n' }, { value: [g.node('arithmeticOperator', { operation: '+' }, { x: [g.node('getAgentAttribute', { attributeId: 'n' }), 'value'], y: 1 }), 'result'] });
+    g.wire('flow', [g.node('behaviourStep'), 'do'], older, 'do');
+    g.wire('flow', when(g, [older, 'next'], [g.node('statement', { operation: '>=' }, { x: [g.node('getAgentAttribute', { attributeId: 'n' }), 'value'], y: 6 }), 'result']), g.node('killAgent'), 'do');
+  }, { centerBased: { enabled: true, maxAgents: max, seedCount: 0, seedPattern: 'none', defaultRadius: 0.5, choices: {} } });
+  if (brush) m.agentMappings = [{ id: 'b', name: 'b', isAttributeToColor: false, brushKind: 'spawner', parameters: [{ key: 'p', name: 'p', type: 'float' }] }];
+  return m;
+}
+
+const count = s => s.alive.reduce((a, b) => a + b, 0);
+/** [the model, given its room; how many fit exactly; generations; the engines, without: all]. JavaScript
+ *  cannot ask a newborn for an attribute in sync mode: it reads that before Create Agent has run. */
+const TWINS = {
+  'a family': [max => family({ max }), 4, 14],
+  'a family that settles in rounds, 3D, sync': [max => family({ max, d3: true, sync: true, rounds: 3 }), 4, 14],
+  'a family on a field': [max => family({ max, field: true, sync: true }), 4, 14],
+  'a family that asks the newborn, sync': [max => family({ max, sync: true, asks: true }), 4, 14, ['wasm', 'webgpu']],
+  'an event': [max => byEvents({ max }), 6, 20],
+  'a brush': [max => byEvents({ max, brush: true }), 6, 20],
+};
+async function places(edits, only) {
+  const M = await load(edits, "\nexport { traceCodesFromCompile } from './src/simulator/engine/traceProtocol.ts'; export { HeldAgents } from './src/simulator/heldAgents.ts';"), bad = [];
+  let passed = 0;
+  const check = (what, ok, seen = '') => { if (ok) passed++; else bad.push(`${what}${seen && `: ${JSON.stringify(seen)}`}`); };
+  const wanted = name => !only || only.includes(name);
+  for (const [name, [make, room, generations, engines = ENGINES]] of Object.entries(TWINS)) {
+    const seen = {};
+    for (const engine of engines) {
+      if (!wanted(`${name}, ${engine}`)) continue;
+      const near = engine === 'webgpu' ? 1e-4 : 1e-12, label = `${name}, ${engine}`;
+      try {
+        const runs = [];
+        for (const max of [room, 50]) {
+          const it = await start(M, make(max), engine), lines = [];
+          for (let g = 0; g < generations; g++) {
+            if (name === 'a brush' && g % 2 === 0) it.tell({ type: 'spawnAgentsBrush', mappingId: 'b', points: [{ x: 5, y: 5 }], radius: 1, values: [0], activeViewer: '' });
+            await it.step(1);
+            lines.push({ ...await it.state() });
+          }
+          runs.push({ lines, told: it.notes().map(m => m.message) });
+        }
+        const [narrow, wide] = runs, k = narrow.lines.findIndex((s, g) => !alike(people(s), people(wide.lines[g]), near));
+        check(`${label}: the same agents in each generation`, k < 0, k >= 0 && [k + 1, people(narrow.lines[k]), people(wide.lines[k])]);
+        check(`${label}: places were used again`, narrow.lines.at(-1).alive.length === room && wide.lines.at(-1).alive.length > room, [narrow.lines.at(-1).alive.length, wide.lines.at(-1).alive.length]);
+        check(`${label}: nothing is said`, narrow.told.length + wide.told.length === 0, narrow.told);
+        if (name.startsWith('a family')) check(`${label}: the stop event stops`, narrow.lines.at(-1).generation === generations, narrow.lines.at(-1).generation);
+        seen[engine] = narrow.lines;
+      } catch (e) { bad.push(`${label}: ${e.message}`); }
+    }
+    const whole = s => JSON.stringify(Object.entries(s).filter(([k]) => k !== 'maxBonds').map(([k, v]) => [k, ArrayBuffer.isView(v) ? [...v] : v]));
+    if (seen.js && seen.wasm) check(`${name}, wasm: bit for bit as JavaScript`, seen.js.every((s, g) => whole(s) === whole(seen.wasm[g])));
+    if (seen.js && seen.webgpu) check(`${name}, webgpu: as JavaScript`, seen.js.every((s, g) => alike(people(s), people(seen.webgpu[g]), 1e-3)));
+  }
+  // Rule Trace: agent 1 dies and another one gets its place, both before the next trace.
+  if (wanted('the traced agent')) try {
+    const lost = async more => {
+      const it = await start(M, family({ max: 4, looks: false }), 'js');   // the trace cannot run a rule that looks for agents and moves one
+      const codes = M.traceCodesFromCompile(null, M.compileAgentGraph(it.model.agentGraphNodes, it.model.agentGraphEdges, it.model, 0, { trace: true }));
+      await it.step(1);
+      it.tell({ type: 'setTrace', target: { kind: 'agent', id: 1 }, codes, breakpoints: [], everyGen: false });
+      await more(it);
+      await new Promise(done => setTimeout(done, 50));
+      return M.said.filter(m => m.type === 'traceTargetLost').map(m => m.reason);
+    };
+    const reborn = await lost(it => { it.tell({ type: 'killAgents', ids: [1], activeViewer: '' }); it.tell({ type: 'seedAgents', agents: [{ x: 30, y: 30 }], activeViewer: '' }); }), again = await lost(it => it.reset());
+    // A board where that place had been used before is another world, too.
+    const loaded = await lost(async it => {
+      await it.step(5);   // 2 died, 5 has its place
+      it.tell({ type: 'getState' });
+      let board;
+      for (let t = 0; !(board = M.said.findLast(m => m.type === 'state')) && t < 500; t++) await new Promise(done => setTimeout(done, 2));
+      await it.reset();
+      it.tell({ type: 'setTrace', target: { kind: 'agent', id: 1 }, breakpoints: [], everyGen: false });
+      M.said.length = 0;
+      it.tell({ ...board, type: 'loadState', activeViewer: '' });
+      await it.step(1);
+      if (new Int32Array(board.agents.epoch)[1] !== 1) throw new Error('the board has no used place');
+    });
+    check('the traced agent: after a loaded board as well', loaded.length === 0, loaded);
+    const held = new M.HeldAgents(), at = world => (...epoch) => ({ epoch: Int32Array.from(epoch), world }), [a, b] = [at(1), at(2)], who = [{ holder: 'x', id: 1 }];
+    const told = [[a(), a(0, 0)], [a(0, 0), a(0, 1)], [a(0, 1), a(0, 1)], [a(0, 1), b(0, 2)], [b(0, 2), b(0, 3)]].map(([before, now]) => [held.see(who, before, now).length, held.isGone('x')].join());
+    check('the inspected agent: gone is said once, and another world begins anew', told.join(' ') === '0,false 1,true 0,true 0,false 1,true', told);
+    check('the traced agent: another one with its id is not it', `${reborn}` === 'the traced agent (#1) is no longer alive', reborn);
+    check('the traced agent: after Reset the id means the agent there', again.length === 0, again);
+  } catch (e) { bad.push(`the traced agent: ${e.message}`); }
+  // The world of the report: 100 agents, births and deaths with the same chance, 1,000 generations.
+  const born = (max, birth, seeds) => world(g => birthsAndDeaths(g, birth, 0.1), { max, seeds });
+  for (const engine of ENGINES) {
+    if (!wanted(`1,000 generations, ${engine}`)) continue;
+    try {
+      const history = async (model, seed) => { const it = await start(M, model, engine, seed), out = []; for (let k = 0; k < 20; k++) { await it.step(50); out.push(count(await it.state())); } return { out, places: (await it.state()).alive.length, told: it.notes().length }; };
+      const narrow = await history(born(500, 0.1, 100), 12);
+      check(`1,000 generations, ${engine}: agents live on`, narrow.places === 500 && Math.min(...narrow.out) >= 80 && narrow.told === 0, narrow);
+      // One stream of random numbers for all: with the same number of agents each generation goes the same way.
+      if (engine !== 'webgpu') { const wide = await history(born(20000, 0.1, 100), 12); check(`1,000 generations, ${engine}: as many as with endless room`, `${wide.out}` === `${narrow.out}`, [wide.out, narrow.out]); }
+      const full = await history(born(150, 0.3, 100), 3);
+      check(`1,000 generations, ${engine}: a full world stays nearly full`, Math.min(...full.out) >= 120 && full.told === 1, full);
+    } catch (e) { bad.push(`1,000 generations, ${engine}: ${e.message}`); }
+  }
+  return { passed, bad };
+}
+
+const part = process.argv.includes('--part') ? process.argv[process.argv.indexOf('--part') + 1] : null;
+let failed = 0, passed = 0;
+for (const [name, run] of [['told', suite], ['places', places]]) if (!part || part === name) {
+  const r = await run([]);
+  for (const b of r.bad) console.log(`✗ ${b}`);
+  failed += r.bad.length; passed += r.passed;
+}
 /** [what, from, to, the cases that must then fail] */
+const ENGINE = 'src/simulator/engine/agentEngine.ts', CARD = 'src/simulator/engine/agentWebgpuRuntime.ts', SHADER = 'src/modeler/vpl/compiler/agentWebgpu/compile.ts';
 const CONTROLS = [
-  ['Create Agent stops without a word', '{ createRefused = true; return -1; }', 'return -1;', ['Create Agent in the behavior, js', 'Create Agent in the behavior, wasm', 'Create Agent in a periodic event, webgpu']],
-  ['the worker forgets what it said', '  toldFull.add(message);\n', '', ['a division, js', 'Create Agent in the behavior, webgpu']],
-  ['a start does not forget it', '  toldFull.clear(); createRefused = false;\n', '', ['the start, js', 'a division, wasm']],
-  ['the card is not asked', 'if (rb.spawnOverflow) tellFull(', 'if (false) tellFull(', ['Create Agent in the behavior, webgpu']],
-  ['too little room for bonds counts as too little for agents', 'if (newId === -2) noBonds = true;', 'if (newId === -2) noRoom = true;', ['bonds without room, js']],
+  [suite, 'Create Agent stops without a word', ENGINE, '{ none = true; return -1; }', 'return -1;', ['Create Agent in the behavior, js', 'Create Agent in the behavior, wasm', 'Create Agent in a periodic event, webgpu']],
+  [suite, 'the worker forgets what it said', WORKER, '  toldFull.add(message);\n', '', ['a division, js', 'Create Agent in the behavior, webgpu']],
+  [suite, 'a start does not forget it', WORKER, '  toldFull.clear(); births.refused();\n', '', ['the start, js', 'a division, wasm']],
+  [suite, 'the card is not asked', WORKER, 'if (rb.spawnOverflow) tellFull(', 'if (false) tellFull(', ['Create Agent in the behavior, webgpu']],
+  [suite, 'too little room for bonds counts as too little for agents', WORKER, 'if (newId === -2) noBonds = true;', 'if (newId === -2) noRoom = true;', ['bonds without room, js']],
+  [places, 'Rule Trace goes by the id alone', WORKER, '  return s.epoch[id] === traceAgentEpoch;\n', '  return true;\n', ['the traced agent']],
+  [places, 'a loaded board is the same world', ENGINE, '  store.world = Math.random();\n', '', ['the traced agent']],
+  [places, 'the places of agents that are gone stay empty', ENGINE, 'if (used && s.freeTop === 0) {', 'if (used) {', ['a family, js', 'an event, wasm', 'a brush, js', '1,000 generations, wasm']],
+  [places, 'a newborn in a used place acts at once', ENGINE, 'if (usedPlaces.has(id)) waiting.push(id); else s.alive[id] = 1;', 's.alive[id] = 1;', ['a family, js', 'a family that settles in rounds, 3D, sync, wasm', '1,000 generations, js']],
+  [places, 'a newborn in a used place never arrives', WORKER, '  births.arrive();\n', '', ['a family, js', 'a family, wasm']],
+  [places, 'the card: a newborn in a used place acts at once', SHADER, 'atomicStore(&spawnCursor[${SPAWN_FREE_AT}u + control.maxAgents + u32(${hn})], 1u); }', 'agentAlive[u32(${hn})] = 1u; atomicStore(&spawnCursor[${SPAWN_FREE_AT}u + control.maxAgents + u32(${hn})], 1u); }', ['a family, webgpu']],
+  [places, 'the card is told of no free place', CARD, 'u[1] = s.freeTop;', 'u[1] = 0;', ['a family, webgpu', '1,000 generations, webgpu']],
+  [places, 'the card: the marks are not read', CARD, 'if (marks![k] === 1) takeIn(k);', 'if (false) takeIn(k);', ['a family, webgpu', '1,000 generations, webgpu']],
+  [places, 'the card: a newborn keeps the numbers of the one before', SHADER, "if (ctx.layout.syncAttrs) ctx.lines.push(`    ${attrAt(ctx, attr, at, 'read')} = ${wgslFloatLit(def)};`);", '', ['a family that asks the newborn, sync, webgpu']],
 ];
-for (const [what, from, to, cases] of CONTROLS) {
-  const r = await suite([{ file: WORKER, from, to }], cases), caught = cases.filter(c => r.bad.some(b => b.startsWith(c)));
+if (!part || part === 'controls') for (const [run, what, file, from, to, cases] of CONTROLS) {
+  const r = await run([{ file, from, to }], cases), caught = cases.filter(c => r.bad.some(b => b.startsWith(`${c}:`)));
   if (caught.length === cases.length) console.log(`✓ control: ${what}`);
   else { failed++; console.log(`✗ control: ${what}: not caught by ${cases.filter(c => !caught.includes(c)).join('; ')}`); }
 }

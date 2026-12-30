@@ -67,7 +67,7 @@ export { inputBrushKindOf, inputBrushKindForNode, spawnerBrushPorts, removedRoot
 export { detectDanglingRefs } from '../src/modeler/vpl/compiler/danglingRefs.ts';
 export { buildAgentAbiArgs, deriveAgentAbi } from '../src/modeler/vpl/compiler/agentAbi.ts';
 export { agentAbiShapeOf } from '../src/modeler/vpl/compiler/compile.ts';
-export { createAgentStore, initAgentSlot, freeAgentSlot, freeStagedSlot } from '../src/simulator/engine/agentEngine.ts';
+export { createAgentStore, initAgentSlot, freeAgentSlot, makeAgentBirths } from '../src/simulator/engine/agentEngine.ts';
 export { resolveAgentFieldGates } from '../src/model/agentFieldGating.ts';
 `;
 const dir = mkdtempSync(join(tmpdir(), 'gca-inputparams-'));
@@ -1155,22 +1155,8 @@ console.log('== 12. BRUSH KINDS — Editor vs Spawner (real closures, real store
     st.worldDepth = model.centerBased.worldDepth ?? 1;
     return st;
   };
-  // The BRUSH-LOCAL grow-only closures, mirroring `makeBrushSpawnClosures` in the
-  // worker (this harness cannot import the worker module).
-  const closures = (st, cfg) => {
-    const created = [], set = new Set();
-    return {
-      create: (x, y, z, r) => {
-        if (st.highWater >= st.maxAgents) return -1;
-        const id = st.highWater++;
-        M.initAgentSlot(st, id, x, y, z || 0, r || cfg.defaultRadius, id);
-        st.alive[id] = 0; created.push(id); set.add(id);
-        return id;
-      },
-      add: (id) => { if (set.has(id) && !st.alive[id]) { st.alive[id] = 1; st.liveCount++; } },
-      sweep: () => { for (const id of created) if (!st.alive[id]) M.freeStagedSlot(st, id); created.length = 0; set.clear(); },
-    };
-  };
+  // What the worker gives Create Agent and Add Agent To World.
+  const closures = (st, cfg) => M.makeAgentBirths(() => st, () => cfg.defaultRadius);
   const drainKills = (st) => {
     let n = 0;
     for (let i = 0; i < st.highWater; i++) {
@@ -1286,7 +1272,7 @@ console.log('== 12. BRUSH KINDS — Editor vs Spawner (real closures, real store
       fn(0, ...M.buildAgentAbiArgs('input', shape, st, rt));
     }
     c.sweep();
-    check('editor spawned one agent per painted agent (grow-only, above highWater)',
+    check('editor spawned one agent per painted agent (in new places, above highWater)',
       st.highWater === 4 && st.alive[2] === 1 && st.alive[3] === 1, 'hw=' + st.highWater);
     check('the newborns landed at the graph-authored position', st.x[2] === 30 && st.y[2] === 31);
     check('the painted agents are STILL alive before the drain (kill is a request)',

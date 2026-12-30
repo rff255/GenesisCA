@@ -125,6 +125,12 @@ export const SPRING_WORDS = 3;
  *  worker computes that generation again on the CPU (`agentListFull` in sim.worker.ts). */
 export const AGENT_GPU_ARRAY_CAP = 2048;
 
+/** `spawnCursor` (binding 12), one list of `2 + 2 * maxAgents` words, as a stage may have only 8
+ *  storage buffers: [0] how far places are handed out, from highWater on, and above maxAgents how
+ *  many of the free ones; [1] how many are free; from here on the free places; from here +
+ *  maxAgents on, 1 for each place below highWater whose newborn was added to the world. */
+export const SPAWN_FREE_AT = 2;
+
 /** Per-agent i32 fields (identity / reductions the behaviour reads). */
 export const AGENT_GPU_I32_FIELDS = [
   'lineage', 'bondCount',

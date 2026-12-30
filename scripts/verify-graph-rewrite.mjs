@@ -32,7 +32,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = `
 export {
   createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents, formBond, breakBond,
-  freeAgentSlot, sweepStaleBonds, allocAgentSlot, initAgentSlot, divideAgent, bondAttrKind,
+  freeAgentSlot, sweepStaleBonds, allocAgentSlot, initAgentSlot, makeAgentBirths, divideAgent, bondAttrKind,
   serializeAgentStore, deserializeAgentStore,
   rewireBond, transferBond, breakBondBetween, hasBond, drainAgentBondRequests, clearAgentBondRequests,
 } from '../src/simulator/engine/agentEngine.ts';
@@ -79,7 +79,7 @@ await build({
 const m = await import(pathToFileURL(outPath).href);
 const {
   createAgentStore, computeAgentMaxHashBins, buildSpatialHash, seedAgents, formBond, breakBond,
-  freeAgentSlot, sweepStaleBonds, allocAgentSlot, initAgentSlot, divideAgent, bondAttrKind,
+  freeAgentSlot, sweepStaleBonds, allocAgentSlot, initAgentSlot, makeAgentBirths, divideAgent, bondAttrKind,
   serializeAgentStore, deserializeAgentStore, serializeAgentState, deserializeAgentState, bondAttrsOf,
   rewireBond, transferBond, breakBondBetween, hasBond, drainAgentBondRequests, clearAgentBondRequests,
   BOND_REQ_NONE, BOND_REQ_ID_BIAS, BOND_REQ_BETWEEN_SIGN, BOND_REQ_TRANSFER_SIGN, BOND_REQ_BREAK_BETWEEN_SIGN, BOND_REQUEST_NODE_TYPES,
@@ -2766,9 +2766,8 @@ function queueBetween(st, i, c, { a = -1, b = -1, L = 0, K = 0 } = {}) {
   st.bondFormL[e] = L; st.bondFormK[e] = K;
 }
 
-/** A behaviour-pass spawn, byte-for-byte what the worker's grow-only
- *  `agentBehaviourCreate` + `agentBehaviourAddToWorld` closures do (and what the
- *  WebGPU readback's newborn reconcile does): grow-allocate beyond highWater,
+/** A behaviour-pass spawn in a new place, what `makeAgentBirths` does there (and the
+ *  WebGPU readback's newborn reconcile): allocate beyond highWater,
  *  initialise the slot, then COMMIT it live. This is the ordering that makes a
  *  newborn a valid bond target in the SAME generation — the structural phase (and
  *  therefore the queue drain) runs strictly after the behaviour pass. */
@@ -3627,22 +3626,14 @@ function shippedRig(model, { seedSpecs = null } = {}) {
   const hashReserve = computeAgentMaxHashBins(W, H, D, cbNum(cfg, 'interactionRange', 1.5), r, cbNum(cfg, 'neighbourQueryRadius', 5));
   const binEdge = Math.max(1e-3, cbNum(cfg, 'interactionRange', 1.5) * 2 * r, cbNum(cfg, 'neighbourQueryRadius', 5));
 
-  // The worker's GROW-ONLY behaviour spawn closures (sim.worker.ts).
-  const staged = new Set();
+  const births = makeAgentBirths(() => s, () => r);
   const ctx = {
     hash: null, emptyI32: new Int32Array(0), modelAttrs, viewer: '',
     indicators, rngState, stopFlag: new Uint32Array(1),
     glyphCodes: new Uint32Array(1), glyphColors: new Uint32Array(1), lookupTables,
     width: W, height: H, total: 0, torus: model.properties.boundaryTreatment === 'torus',
     fieldArray: () => undefined, seedBase: 0, generation: 0,
-    agentCreate: (x, y, z, rad) => {
-      if (s.highWater >= s.maxAgents) return -1;
-      const id = s.highWater++;
-      initAgentSlot(s, id, x, y, z || 0, rad || r, id);
-      s.alive[id] = 0; staged.add(id);
-      return id;
-    },
-    agentAddToWorld: (id) => { if (staged.has(id) && !s.alive[id]) { s.alive[id] = 1; s.liveCount++; } },
+    agentCreate: births.create, agentAddToWorld: births.add,
   };
   // NB `bondAttrs` is NOT optional in practice: the ABI descriptor emits one
   // `_bondAttr_<id>` + one `_bondFormAttr_<id>` param per bond attribute, so
@@ -3671,11 +3662,11 @@ function shippedRig(model, { seedSpecs = null } = {}) {
     rngState[0] = seed >>> 0;
     ctx.generation = 0;   // Reset zeroes the counter BEFORE the Init Event (L2)
     if (res.initCode) {
-      staged.clear();
+      births.begin();
       // eslint-disable-next-line no-eval
       const initFn = eval(res.initCode);
       initFn(...buildAgentAbiArgs('init', shape, s, ctx));
-      for (const id of staged) if (!s.alive[id]) { /* leaked stage — the worker frees it */ }
+      births.arrive(); births.sweep();
       // sync mode: the Init Event wrote the WRITE buffer; commit it (worker parity).
       if (syncAttrs) for (const sp of s.attrSpecs) s.attrRead[sp.id].set(s.attrWrite[sp.id]);
     }
@@ -3686,13 +3677,14 @@ function shippedRig(model, { seedSpecs = null } = {}) {
    *  that raised at least one structural request THIS generation, captured BEFORE
    *  the drain (that is what makes the independent-set check meaningful). */
   const step = () => {
-    staged.clear();
+    births.begin();
     s.forceX.fill(0, 0, s.highWater); s.forceY.fill(0, 0, s.highWater);
     s.divideRequest.fill(0); s.killRequest.fill(0);
     clearAgentBondRequests(s);
     if (syncAttrs) for (const sp of s.attrSpecs) { const rd = s.attrRead[sp.id], wr = s.attrWrite[sp.id]; if (rd !== wr) wr.set(rd); }
     ctx.hash = buildSpatialHash(s, binEdge, W, H, D, ctx.torus, hashReserve);
     behaviour(...buildAgentAbiArgs('loop', shape, s, ctx));
+    births.arrive(); births.sweep();
     if (syncAttrs) for (const sp of s.attrSpecs) { const t = s.attrRead[sp.id]; s.attrRead[sp.id] = s.attrWrite[sp.id]; s.attrWrite[sp.id] = t; }
     const queued = new Set();
     const slots = s.bondReqSlots;

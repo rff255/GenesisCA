@@ -40,7 +40,7 @@ import { normalizeFieldGates, type AgentFieldGates } from '../../../model/agentF
  *                 compiler adds outside this descriptor (`_r, _g, _b`), exactly
  *                 like the cell `inputColor` signature.
  *
- *                 It DOES carry the grow-only spawn closures + the `_killRequest`
+ *                 It DOES carry the spawn closures + the `_killRequest`
  *                 lane, so an editor brush can add agents AROUND the one it
  *                 painted and remove agents — the two lifecycle verbs the user
  *                 expects a brush that "edits the agents it covers" to have. The
@@ -223,7 +223,7 @@ export function deriveAgentAbi(kind: AgentAbiKind, shape: AgentAbiShape, profile
    *  drift apart. */
   const singleAgent = kind === 'division' || kind === 'input';
   /** The two once-per-gesture / once-per-reset SETUP kinds: no `idx`, no loop
-   *  control, and they lead with the grow-only spawn closures. `spawner` is
+   *  control, and they lead with the spawn closures. `spawner` is
    *  `init` plus the brush block. */
   const setupKind = kind === 'init' || kind === 'spawner';
 
@@ -239,7 +239,7 @@ export function deriveAgentAbi(kind: AgentAbiKind, shape: AgentAbiShape, profile
     }
   }
   if (setupKind || kind === 'input') {
-    // The grow-only Create Agent / Add Agent To World host closures + the by-id
+    // The Create Agent / Add Agent To World host closures + the by-id
     // setters' range guard. On `input` they let an EDITOR brush spawn agents
     // around the one it painted (the unified-spawning idiom, the same closures
     // the behaviour graph gets); on `init`/`spawner` they are the whole point.

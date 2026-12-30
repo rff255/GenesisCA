@@ -31,7 +31,7 @@
 import type { AgentStore } from './agentEngine';
 import { initAgentSlot, freeStagedSlot } from './agentEngine';
 import type { AgentWebGPULayout } from '../../modeler/vpl/compiler/agentWebgpu/layout';
-import { AGENT_GPU_F32_FIELDS, AGENT_GPU_F32_FIELDS_3D, AGENT_GPU_I32_FIELDS, AGENT_GPU_QUEUE_FIELDS, AGENT_GPU_REQUEST_FIELDS, AGENT_GPU_SPRITE_FIELDS, SPRING_WORDS } from '../../modeler/vpl/compiler/agentWebgpu/layout';
+import { AGENT_GPU_F32_FIELDS, AGENT_GPU_F32_FIELDS_3D, AGENT_GPU_I32_FIELDS, AGENT_GPU_QUEUE_FIELDS, AGENT_GPU_REQUEST_FIELDS, AGENT_GPU_SPRITE_FIELDS, SPAWN_FREE_AT, SPRING_WORDS } from '../../modeler/vpl/compiler/agentWebgpu/layout';
 import { AGENT_SPRITE_MAX_LAYERS, type AgentSpriteAtlasPayload } from './agentSpriteAtlas';
 export { AGENT_SPRITE_ATLAS_CELL, AGENT_SPRITE_MAX_LAYERS } from './agentSpriteAtlas';
 export type { AgentSpriteAtlasPayload, AgentSpriteSlot } from './agentSpriteAtlas';
@@ -163,10 +163,9 @@ export interface AgentWebGPURuntime {
   auxF32Buf: GPUBuffer | null;
   indicatorsBuf: GPUBuffer | null;
   bondStoreBuf: GPUBuffer | null;
-  /** Mid-step spawning (binding 12) — a single-word atomic bump counter. null when
-   *  the behaviour graph never uses Create Agent / Add Agent To World. Init to
-   *  highWater before each dispatch; the shader allocates newborn slots by
-   *  `atomicAdd`; the readback reconciles the committed newborns into the CPU store. */
+  /** Mid-step spawning (binding 12): the places for newborns (`SPAWN_FREE_AT` says what lies
+   *  where). null when the behaviour graph never uses Create Agent / Add Agent To World. Sent
+   *  before each dispatch; the readback takes the newborns into the CPU store. */
   spawnCursorBuf: GPUBuffer | null;
   /** True when spawnCursorBuf is live (agentAlive is bound read_write, and the
    *  readback runs the spawn reconciliation). */
@@ -537,8 +536,8 @@ export async function createAgentWebGPURuntime(
 
   // Mid-step spawning (Create Agent / Add To World): agentAlive is written on the
   // GPU (Add To World marks a newborn live) + read back to reconcile, so it needs
-  // read_write storage + COPY_SRC; the spawnCursor atomic bump lives in its own tiny
-  // storage buffer (binding 12). Created only when the shader declared them (usage).
+  // read_write storage + COPY_SRC; the places for newborns live in a storage
+  // buffer of their own (binding 12). Created only when the shader declared them (usage).
   const hasSpawn = !!usage.usesSpawn;
   // Stop Event flag (binding 13) — a single-word atomic; seeded to 0 before each
   // dispatch, read back after, merged into the shared stopFlag by the worker.
@@ -552,7 +551,7 @@ export async function createAgentWebGPURuntime(
   // agentI32 needs COPY_SRC (readback) + read_write storage when setAgentType writes it.
   const agentI32Buf = mk('agentI32', i32Bytes(layout), usesI32Write ? STORAGE : STORAGE_RO);
   const agentAliveBuf = mk('agentAlive', aliveBytes(layout), hasSpawn ? STORAGE : STORAGE_RO);
-  const spawnCursorBuf = hasSpawn ? mk('agentSpawnCursor', 4, STORAGE) : null;
+  const spawnCursorBuf = hasSpawn ? mk('agentSpawnCursor', (SPAWN_FREE_AT + 2 * layout.maxAgents) * 4, STORAGE) : null;
   const stopFlagBuf = hasStop || usage.flagsFullLists ? mk('agentStopFlag', 4, STORAGE) : null;
   // L2 — the generation counter. ALWAYS created: the resident posCommit pass bumps
   // it unconditionally (one shader, no variants), and 4 bytes is free. COPY_SRC so a
@@ -1064,7 +1063,8 @@ export function uploadAgentSoA(rt: AgentWebGPURuntime, s: AgentStore): void {
       if (base === undefined) continue;
       const src = spriteSrc[field];
       const n = src ? Math.min(hw, src.length) : 0;   // 0-length when the C9 gate dropped it CPU-side
-      for (let i = 0; i < n; i++) f[base + i] = src![i]!;
+      // An agent that is gone leaves no sprite to the newborn that takes its place.
+      for (let i = 0; i < n; i++) f[base + i] = s.alive[i] ? src![i]! : 0;
       for (let i = n; i < ma; i++) f[base + i] = 0;
     }
   }
@@ -1641,12 +1641,16 @@ function dispatchAgents(pass: GPUComputePassEncoder, total: number): void {
 }
 
 /** Dispatch the behaviour shader then the force shader in one command buffer. */
-/** Seed the spawn cursor to `highWater` before a dispatch (the first newborn slot
- *  the atomic bump hands out). No-op without a spawn buffer. */
-export function uploadAgentSpawnCursor(rt: AgentWebGPURuntime, highWater: number): void {
+/** Send where newborns can go (`SPAWN_FREE_AT` says what lies where), before a dispatch. No-op
+ *  without a spawn buffer. */
+export function uploadAgentSpawnPlaces(rt: AgentWebGPURuntime, s: AgentStore): void {
   if (!rt.spawnCursorBuf) return;
-  const u = new Uint32Array([highWater >>> 0]);
+  const u = new Uint32Array(SPAWN_FREE_AT + s.freeTop);
+  u[0] = s.highWater; u[1] = s.freeTop;
+  u.set(s.freeList.subarray(0, s.freeTop), SPAWN_FREE_AT);
   rt.device.queue.writeBuffer(rt.spawnCursorBuf, 0, u.buffer, u.byteOffset, u.byteLength);
+  // No marks yet. Without a free place nobody reads them.
+  if (s.freeTop > 0) rt.device.queue.writeBuffer(rt.spawnCursorBuf, (SPAWN_FREE_AT + rt.layout.maxAgents) * 4, new Uint32Array(s.highWater));
 }
 
 /** L2 — seed the GPU generation counter from the CPU's `generation`.
@@ -4410,6 +4414,9 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore, m
   const stagingC = pooledC.buffer;
   const pooledI = wantI32 ? acquireStaging(rt, i32ByteLen) : null;
   const pooledAlive = wantSpawn ? acquireStaging(rt, aliveByteLen) : null;
+  // How many newborns took the place of an agent that is gone, and their marks.
+  const reused = Math.min(s.freeTop, Math.max(0, cursorVal - L.maxAgents));
+  const pooledMarks = reused > 0 ? acquireStaging(rt, hw * 4) : null;
   const pooledStop = wantStop ? acquireStaging(rt, 4) : null;
   const enc = rt.device.createCommandEncoder({ label: 'agent-readback-enc' });
   // One copy per RUN, into the compacted staging layout — instead of one copy of
@@ -4418,15 +4425,17 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore, m
   enc.copyBufferToBuffer(rt.agentColorsBuf, 0, stagingC, 0, colByteLen);
   if (pooledI) enc.copyBufferToBuffer(rt.agentI32Buf, 0, pooledI.buffer, 0, i32ByteLen);
   if (pooledAlive) enc.copyBufferToBuffer(rt.agentAliveBuf, 0, pooledAlive.buffer, 0, aliveByteLen);
+  if (pooledMarks) enc.copyBufferToBuffer(rt.spawnCursorBuf!, (SPAWN_FREE_AT + L.maxAgents) * 4, pooledMarks.buffer, 0, hw * 4);
   if (pooledStop && rt.stopFlagBuf) enc.copyBufferToBuffer(rt.stopFlagBuf, 0, pooledStop.buffer, 0, 4);
   rt.device.queue.submit([enc.finish()]);
   await stagingF.mapAsync(GPUMapMode.READ, 0, f32ByteLen);
   await stagingC.mapAsync(GPUMapMode.READ, 0, colByteLen);
   if (pooledI) await pooledI.buffer.mapAsync(GPUMapMode.READ, 0, i32ByteLen);
   if (pooledAlive) await pooledAlive.buffer.mapAsync(GPUMapMode.READ, 0, aliveByteLen);
+  if (pooledMarks) await pooledMarks.buffer.mapAsync(GPUMapMode.READ, 0, hw * 4);
   if (pooledStop) await pooledStop.buffer.mapAsync(GPUMapMode.READ, 0, 4);
   const release = (): void => {
-    for (const p of [pooledF, pooledC, pooledI, pooledAlive, pooledStop, pooledCursor]) if (p) { p.buffer.unmap(); p.inUse = false; }
+    for (const p of [pooledF, pooledC, pooledI, pooledAlive, pooledMarks, pooledStop, pooledCursor]) if (p) { p.buffer.unmap(); p.inUse = false; }
   };
   const agentStop = pooledStop ? new Uint32Array(pooledStop.buffer.getMappedRange(0, 4))[0]! >>> 0 : 0;
   if (agentStop >= LIST_FULL_BIT) { release(); return { spawnOverflow: false, agentStop: 0, listFull: true }; }
@@ -4546,62 +4555,59 @@ export async function readbackAgentStep(rt: AgentWebGPURuntime, s: AgentStore, m
   // CPU-owned + uploaded read-only. There is no built-in agent "type" any more,
   // and no behaviour node writes the i32 SoA.)
 
-  // --- Unified spawning: reconcile the GPU-allocated newborns into the CPU store.
-  // The behaviour shader bump-allocated slots in [hw, cursor) (createAgent) and
-  // marked the committed ones alive (addAgentToWorld). Reconcile them here so the
-  // structural phase / snapshot see them as first-class agents from this step
-  // (they behave NEXT step — the next dispatch's highWater includes them). This is
-  // the GPU analogue of the JS/WASM grow-only `_agentCreate` + leak-sweep. */
+  // --- Unified spawning: take the newborns into the CPU store. The rule created them
+  // in new places, [hw, cursor), and, when those were used up, in the free ones, the last
+  // of the list first (createAgent); `agentAlive` or a mark says which were added to the
+  // world (addAgentToWorld). The structural phase and the picture see them from this step
+  // on, and they act from the next one. The same as `makeAgentBirths` on the CPU. */
   let spawnOverflow = false;
   if (pooledAlive && pooledCursor) {
     const aliveArr = new Uint32Array(pooledAlive.buffer.getMappedRange(0, aliveByteLen));
-    const ma = L.maxAgents;
     // Read ABOVE, before the windowed copies were sized from it. getMappedRange
     // must not be called twice for the same range, so reuse the value.
-    const cursor = cursorVal;
-    if (cursor > ma) spawnOverflow = true;   // some Create Agent calls got no slot
-    const end = Math.min(cursor, ma);
-    for (let k = hw; k < end; k++) {
-      if (aliveArr[k] === 1) {
-        // A committed newborn — initialise the CPU slot's identity (initAgentSlot
-        // resets everything a slot holds), then overlay what the shader wrote: the
-        // values Create Agent began with, or what a node set by the new agent's handle.
-        const nx = f[x0 + k]!, ny = f[y0 + k]!, nz = is3d ? f[z0 + k]! : 0, nr = f[radB + k]!;
-        initAgentSlot(s, k, nx, ny, nz, nr, k);
-        s.alive[k] = 1;
-        s.liveCount++;
-        s.targetRadius[k] = f[trB + k]!;
-        s.vx[k] = f[vxB + k]!; s.vy[k] = f[vyB + k]!;
-        if (is3d) s.vz[k] = f[vzB + k]!;
-        s.killRequest[k] = f[krB + k]! >= 0.5 ? 1 : 0;
-        readColor(k);
-        for (const id of L.agentAttrIds) {
-          const base = CB(L.agentAttrBase[id]!);   // compacted staging, like every other read
-          const dstR = s.attrRead[id] as { [i: number]: number } | undefined;
-          const dstW = s.attrWrite[id] as { [i: number]: number } | undefined;
-          if (!dstR) continue;
-          const isInt = s.attrKind[id] !== 'float64';
-          const v = isInt ? Math.round(f[base + k]!) : f[base + k]!;
-          dstR[k] = v; if (dstW) dstW[k] = v;
-        }
-        // …and its SPRITE state, for the same reason: `initAgentSlot` just cleared
-        // it, so a Set Agent Sprite on the newborn's Create handle would be lost.
-        if (spriteRunsActive(rt)) {
-          const sB = L.f32Base['spriteIds'];
-          if (sB !== undefined && s.spriteIds.length > k) {
-            s.spriteIds[k] = Math.round(f[CB(sB) + k]!);
-            s.spriteFrames[k] = f[CB(L.f32Base['spriteFrames']!) + k]!;
-            s.spriteSpeeds[k] = f[CB(L.f32Base['spriteSpeeds']!) + k]!;
-            s.spriteRotations[k] = f[CB(L.f32Base['spriteRotations']!) + k]!;
-            s.spriteScales[k] = f[CB(L.f32Base['spriteScales']!) + k]!;
-          }
-        }
-      } else {
-        // Staged (Created) but never Added — a hole. Recycle its slot (bumps epoch,
-        // pushes to the free-list) so a later alloc reuses it. Mirrors the JS leak-sweep.
-        freeStagedSlot(s, k);
+    const end = Math.min(cursorVal, L.maxAgents);
+    spawnOverflow = cursorVal > L.maxAgents + s.freeTop;   // some Create Agent calls got no slot
+    const takeIn = (k: number): void => {
+      // A committed newborn — initialise the CPU slot's identity (initAgentSlot
+      // resets everything a slot holds), then overlay what the shader wrote: the
+      // values Create Agent began with, or what a node set by the new agent's handle.
+      const nx = f[x0 + k]!, ny = f[y0 + k]!, nz = is3d ? f[z0 + k]! : 0, nr = f[radB + k]!;
+      initAgentSlot(s, k, nx, ny, nz, nr, k);
+      s.alive[k] = 1;
+      s.liveCount++;
+      s.targetRadius[k] = f[trB + k]!;
+      s.vx[k] = f[vxB + k]!; s.vy[k] = f[vyB + k]!;
+      if (is3d) s.vz[k] = f[vzB + k]!;
+      s.killRequest[k] = f[krB + k]! >= 0.5 ? 1 : 0;
+      readColor(k);
+      for (const id of L.agentAttrIds) {
+        const base = CB(L.agentAttrBase[id]!);   // compacted staging, like every other read
+        const dstR = s.attrRead[id] as { [i: number]: number } | undefined;
+        const dstW = s.attrWrite[id] as { [i: number]: number } | undefined;
+        if (!dstR) continue;
+        const isInt = s.attrKind[id] !== 'float64';
+        const v = isInt ? Math.round(f[base + k]!) : f[base + k]!;
+        dstR[k] = v; if (dstW) dstW[k] = v;
       }
-    }
+      // …and its SPRITE state, for the same reason: `initAgentSlot` just cleared
+      // it, so a Set Agent Sprite on the newborn's Create handle would be lost.
+      if (spriteRunsActive(rt)) {
+        const sB = L.f32Base['spriteIds'];
+        if (sB !== undefined && s.spriteIds.length > k) {
+          s.spriteIds[k] = Math.round(f[CB(sB) + k]!);
+          s.spriteFrames[k] = f[CB(L.f32Base['spriteFrames']!) + k]!;
+          s.spriteSpeeds[k] = f[CB(L.f32Base['spriteSpeeds']!) + k]!;
+          s.spriteRotations[k] = f[CB(L.f32Base['spriteRotations']!) + k]!;
+          s.spriteScales[k] = f[CB(L.f32Base['spriteScales']!) + k]!;
+        }
+      }
+    };
+    // Created but never added: free again, for a later one (as the leak sweep on the CPU).
+    const marks = pooledMarks && new Uint32Array(pooledMarks.buffer.getMappedRange(0, hw * 4));
+    const places = s.freeList.slice(s.freeTop - reused, s.freeTop).reverse();
+    s.freeTop -= reused;
+    for (let k = hw; k < end; k++) { if (aliveArr[k] === 1) takeIn(k); else freeStagedSlot(s, k); }
+    for (const k of places) { if (marks![k] === 1) takeIn(k); else freeStagedSlot(s, k); }
     s.highWater = end;
   }
 

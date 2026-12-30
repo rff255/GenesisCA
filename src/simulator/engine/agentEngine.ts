@@ -783,6 +783,11 @@ export interface AgentStore {
   liveCount: number;   // display tally (NOT a loop bound)
   freeList: Int32Array; // recycled slots (LIFO stack)
   freeTop: number;
+  /** Some place was freed since this store was made (`epoch` is no longer 0 everywhere). */
+  placesFreed: boolean;
+  /** Which world this is, a number by chance: another one after Reset and after a board was loaded.
+   *  Only within one world does a higher `epoch` mean another agent. */
+  world: number;
 
   // --- integration ---
   dt: number;          // current (clamped) timestep
@@ -1103,6 +1108,8 @@ export function createAgentStore(
     liveCount: 0,
     freeList: freeListArr(),
     freeTop: 0,
+    placesFreed: false,
+    world: Math.random(),
     dt: cbNum(config, 'timeStep'),
     wasmBacked,
     memory,
@@ -1232,6 +1239,7 @@ export function freeAgentSlot(store: AgentStore, id: number): void {
   breakAllBonds(store, id);
   store.alive[id] = 0;
   store.epoch[id] = (store.epoch[id]! + 1) | 0;   // bump epoch → any stale bond is swept
+  store.placesFreed = true;
   store.bondCount[id] = 0;
   store.divideRequest[id] = 0; store.killRequest[id] = 0;
   clearAgentBondRequests(store, id);
@@ -1266,7 +1274,73 @@ export function clearAgentBondRequests(store: AgentStore, id: number): void {
 export function freeStagedSlot(store: AgentStore, id: number): void {
   if (id < 0 || id >= store.maxAgents || store.alive[id]) return;
   store.epoch[id] = (store.epoch[id]! + 1) | 0;
+  store.placesFreed = true;
   if (store.freeTop < store.maxAgents) store.freeList[store.freeTop++] = id;
+}
+
+/** What Create Agent and Add Agent To World do while the world runs: in the Behavior Step (JS, and
+ *  WASM through its imports), a periodic event and a brush with a rule. (The Agent Init Event has
+ *  its own, over `allocAgentSlot`: no rule loops over the agents there.)
+ *
+ *  A NEW PLACE WHILE THERE IS ONE, then the place of an agent that is gone, the last one freed
+ *  first. So a world that never fills its room is the same as if places were never used again.
+ *
+ *  A newborn does nothing in the step it is born in. In a new place it lies behind the loop. A free
+ *  place can lie ahead of it, so there the newborn stays dead for every loop, search and index until
+ *  `arrive()`, which the caller calls when the rule (in a step: also the forces) is over. */
+export interface AgentBirths {
+  create: (x: number, y: number, z: number, radius: number) => number;
+  add: (id: number) => void;
+  /** Those that were added to a used place come alive. */
+  arrive: () => void;
+  /** The rule is over: free what was created and never added, and keep the others where they were put. */
+  sweep: () => void;
+  /** Forget what was created. */
+  begin: () => void;
+  /** Did Create Agent find no place since the last question? */
+  refused: () => boolean;
+}
+export function makeAgentBirths(storeNow: () => AgentStore | null, defaultRadius: () => number): AgentBirths {
+  const made: number[] = [], staged = new Set<number>(), usedPlaces = new Set<number>(), waiting: number[] = [];
+  let none = false;
+  return {
+    create(x, y, z, radius) {
+      const s = storeNow();
+      if (!s) return -1;
+      const used = s.highWater >= s.maxAgents;
+      if (used && s.freeTop === 0) { none = true; return -1; }
+      const id = used ? s.freeList[--s.freeTop]! : s.highWater++;
+      initAgentSlot(s, id, x, y, z || 0, radius || defaultRadius(), id);
+      s.alive[id] = 0;
+      made.push(id); staged.add(id);
+      if (used) usedPlaces.add(id);
+      return id;
+    },
+    add(id) {
+      const s = storeNow();
+      // Only what was created here and not added yet: any other id must not wake a dead place.
+      if (!s || !staged.delete(id)) return;
+      s.liveCount++;
+      if (usedPlaces.has(id)) waiting.push(id); else s.alive[id] = 1;
+    },
+    arrive() {
+      const s = storeNow();
+      if (s) for (const id of waiting) s.alive[id] = 1;
+      waiting.length = 0;
+    },
+    sweep() {
+      const s = storeNow();
+      if (s) for (const id of made) {
+        if (staged.has(id)) { freeStagedSlot(s, id); continue; }
+        // The forces do not visit a newborn, so the commit of the positions would put back the place
+        // it was created at: a Set Agent Position by its handle counts.
+        s.xNext[id] = s.x[id]!; s.yNext[id] = s.y[id]!; s.zNext[id] = s.z[id]!;
+      }
+      made.length = 0; staged.clear(); usedPlaces.clear();
+    },
+    begin() { made.length = 0; staged.clear(); usedPlaces.clear(); waiting.length = 0; },
+    refused() { const was = none; none = false; return was; },
+  };
 }
 
 /** Seed N agents. Each spec gives a position (+ optional radius/lineage);
@@ -1284,8 +1358,10 @@ export function seedAgents(store: AgentStore, specs: AgentSeedSpec[], defaultRad
   return ids;
 }
 
-/** Clear ALL agents (Reset). Keeps the allocation; zeroes the live region. */
+/** Remove ALL agents. Keeps the allocation; zeroes the live region. */
 export function clearAgents(store: AgentStore): void {
+  for (let i = 0; i < store.highWater; i++) if (store.alive[i]) store.epoch[i] = (store.epoch[i]! + 1) | 0;
+  store.placesFreed = true;
   store.alive.fill(0, 0, store.highWater);
   store.bondCount.fill(0, 0, store.highWater);
   store.bondPartner.fill(-1);
@@ -1323,6 +1399,11 @@ export interface AgentRenderSnapshot {
   vz: Float32Array;
   radius: Float32Array;
   alive: Uint8Array;
+  /** How often the place of each id was freed: another number than before is another agent.
+   *  Length 0 until one was freed, so a world where nobody dies sends nothing. */
+  epoch: Int32Array;
+  /** `AgentStore.world`. */
+  world: number;
   colors: Uint8ClampedArray;
   /** Flat [a, b, a, b, …] live bond index pairs (empty when no bonds). */
   bonds: Int32Array;
@@ -2788,6 +2869,8 @@ export function snapshotAgentsForRender(store: AgentStore, includeSprites = fals
     vz: is3d && wantVel ? f32Slice(store.vz, hw) : EMPTY,
     radius: f32Slice(store.radius, hw),
     alive: store.alive.slice(0, hw),
+    epoch: store.placesFreed ? store.epoch.slice(0, hw) : new Int32Array(0),
+    world: store.world,
     colors: store.colors.slice(0, hw * 4),
     bonds: snapshotBonds(store),
     // Sprites: only ship the per-agent buffers when the model has sprites; else
@@ -2980,5 +3063,7 @@ export function deserializeAgentStore(store: AgentStore, p: AgentStatePayload): 
   store.highWater = hw;
   store.liveCount = p.liveCount;
   store.freeTop = p.freeTop;
+  store.placesFreed = store.epoch.some(e => e !== 0);
+  store.world = Math.random();
   return most > 0 && to === 0 ? 'The agents of the board have bonds, and this model has none, so their bonds are left out.' : '';
 }

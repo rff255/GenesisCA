@@ -105,7 +105,7 @@ import { getNodeDef } from '../../nodes/registry';
  *  bit-exact torus wrap AND the Math node's `%` op. */
 const FMOD_FUNC_IDX = NUM_IMPORTED_FUNCS; // = 7
 /** Unified spawning host imports (appended after fmod): Create Agent + Add Agent To
- *  World in the behaviour graph. `env.agentCreate(x,y,z,r) -> i32 handle` (grow-only
+ *  World in the behaviour graph. `env.agentCreate(x,y,z,r) -> i32 handle` (an
  *  alloc over the shared memory) + `env.agentAddToWorld(id)`. Same JS closures the
  *  Init Event uses, so JS↔WASM behaviour-Create is bit-identical. */
 const AGENT_CREATE_FUNC_IDX = NUM_IMPORTED_FUNCS + 1; // = 8
@@ -3358,7 +3358,7 @@ function compileFlowNode(ctx: AgentWasmCtx, nodeId: string): void {
       break;
     }
     case 'createAgent': {
-      // Unified spawning — handle = env.agentCreate(x, y, z, radius) (a grow-only
+      // Unified spawning — handle = env.agentCreate(x, y, z, radius) (an
       // alloc host closure over the shared memory, staging the slot at alive=0). The
       // handle is an i32 value output consumed by sibling flow nodes (Add / set-by-id).
       pushValueInputF64(ctx, node, 'x', 0);
@@ -6317,7 +6317,7 @@ function variableInitNum(v: { dataType: string; initialValue?: string }): number
 export async function instantiateAgentWasm(
   bytes: Uint8Array,
   memory: WebAssembly.Memory,
-  /** Unified spawning: the grow-only Create Agent + Add Agent To World host closures
+  /** Unified spawning: the Create Agent + Add Agent To World host closures
    *  (the SAME ones the JS behaviour + the Init Event use, so behaviour-Create is
    *  bit-identical across targets). Default no-ops when the worker doesn't pass them. */
   agentCreate: (x: number, y: number, z: number, radius: number) => number = () => -1,

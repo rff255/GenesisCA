@@ -260,7 +260,7 @@ export type InputParamType = 'bool' | 'integer' | 'float' | 'tag' | 'color';
  *  · `editor`  — the historical shape (and the resolved default when absent): the
  *                graph runs ONCE PER AGENT the brush footprint covers, with that
  *                agent as `self`. It edits the agents it touches — and, since the
- *                `input` ABI carries the grow-only spawn closures + the kill
+ *                `input` ABI carries the spawn closures + the kill
  *                request lane, it may also spawn agents AROUND them or remove
  *                them.
  *  · `spawner` — the graph runs ONCE PER BRUSH APPLICATION with NO self: it

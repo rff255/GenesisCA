@@ -6,6 +6,8 @@
 //     large" are believed;
 //   - a list that is full on the card: what is said, and until when;
 //   - Live, while a formula is half typed: the last good rule goes on, on the same engine;
+//   - an agent that is gone while another one has its place, and so its number: the inspector, Follow
+//     and a later click on the new one;
 //   - leaving the Simulator with "Fuse agents into blobs" on;
 //   - the speed while an experiment sets the board back.
 //
@@ -17,6 +19,7 @@
 import { fork } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { attribute, modelOf } from './search-models.mjs';
 
 const SELF = fileURLToPath(import.meta.url), ROOT = resolve(dirname(SELF), '..');
 
@@ -27,6 +30,7 @@ const WITHOUT = [
   ['src/model/gpuAvailability.ts', 'set(v, gridFits); }', '}', ['auto cells', 'explicit cells', 'explicit agents', 'auto agents', 'worker has no card', 'card lost', 'card back']],
   ['src/simulator/SimulatorView.tsx', 'setGridFitsGpu(tooLargeGrid.current !== gridKey(w, h, d3));', '', ['grid too large']],
   ['src/modeler/vpl/compiler/formulas.ts', 'if (issue) return', 'if (issue && !issue) return', ['half a formula']],
+  ['src/simulator/SimulatorView.tsx', 'noteLostAgentsRef.current(before);', '', ['another agent']],
   ['src/simulator/SimulatorView.tsx', "runtimeFallbackNow.current.delete(String(msg.message));", '', ['a list is full']],
 ];
 const ALWAYS = ['explicit, but not possible'];   // had been right before, too
@@ -194,6 +198,34 @@ if (process.argv[2] === '--run' || process.argv[2] === '--broken') {
     const without = await notice();
     return !said.includes(text + offer) ? `the notice says "${said}"` : !/ → JS⚠$/.test(marked) ? `the label does not say JavaScript: "${marked}"` : /JS|⚠/.test(after) ? `the mark stays: "${after}"`
       : !without.includes(text) || without.includes(offer) ? `for a model that WebAssembly cannot run: "${without}"` : '';
+  });
+  await check('another agent', async () => {
+    // Two agents, and no room for more. The one in the middle dies, and the other makes a new one there: both in one picture.
+    const m = modelOf(g => {
+      const when = (at, a, x) => { const n = g.node('conditional', {}, { condition: [g.node('statement', { operation: '==' }, { x: a, y: x }), 'result'] }); g.wire('flow', at, n, 'check'); return [n, 'then']; };
+      const make = (at, x, who) => { const n = g.node('createAgent', {}, { x, y: 22, radius: 3 }), w = g.node('setAttribute', { attributeId: 'n' }, { value: who, agentId: [n, 'handle'] }), add = g.node('addAgentToWorld', {}, { handle: [n, 'handle'] }); g.wire('flow', at, n, 'do'); g.wire('flow', [n, 'next'], w, 'do'); g.wire('flow', [w, 'next'], add, 'do'); return [add, 'next']; };
+      make(make([g.node('agentInit'), 'do'], 30, 1), 8, 2);
+      const both = g.node('sequence'), who = () => [g.node('getAgentAttribute', { attributeId: 'n' }), 'value'], now = () => [g.node('getGeneration'), 'value'];
+      g.wire('flow', [g.node('behaviourStep'), 'do'], both, 'do');
+      g.wire('flow', when(when([both, 'first'], now(), 0), who(), 1), g.node('killAgent'), 'do');
+      make(when(when([both, 'then'], now(), 1), who(), 2), 30, 7);
+    }, { agentAttributes: [attribute('n', 'integer')], centerBased: { enabled: true, maxAgents: 2, seedCount: 0, seedPattern: 'none', defaultRadius: 3, choices: {}, agentTarget: 'js' } });
+    Object.assign(m.properties, { engine: 'js', useWasm: false, useWebGPU: false });
+    await app.load(m, { asIs: true });
+    await app.mode('Simulator');
+    const middle = () => app.eval(() => { const c = [...document.querySelectorAll('canvas')].map(c => c.getBoundingClientRect()).sort((a, b) => b.width * b.height - a.width * a.height)[0]; return { x: c.x + c.width / 2, y: c.y + c.height / 2, w: 0, h: 0 }; });
+    const inspect = async () => { await app.click(await middle(), { modifiers: 8 }); await app.sleep(400); };
+    const card = () => app.eval(() => [...document.querySelectorAll('[class*=popover]')].find(e => /Agent/.test(e.textContent))?.innerText.replace(/\s+/g, ' ') ?? 'no card');
+    const say = async message => { await app.eval(m => { window.__simWorker.postMessage(m); }, message); await app.sleep(500); };
+    await inspect();
+    const alive = await card();
+    if (/no longer|no card|Loading/.test(alive)) return `at the start: ${alive}`;
+    await app.click('Follow this agent with the camera');
+    await say({ type: 'step', count: 3, activeViewer: '' });
+    const gone = await card(), follows = await app.eval(() => !!document.querySelector('[title^="Following this agent"]'));
+    await inspect();
+    const other = await card();
+    return !/no longer exists/.test(gone) ? `another agent has its number, and the inspector says: ${gone}` : follows ? 'Follow goes on with another agent' : /no longer|no card|Loading/.test(other) || !/7/.test(other) ? `a click on the new one: ${other}` : '';
   });
   await check('half a formula', async () => {
     // Game of Life, with "alive" from a formula: 1 while it is right.

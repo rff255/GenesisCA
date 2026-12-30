@@ -71,6 +71,7 @@ import { compileAgentGraphWebGPUForModel } from '../modeler/vpl/compiler/agentWe
 import { computeAgentWebGPULayout, type AgentWebGPULayout } from '../modeler/vpl/compiler/agentWebgpu/layout';
 import { emitAgentForcePassWGSL } from '../modeler/vpl/compiler/agentWebgpu/forcePass';
 import type { AgentRenderSnapshot } from './engine/agentEngine';
+import { HeldAgents, type HeldAgent } from './heldAgents';
 import type { AgentRenderView, AgentRenderView3D } from './engine/agentWebgpuRuntime';
 import { AGENT_SPRITE_ATLAS_CELL, AGENT_SPRITE_MAX_LAYERS, type AgentSpriteAtlasPayload, type AgentSpriteSlot } from './engine/agentSpriteAtlas';
 import { SpriteRegistry, type DecodedSprite } from './spriteRegistry';
@@ -1657,6 +1658,9 @@ export interface AgentStateResponse {
   type: 'agentState';
   id: number;
   live: boolean;
+  /** Which agent it is, of all that had this id (`heldAgents.ts`). */
+  epoch?: number;
+  world?: number;
   x?: number; y?: number; z?: number; vx?: number; vy?: number; vz?: number;
   radius?: number; lineage?: number; age?: number;
   bondDegree?: number; density?: number;
@@ -3529,6 +3533,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     const s = agentSweepPopover?.id;
     return s != null && !ids.includes(s) ? [...ids, s] : ids;
   }, [agentPopovers, agentSweepPopover]);
+  /** Whose agent is gone while another has its id now. The holders: `inspect <id>`, `edit <id>`,
+   *  `glue <id>` and, for each end, `bond <key> <id>`. The traced agent is the worker's. */
+  const heldAgentsRef = useRef(new HeldAgents());
   const agentInspectIdsRef = useRef<number[]>([]);
   agentInspectIdsRef.current = agentInspectIds;
   /** RULE TRACE (P3) — the ids whose STATE must keep flowing: every open
@@ -4349,6 +4356,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const onBondStateRef = useRef<(r: BondStateValues) => void>(() => {});
   onBondStateRef.current = (r: BondStateValues) => {
     const key = bondKey(r.a, r.b);
+    if (r.live && bondEndsGone(key, r.a, r.b)) r = { a: r.a, b: r.b, live: false };
     if (!bondInspectKeysRef.current.some(k => k.key === key)) return;   // popover already closed
     const wasLive = bondStatesRef.current.get(key)?.live;
     bondStatesRef.current.set(key, r);
@@ -4359,13 +4367,37 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // paused — so a liveness flip forces one.
     if (wasLive !== r.live) scheduleCursorDraw();
   };
+  const bondEndsGone = (key: string, a: number, b: number): boolean => [a, b].some(id => heldAgentsRef.current.isGone(`bond ${key} ${id}`));
+  /** A new picture is in `agentsRef`, `before` was the last one: whoever holds an agent that is
+   *  gone learns it, also when another one has its id already. */
+  const noteLostAgentsRef = useRef<(before: AgentRenderSnapshot | null) => void>(() => {});
+  noteLostAgentsRef.current = before => {
+    const edit = editTargetIdRef.current, glue = agentGlueAnchorRef.current, bonds = bondInspectKeysRef.current;
+    const held: HeldAgent[] = agentInspectIdsRef.current.map(id => ({ holder: `inspect ${id}`, id }));
+    if (edit >= 0) held.push({ holder: `edit ${edit}`, id: edit });
+    if (glue >= 0) held.push({ holder: `glue ${glue}`, id: glue });
+    for (const { key, a, b } of bonds) held.push({ holder: `bond ${key} ${a}`, id: a }, { holder: `bond ${key} ${b}`, id: b });
+    const lost = heldAgentsRef.current.see(held, before, agentsRef.current);
+    if (lost.length === 0) return;
+    if (lost.includes(`edit ${edit}`)) { editTargetIdRef.current = -1; setEditTargetId(-1); }
+    if (lost.includes(`glue ${glue}`)) agentGlueAnchorRef.current = -1;
+    for (const id of agentInspectIdsRef.current) if (lost.includes(`inspect ${id}`)) {
+      agentStatesRef.current.set(id, { type: 'agentState', id, live: false });
+      if (followAgentIdRef.current === id) setFollowAgent(null);
+    }
+    for (const { key, a, b } of bonds) if (bondEndsGone(key, a, b)) bondStatesRef.current.set(key, { a, b, live: false });
+    bumpAgentStateVersion(v => v + 1);
+    bumpBondStateVersion(v => v + 1);
+    scheduleCursorDraw();
+  };
   // Reassigned each render; the message dispatch calls it when an `agentState`
   // response arrives. Declared as a ref so the dispatch closure stays stable.
   const onAgentStateRef = useRef<(r: AgentStateResponse) => void>(() => {});
   onAgentStateRef.current = (r: AgentStateResponse) => {
     // Cache by id for whichever popovers are open (pinned or the sweep).
     if (agentInspectIdsRef.current.includes(r.id)) {
-      agentStatesRef.current.set(r.id, r);
+      const other = r.live && heldAgentsRef.current.isOther(`inspect ${r.id}`, r.epoch ?? 0, r.world ?? 0);
+      agentStatesRef.current.set(r.id, other ? { type: 'agentState', id: r.id, live: false } : r);
       bumpAgentStateVersion(v => v + 1);
     }
     // Edit brush (Single scope): prefill the panel VALUES from the picked agent's
@@ -5515,7 +5547,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     if (snap) {
       const followId = followAgentIdRef.current;
       for (const id of agentInspectIdsRef.current) {
-        if (id < 0 || id >= hw || !aal![id]) continue;
+        if (id < 0 || id >= hw || !aal![id] || heldAgentsRef.current.isGone(`inspect ${id}`)) continue;
         const cx = ox + ax![id]! * scale, cy = oy + ay![id]! * scale;
         const rad = Math.max(2, ar![id]! * scale) + 3;
         hlCtx.beginPath(); hlCtx.arc(cx, cy, rad, 0, Math.PI * 2);
@@ -6684,7 +6716,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
             rings.push({ x: snap.x[id]!, y: snap.y[id]!, z: hasZ ? snap.z[id]! : 0, radius: snap.radius[id]! });
           };
           // Every open agent inspector (pinned + the transient sweep).
-          for (const id of agentInspectIdsRef.current) pushRing(id);
+          for (const id of agentInspectIdsRef.current) if (!heldAgentsRef.current.isGone(`inspect ${id}`)) pushRing(id);
           // The single-scope Edit target, under EXACTLY the condition its 2D
           // dashed highlight and its vision cone use (see drawCursorLayer), so
           // the ring appears/disappears with them instead of lingering after a
@@ -7388,7 +7420,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
           const set = new Set<number>();
           // Open inspectors (pinned + the transient sweep) — independent of the
           // brush mode, like the inspector itself.
-          for (const id of agentInspectIdsRef.current) if (id >= 0) set.add(id);
+          for (const id of agentInspectIdsRef.current) if (id >= 0 && !heldAgentsRef.current.isGone(`inspect ${id}`)) set.add(id);
           // The EDIT target only counts while the Edit brush is actually active
           // — exactly the condition its dashed highlight uses (see
           // drawCursorLayer), so the cone and the highlight appear/disappear
@@ -7901,7 +7933,9 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       // radius / alive / colours) for drawAgents + nearest-agent picking. Sent
       // every frame for an agent model; absent for a lattice-only model.
       if (msg.agents !== undefined) {
+        const before = agentsRef.current;
         agentsRef.current = msg.agents as AgentRenderSnapshot | null;
+        noteLostAgentsRef.current(before);
         // An agents snapshot that arrived AFTER the UI-sync ON post is what makes
         // the 3D frame mode safe to enter (it reflects the current generation).
         agentFrameAwaitingSnapshotRef.current = false;
@@ -12240,6 +12274,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   const openBondInspector = useCallback((a: number, b: number, clientX: number, clientY: number) => {
     const lo = Math.min(a, b), hi = Math.max(a, b);
     const key = bondKey(lo, hi);
+    for (const id of [lo, hi]) heldAgentsRef.current.forget(`bond ${key} ${id}`);
     setBondPopovers(prev => (prev.some(p => bondKey(p.a, p.b) === key)
       ? prev
       : [...prev, { a: lo, b: hi, x: clientX, y: clientY }]));
@@ -12451,6 +12486,12 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
     // The ref is set SYNCHRONOUSLY, not just mirrored at render: a fast click
     // fires mousedown+mouseup within one frame, so commitAgentSweep would read
     // a not-yet-rendered null and silently pin nothing.
+    if (heldAgentsRef.current.isGone(`inspect ${id}`)) {
+      // A pinned inspector still says that the agent before this one is gone. It would hide the new one.
+      heldAgentsRef.current.forget(`inspect ${id}`);
+      agentStatesRef.current.delete(id);
+      setAgentPopovers(prev => prev.filter(q => q.id !== id));
+    }
     const p = { id, x: clientX, y: clientY };
     agentSweepPopoverRef.current = p;
     setAgentSweepPopover(p);

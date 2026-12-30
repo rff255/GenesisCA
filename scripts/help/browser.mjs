@@ -18,7 +18,7 @@ export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** Starts the browser. The graphics card is not used: WebGL is computed on the CPU and
  *  WebGPU is off, so a capture never disturbs what else runs on the card. `card`: it is used,
- *  only by verify-app-card.mjs. */
+ *  only by verify-app-card.mjs; 'cpu': WebGPU is there, computed on the CPU. */
 export async function startBrowser({ width = 1440, height = 900, scale = 1, card = false } = {}) {
   const exe = PLACES.find(p => p && existsSync(p));
   if (!exe) throw new Error('No Chrome or Edge found. Set HELP_BROWSER to the path of one.');
@@ -26,7 +26,7 @@ export async function startBrowser({ width = 1440, height = 900, scale = 1, card
   const child = spawn(exe, [
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--mute-audio',
-    ...(card ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] : ['--disable-gpu', '--enable-unsafe-swiftshader']),
+    ...(card === 'cpu' ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : card ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] : ['--disable-gpu', '--enable-unsafe-swiftshader']),
     '--hide-scrollbars', '--force-color-profile=srgb',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--disable-backgrounding-occluded-windows', 'about:blank',

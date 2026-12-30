@@ -40,7 +40,7 @@ import { normalizeFieldGates, ALL_FIELD_GATES_ON, motionModeCode, type AgentFiel
 // Properties compatibility readout so the engine and the explanation agree.
 import { residencyModelBlockers } from '../../model/agentResidency';
 import {
-  createAgentStore, seedAgents, clearAgents, allocAgentSlot, initAgentSlot, freeAgentSlot, freeStagedSlot,
+  createAgentStore, seedAgents, clearAgents, allocAgentSlot, initAgentSlot, freeAgentSlot, freeStagedSlot, makeAgentBirths,
   snapshotAgentsForRender, advanceAgentSprites, serializeAgentStore, deserializeAgentStore, buildSpatialHash,
   buildAgentOctree,
   resolvePositionalCollisions,
@@ -61,7 +61,7 @@ import { buildAgentAbiArgs, findsNearby, type AgentAbiShape, type AgentAbiRuntim
 import { AGENT_GPU_ARRAY_CAP, computeAgentWebGPULayout, type AgentWebGPULayout } from '../../modeler/vpl/compiler/agentWebgpu/layout';
 import {
   createAgentWebGPURuntime, destroyAgentWebGPURuntime, uploadAgentSoA, uploadAgentHash,
-  uploadAgentControl, uploadAgentForceControl, dispatchAgentStep, readbackAgentPlaces, readbackAgentStep, uploadAgentSpawnCursor, resetAgentStopFlag,
+  uploadAgentControl, uploadAgentForceControl, dispatchAgentStep, readbackAgentPlaces, readbackAgentStep, uploadAgentSpawnPlaces, resetAgentStopFlag,
   uploadAgentGeneration, uploadAgentChargeTree, uploadAgentSprings,
   uploadAgentField, readbackAgentField,
   primeAgentFieldFromGrid, foldAgentFieldToGrid,
@@ -1205,29 +1205,14 @@ let agentBehaviourFn: Function | null = null;
 let agentInitFn: Function | null = null;
 /** GLOBAL Population Periodic Events — one compiled fn per `agentPeriodic` root
  *  with its resolved cadence. They take the AGENT INIT ABI ('init' kind), so they
- *  are called through `buildAgentInitArgs` with the SAME grow-only spawn closures
+ *  are called through `buildAgentInitArgs` with the SAME spawn closures
  *  the behaviour graph uses. JS-on-CPU on every agent target. */
 let agentPeriodicFns: Array<{ period: number; phase: number; fn: Function }> = [];
-/** Unified spawning ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the STABLE grow-only Create Agent + Add Agent To World host
- *  closures for the BEHAVIOUR graph (mid-step spawning, the same idiom as the Init
- *  Event). They're module-level (not per-step) so the WASM `env.agentCreate` /
- *  `env.agentAddToWorld` imports ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â bound ONCE at instantiate ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â share the EXACT same
- *  logic as the JS behaviour ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ bit-identical. GROW-ONLY: a mid-step Create appends
- *  at highWater (never reuses a free-list hole ahead of the loop cursor), so a
- *  newborn is beyond the fixed loop bound ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ configured this step, behaves next step.
- *  `runAgentStep` clears the per-step created list at the top + leak-sweeps it after. */
-const spawnCreatedSet = new Set<number>();
-const spawnCreatedList: number[] = [];
-let createRefused = false;
-const agentBehaviourCreate = (bx: number, by: number, bz: number, br: number): number => {
-  const s = agentStore; if (!s) return -1;
-  if (s.highWater >= s.maxAgents) { createRefused = true; return -1; }   // overflow ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ -1; downstream Set/Add no-op
-  const id = s.highWater++;
-  initAgentSlot(s, id, bx, by, bz || 0, br || cbNum(centerBasedConfig!, 'defaultRadius'), id);
-  s.alive[id] = 0;                             // STAGE (un-committed until Add To World)
-  spawnCreatedSet.add(id); spawnCreatedList.push(id);
-  return id;
-};
+/** Create Agent and Add Agent To World of the Behavior Step and the periodic events
+ *  (`makeAgentBirths` says which place a newborn gets and when it comes alive). At module level, as
+ *  the WASM imports `env.agentCreate` / `env.agentAddToWorld` are bound once: JS and WASM call the
+ *  same functions. */
+const births = makeAgentBirths(() => agentStore, () => cbNum(centerBasedConfig!, 'defaultRadius'));
 /** What a rule could not do for want of room is said ONCE for each start of the world, as it
  *  would be said in every generation. A new world, Reset, a loaded board and "clear all agents"
  *  forget it. The message has no numbers that change, so the same thing is the same text. */
@@ -1242,27 +1227,14 @@ function tellFull(message: string, setting: AgentLimit): void {
 const answerFull = (message: string): void => self.postMessage({ type: 'agentOverflow', message, setting: 'maxAgents' satisfies AgentLimit, byHand: true });
 const count = (n: number): string => n.toLocaleString('en-US');
 const fullText = (s: AgentStore): string => `There is room for ${count(s.maxAgents)} agents, and all of it is used. No new agents are made while it is full.`;
-/** Create Agent in a step, a periodic event or the brush never takes the place of an agent that is
- *  gone. Division, the init event and paste do. */
-function noRoomText(s: AgentStore): string {
-  return s.liveCount >= s.maxAgents ? fullText(s)
-    : `All ${count(s.maxAgents)} places for agents were used, also by agents that are gone now. Create Agent takes a new place each time, so it makes no more agents until a Reset.`;
-}
 const leftOutText = (s: AgentStore, n: number, what: string): string =>
   `There is room for ${count(s.maxAgents)} agents, and all of it is used. ${n === 1 ? '1 agent was' : `${count(n)} agents were`} not ${what}.`;
 const queueText = (s: AgentStore, who: string): string =>
   `The bonds of an agent can change ${s.bondReqSlots === 2 ? 'once' : `${s.bondReqSlots - 1} times`} in one step, and ${who} asked for more. The rest is left out.`;
 /** After the rules of a step or an event ran: did Create Agent find no place? */
 function tellIfRefused(s: AgentStore): void {
-  if (createRefused) tellFull(noRoomText(s), 'maxAgents');
-  createRefused = false;
+  if (births.refused()) tellFull(fullText(s), 'maxAgents');
 }
-const agentBehaviourAddToWorld = (id: number): void => {
-  const s = agentStore; if (!s) return;
-  // Only commit ids THIS step's Create Agent staged (an arbitrary wired id must not
-  // ghost-commit a dead/uninitialised slot). Idempotent on already-live ids.
-  if (spawnCreatedSet.has(id) && !s.alive[id]) { s.alive[id] = 1; s.liveCount++; }
-};
 /** The current-step spatial hash, built BEFORE the behaviour fn so Get Nearby
  *  Agents can query it, then reused by the force pass. Null for a tiny world. */
 let currentAgentHash: SpatialHash | null = null;
@@ -1606,7 +1578,7 @@ function initAgents(): void {
   // The per-step hash references the OLD store's scratch arrays ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â never hand it
   // to a colour pass built over the fresh store (stale ids up to the old maxAgents).
   currentAgentHash = null;
-  toldFull.clear(); createRefused = false;
+  toldFull.clear(); births.refused();
   if (!agentsEnabled || !centerBasedConfig) { agentStore = null; agentBehaviourWasmFn = null; agentForcePassWasmFn = null; return; }
   // AW-MEM (PR6a/PR6b-1): back the store on a WebAssembly.Memory (views at baked
   // offsets) when the agent target is 'wasm' (so the WASM behaviour loop reads/
@@ -1778,7 +1750,7 @@ function instantiateAgentWasmIfNeeded(): void {
   const mem = store.memory;
   void (async () => {
     try {
-      const inst = await instantiateAgentWasm(bytes, mem, agentBehaviourCreate, agentBehaviourAddToWorld);
+      const inst = await instantiateAgentWasm(bytes, mem, births.create, births.add);
       // Guard against a re-init that swapped the store out from under us.
       if (agentStore === store && agentTarget === 'wasm') {
         agentBehaviourWasmFn = inst.behaviour;
@@ -2150,7 +2122,7 @@ function runDivisionEvent(events: Array<{ mother: number; a: number; b: number; 
     // shows what the division rule read. Daughter B is a brand-new slot the user
     // never selected, and tracing both would post two conflicting traces of one
     // root in the same generation.
-    if (traceAgentTarget !== null && ev.a === traceAgentTarget && traceFns.has(TRACE_ROOT_AGENT_DIVISION)) {
+    if (isTracedAgent(s, ev.a) && traceFns.has(TRACE_ROOT_AGENT_DIVISION)) {
       traceRootSync(TRACE_ROOT_AGENT_DIVISION, buildDivisionArgs(s, ev.a, 0, ev.axisX, ev.axisY, ev.b, nearby), ev.a, { kind: 'agent', id: ev.a });
     }
     try {
@@ -2226,50 +2198,6 @@ function buildAgentSpawnerArgs(
 }
 
 /**
- * The BRUSH-LOCAL spawn closures — the grow-only Create Agent / Add Agent To
- * World pair an input-mapping graph (either kind) gets, plus the leak sweep.
- *
- * GROW-ONLY, exactly like the behaviour graph's pair: a Create appends at
- * `highWater` rather than reusing a free-list hole, so a slot freed by a Kill
- * EARLIER IN THE SAME BRUSH APPLICATION can never be handed straight back out —
- * which would let a graph configure a slot it just destroyed. `sweep()` frees any
- * handle that was Created but never Added (the Init Event's rule).
- */
-function makeBrushSpawnClosures(s: AgentStore) {
-  const created: number[] = [];
-  const createdSet = new Set<number>();
-  let overflowed = false;
-  const agentCreate = (x: number, y: number, z: number, radius: number): number => {
-    if (s.highWater >= s.maxAgents) { overflowed = true; return -1; }
-    const id = s.highWater++;
-    initAgentSlot(s, id, x, y, z || 0, radius || cbNum(centerBasedConfig!, 'defaultRadius'), id);
-    s.alive[id] = 0;                       // STAGE — un-committed until Add To World
-    created.push(id); createdSet.add(id);
-    return id;
-  };
-  const agentAddToWorld = (id: number): void => {
-    // Only commit ids THIS application staged (an arbitrary wired id must never
-    // ghost-commit a dead / uninitialised slot).
-    if (createdSet.has(id) && !s.alive[id]) { s.alive[id] = 1; s.liveCount++; }
-  };
-  const sweep = (): boolean => {
-    for (const id of created) if (!s.alive[id]) freeStagedSlot(s, id);
-    // xNext must track a Set Agent Position override or the first integration
-    // step undoes it (the Init Event's post-pass, same reason).
-    const is3d = s.worldDepth > 1;
-    for (const id of created) {
-      if (!s.alive[id]) continue;
-      s.xNext[id] = s.x[id]!; s.yNext[id] = s.y[id]!;
-      if (is3d) s.zNext[id] = s.z[id]!;
-    }
-    created.length = 0; createdSet.clear();
-    const o = overflowed; overflowed = false;
-    return o;
-  };
-  return { agentCreate, agentAddToWorld, sweep };
-}
-
-/**
  * DRAIN the kill requests an input-mapping graph raised, IMMEDIATELY.
  *
  * THE SEMANTICS, chosen deliberately: a paint is a USER GESTURE between
@@ -2286,7 +2214,7 @@ function makeBrushSpawnClosures(s: AgentStore) {
 /** One-shot capacity notice for a brush-driven spawn (the Init Event's message,
  *  reworded for the gesture that caused it). */
 function postAgentOverflow(): void {
-  if (agentStore) answerFull(noRoomText(agentStore));
+  if (agentStore) answerFull(fullText(agentStore));
 }
 
 function drainBrushKillRequests(s: AgentStore): number {
@@ -2329,7 +2257,7 @@ function runAgentInputMapping(mappingId: string, ids: number[], values: number[]
   // neither must change the set the user's stroke selected — a newborn appended
   // mid-loop would otherwise be painted by the same stroke that made it.
   const targets = ids.filter(id => id >= 0 && id < s.highWater && s.alive[id]);
-  const { agentCreate, agentAddToWorld, sweep } = makeBrushSpawnClosures(s);
+  births.begin();
   if (im.nearby === 'hash' && targets.length > 0) indexAgentsNow(s);
   for (const id of targets) {
     // A target killed by an EARLIER agent in this same stroke is skipped (the
@@ -2339,28 +2267,30 @@ function runAgentInputMapping(mappingId: string, ids: number[], values: number[]
     // RULE TRACE — an agent paint that hits the traced agent runs its Input
     // Mapping graph on it: trace that root with the STROKE's channel payload,
     // BEFORE the real call rewrites the agent (the cell `inputColor` rule).
-    if (traceAgentTarget === id && !traceCodesStale) {
+    if (isTracedAgent(s, id) && !traceCodesStale) {
       const imKey = traceAgentInputMappingKey(mappingId);
       if (traceFns.has(imKey)) {
-        traceRootSync(imKey, [...values, ...buildAgentInputArgs(s, id, agentCreate, agentAddToWorld, im.nearby)], id, { kind: 'agent', id });
+        traceRootSync(imKey, [...values, ...buildAgentInputArgs(s, id, births.create, births.add, im.nearby)], id, { kind: 'agent', id });
       }
     }
     try {
-      im.fn(...values, ...buildAgentInputArgs(s, id, agentCreate, agentAddToWorld, im.nearby));
+      im.fn(...values, ...buildAgentInputArgs(s, id, births.create, births.add, im.nearby));
     } catch (e) {
-      sweep();
+      births.arrive(); births.sweep(); births.refused();
       agentInputMappingFns = agentInputMappingFns.filter(f => f !== im);
       self.postMessage({ type: 'error', message: `[agents] input mapping "${mappingId}" failed (disabled until recompile): ` + ((e as Error)?.message || e) });
       return;
     }
+    births.arrive();   // the next painted agent sees them, as it sees those in new places
   }
-  if (sweep()) postAgentOverflow();
+  births.sweep();
+  if (births.refused()) postAgentOverflow();
   drainBrushKillRequests(s);
 }
 
 /** Run a SPAWNER-kind Agent Input Mapping once per brush application. No self —
  *  the graph gets the brush's world position + radius and creates the agents
- *  itself. Same grow-only closures + leak sweep + immediate kill drain as the
+ *  itself. Same `births` + leak sweep + immediate kill drain as the
  *  editor kind. */
 function runAgentSpawnerBrush(
   mappingId: string,
@@ -2381,28 +2311,28 @@ function runAgentSpawnerBrush(
     self.postMessage({ type: 'error', message: `[agents] spawner mapping "${mappingId}" skipped: payload carries ${values.length} channel value(s) but the compiled graph declares ${im.channels} (stale compile - recompile to fix).` });
     return;
   }
-  const { agentCreate, agentAddToWorld, sweep } = makeBrushSpawnClosures(s);
-  let overflow = false;
+  births.begin();
   for (const p of points) {
     // `seedBase` is highWater at the START of THIS application, so the graph can
     // number the agents it is about to create (the Init Event's semantics).
     const seedBase = s.highWater;
     try {
       im.fn(...values, ...buildAgentSpawnerArgs(
-        s, agentCreate, agentAddToWorld, seedBase,
+        s, births.create, births.add, seedBase,
         p.x, p.y, p.z ?? 0, radius,
       ));
     } catch (e) {
-      sweep();
+      births.arrive(); births.sweep(); births.refused();
       agentInputMappingFns = agentInputMappingFns.filter(f => f !== im);
       self.postMessage({ type: 'error', message: `[agents] spawner mapping "${mappingId}" failed (disabled until recompile): ` + ((e as Error)?.message || e) });
       return;
     }
+    births.arrive();
     // Sweep PER APPLICATION so a leaked handle cannot survive into the next
     // point's `seedBase` and be double-counted.
-    if (sweep()) overflow = true;
+    births.sweep();
   }
-  if (overflow) postAgentOverflow();
+  if (births.refused()) postAgentOverflow();
   drainBrushKillRequests(s);
 }
 
@@ -2419,7 +2349,7 @@ function runAgentSpawnerBrush(
  *  unified-spawn host closures (Create Agent + Add Agent To World in the Behaviour
  *  graph, mid-step). They default to safe NO-OPS (create ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ -1, add ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ no-op) for the
  *  colour-pass + arity-assert call sites, which never spawn; `runAgentStep` passes
- *  the real grow-only closures. */
+ *  the real `births`. */
 function buildAgentLoopArgs(
   s: AgentStore, viewerOverride?: string,
   agentCreate: (x: number, y: number, z: number, radius: number) => number = () => -1,
@@ -2663,13 +2593,8 @@ function runAgentStep(): void {
   // into the reserved in-memory views (S10) when it fits the layout's reserve;
   // the hash DIMENSIONS ride the call args. If the hash overflows the reserve
   // (the fits-check), we fall back to JS for this step (never silently wrong).
-  // Unified spawning ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â RESET the per-step created-slot tracking. The grow-only
-  // Create Agent + Add Agent To World closures (module-level `agentBehaviourCreate` /
-  // `agentBehaviourAddToWorld`) are STABLE (so the WASM `env.agentCreate`/`env.agentAddToWorld`
-  // imports, bound once at instantiate, share the SAME logic as the JS behaviour ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢
-  // bit-identical). They read `agentStore` + this per-step list.
-  spawnCreatedList.length = 0; spawnCreatedSet.clear();
-  const runBehaviourJs = () => agentBehaviourFn!(...buildAgentLoopArgs(s, undefined, agentBehaviourCreate, agentBehaviourAddToWorld));
+  births.begin();
+  const runBehaviourJs = () => agentBehaviourFn!(...buildAgentLoopArgs(s, undefined, births.create, births.add));
 
   let ranWasm = false;
   // W1 ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â force-pass eligibility + the hash dims it reuses. The WASM force pass can
@@ -2729,17 +2654,8 @@ function runAgentStep(): void {
     }
   }
 
-  // Unified spawning leak-sweep ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â free any Create Agent whose handle was never Added
-  // (still staged at alive=0). freeStagedSlot pushes it to the free-list, where the
-  // structural phase (division) or the next Reset reclaims it. The common
-  // Create ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ configure ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ Add sequence stages nothing, so this is usually a no-op.
   tellIfRefused(s);
-  for (const id of spawnCreatedList) {
-    if (!s.alive[id]) { freeStagedSlot(s, id); continue; }
-    // The force pass does not visit a new agent, so the position commit below would
-    // put back the place it was created at: a Set Agent Position by its handle counts.
-    s.xNext[id] = s.x[id]!; s.yNext[id] = s.y[id]!; s.zNext[id] = s.z[id]!;
-  }
+  births.sweep();
 
   // Sync update mode: swap the double-buffered attrs in, so the values the
   // behaviour just wrote become the live (read) buffer for the structural phase,
@@ -3226,6 +3142,9 @@ function runAgentStep(): void {
     const extra = layoutIters - 1;
     for (let i = 0; i < hw; i++) if (alive[i]) s.age[i] = s.age[i]! - extra;
   }
+  // The rule and the forces are over: the newborns in used places come alive, and from here on
+  // they take part as those in new places do.
+  births.arrive();
 
   // HARD positional collision (Collision capability = 'positional'): a rigid,
   // no-overlap position-projection constraint on the just-committed positions ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â
@@ -3850,10 +3769,8 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
   // structural-request runs (divide/bond/kill) into the engine's CPU arrays so the
   // structural phase below applies them, and the packed colours into `s.colors`.
   try {
-    // Unified spawning: seed the atomic spawn cursor to the pre-step highWater so
-    // createAgent bump-allocates newborns beyond the live range (the GPU analogue
-    // of the grow-only `_agentCreate`). readbackAgentStep reconciles them below.
-    if (rt.usesSpawn) uploadAgentSpawnCursor(rt, hw);
+    // Where Create Agent can put newborns; readbackAgentStep takes them in below.
+    if (rt.usesSpawn) uploadAgentSpawnPlaces(rt, s);
     // L2 — Get Generation. The per-gen path has a CPU touch point per generation,
     // so the host value is simply written before each dispatch.
     if (rt.usesGeneration) uploadAgentGeneration(rt, generation);
@@ -3880,7 +3797,7 @@ async function runAgentStepWebGPUInner(gpuFieldBridge?: GpuFieldBridge | null): 
     const rb = await readbackAgentStep(rt, s, gpuMotionMode !== 0);   // x/y (from xNext/yNext) + vx/vy/radius/density/age + attrsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢attrWrite + requests + colours + spawn reconcile + stop
     // Nothing of this generation was used yet: the caller computes it in JavaScript instead.
     if (rb.listFull) { goOnWithoutCard(); return false; }
-    if (rb.spawnOverflow) tellFull(noRoomText(s), 'maxAgents');
+    if (rb.spawnOverflow) tellFull(fullText(s), 'maxAgents');
     // Merge the GPU Stop Event into the shared stopFlag (first-match); drainAgentStop
     // in the batch loop reads stopFlag[0] BEFORE the cell step resets it.
     if (rb.agentStop !== 0 && (stopFlag[0] ?? 0) === 0) stopFlag[0] = rb.agentStop;
@@ -6668,9 +6585,8 @@ function runGridPeriodicEvents(): boolean {
  *
  *  Selfless, once-per-firing — the Agent Init Event's shape, compiled against the
  *  SAME 'init' ABI kind and called through the SAME `buildAgentInitArgs`. Spawning
- *  reuses the module-level GROW-ONLY closures the behaviour graph uses (never a
- *  fork), so a Create appends at `highWater` and can never hand back a free-list
- *  hole; a Created-but-never-Added slot is leak-swept exactly as elsewhere.
+ *  reuses the `births` the behaviour graph uses (never a fork); a
+ *  Created-but-never-Added slot is leak-swept exactly as elsewhere.
  *
  *  Because this runs at the TOP of the generation, a newborn is already inside
  *  `runAgentStep`'s loop bound — so it behaves and integrates THIS generation,
@@ -6687,24 +6603,23 @@ function runAgentPeriodicEvents(): boolean {
   // RULE TRACE — the agent sibling of the grid periodic trace (see above). The
   // spawn closures the trace passes are the sandbox's recording stubs, so a
   // traced Create Agent records a request and spawns nothing (I2).
-  traceDuePeriodicRoots('agent', () => buildAgentInitArgs(s, agentBehaviourCreate, agentBehaviourAddToWorld, s.highWater));
+  traceDuePeriodicRoots('agent', () => buildAgentInitArgs(s, births.create, births.add, s.highWater));
   let ran = false;
   for (const p of agentPeriodicFns) {
     if (generation % p.period !== p.phase) continue;
-    if (!ran) { spawnCreatedList.length = 0; spawnCreatedSet.clear(); }
+    if (!ran) births.begin();
     ran = true;
     const seedBase = s.highWater;   // the seedIndexBase value-out, per firing
     try {
       (p.fn as (...a: unknown[]) => void)(
-        ...buildAgentInitArgs(s, agentBehaviourCreate, agentBehaviourAddToWorld, seedBase));
+        ...buildAgentInitArgs(s, births.create, births.add, seedBase));
     } catch (e) {
       self.postMessage({ type: 'error', message: '[agents] periodic event failed: ' + ((e instanceof Error) ? e.message : String(e)) });
     }
+    births.arrive();   // the next event and the step see them
   }
   if (!ran) return false;
-  // Leak sweep: free any Created-but-not-Added slot (still staged at alive=0).
-  for (const id of spawnCreatedList) if (!s.alive[id]) freeStagedSlot(s, id);
-  spawnCreatedList.length = 0; spawnCreatedSet.clear();
+  births.sweep();
   // A Set Agent Position on a fresh handle must survive the first integration —
   // sync xNext from x for every live agent (the Agent Init Event's own tail).
   const is3dWorld = s.worldDepth > 1;
@@ -7413,6 +7328,7 @@ function sendColors(): void {
       agentsPayload.alive.buffer, agentsPayload.colors.buffer,
       agentsPayload.bonds.buffer,
     );
+    if (agentsPayload.epoch.length > 0) agentTransfers.push(agentsPayload.epoch.buffer);
     // vx/vy ship only for sprite models (P2 slim — the orientToVelocity heading
     // is their sole consumer); the length-0 placeholders SHARE one buffer, so
     // transferring them unconditionally would list a duplicate ArrayBuffer.
@@ -7433,7 +7349,7 @@ function sendColors(): void {
       agentBatchPresented = false;
     } else {
     // Empty store ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â still tell the main thread so it clears any stale agents.
-    agentsPayload = { highWater: 0, liveCount: 0, x: new Float32Array(0), y: new Float32Array(0), z: new Float32Array(0), vx: new Float32Array(0), vy: new Float32Array(0), vz: new Float32Array(0), radius: new Float32Array(0), alive: new Uint8Array(0), colors: new Uint8ClampedArray(0), bonds: new Int32Array(0), spriteIds: new Int32Array(0), spriteFrames: new Float32Array(0), spriteRotations: new Float32Array(0), spriteScales: new Float32Array(0) };
+    agentsPayload = { highWater: 0, liveCount: 0, x: new Float32Array(0), y: new Float32Array(0), z: new Float32Array(0), vx: new Float32Array(0), vy: new Float32Array(0), vz: new Float32Array(0), radius: new Float32Array(0), alive: new Uint8Array(0), epoch: new Int32Array(0), world: 0, colors: new Uint8ClampedArray(0), bonds: new Int32Array(0), spriteIds: new Int32Array(0), spriteFrames: new Float32Array(0), spriteRotations: new Float32Array(0), spriteScales: new Float32Array(0) };
     }
   }
 
@@ -7608,6 +7524,15 @@ async function postStateCounts(): Promise<void> {
  *  each drives its own graph's roots. */
 let traceCellTarget: number | null = null;
 let traceAgentTarget: number | null = null;
+/** Which agent that is, of all that had this id: the `epoch` of its place, in this `world`. */
+let traceAgentEpoch = 0, traceAgentWorld = -1;
+/** Is it this agent, and still the one that was chosen? In another world (Reset, a loaded board) the
+ *  id means the agent that has it there. */
+function isTracedAgent(s: AgentStore, id: number): boolean {
+  if (traceAgentTarget !== id) return false;
+  if (traceAgentWorld !== s.world) { traceAgentWorld = s.world; traceAgentEpoch = s.epoch[id]!; }
+  return s.epoch[id] === traceAgentEpoch;
+}
 /** True while anything is traced — the one test every hook opens with. */
 function traceArmed(): boolean { return traceCellTarget !== null || traceAgentTarget !== null; }
 
@@ -7794,7 +7719,7 @@ function traceAgentId(): number | null {
   if (id === null) return null;
   const s = agentStore;
   if (!s) { loseTraceTarget('agent', 'the model no longer has agents'); return null; }
-  if (id < 0 || id >= s.highWater || !s.alive[id]) {
+  if (id < 0 || id >= s.highWater || !s.alive[id] || !isTracedAgent(s, id)) {
     loseTraceTarget('agent', `the traced agent (#${id}) is no longer alive`);
     return null;
   }
@@ -8058,7 +7983,7 @@ function foretellEvents(): Record<string, unknown> | 'unknown' | null {
   if (useWebGPU && !indicatorsPulled && ruleUse.eventIndicators.some(id => ruleUse.cellWrites.includes(id))) return 'unknown';   // the card has them
   let attrs: Record<string, unknown> = cachedModelAttrs;
   for (const e of traced) {
-    const args = e.side === 'cell' ? buildLoopArgs() : buildAgentInitArgs(s!, agentBehaviourCreate, agentBehaviourAddToWorld, s!.highWater);
+    const args = e.side === 'cell' ? buildLoopArgs() : buildAgentInitArgs(s!, births.create, births.add, s!.highWater);
     const r = runTrace({ fn: e.fn, args: args.map(a => (a === cachedModelAttrs ? attrs : a)), paramNames: e.paramNames, generation, maxEvents: TRACE_MAX_EVENTS });
     if (r.error !== undefined || r.asks || r.writes.some(w => w.param !== '_stopFlag')) return 'unknown';
     attrs = r.modelAttrs ?? attrs;
@@ -8170,7 +8095,7 @@ function traceBeforeGenerationSync(traceable: boolean): boolean {
 /** Does the traced element have the tag, and one of these values in it? */
 function tracedIsIn({ agents, attributeId, options }: TraceStateBreak): boolean {
   const i = agents ? traceAgentTarget : traceCellTarget, s = agentStore;
-  if (i === null || (agents && !s?.alive[i])) return false;
+  if (i === null || (agents && !(s?.alive[i] && isTracedAgent(s, i)))) return false;
   const list = agents ? agentAttrs : cellAttrs, values = agents ? s!.attrRead : readAttrs;
   const owners = subAttrInfo(list.find(a => a.id === attributeId) as unknown as Attribute | undefined, { attributes: list as unknown as Attribute[] })?.owners ?? [];
   const value = values[attributeId]?.[i];
@@ -8402,7 +8327,10 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       const cell = list.find(t => t.kind === 'cell');
       const agent = list.find(t => t.kind === 'agent');
       traceCellTarget = cell ? (cell as { idx: number }).idx : null;
-      traceAgentTarget = agent ? (agent as { id: number }).id : null;
+      const chosen = agent ? (agent as { id: number }).id : null;
+      if (chosen !== traceAgentTarget) traceAgentWorld = -1;   // sent again with new codes, it is still the same
+      traceAgentTarget = chosen;
+      if (agentStore && chosen !== null) isTracedAgent(agentStore, chosen);
       if (msg.codes) installTraceCodes(msg.codes);
       if (msg.breakpoints) traceBreakIds = new Set(msg.breakpoints);
       if (msg.states) traceBreakStates = msg.states;
@@ -9439,7 +9367,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         if (agentsEnabled && agentStore && traceFns.has(TRACE_ROOT_AGENT_INIT)) {
           traceRootSync(
             TRACE_ROOT_AGENT_INIT,
-            buildAgentInitArgs(agentStore, agentBehaviourCreate, agentBehaviourAddToWorld, agentStore.highWater),
+            buildAgentInitArgs(agentStore, births.create, births.add, agentStore.highWater),
             undefined, traceGlobalTarget(),
           );
         }
@@ -10566,7 +10494,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
     case 'spawnAgentsBrush': {
       // The SPAWNER twin of `paintAgentsColor`: no agent list — the graph gets
       // the brush's world position + radius once per application and creates the
-      // agents itself, through the same grow-only closures the Agent Init Event
+      // agents itself, through the same `births` the Behavior Step
       // uses. Same tail (recolour + ship) as every other agent mutation.
       activeViewer = msg.activeViewer; syncActiveViewerToMemory();
       if (agentStore) {
@@ -10743,7 +10671,7 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
         }
       }
       self.postMessage({
-        type: 'agentState', id, live: true,
+        type: 'agentState', id, live: true, epoch: s.epoch[id]!, world: s.world,
         x: s.x[id]!, y: s.y[id]!, z: s.worldDepth > 1 ? s.z[id]! : undefined,
         vx: s.vx[id]!, vy: s.vy[id]!, vz: s.worldDepth > 1 ? s.vz[id]! : undefined,
         radius: s.radius[id]!, lineage: s.lineage[id]!,

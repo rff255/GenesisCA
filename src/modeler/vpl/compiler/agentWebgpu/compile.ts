@@ -87,7 +87,7 @@ import { colorScaleHasAlpha, readColorScaleStops, type ColorScaleStop } from '..
 import { viewCosHalf } from '../../nodes/GetAgentsInViewNode';
 import { hemifieldArraysUsed, HEMIFIELD_LEFT_ARRAY, HEMIFIELD_RIGHT_ARRAY } from '../../nodes/SenseHemifieldNode';
 import { resolveKeyLabels, resolveAxes, isMultiAxisTable } from '../variegation';
-import { AGENT_GPU_ARRAY_CAP, computeAgentWebGPULayout, type AgentWebGPULayout } from './layout';
+import { AGENT_GPU_ARRAY_CAP, SPAWN_FREE_AT, computeAgentWebGPULayout, type AgentWebGPULayout } from './layout';
 import { resolveMaxBonds, usesEngineSprings, usesGlobalCharge } from '../../../../model/centerBased';
 import { agentOctreeNodeReserve, DEFAULT_AGENT_COLOR, fixedHashReserve } from '../../../../simulator/engine/agentEngine';
 import { resolveAgentFieldGates } from '../../../../model/agentFieldGating';
@@ -141,7 +141,7 @@ export const AGENT_WEBGPU_SUPPORTED_TYPES: ReadonlySet<string> = new Set<string>
   // structural writes (G4 — the post-step CPU structural phase reads the requests)
   'divideAgent', 'formBond', 'breakBond', 'rewireBond', 'transferBond', 'killAgent',
   // mid-step graph-authored spawning (Create Agent → set-by-handle → Add To World,
-  // exactly as in the Init Event — an atomic bump allocator gives the handle a real
+  // exactly as in the Init Event — an atomic number gives the handle a real
   // slot id, so the by-id setters write the newborn directly; CPU-reconciled).
   'createAgent', 'addAgentToWorld',
   // Stop Event — atomicCompareExchangeWeak into a stopFlag buffer (worker merges it)
@@ -2887,36 +2887,41 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
       break;
     }
     case 'createAgent': {
-      // Mid-step spawning (Generic Agent Platform). The parallel GPU can't call the
-      // CPU `_agentCreate` closure (like JS/WASM), so we allocate a REAL slot with an
-      // atomic bump (`spawnCursor`), write the child directly on the GPU, and return
-      // that slot as the `handle` — so the by-id setters (Set Agent Position/Radius/
-      // Attribute) write the newborn exactly like an existing agent. The CPU
-      // reconciles the buffer after readback (see readbackAgentStep). A newborn stays
-      // STAGED (alive=0) until Add Agent To World, and beyond highWater ⇒ neither the
-      // behaviour nor the force pass touches it this step (configured now, behaves next).
+      // What `makeAgentBirths` does on the CPU, with an atomic number in `spawnCursor`
+      // (its layout: SPAWN_FREE_AT). A new place while there is one, then the places of
+      // agents that are gone, the last one freed first. The rule writes the newborn itself,
+      // and `handle` is its real id, so the setters by id work on it as on every agent.
+      // It is STAGED until Add Agent To World, and does nothing in this step: in a new
+      // place it lies beyond highWater, in a used one it stays dead until the CPU has read
+      // the step back (readbackAgentStep).
       ctx.usesSpawn = true;
       const x = inF32(ctx, node, 'x', 0);
       const y = inF32(ctx, node, 'y', 0);
       const r = inF32(ctx, node, 'radius', 1);
       const z = ctx.is3d ? inF32(ctx, node, 'z', 0) : null;
-      const raw = fresh(ctx, 'spRaw');
+      const raw = fresh(ctx, 'spRaw'), over = fresh(ctx, 'spOver'), at = fresh(ctx, 'spAt');
       const h = fresh(ctx, 'spH');
-      ctx.lines.push(`  let ${raw}: u32 = atomicAdd(&spawnCursor, 1u);`);
+      ctx.lines.push(`  let ${raw}: u32 = atomicAdd(&spawnCursor[0], 1u);`);
       ctx.lines.push(`  var ${h}: i32 = -1;`);
-      ctx.lines.push(`  if (${raw} < control.maxAgents) {`);
-      ctx.lines.push(`    ${f32At(ctx, 'x', raw)} = ${x}; ${f32At(ctx, 'xNext', raw)} = ${x};`);
-      ctx.lines.push(`    ${f32At(ctx, 'y', raw)} = ${y}; ${f32At(ctx, 'yNext', raw)} = ${y};`);
-      if (z) ctx.lines.push(`    ${f32At(ctx, 'z', raw)} = ${z}; ${f32At(ctx, 'zNext', raw)} = ${z};`);
-      const spawnTgt = hasF32(ctx, 'targetRadius') ? ` ${f32At(ctx, 'targetRadius', raw)} = ${r};` : '';
-      ctx.lines.push(`    ${f32At(ctx, 'radius', raw)} = ${r};${spawnTgt}`);
-      ctx.lines.push(`    ${f32At(ctx, 'vx', raw)} = 0.0; ${f32At(ctx, 'vy', raw)} = 0.0;`);
-      if (z) ctx.lines.push(`    ${f32At(ctx, 'vz', raw)} = 0.0;`);
-      if (hasF32(ctx, 'age')) ctx.lines.push(`    ${f32At(ctx, 'age', raw)} = 0.0;`);
+      ctx.lines.push(`  if (${raw} < control.maxAgents) { ${h} = i32(${raw}); }`);
+      ctx.lines.push(`  else {`);
+      ctx.lines.push(`    let ${over}: u32 = ${raw} - control.maxAgents + 1u;`);
+      ctx.lines.push(`    if (${over} <= atomicLoad(&spawnCursor[1])) { ${h} = i32(atomicLoad(&spawnCursor[${SPAWN_FREE_AT}u + atomicLoad(&spawnCursor[1]) - ${over}])); }`);
+      ctx.lines.push(`  }`);
+      ctx.lines.push(`  if (${h} >= 0) {`);
+      ctx.lines.push(`    let ${at}: u32 = u32(${h});`);
+      ctx.lines.push(`    ${f32At(ctx, 'x', at)} = ${x}; ${f32At(ctx, 'xNext', at)} = ${x};`);
+      ctx.lines.push(`    ${f32At(ctx, 'y', at)} = ${y}; ${f32At(ctx, 'yNext', at)} = ${y};`);
+      if (z) ctx.lines.push(`    ${f32At(ctx, 'z', at)} = ${z}; ${f32At(ctx, 'zNext', at)} = ${z};`);
+      const spawnTgt = hasF32(ctx, 'targetRadius') ? ` ${f32At(ctx, 'targetRadius', at)} = ${r};` : '';
+      ctx.lines.push(`    ${f32At(ctx, 'radius', at)} = ${r};${spawnTgt}`);
+      ctx.lines.push(`    ${f32At(ctx, 'vx', at)} = 0.0; ${f32At(ctx, 'vy', at)} = 0.0;`);
+      if (z) ctx.lines.push(`    ${f32At(ctx, 'vz', at)} = 0.0;`);
+      if (hasF32(ctx, 'age')) ctx.lines.push(`    ${f32At(ctx, 'age', at)} = 0.0;`);
       // Opaque, in the colour every agent begins with: Set Agent Sprite can change the
       // alpha alone, by the handle, and the colour is read back with it.
       const [red, green, blue] = DEFAULT_AGENT_COLOR;
-      ctx.lines.push(`    agentColors[${raw}] = ${(255 << 24 | blue << 16 | green << 8 | red) >>> 0}u;`);
+      ctx.lines.push(`    agentColors[${at}] = ${(255 << 24 | blue << 16 | green << 8 | red) >>> 0}u;`);
       // Reset the child's agent attributes to their compile-time defaults (the
       // GPU analogue of initAgentSlot's attr reset — the CPU never runs it here).
       // A later Set Attribute by handle overrides, exactly like the JS path.
@@ -2924,22 +2929,25 @@ function compileFlowNode(ctx: AgentWgpuCtx, nodeId: string): void {
       // pass folds them onto the read run BEFORE readbackAgentStep reconciles the
       // newborn from `agentAttrBase` — which is why that reconcile needs no change.
       for (const [attr, def] of ctx.agentAttrDefault) {
-        ctx.lines.push(`    ${attrAt(ctx, attr, raw, 'write')} = ${wgslFloatLit(def)};`);
+        ctx.lines.push(`    ${attrAt(ctx, attr, at, 'write')} = ${wgslFloatLit(def)};`);
+        // A used place still has the values of the agent that is gone in the read run.
+        if (ctx.layout.syncAttrs) ctx.lines.push(`    ${attrAt(ctx, attr, at, 'read')} = ${wgslFloatLit(def)};`);
       }
-      ctx.lines.push(`    ${h} = i32(${raw});`);
       ctx.lines.push(`  }`);
       ctx.valueCache.set(`${node.id}:handle`, { expr: h, type: 'i32' });
       compileFlowChain(ctx, node.id, 'next');
       break;
     }
     case 'addAgentToWorld': {
-      // Commit a staged newborn: mark it alive on the GPU (agentAlive is read_write
-      // when spawning). The CPU reconciliation (readbackAgentStep) reads the alive
-      // flag back to add committed newborns to the store + bump liveCount/highWater.
+      // In a new place the newborn becomes alive here, and no pass of this step gets
+      // that far. In a used place, below highWater, that would let the loop and the
+      // forces see it: only its mark is set. The CPU reads both back (readbackAgentStep).
       ctx.usesSpawn = true;
       const h = castTo(resolveValueInput(ctx, node, 'handle', -1), 'i32');
       const hn = fresh(ctx, 'addH');
-      ctx.lines.push(`  { let ${hn}: i32 = ${h}; if (${hn} >= 0 && ${hn} < i32(control.maxAgents)) { agentAlive[u32(${hn})] = 1u; } }`);
+      ctx.lines.push(`  { let ${hn}: i32 = ${h};`);
+      ctx.lines.push(`    if (${hn} >= 0 && ${hn} < i32(control.highWater)) { atomicStore(&spawnCursor[${SPAWN_FREE_AT}u + control.maxAgents + u32(${hn})], 1u); }`);
+      ctx.lines.push(`    else if (${hn} >= 0 && ${hn} < i32(control.maxAgents)) { agentAlive[u32(${hn})] = 1u; } }`);
       compileFlowChain(ctx, node.id, 'next');
       break;
     }
@@ -4683,11 +4691,11 @@ function emitAgentRootModule(
   if (hasBondStore) fieldBindingLines.push(ctx.usesBondStoreWrite
     ? '@group(0) @binding(11) var<storage, read_write> bondStore   : array<i32>;'
     : '@group(0) @binding(11) var<storage, read>       bondStore   : array<i32>;');
-  // Mid-step spawning (Create Agent / Add To World): an atomic bump allocator into
-  // a single-word storage buffer. Declared ONLY when the graph spawns (else Naga
+  // Mid-step spawning (Create Agent / Add To World): an atomic number, the free places
+  // and the marks of the newborns in them, in ONE buffer. Declared ONLY when the graph spawns (else Naga
   // strips it → a bind-group mismatch, like the other universal bindings).
   const hasSpawn = ctx.usesSpawn;
-  if (hasSpawn) fieldBindingLines.push('@group(0) @binding(12) var<storage, read_write> spawnCursor : atomic<u32>;');
+  if (hasSpawn) fieldBindingLines.push('@group(0) @binding(12) var<storage, read_write> spawnCursor : array<atomic<u32>>;');
   // Stop Event flag (binding 13) — a single-word atomic; declared ONLY when a Stop
   // Event emitter ran (else Naga strips it → a bind-group mismatch).
   // The same word carries the flag of a full list.

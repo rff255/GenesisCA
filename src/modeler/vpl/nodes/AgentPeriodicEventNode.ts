@@ -40,7 +40,7 @@ import { is3dModelLike } from '../compiler/niCodec';
  *
  *  Value-outs expose the agent world bounds (which ARE the grid frame, 1:1) plus
  *  `stepIndex` = ⌊generation / Period⌋ and `seedIndexBase` = the population's
- *  `highWater` before this firing (so a spawn loop can index its own newborns).
+ *  `highWater` before this firing (so a spawn loop can number its own newborns; not their ids).
  *
  *  compile() returns '' — the compiler emits the once-per-firing function. */
 export const AgentPeriodicEventNode: NodeTypeDef = {

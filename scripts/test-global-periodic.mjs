@@ -22,8 +22,8 @@
 //      Also: the value-outs (width/height/depth/stepIndex) carry real numbers.
 //
 //   D. AGENTS, run for real. The compiled Population Periodic fn is called
-//      through the SHARED `buildAgentAbiArgs('init', ...)` with a replica of the
-//      worker's GROW-ONLY spawn closures, against a REAL `createAgentStore`.
+//      through the SHARED `buildAgentAbiArgs('init', ...)` with the
+//      worker's spawn closures (`makeAgentBirths`), against a REAL `createAgentStore`.
 //      Spawns land at exact positions, are bounded by maxAgents (a Create past
 //      the ceiling returns -1 and NOTHING wraps), and a Created-but-not-Added
 //      slot is leak-swept.
@@ -53,7 +53,7 @@ export { compileGraphWasm } from '../src/modeler/vpl/compiler/wasm/compile.ts';
 export { computeLayoutFromModel, buildViewerIds } from '../src/modeler/vpl/compiler/wasm/layout.ts';
 export { periodicParams } from '../src/modeler/vpl/compiler/periodicExpand.ts';
 export { buildAgentAbiArgs, buildAgentAbiParams } from '../src/modeler/vpl/compiler/agentAbi.ts';
-export { createAgentStore, initAgentSlot, freeStagedSlot } from '../src/simulator/engine/agentEngine.ts';
+export { createAgentStore, makeAgentBirths } from '../src/simulator/engine/agentEngine.ts';
 export { residencyModelBlockers } from '../src/model/agentResidency.ts';
 export { resolveAgentFieldGates } from '../src/model/agentFieldGating.ts';
 export { agentAttrsOf, bondAttrsOf, cellFieldAttrsOf } from '../src/model/attributeScope.ts';
@@ -425,26 +425,8 @@ const buildSpawnModel = (period, phase, count = SPAWN_N) => {
   return { g, model: agentModelWith(g.nodes, g.edges) };
 };
 
-/** The worker's GROW-ONLY spawn closures, replicated exactly (agentBehaviourCreate
- *  / agentBehaviourAddToWorld): a Create appends at highWater and NEVER reuses a
- *  free-list hole, and an Add only commits ids THIS firing staged. */
-const makeSpawnClosures = (s, defaultRadius) => {
-  const createdSet = new Set(), createdList = [];
-  const create = (bx, by, bz, br) => {
-    if (s.highWater >= s.maxAgents) return -1;
-    const id = s.highWater++;
-    M.initAgentSlot(s, id, bx, by, bz || 0, br || defaultRadius, id);
-    s.alive[id] = 0;
-    createdSet.add(id); createdList.push(id);
-    return id;
-  };
-  const add = (id) => { if (createdSet.has(id) && !s.alive[id]) { s.alive[id] = 1; s.liveCount++; } };
-  const sweep = () => {
-    for (const id of createdList) if (!s.alive[id]) M.freeStagedSlot(s, id);
-    createdList.length = 0; createdSet.clear();
-  };
-  return { create, add, sweep, createdList };
-};
+/** What the worker gives Create Agent and Add Agent To World. */
+const makeSpawnClosures = (s, defaultRadius) => M.makeAgentBirths(() => s, () => defaultRadius);
 
 const storeFor = (model) => {
   const cb = model.centerBased ?? {};
@@ -570,11 +552,11 @@ const abiRuntime = (model, s) => ({
   if (!ar.error && ar.periodicCodes?.length) {
     const s = storeFor(model);
     const shape = M.agentAbiShapeOf(model);
-    const { create: cf, add, sweep, createdList } = makeSpawnClosures(s, 1);
+    const { create: cf, add, sweep } = makeSpawnClosures(s, 1);
     const rt = abiRuntime(model, s);
     const fn = (0, eval)(ar.periodicCodes[0].code);
     fn(...M.buildAgentAbiArgs('init', shape, s, { ...rt, agentCreate: cf, agentAddToWorld: add, seedBase: 0, generation: 0 }));
-    check('a Create staged a slot (alive=0)', createdList.length === 1 && s.alive[createdList[0]] === 0);
+    check('a Create staged a slot (alive=0)', s.highWater === 1 && s.alive[0] === 0);
     sweep();
     check('the leak sweep left NO live agent', s.liveCount === 0, `${s.liveCount}`);
   }

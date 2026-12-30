@@ -3,17 +3,22 @@
 //
 //   - the cells (2D and 3D) and the agents run on it, and the cells do exactly what they do
 //     without it;
+//   - agents that are gone and newborns in their places, as without the card, and births and
+//     deaths for 1,000 generations;
 //   - a grid that does not fit starts again without the card, and a smaller one with it;
 //   - the card stops in the middle of a run: the process of this browser that talks to it is
 //     really ended. The model starts again on the card, and the second time without it;
 //   - agents are on the screen before the first step, after loading and after Reset, also when
 //     the worker is slow to draw them (every check runs with such a worker). With a control.
 //
-//   node scripts/verify-app-card.mjs [--only="part of a name"]     (about a minute and a half)
+//   node scripts/verify-app-card.mjs [--only="part of a name"]     (about two minutes)
+//     --cpu   WebGPU of the browser, but computed on the CPU: the real compiler of the shaders, without
+//             the card. Slow; for the checks with few agents.
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { startApp } from './help/app.mjs';
+import { alike, birthsAndDeaths, family, people, world } from './used-places-models.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LIMIT = 'Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize)';
@@ -40,7 +45,7 @@ const server = await createServer({
   }],
 });
 await server.listen();
-const app = await startApp(server.resolvedUrls.local[0], { card: true });
+const app = await startApp(server.resolvedUrls.local[0], { card: process.argv.includes('--cpu') ? 'cpu' : true });
 let failed = 0;
 const only = process.argv.find(a => a.startsWith('--only='))?.slice(7) ?? '';
 const check = async (name, fn) => {
@@ -117,6 +122,46 @@ await check('Boids - Flocking: the agents move', async () => {
   await app.steps(20, 0);
   const after = await state();
   return before.agents === after.agents ? 'they stand still' : (await red()) || (/⚠|✗/.test(await chip()) ? `the chip says "${await chip()}"` : '');
+});
+/** The agents, as `people` reads them. */
+const agents = () => app.eval(() => new Promise((done, no) => {
+  const w = window.__simWorker, on = e => {
+    if (e.data?.type !== 'state') return;
+    w.removeEventListener('message', on);
+    const a = e.data.agents, n = a.highWater, f = b => [...new Float64Array(b)].slice(0, n), i = b => [...new Int32Array(b)];
+    done({ generation: e.data.generation, alive: [...new Uint8Array(a.alive)].slice(0, n), x: f(a.x), y: f(a.y), vx: f(a.vx), vy: f(a.vy), radius: f(a.radius), bondCount: i(a.bondCount), bondPartner: i(a.bondPartner), maxBonds: a.maxBonds,
+      ...Object.fromEntries(Object.entries(a.attrs).map(([id, x]) => [id, id === 'felt' ? f(x.buffer) : i(x.buffer).slice(0, n)])) });
+  };
+  setTimeout(() => no(new Error('the simulation did not answer')), 8000);
+  w.addEventListener('message', on);
+  w.postMessage({ type: 'getState' });
+}));
+/** A model of used-places-models.mjs on this engine. */
+const open = async (m, engine) => {
+  Object.assign(m.properties, { engine: engine === 'webgpu' ? 'webgpu' : 'js', useWasm: false, useWebGPU: engine === 'webgpu', reproducibility: 'statistical' });
+  m.centerBased.agentTarget = engine;
+  await app.load(m, { asIs: true });
+  await app.mode('Simulator');
+  if (engine === 'webgpu') await onCard();
+};
+for (const [name, more] of [['', {}], [', 3D, sync, in rounds', { d3: true, sync: true, rounds: 3 }], [', on a field', { field: true, sync: true }]]) await check(`the place of an agent that is gone${name}: as without the card`, async () => {
+  const seen = [];
+  for (const engine of ['js', 'webgpu']) {
+    await open(family({ max: 4, ...more }), engine);
+    const generations = [];
+    for (let g = 0; g < 12; g++) { await app.steps(1, 0); generations.push(people(await agents())); }
+    if (await red() || await notice()) return `on ${engine}: ${await red()} ${await notice()}`;
+    seen.push(generations);
+  }
+  const k = seen[0].findIndex((s, g) => !alike(s, seen[1][g], 1e-3));
+  return k < 0 ? '' : `generation ${k + 1}: ${JSON.stringify(seen[1][k])}, without the card ${JSON.stringify(seen[0][k])}`;
+});
+await check('births and deaths go on for 1,000 generations', async () => {
+  // Made three times as often as they die, so that the end is not a matter of luck: nearly full, always.
+  await open(world(g => birthsAndDeaths(g, 0.3, 0.1), { max: 300, seeds: 100 }), 'webgpu');
+  const seen = [];
+  for (let k = 0; k < 10; k++) { await app.skip(100); const s = await agents(); seen.push([s.generation, s.alive.reduce((a, b) => a + b, 0), s.alive.length]); }
+  return seen.at(-1)[0] < 1000 ? `it stood still at generation ${seen.at(-1)[0]}` : seen.some(([, n, places]) => n < 240 || n > 300 || places > 300) ? JSON.stringify(seen) : await red();
 });
 /** How much of the picture of the simulation is not empty, in hundredths. */
 const lit = () => app.eval(() => Math.max(...[...document.querySelectorAll('canvas')].map(c => {

@@ -55,7 +55,7 @@ export async function startApp(url, { card = false } = {}) {
   const errors = [];
   b.on('Runtime.exceptionThrown', e => errors.push(e.exceptionDetails.exception?.description ?? e.exceptionDetails.text));
   b.on('Page.javascriptDialogOpening', () => b.send('Page.handleJavaScriptDialog', { accept: true }));
-  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${helper})(${card})` });
+  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${helper})(${!!card})` });
 
   const app = {
     errors, sleep,

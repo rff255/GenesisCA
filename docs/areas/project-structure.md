@@ -161,6 +161,7 @@ genesis-ca/
 │   │   └── LiveViewportBar.module.css
 │   ├── simulator/
 │   │   ├── runningModel.ts           # The model that the simulator works with: the last one whose rules compile; the model as compilers and worker get it
+│   │   ├── heldAgents.ts             # The agents the user pointed at (inspector, Follow, Edit, Glue): which one is meant when an id is used again
 │   │   ├── rebuildCauses.ts          # Why a changed model needs the worker started again, in words: the one table of reasons
 │   │   ├── SimulatorView.tsx         # Canvas rendering, zoom/pan, brush tool
 │   │   ├── glowGl.ts                 # WebGL2 halo accumulator for the 2D agent glow on the CPU-overlay path (ONE instanced draw into RGBA16F + one tonemap pass; the Canvas2D sprite path in SimulatorView is its fallback)
@@ -296,7 +297,8 @@ genesis-ca/
 │   ├── verify-search-radii.mjs       # How far a model's rules look for agents (searchRadii.ts), and the mark in its file; source-mutation controls
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
 │   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card
-│   ├── verify-agent-limit.mjs       # A full world is told once per start: every way to make agents, the real worker on three engines; source-mutation controls
+│   ├── used-places-models.mjs       # Worlds where agents come and go, for verify-agent-limit.mjs and verify-app-card.mjs
+│   ├── verify-agent-limit.mjs       # A full world is told once per start, and the places of agents that are gone are used again: the real worker on three engines; source-mutation controls
 │   ├── run-model.mjs                # Shared by harnesses: a whole model run by the real worker on JS, WASM or WebGPU (gpu-on-cpu.mjs)
 │   ├── search-models.mjs             # Shared by both: small models whose rules look for agents
 │   ├── verify-full-lists.mjs         # A list of agents that is full on the card: the real worker goes on in JavaScript, compared with a run there from the start; source-mutation controls; --write <file> for the page
