@@ -29,8 +29,9 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 - **In the app and on a graphics card, run only what Node cannot show**: that the driver takes each
   construct, upload, readback, batches, what is on the screen. One model for each. The values
   themselves are compared in Node, where the shader runs translated (`wgsl-on-cpu.mjs`).
-- **While working, run what the change can break.** The full set of everything runs once, at the end
-  of a large change.
+- **Run what the change can affect, and only that.** Work out first what it can reach, and code with care:
+  more tests do not replace either. Everything together runs only after a major milestone (a whole feature,
+  a redesign), never at the end of a fix or a small change.
 - **Two heavy processes at a time**: more of them only slow each other down on a normal computer.
 
 ## Gates — run these before calling a change done
@@ -54,7 +55,7 @@ Comprehensive does not mean many. A blind sample repeats what is common and can 
 | `verify-machine-operations.mjs` | STATE MACHINES CARRIED ABOUT — hand-written and random machines saved and loaded, duplicated with the copy in the original's place, exported and imported into an empty model and onto reversed options: each must hold together and do what the interpreter says, JS and WASM. Layers and dimension switched, 1500 randomly damaged files. Source-mutation controls run unless `--write` or `--sections` is given; `--models=<dir>` takes the models of a `verify-state-machines.mjs --write` run instead of making them. |
 | `verify-meeting-paths.mjs` | FLOW WIRES THAT MEET — every path reads what it stored itself: hand-written and random rules against an interpreter, under every root. Source-mutation controls always run; `--write <dir>` for `state-machine-gpu-page.mjs`. |
 | `verify-app-simulator.mjs` | THE SIMULATOR IN THE REAL APP, in a browser without a window and without a graphics card (never uses the real one) — what a person sees where Node cannot look: the engine without WebGPU and the messages about it, a card that is lost, a grid too large for it, Live with half a formula, an inspected agent whose id another one got, leaving the Simulator with blobs on, the speed during an experiment. By default it also runs the app with each fix taken out, and those checks must fail; `--run` leaves that out. |
-| `verify-app-card.mjs` | THE SAME WITH THE REAL CARD — **ask before running it**. The cells (2D, 3D) do on the card exactly what they do without it, from the same board; agents that are gone and newborns in their places, what a rule asks a newborn (`asksNewborn`, 2D and 3D), and births and deaths for 1,000 generations; the runs of an experiment with agents, started by its button, are different ones and all on the card; the agents move, and are on the screen before the first step also when the worker is slow to draw (on the card, over a field, and drawn only; with a control); a grid that does not fit and one that does; the card really stops during a run (`Browser.crashGpuProcess`, only of this browser). ⚠ While the card is starting a step does not count: ask `getDiagnostics` whether it is ready, the chip already names it before. |
+| `verify-app-card.mjs` | THE SAME WITH THE REAL CARD — one tab at a time; `--cpu` while the computer is needed for something else. The cells (2D, 3D) do on the card exactly what they do without it, from the same board; agents that are gone and newborns in their places, what a rule asks a newborn (`asksNewborn`, 2D and 3D), and births and deaths for 1,000 generations; the runs of an experiment with agents, started by its button, are different ones and all on the card; the agents move, and are on the screen before the first step also when the worker is slow to draw (on the card, over a field, and drawn only; with a control); a grid that does not fit and one that does; the card really stops during a run (`Browser.crashGpuProcess`, only of this browser). ⚠ While the card is starting a step does not count: ask `getDiagnostics` whether it is ready, the chip already names it before. |
 | `verify-model-machines.mjs` | STATE MACHINES OF THE WHOLE MODEL — the real worker through random scripts (steps in batches, changes from outside, Reset) against an interpreter of its own: the order inside a generation, what rules read of an indicator, who may set a model attribute. `--write <dir>` for `model-machine-gpu-page.mjs`. Section D compiles every node under every event and finds by itself which ones the code would fail on; the list in `misplacedNodes.ts` must name exactly those. |
 | `verify-kelp-war-machine.mjs` | THE TWO KELP WARS of the library, one as a graph and one as a state diagram, and a plain JS rule agree on every cell after every generation. On a real card: `kelp-war-gpu-page.mjs`. |
 | `verify-agent-webgpu-step.mjs` | ONE WHOLE GENERATION OF THE AGENTS ON WEBGPU — upload, rules, forces, reading back, bonds and divisions, in the real worker on `gpu-on-cpu.mjs`, against JS, WebAssembly and an own calculation. |
@@ -194,7 +195,7 @@ WebGPU is not in Node. `state-machine-gpu-page.mjs`, `model-machine-gpu-page.mjs
 `kelp-war-gpu-page.mjs` run inside a page of the dev server and compare the worker there with the
 interpreter. `neighbor-search-gpu-page.mjs` is the one sitting for agents that look for others: the search, full lists, and what reading back costs. How: the header of each. First a harness writes its models (`--write <dir>`), then
 `pick-gpu-models.mjs <dir>` chooses the few that a card has to run (128 of 15,542). **One tab with a
-model at a time, and stop when the driver was reset**: ask first whether the card is free.
+model at a time, and stop when the driver was reset**: pause when the user needs the computer.
 
 ---
 

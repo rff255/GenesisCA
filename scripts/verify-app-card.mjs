@@ -1,5 +1,5 @@
 // The Simulator in the REAL app with the REAL graphics card, in a browser without a window.
-// ⚠ It uses the card: ask before running it while somebody works or plays on this computer.
+// ⚠ It uses the card: not while the user says that they need the computer. Then with --cpu.
 //
 //   - the cells (2D and 3D) and the agents run on it, and the cells do exactly what they do
 //     without it;

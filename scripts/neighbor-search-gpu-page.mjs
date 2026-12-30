@@ -1,5 +1,5 @@
 // AGENTS THAT LOOK FOR OTHERS, ON A REAL GRAPHICS CARD: all that a card in memory cannot say, in one sitting of a few
-// minutes. Runs INSIDE the app, because WebGPU is not in Node. ASK whether the card is free first. One tab.
+// minutes. Runs INSIDE the app, because WebGPU is not in Node. One tab, and not while the user needs the computer.
 //
 //   1. node scripts/verify-neighbor-search.mjs --write public/neighbor-search.json     (remove both files afterwards)
 //      node scripts/verify-full-lists.mjs --write public/full-lists.json

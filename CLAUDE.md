@@ -263,6 +263,12 @@ This project's regression net is its 94 Node harnesses in `scripts/` — they ru
 **values** (not "it compiled"), and are **negative-controlled** (a deliberate source mutation must make them
 fail). Full index + house style: `docs/areas/testing-harnesses.md`.
 
+**TEST ONLY WHAT THE CHANGE CAN AFFECT** (user rule, 2026-12-30). Care goes into the code first: before editing,
+work out what the change can reach (*Read to CLOSURE*), and afterwards run the harnesses of exactly that, once.
+Everything together runs only after a MAJOR milestone (a whole feature such as the state machines, a redesign such
+as the Pipeline tab), never for a fix or a small change, also not "once at the end". Say in the report what you ran
+and why that is what the change can affect. The browser harnesses (`verify-app-*`) take minutes: use `--only` / `--part`.
+
 **Every test case is there for a reason** (user rule, 2026-12-27). It covers something no other case covers, and
 you can say what. Never run hundreds of near-identical generated models, in Node or in the app, and never pick
 "every nth of thousands". → *Choosing cases* in `docs/areas/testing-harnesses.md`.
@@ -277,7 +283,7 @@ The two that gate almost everything:
   *mirror* test and passes when both targets are equally wrong, so entries carry a VALUE `invariant(store)`
   that recomputes the expected answer independently.
 
-Plus `npx tsc -b` and `npm run build` before calling anything done.
+Plus `npx tsc -b` and `npm run build` before calling anything done, and the quick `check-*` scripts (seconds each).
 
 ---
 

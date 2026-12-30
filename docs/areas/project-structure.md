@@ -310,7 +310,7 @@ genesis-ca/
 │   ├── pick-gpu-models.mjs          # Of the models that harnesses wrote with --write <dir>, those a real graphics card must run: one per construct; --machines: which random machines verify-state-machines.mjs runs (state-machines-random.json)
 │   ├── verify-generation-loop.mjs    # What one generation is, in the real worker on every pair of engines: small models against values worked out by hand; source-mutation controls
 │   ├── verify-app-simulator.mjs      # The Simulator in the real app, in a browser without a graphics card
-│   ├── verify-app-card.mjs           # The same with the real card: ask before running it
+│   ├── verify-app-card.mjs           # The same with the real card (--cpu: without it)
 │   ├── verify-model-machines.mjs     # State machines of the whole model, rules that set model attributes, and the order inside a generation: the real worker through random scripts against model-machine-interpreter.mjs; --write <dir> for model-machine-gpu-page.mjs. All three drive a worker through model-machine-follow.mjs
 │   ├── verify-state-machines.mjs     # State machines against state-machine-interpreter.mjs (an independent interpreter); --full for all random machines; --write <dir> for pick-gpu-models.mjs and then state-machine-gpu-page.mjs, which runs them on a real graphics card inside the app
 │   ├── verify-live-diagram.mjs       # The real worker: counts per state, state breakpoints, brush and ownership, an empty graph; source-mutation controls
