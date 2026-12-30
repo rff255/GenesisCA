@@ -31,7 +31,7 @@ export const life = example({
 
 export const welcome: Topic = {
   id: 'welcome', title: 'Welcome',
-  lead: 'GenesisCA is a workshop for cellular automata: you draw the rule, and watch the world it makes.',
+  lead: 'GenesisCA is a free online integrated development environment (IDE) for code-free modeling and simulation of cellular automata (CA) and agents, in 2D and 3D, and of emergent complex systems in general.',
   words: 'about introduction what is fundamentals theory cell generation',
   body: () => <>
     <p>

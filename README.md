@@ -1,6 +1,6 @@
 # GenesisCA <sup>v1.33.0</sup>
 
-An IDE for modeling and simulating Cellular Automata, built as a self-contained browser application.
+A free online integrated development environment (IDE) for code-free modeling and simulation of cellular automata (CA) and agents, in 2D and 3D, and of emergent complex systems in general.
 
 **[Launch GenesisCA](https://genesisca.online)** (runs entirely in your browser, no installation required)
 
@@ -8,7 +8,7 @@ An IDE for modeling and simulating Cellular Automata, built as a self-contained 
 
 ## What GenesisCA Is
 
-GenesisCA is an IDE for modeling and simulating Cellular Automata (CA). It uses a Visual Programming Language (VPL), a node-based graph editor, so users can design arbitrarily complex CA models without writing code. The goals are **accessibility** (no programming required) and **performance** (compiles WASM and even WebGPU for synchronous models).
+GenesisCA is an IDE for cellular automata, agents and other emergent complex systems. It uses a Visual Programming Language (VPL), a node-based graph editor, so users can design arbitrarily complex models without writing code. The goals are **accessibility** (no programming required) and **performance** (compiles WASM and even WebGPU for synchronous models).
 
 > Everything runs 100% client-side: no server, no sign-up, no paid hosting.
 

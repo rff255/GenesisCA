@@ -1,7 +1,7 @@
 [package]
 name = "genesisca"
 version = "1.19.0"
-description = "IDE for modeling and simulating Cellular Automata"
+description = "Free integrated development environment (IDE) for code-free modeling and simulation of cellular automata, agents and emergent complex systems, in 2D and 3D"
 authors = ["Rodrigo F. Figueiredo"]
 edition = "2021"
 license = "GPL-3.0-only"

@@ -247,7 +247,7 @@ function buildManifest(base: string) {
   return {
     name: 'GenesisCA',
     short_name: 'GenesisCA',
-    description: 'IDE for modeling and simulating Cellular Automata',
+    description: 'Free integrated development environment (IDE) for code-free modeling and simulation of cellular automata, agents and emergent complex systems, in 2D and 3D',
     id: base,
     start_url: base,
     scope: base,
