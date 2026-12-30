@@ -1,7 +1,7 @@
 // Thin native host for the GenesisCA web frontend: loads the built SPA in a
 // native window and provides native Save As (the dialog plugin) + file-write
 // commands, since WebView2 silently drops the browser blob-download path.
-// See docs/IMPACT_MAP_PWA_INSTALL.md §C.
+// See IMPACT_MAP_PWA_INSTALL.md §C.
 
 use std::collections::HashMap;
 use std::fs::File;

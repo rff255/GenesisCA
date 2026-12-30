@@ -199,7 +199,7 @@ function sanitizeAgentMetaballs(raw: unknown): Metaballs3D {
  *  renderGlowPipeline) and the CPU overlay (drawAgentGlow below), so a bonded
  *  model — which is excluded from direct render because the GPU pass draws no
  *  bond lines — glows too. 3D is not supported yet (the UI is `!is3D`-gated; see
- *  docs/HANDOFF_AGENT_GLOW_3D.md). Persisted as a simulator setting.
+ *  HANDOFF_AGENT_GLOW_3D.md). Persisted as a simulator setting.
  *
  *  `core` ∈ [-1,1] is the SOLID radius, in TWO halves that meet continuously at 0
  *  (the default), where the core is exactly the agent disc — solid body, halo
@@ -2287,7 +2287,7 @@ const DiagnosticsPopover = memo(function DiagnosticsPopover({ diag, demotions, g
         }
       />
       {/* C11 — the agent neighbour index. The hash is near-optimal for the radii
-          real models use (measured: docs/INVESTIGATION_ADAPTIVE_INDEX.md), but
+          real models use (measured: INVESTIGATION_ADAPTIVE_INDEX.md), but
           it cannot tile a world that is under 3 bins wide at its bin edge, and
           the emitted queries then silently run ALL-PAIRS. That is the one case
           worth naming, so this row exists to name it. */}
@@ -3141,7 +3141,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   // ── Streaming WebM (encode-as-you-go) ───────────────────────────────────────
   // Instead of retaining every captured frame as raw RGBA (2.9-33 MB EACH, OOM
   // after ~1 min of 2D / <15 s of 3D at HiDPI — see
-  // docs/INVESTIGATION_STREAMING_RECORDING.md), a WebM recording feeds each frame
+  // INVESTIGATION_STREAMING_RECORDING.md), a WebM recording feeds each frame
   // to the VideoEncoder as it is captured and only the COMPRESSED bytes
   // accumulate. GIF still buffers raw frames (gifenc needs the pixels to build a
   // palette per frame), and any failure to bring the streaming encoder up falls
@@ -9226,7 +9226,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
       initCode: result.initCode,
       gridInitCode: result.gridInitCode,
       gridPeriodicCodes: result.gridPeriodicCodes,
-      // "Skip Isolated Empty Cells" (docs/PLAN_LARGE_GRID_PERF.md) — the worker
+      // "Skip Isolated Empty Cells" (PLAN_LARGE_GRID_PERF.md) — the worker
       // resolves the active-set spec from it. Absent/off → full loop.
       skipIsolatedEmpty: dimsModel.properties.skipIsolatedEmpty,
       inputColorCodes: result.inputColorCodes,
@@ -11539,7 +11539,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   //
   // THE CONTROLLER — the standard game-camera composition: a small REST LATCH,
   // a CRITICALLY DAMPED SPRING, and a FILTERED VELOCITY FEEDFORWARD.
-  // Rationale + measurements: docs/INVESTIGATION_FOLLOW_CAMERA.md.
+  // Rationale + measurements: INVESTIGATION_FOLLOW_CAMERA.md.
   //
   //   • The spring is what makes it acceleration-based: the camera carries a
   //     VELOCITY state and is accelerated toward the target, so it picks up
@@ -15839,7 +15839,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   };
 
   // --- CSV import ----------------------------------------------------------
-  // One dialog, two flavours (docs/PLAN_CSV_IMPORT.md):
+  // One dialog, two flavours (PLAN_CSV_IMPORT.md):
   //   Agents — a CSV row is an agent → per-agent `pasteAgents` specs (the SAME
   //     worker seam the agent clipboard uses, so it is compile-target-agnostic:
   //     it allocates through the engine primitives and sits in
@@ -15985,7 +15985,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   };
 
   // --- GeoTIFF import ------------------------------------------------------
-  // Tier 2 of docs/INVESTIGATION_GEOSPATIAL_IO.md: the format LANDFIRE / WorldPop
+  // Tier 2 of INVESTIGATION_GEOSPATIAL_IO.md: the format LANDFIRE / WorldPop
   // / NLCD / Copernicus actually ship. Everything downstream of the dialog is the
   // `.asc` path's — same layers payload, same `importGridValues`, same georef
   // record — so this adds ZERO compiler / worker surface.
@@ -16018,7 +16018,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
   };
 
   // --- GeoJSON import ------------------------------------------------------
-  // Tier 4 of docs/INVESTIGATION_GEOSPATIAL_IO.md — the VECTOR half, and the one
+  // Tier 4 of INVESTIGATION_GEOSPATIAL_IO.md — the VECTOR half, and the one
   // that does NOT ride `applyGridImport`: a raster replaces the whole board, but
   // a polygon / line / point burn writes ONLY the cells it covers. `paintManual`
   // ("write value V of attribute A into this cell list") is exactly that, and is
@@ -18541,7 +18541,7 @@ export function SimulatorView({ visible = true, activeTab = true, live = false, 
                      blooms the sphere SHADING (highlight / rim / lit side) — the
                      depth cue a billboard cannot give. Same four sliders, same
                      Reinhard tonemap + exposure (glowTone.ts), so Intensity means
-                     the same thing in both. See docs/HANDOFF_AGENT_GLOW_3D.md. */}
+                     the same thing in both. See HANDOFF_AGENT_GLOW_3D.md. */}
               <div>
                 <div style={{ fontSize: '0.6rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>Glow</div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.66rem' }}

@@ -4,7 +4,7 @@ import styles from './PanelContent.module.css';
 
 /**
  * The shared primitives every Properties tab body is built from — see
- * docs/PLAN_PROPERTIES_PANEL_REFACTOR.md §E. The density doctrine (from the
+ * PLAN_PROPERTIES_PANEL_REFACTOR.md §E. The density doctrine (from the
  * capture popover): a control is a label + a control + at most ONE short muted
  * line; the long explanation lives in a `title`; binary / small-enumeration
  * choices are SEGMENTS, not radios with paragraphs; rows never reflow.

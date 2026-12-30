@@ -212,7 +212,7 @@ type GraphViewSettings = {
 };
 
 /** The auto-layout style the "Organize" context-menu submenu last applied — see
- *  [autoLayout.ts](autoLayout.ts) and `docs/PLAN_AUTO_ORGANIZE.md`. It is what
+ *  [autoLayout.ts](autoLayout.ts) and `PLAN_AUTO_ORGANIZE.md`. It is what
  *  the bare `O` shortcut uses, so it belongs with the other canvas view settings
  *  rather than in a `useState` that a Modeler ↔ Simulator round-trip resets. */
 export type OrganizeStyle = 'tidy' | 'compact' | 'expanded';
@@ -402,7 +402,7 @@ export function setConnectingFrom(val: typeof connectingFrom) {
 
 // ---------------------------------------------------------------------------
 // HOVER HIGHLIGHT — the hovered PORT (I1). See `hoverHighlight.ts`,
-// `GraphEditor.tsx` § HOVER HIGHLIGHT and docs/PLAN_HOVER_HIGHLIGHT.md §4.4.
+// `GraphEditor.tsx` § HOVER HIGHLIGHT and PLAN_HOVER_HIGHLIGHT.md §4.4.
 //
 // The cursor resting on ONE handle narrows the hover set from the node's coarse
 // third to exactly that port's wire(s). The handle lives in CaNode; the gesture

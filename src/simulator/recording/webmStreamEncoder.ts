@@ -9,7 +9,7 @@ import { Muxer, ArrayBufferTarget } from 'webm-muxer';
  *
  * The buffered sibling ([webmEncoder.ts](./webmEncoder.ts) `encodeFramesToWebM`)
  * keeps every captured frame as raw RGBA and encodes the whole array at Stop.
- * That costs 2.9-33 MB PER FRAME (see docs/INVESTIGATION_STREAMING_RECORDING.md
+ * That costs 2.9-33 MB PER FRAME (see INVESTIGATION_STREAMING_RECORDING.md
  * for the measurements) and OOMs after roughly a minute of 2D — or under 15 s of
  * 3D on a HiDPI display. This class instead hands each frame to the
  * `VideoEncoder` the moment it is captured, so only the COMPRESSED bytes

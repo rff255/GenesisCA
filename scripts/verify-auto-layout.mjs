@@ -1,5 +1,5 @@
 // AUTO-LAYOUT ("Organize") harness — the pure module behind the graph-canvas
-// context-menu entry. Plan: docs/PLAN_AUTO_ORGANIZE.md §7.1.
+// context-menu entry. Plan: PLAN_AUTO_ORGANIZE.md §7.1.
 //
 // WHY THIS EXISTS
 //   `computeAutoLayout` rewrites EVERY position in a scope in one gesture. It is
@@ -744,7 +744,7 @@ for (const fx of FIXTURES) {
     const res = computeAutoLayout(fx.nodes, fx.edges, optsFor('compact'));
     const ms = Date.now() - t0;
     // SOFT budget, raised from the plan's 5 / 16 in P3 after measuring (see
-    // docs/HANDOFF_AUTO_ORGANIZE.md § A12). The 1000-node fixture is a 751-COLUMN
+    // HANDOFF_AUTO_ORGANIZE.md § A12). The 1000-node fixture is a 751-COLUMN
     // chain — far longer than any rule graph — and the cost is spread across the
     // per-column straightening and separation rather than sitting in one hot
     // spot: halving the barycentre sweeps (MAX_SWEEPS 12 -> 4, ORDER_ROUNDS

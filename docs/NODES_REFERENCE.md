@@ -284,7 +284,7 @@ immediately after the node — after the whole construct for control nodes — a
 scope, before the parent port's next sibling target (depth-first). Chaining `A.NEXT → B`
 compiles byte-identically to fanning both out of the parent port, on all three targets; it
 exists purely to keep graphs readable without Sequence nodes. See
-[IMPACT_MAP_FLOW_PASSTHROUGH.md](IMPACT_MAP_FLOW_PASSTHROUGH.md).
+`IMPACT_MAP_FLOW_PASSTHROUGH.md`.
 
 | # | Type | Label | Description | Ports | Notes |
 |---|---|---|---|---|---|

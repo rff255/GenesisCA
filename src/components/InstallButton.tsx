@@ -26,7 +26,7 @@ const installBtnStyle: CSSProperties = {
  * (Chrome/Edge desktop + Android), shows the button only while the app is
  * installable, and fires the native install prompt on click. Self-hides once
  * the app is installed (`appinstalled`) or when the browser never offers an
- * install. See docs/IMPACT_MAP_PWA_INSTALL.md §A.5.
+ * install. See IMPACT_MAP_PWA_INSTALL.md §A.5.
  */
 export function InstallButton({ onInstalled }: { onInstalled?: () => void }) {
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null);

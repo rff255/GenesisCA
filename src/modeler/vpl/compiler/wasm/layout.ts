@@ -188,7 +188,7 @@ export interface MemoryLayout {
   /** Sentinel cell index used by constant boundary (-1 if torus). */
   sentinelIndex: number;
 
-  // ---- "Skip Isolated Empty Cells" (docs/PLAN_LARGE_GRID_PERF.md) ----
+  // ---- "Skip Isolated Empty Cells" (PLAN_LARGE_GRID_PERF.md) ----
 
   /** True when the layout was computed with sparse stepping on (the feature
    *  enabled + sync + gridCells — `sparseSteppingEnabled`). Reserves the

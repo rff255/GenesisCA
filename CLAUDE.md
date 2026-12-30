@@ -13,7 +13,8 @@
 > Almost every expensive defect recorded in these docs came from stopping at the first one.
 >
 > Full build narratives — measurements, verification logs, phase reports, design rationale — live in
-> `docs/HANDOFF_*.md`, `docs/PLAN_*.md`, `docs/IMPACT_MAP_*.md` and `docs/INVESTIGATION_*.md`.
+> `HANDOFF_*.md`, `PLAN_*.md`, `IMPACT_MAP_*.md` and `INVESTIGATION_*.md`, **outside this public repository**,
+> in `../GenesisCA-planning/`. Write new ones there, and never commit one (user rule, 2026-12-30).
 
 ---
 
@@ -108,7 +109,7 @@ full precisely because they are the part no session should have to go looking fo
 - **WHO CHANGES THE UI UPDATES ITS HELP, in the same change (user rule, 2026-12-28).** For anything the user sees or
   does: read the Help page about it (`src/help/topics/`) and correct it, `npm run help:check` must pass, and
   `npm run help:pictures -- --stale` takes the affected pictures again; look at the new ones. → `docs/areas/help.md`
-- **Illustrated plans (HTML mockups) — required for UI / behavior changes:** Whenever a plan involves a non-trivial UI change OR any change in behavior, produce a self-contained HTML representation of the plan (inline CSS + inline SVG, no external assets) saved alongside the plan `.md` file, IN ADDITION to the written markdown plan. Use visual mockups to illustrate the proposal — before/after states, interaction gestures/sequences, and data-/control-flow diagrams — so the user can SEE the change, not just read it. **Exempt (trivial):** renames, color tweaks, minor repositioning, copy edits, and pure-internal refactors with no observable behavior change.
+- **Illustrated plans (HTML mockups) — required for UI / behavior changes:** Whenever a plan involves a non-trivial UI change OR any change in behavior, produce a self-contained HTML representation of the plan (inline CSS + inline SVG, no external assets) saved alongside the plan `.md` file in `../GenesisCA-planning/`, IN ADDITION to the written markdown plan. Use visual mockups to illustrate the proposal — before/after states, interaction gestures/sequences, and data-/control-flow diagrams — so the user can SEE the change, not just read it. **Exempt (trivial):** renames, color tweaks, minor repositioning, copy edits, and pure-internal refactors with no observable behavior change.
 
 ## Process & judgment
 
@@ -147,9 +148,9 @@ full precisely because they are the part no session should have to go looking fo
 - **This file (`CLAUDE.md`) is NOT where feature detail goes.** It is loaded into *every* session, so it holds
   only project-wide rules and the routing table. Adding a section here for a feature costs every future session
   forever. **`node scripts/check-claude-md-budget.mjs` enforces it** — see [Keeping this file small](#keeping-this-file-small).
-- **The narrative belongs in `docs/`, not in a reference doc.** Measurements, verification transcripts, "verified
-  in-browser, 0 console errors", per-phase reports and design rationale go in `docs/HANDOFF_*.md` /
-  `docs/PLAN_*.md` / `docs/IMPACT_MAP_*.md`. An area doc should read as *reference* — what is true and what will
+- **The narrative belongs in `../GenesisCA-planning/`, not in a reference doc.** Measurements, verification transcripts, "verified
+  in-browser, 0 console errors", per-phase reports and design rationale go in `HANDOFF_*.md` /
+  `PLAN_*.md` / `IMPACT_MAP_*.md`. An area doc should read as *reference* — what is true and what will
   bite you — with a pointer to the handoff for the story.
 
 ---

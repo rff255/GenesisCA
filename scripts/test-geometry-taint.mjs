@@ -8,7 +8,7 @@
 //
 //   1. SHIPPED MODELS vs a recorded HAND-AUDIT. Every public/models/*.gcaproj
 //      with an agent layer has an expected verdict written down here, taken from
-//      the audit in the C8 Completion Report (docs/HANDOFF_CLARITY_SIMPLIFICATION.md).
+//      the audit in the C8 Completion Report (HANDOFF_CLARITY_SIMPLIFICATION.md).
 //      Tainted models additionally assert WHICH witness kind was found, so
 //      "tainted for a different reason" fails too.
 //   2. THE CRITERION, on synthetic graphs — one per rule: the
@@ -52,7 +52,7 @@ async function loadModule() {
 }
 
 // ---------------------------------------------------------------------------
-// THE HAND-AUDIT (docs/HANDOFF_CLARITY_SIMPLIFICATION.md §C8 Completion Report).
+// THE HAND-AUDIT (HANDOFF_CLARITY_SIMPLIFICATION.md §C8 Completion Report).
 // `via` is the witness kind the audit found; `note` records the reason in one
 // line so a future reader does not have to re-derive it.
 // ---------------------------------------------------------------------------

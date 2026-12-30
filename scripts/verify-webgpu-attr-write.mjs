@@ -1,5 +1,5 @@
 // Guards the "drop the CPU sync attribute WRITE buffer on the WebGPU grid target"
-// optimization (docs/HANDOFF_WEBGPU_CPU_ATTR_MEMORY.md). The direct sequel to
+// optimization (HANDOFF_WEBGPU_CPU_ATTR_MEMORY.md). The direct sequel to
 // verify-webgpu-nbr-table.mjs: that dropped the dead CPU neighbour table on the
 // WebGPU target; THIS drops the next dead-weight — the sync attr WRITE
 // double-buffer — so even a 600³ 3D WebGPU grid fits under the wasm32 4 GiB cap.

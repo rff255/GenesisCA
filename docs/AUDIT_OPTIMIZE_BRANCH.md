@@ -3,7 +3,7 @@
 **Scope**: every change on `optimize` vs **`origin/master`** (merge base `4a8a02b`, the
 v1.28.0 bump). `git diff origin/master...optimize` = 35 files (19 source/scripts).
 Read-only audit session — no production source was modified. Fix plan:
-[HANDOFF_AUDIT_FIXES.md](HANDOFF_AUDIT_FIXES.md).
+`HANDOFF_AUDIT_FIXES.md`.
 
 > **STATUS — 2026-07-23: the fix pass is DONE.** Commits `8441b0a` (BLOCKER + 3
 > HIGH), `8f35802` (MEDIUM), `070a1e5` (LOW/NIT) on `optimize`. **Every BLOCKER,

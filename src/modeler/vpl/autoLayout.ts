@@ -1,7 +1,7 @@
 /**
  * autoLayout.ts — the "Organize" auto-layout for the rule-graph canvas.
  *
- * Plan: `docs/PLAN_AUTO_ORGANIZE.md` (§4 is this file, assertion-by-assertion).
+ * Plan: `PLAN_AUTO_ORGANIZE.md` (§4 is this file, assertion-by-assertion).
  *
  * DOM-free, React-free, dependency-free — exactly like `alignmentSnap.ts` and
  * `macroMoveScope.ts`. The editor (`GraphEditor.tsx`) builds the input from

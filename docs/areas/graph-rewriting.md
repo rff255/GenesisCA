@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -28,13 +28,13 @@ Between. **No user ever meets a pushout or a gluing morphism.** The reduction th
 this work is *node-locality*: general graph rewriting needs subgraph isomorphism (NP-hard),
 but a NODE-LOCAL rule's match is always "a node and its 1-ring", which is a lookup.
 
-**Design authority**: [docs/IMPACT_MAP_GRAPH_REWRITING_AGENTS.md](docs/IMPACT_MAP_GRAPH_REWRITING_AGENTS.md)
-+ [PLAN_GRAPH_REWRITING_AGENTS.md](docs/PLAN_GRAPH_REWRITING_AGENTS.md) (+ `.html` mockup).
-**Execution runbook + per-phase reports**: [docs/HANDOFF_GRAPH_REWRITING_AGENTS.md](docs/HANDOFF_GRAPH_REWRITING_AGENTS.md).
+**Design authority**: `IMPACT_MAP_GRAPH_REWRITING_AGENTS.md`
++ `PLAN_GRAPH_REWRITING_AGENTS.md` (+ `.html` mockup).
+**Execution runbook + per-phase reports**: `HANDOFF_GRAPH_REWRITING_AGENTS.md`.
 The milestone ran as eight sessions (P1, P2, PX, P3, P4, P4b, P5, P6, P7); the subsections
 below are organised by CAPABILITY, not by phase.
 
-**Why the agent tier and not the lattice.** [INVESTIGATION_GRAPH_CA.md](docs/INVESTIGATION_GRAPH_CA.md)
+**Why the agent tier and not the lattice.** `INVESTIGATION_GRAPH_CA.md`
 studied a cell-grid graph mode and concluded CSR adjacency is the *worst* structure for a
 MUTATING graph. The bond store is already a mutable ragged adjacency with per-node capacity
 and epoch-stamped recycling — exactly what SDCA/GRA need — and the force engine gives a
@@ -113,7 +113,7 @@ The behaviour shader read neighbours' attributes out of the **SAME `agentF32` re
 
 ### G3 closed (part 1) — Bond Attributes: schema, store, CPU ABI, JS + WASM
 
-**Per-EDGE user state** — the long-recorded missing capability and the enabler for typed rewriting rules ("break only *apical* bonds"), SDCA link variables, and P5's combinatorial division. Phase doc: [docs/HANDOFF_GRA_P2_BOND_ATTRIBUTES.md](docs/HANDOFF_GRA_P2_BOND_ATTRIBUTES.md). **JS + WASM with bit-parity; the WebGPU agent target REJECTS a bond-attribute model** (the sanctioned capability gate — P3 lifts it).
+**Per-EDGE user state** — the long-recorded missing capability and the enabler for typed rewriting rules ("break only *apical* bonds"), SDCA link variables, and P5's combinatorial division. Phase doc: `HANDOFF_GRA_P2_BOND_ATTRIBUTES.md`. **JS + WASM with bit-parity; the WebGPU agent target REJECTS a bond-attribute model** (the sanctioned capability gate — P3 lifts it).
 
 #### Schema — the THIRD attribute id-space
 `CAModel.bondAttributes?: Attribute[]`, alongside `attributes` (cell/model) and `agentAttributes`. **Only bool / integer / float / tag** (decision **D1**) — the scalar-numeric set that fits one number exactly on every target; `vector` / `color` / `neighborIndex` are excluded because a vector bond attribute needs the `lowerVectorAttrs` treatment on a RAGGED store (a separate milestone). Enforced in the type dropdown AND defensively in `bondAttrsOf`.
@@ -175,7 +175,7 @@ An inspect click (**Shift+LMB**, or the toolbar ⓘ Inspect toggle) that lands o
 
 ### Prerequisite — synchronous agent attributes are double-buffered on WebGPU
 
-**`agentUpdateMode: 'sync'` is now honoured on the WebGPU agent target.** It was not: the behaviour shader read a neighbour's attribute from the SAME `agentF32` run it wrote its own into, so with threads running in parallel and in an unspecified order **agent A's write became agent B's read within one dispatch** — async (single-buffer) semantics silently applied to a model the user configured as synchronous. Every totalistic-CA / GRA rule is exactly that shape, so the milestone's own flagship samples would have been silently wrong on the GPU. Runbook: [docs/HANDOFF_GRA_PX_WEBGPU_SYNC_ATTRS.md](docs/HANDOFF_GRA_PX_WEBGPU_SYNC_ATTRS.md). Pre-existing defect (found by P1), not caused by any phase.
+**`agentUpdateMode: 'sync'` is now honoured on the WebGPU agent target.** It was not: the behaviour shader read a neighbour's attribute from the SAME `agentF32` run it wrote its own into, so with threads running in parallel and in an unspecified order **agent A's write became agent B's read within one dispatch** — async (single-buffer) semantics silently applied to a model the user configured as synchronous. Every totalistic-CA / GRA rule is exactly that shape, so the milestone's own flagship samples would have been silently wrong on the GPU. Runbook: `HANDOFF_GRA_PX_WEBGPU_SYNC_ATTRS.md`. Pre-existing defect (found by P1), not caused by any phase.
 
 **Measured before → after** (real worker, real GPU; the shipped `Game of Life on Agents` on its own `agentTarget: 'webgpu'`, against a hand-written Conway reference from the identical seeded board): **123 / 56 / 32 / 32 wrong of 1024, varying run to run → 0, 0, 0**, with the post-step alive count landing on the JS/WASM value (359) instead of drifting (330/335/347/355). The run-to-run VARIATION was the race; JS and WASM were 0 throughout, which is what validates the measurement.
 
@@ -203,7 +203,7 @@ P1 shipped it on `wasm` because correctness outranked the perf policy; with the 
 
 ### G3 closed (part 2) — Bond Attributes on the WebGPU agent target
 
-**Bond attributes now run on ALL THREE agent targets.** P2 shipped them on JS + WASM and rejected them at MODEL level on WebGPU; P3 lifts that. Runbook: [docs/HANDOFF_GRA_P3_BOND_ATTRS_WEBGPU.md](docs/HANDOFF_GRA_P3_BOND_ATTRS_WEBGPU.md).
+**Bond attributes now run on ALL THREE agent targets.** P2 shipped them on JS + WASM and rejected them at MODEL level on WebGPU; P3 lifts that. Runbook: `HANDOFF_GRA_P3_BOND_ATTRS_WEBGPU.md`.
 
 #### The layout — ONE stride constant, widened in place
 A GPU bond slot went from `[partner, restLengthBits]` to **`[partner, restLengthBits, ...userBondAttributes]`**, so the slot stride is `2 + N`. **`AgentWebGPULayout.bondSlotStride` is the SINGLE definition** ([agentWebgpu/layout.ts](src/modeler/vpl/compiler/agentWebgpu/layout.ts), + the exported `bondSlotStrideOf`): the layout, all three pre-existing bond emitters, the two new ones and the runtime upload/readback ALL derive from it. **Never write a literal `2` for the stride** — a missed site reads the WRONG LANE silently (no error, no crash: an attribute read as a rest length, or a partner id read as an attribute). The emitters index exclusively through `bondRowBaseExpr` / `bondSlotWord`, and Tier F asserts stride consistency over the WHOLE emitted shader with a **mutation negative control** that forces the stride back to 2.
@@ -244,7 +244,7 @@ Form Bond's per-bond-attribute INLINE widget values were dropped on the **JS** t
 
 ### G1 closed — the structural request QUEUE + the atomic Rewire verb
 
-**THE KEYSTONE PHASE.** Form Bond and Break Bond each wrote a SINGLE `i32` cell per agent, so a later call in the same step silently REPLACED an earlier one. Every degree-preserving graph rewrite — triangle split, pair annihilation, edge swap — needs **2–5 edge mutations at one node in ONE step**; emulating that across generations makes the intermediate states violate the very invariant the rule preserves, which is why invariant **I6** was not merely unmet but *untestable*. Runbook: [docs/HANDOFF_GRA_P4_REQUEST_QUEUE.md](docs/HANDOFF_GRA_P4_REQUEST_QUEUE.md).
+**THE KEYSTONE PHASE.** Form Bond and Break Bond each wrote a SINGLE `i32` cell per agent, so a later call in the same step silently REPLACED an earlier one. Every degree-preserving graph rewrite — triangle split, pair annihilation, edge swap — needs **2–5 edge mutations at one node in ONE step**; emulating that across generations makes the intermediate states violate the very invariant the rule preserves, which is why invariant **I6** was not merely unmet but *untestable*. Runbook: `HANDOFF_GRA_P4_REQUEST_QUEUE.md`.
 
 #### The queue — ONE shape, four consumers ([bondRequestQueue.ts](src/modeler/vpl/compiler/bondRequestQueue.ts))
 ```
@@ -287,7 +287,7 @@ The cursor (`_brqC` in JS, an i32 local on WASM, `var brqC` in WGSL) is a per-ag
 > Form Bond Between node" at the end of this section. Read `formBondBetween(a, b)` below as
 > "a Form Bond with `agentA` = a and `Target` = b".
 
-**The one edge a self-relative verb cannot make.** Form Bond is self-to-target, so an edge joining two agents that are BOTH someone else is inexpressible. That blocks the milestone's flagship oracle **O6**, the cubic **triangle split** (`v(a,b,c) → v₁,v₂,v₃` with the triangle closed): its `v₂–v₃` edge joins two agents the rule CREATED THIS GENERATION — neither is `self`, and neither runs its own behaviour until the next step. Spreading the split over two generations leaves an intermediate state with degree-2 nodes and `E ≠ 3N/2`, i.e. it violates precisely the invariant O6 tests. Runbook: [docs/HANDOFF_GRA_P4B_FORM_BOND_BETWEEN.md](docs/HANDOFF_GRA_P4B_FORM_BOND_BETWEEN.md).
+**The one edge a self-relative verb cannot make.** Form Bond is self-to-target, so an edge joining two agents that are BOTH someone else is inexpressible. That blocks the milestone's flagship oracle **O6**, the cubic **triangle split** (`v(a,b,c) → v₁,v₂,v₃` with the triangle closed): its `v₂–v₃` edge joins two agents the rule CREATED THIS GENERATION — neither is `self`, and neither runs its own behaviour until the next step. Spreading the split over two generations leaves an intermediate state with degree-2 nodes and `E ≠ 3N/2`, i.e. it violates precisely the invariant O6 tests. Runbook: `HANDOFF_GRA_P4B_FORM_BOND_BETWEEN.md`.
 
 #### THE ENCODING — the op kind rides the SIGN of the break lane (zero new fields)
 A Form Between needs TWO agent ids in one queue entry, which is exactly what a **Rewire** already uses both lanes for — so the two collide and must be disambiguated. A new "op kind" lane was **rejected**: `bondFormReq`/`bondBreakReq` sit MID-LIST in `AGENT_I32_FIELDS` (and `AGENT_GPU_F32_FIELDS`), so any additional field shifts every later baked offset and diffs every agent model's bytes (the constraint P5 hit). Instead:
@@ -335,7 +335,7 @@ THE THIRD PARTY'S SLOT ORDER** (and attaches the new partner to the REQUESTER, n
 Reference graph-automaton implementations reconnect a displaced neighbour with a single
 **in-place** overwrite (`node[node.indexOf(i)] = j`). Slot order is not cosmetic: a cubic split
 keeps slot 0 and hands slots 1 and 2 to its daughters, so a scrambled receiver propagates into
-every later split and into the embedding forever. Design note: [HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §3.B9.
+every later split and into the embedding forever. Design note: `HANDOFF_CLARITY_SIMPLIFICATION.md` §3.B9.
 
 **The verb.** `transferBond(me, b, to)` — rewrite `b`'s slot holding `me` IN PLACE to `to`
 (position preserved); `me` loses `b` through ordinary compaction; `to` APPENDS the mirror slot.
@@ -458,7 +458,7 @@ should be enough"*.
 
 ### G2 closed — the DIVISION BOND PARTITION
 
-`divideAgent` split a mother's bonds between its two daughters purely **geometrically** (`sign(dot(offset, m̂))`). A graph-rewriting rule is *defined* by which EDGES go to which daughter, so geometry is exactly the thing a user cannot say. P5 lets the user **name** the partition, plus decision **D4** (the daughter–daughter bond policy). Runbook: [docs/HANDOFF_GRA_P5_DIVISION_PARTITION.md](docs/HANDOFF_GRA_P5_DIVISION_PARTITION.md).
+`divideAgent` split a mother's bonds between its two daughters purely **geometrically** (`sign(dot(offset, m̂))`). A graph-rewriting rule is *defined* by which EDGES go to which daughter, so geometry is exactly the thing a user cannot say. P5 lets the user **name** the partition, plus decision **D4** (the daughter–daughter bond policy). Runbook: `HANDOFF_GRA_P5_DIVISION_PARTITION.md`.
 
 **Scope correction the orchestrator made explicitly**: the flagship cubic oracle O6 no longer needs this — P4's queue + Create Agent in the behaviour graph express a triangle split as 5 queued ops with no division at all. P5's value is **typed biological division** ("give daughter A the *apical* bonds"), so it is deliberately small and declarative. **`byRule`** (a graph-authored per-bond callback inside the Division Event) is **explicitly DEFERRED** — the division ABI carries no request lanes and a request raised there lands a generation late.
 
@@ -490,7 +490,7 @@ The partition lives on a **node's config** but is applied by the **ENGINE**, and
 
 #### D2 — `conserve: 'area' | 'volume'` + the 3D `myVolume` output (branch `tasks_batch_2026_08`)
 
-Phase **D2** of [docs/IMPACT_MAP_DIVISION_LIFECYCLE.md](docs/IMPACT_MAP_DIVISION_LIFECYCLE.md) (§3). **THE FACT IT FIXES, measured:** the split conserved **AREA in BOTH dimensions** (`rA = r·√f`, verbatim), so in 3D **~29 % of the volume disappeared at every symmetric division** — at `asym = 0.5` each daughter is `r/√2` and `VA + VB = 2·(1/√2)³·V = 0.707·V`. `DivideAgent.conserve` now says what the daughter RADII preserve: **`area`** (`rA² + rB² = r²` — **THE DEFAULT**, so every shipped model and every user file is untouched) or **`volume`** (`rA = r·∛f` ⇒ `rA³ + rB³ = r³`, ~12 % larger daughters).
+Phase **D2** of `IMPACT_MAP_DIVISION_LIFECYCLE.md` (§3). **THE FACT IT FIXES, measured:** the split conserved **AREA in BOTH dimensions** (`rA = r·√f`, verbatim), so in 3D **~29 % of the volume disappeared at every symmetric division** — at `asym = 0.5` each daughter is `r/√2` and `VA + VB = 2·(1/√2)³·V = 0.707·V`. `DivideAgent.conserve` now says what the daughter RADII preserve: **`area`** (`rA² + rB² = r²` — **THE DEFAULT**, so every shipped model and every user file is untouched) or **`volume`** (`rA = r·∛f` ⇒ `rA³ + rB³ = r³`, ~12 % larger daughters).
 - **3D ONLY, and the STATE is handled, not just the markup**: "conserve r³" is meaningless on a disc, so the CaNode row is **hidden** in 2D **and** `volume` is coerced to `area` **twice** — in `dividePartitionFromConfig` (it has the model, so a 2D model's spec/key/code are identical whatever the config says) and again in `divideAgent` on `D <= 1` (the last word, for a spec that reached the worker without a model). Measured: a 2D `volume` run is **bit-identical** to the area run.
 - **TRANSPORT: the P5 partition TABLE, unchanged.** `conserve` is per-NODE and constant, exactly like the partition mode, so it rides `DividePartitionSpec` — **no new store field, no ABI field, no layout change, and NO emitter change on any of the three targets**; every emitter still writes `dividePartitionCode(config)` into the existing `divideRequest` cell, and the spec already travels in `agentDividePartitions`.
 - **⚠ THE BYTE-IDENTITY MECHANISM — the suffix is CONDITIONAL.** `dividePartitionKey` appends `|volume` **only for the non-default value**, so an area spec produces the EXACT pre-D2 key ⇒ the key-SORTED table's order is unchanged ⇒ every 1-based code, every `_divideIdx` and every emitted byte is unchanged. (The impact map proposed appending `|area` to *every* key; that also preserves the order — no key can be a proper prefix of another, since all five fields are `|`-delimited and the last is one of three non-prefixing words — but leaving existing keys byte-untouched is strictly stronger and makes the claim decidable by inspection. A collision is impossible either way: a volume key ends `|volume`, an area key ends in its `daughterBond` word.)
@@ -500,7 +500,7 @@ Phase **D2** of [docs/IMPACT_MAP_DIVISION_LIFECYCLE.md](docs/IMPACT_MAP_DIVISION
 
 #### D3 + D4 — the Division Event configures BOTH daughters, and can BOND them (branch `tasks_batch_2026_08`)
 
-Phases **D3 + D4** of [docs/IMPACT_MAP_DIVISION_LIFECYCLE.md](docs/IMPACT_MAP_DIVISION_LIFECYCLE.md) (§2.3 Design C, ADOPTED). **THE GAP THEY CLOSE:** at the Divide Agent node's flow position the daughters *do not exist and may never exist* (a division can be rejected whole — invariant I5), so the request "give me references to the two daughters" is unanswerable there; the moment where everything the user wants IS expressible is the **Division Event**, which runs AFTER `divideAgent` has committed — both daughters alive, both ids known, graph settled. What it lacked was (a) the identity of the OTHER daughter and (b) the ability to issue structural requests. Both are cheap because **the division root is JS-on-CPU on every agent target** (`AGENT_WASM_CPU_ROOT_TYPES`; the WebGPU agent compiler compiles the behaviour root only), so the `division` ABI has exactly TWO mirrors — `buildDivisionParams` and the worker's `buildDivisionArgs` — and **no WASM bytes and no WGSL are involved**.
+Phases **D3 + D4** of `IMPACT_MAP_DIVISION_LIFECYCLE.md` (§2.3 Design C, ADOPTED). **THE GAP THEY CLOSE:** at the Divide Agent node's flow position the daughters *do not exist and may never exist* (a division can be rejected whole — invariant I5), so the request "give me references to the two daughters" is unanswerable there; the moment where everything the user wants IS expressible is the **Division Event**, which runs AFTER `divideAgent` has committed — both daughters alive, both ids known, graph settled. What it lacked was (a) the identity of the OTHER daughter and (b) the ability to issue structural requests. Both are cheap because **the division root is JS-on-CPU on every agent target** (`AGENT_WASM_CPU_ROOT_TYPES`; the WebGPU agent compiler compiles the behaviour root only), so the `division` ABI has exactly TWO mirrors — `buildDivisionParams` and the worker's `buildDivisionArgs` — and **no WASM bytes and no WGSL are involved**.
 
 - **D3 — `siblingId`.** One value output on Division Event = the OTHER daughter's slot id (`runDivisionEvent` already held `{mother, a, b}`), so ONE invocation can set BOTH daughters by id — the strict `_alive[__sa]` guard the division root emits is satisfied, because both daughters are alive by then.
 - **D4 — the structural REQUEST QUEUE on the `division` kind + a SECOND drain.** The `loop` kind's queue block (`_bondFormReq` / `_bondFormL` / `_bondFormK` / `_bondBreakReq` + one `_bondFormAttr_<id>` per bond attribute) is added to `division`, and `runAgentStructuralPhase` runs **`drainAgentBondRequests` a second time immediately after `runDivisionEvent`** — so **a daughter can be bonded to a THIRD PARTY in the generation it is born**, the one edge the agent tier could not express (P5's partition only redistributes the mother's EXISTING bonds; `daughterBond` only adds the A–B edge; the workaround was to flag the daughter and bond one generation later — exactly the transient-intermediate-state problem GRA rules exist to avoid).
@@ -519,7 +519,7 @@ A prerequisite, and a real blind spot: the gate hashed `agent.behaviourCode` / `
 
 ### The measurement layer — graph indicators + the Overseer rule-space sweep
 
-The MEASUREMENT half of the GRA research loop. The mechanism lives in the **"Graph Indicators"** subsection of the Indicators chapter above (schema, metrics, cost, freshness, the `kind`-consumer sweep); this section records the phase's sample, its findings and its verification. Runbook: [docs/HANDOFF_GRA_P6_GRAPH_INDICATORS.md](docs/HANDOFF_GRA_P6_GRAPH_INDICATORS.md). **Zero compiler change** — `check-compile-identity` reports 26 models byte-identical on every surface.
+The MEASUREMENT half of the GRA research loop. The mechanism lives in the **"Graph Indicators"** subsection of the Indicators chapter above (schema, metrics, cost, freshness, the `kind`-consumer sweep); this section records the phase's sample, its findings and its verification. Runbook: `HANDOFF_GRA_P6_GRAPH_INDICATORS.md`. **Zero compiler change** — `check-compile-identity` reports 26 models byte-identical on every surface.
 
 #### The sample — `Graph Metrics - Growth Sweep` ([scripts/gen-graph-metrics-sweep.mjs](scripts/gen-graph-metrics-sweep.mjs))
 Sixteen seed agents; each step every agent rolls Bernoulli(p) AND looks its own bond degree up in a 1-axis **rule table**, dividing when both agree (`daughterBond: always`). A division therefore adds exactly one node and exactly one edge and nothing ever joins two lineages, so the model carries **three structural laws the indicators read back directly**: `E = N − 16`, `componentCount ≡ 16`, and `E[N_t] = 16·(1+p)^t`. All six metrics are declared, so the simulator charts the whole measurement surface live. The Overseer graph is the research protocol in two phases — **A** the growth law (Randomize at density 1.0 ⇒ every degree may divide ⇒ p is the only factor; 20 replicates of Reset → Run 40 → Collect N) and **B** the rule sweep (16 seeds × Randomize at density 0.5 → Reset → Run 40 → Collect N/E/mean degree/components), exportable as CSV.

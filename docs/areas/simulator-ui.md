@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -73,7 +73,7 @@ Recording (WebM/GIF) and screenshot (PNG) share **ONE capture area**. The two ar
 - **`screenshotPendingRef` / `requestColorsSnapshot('screenshot')`** is now dead-but-harmless (the worker `stepped` consumer stays; nothing sets it). Verify a recording via the actual Record button + inspecting the downloaded file's dims (GIF header bytes 6–9), not synthetic capture — and note zoomed-in is the case that distinguishes the two scopes.
 
 ### Save SVG (2D) and Export mesh (3D)
-Two files that are not pixels. **Save SVG…** is in the camera menu and only in 2D; **Export mesh (.glb)…** is in the Export menu (the disk) and only in 3D. How the files are built: `io-and-formats.md` § *SVG and mesh*. Story and measurements: `docs/PLAN_MESH_SVG_EXPORT.md`.
+Two files that are not pixels. **Save SVG…** is in the camera menu and only in 2D; **Export mesh (.glb)…** is in the Export menu (the disk) and only in 3D. How the files are built: `io-and-formats.md` § *SVG and mesh*. Story and measurements: `PLAN_MESH_SVG_EXPORT.md`.
 - **Both ask the worker for the moment** (`withBoard` → `requestBoardSnapshot`, see `simulation-engine.md`). ⚠ Never build such a file from `colorsRef` or the agent snapshot of the page: with WebGPU they can be many generations old.
 - The run pauses and goes on after the dialog, as with a screenshot (`beginCapturePause`, `captureReviewRef`). `exportSeqRef` drops an answer that comes after the dialog was closed. **A new way to close must go through `closeCaptureReview`**, or the run stays paused.
 - `svgInputOf` mirrors what `draw()` and `renderSimulationFrame` decide (scope, which layers, smallest agent, sprite size, when glyphs are too small to read). **A new thing on the 2D canvas needs a line there**: draw it in `boardSvg.ts`, or say in `notes` that it is not in the file. The same holds for the 3D view and `handleMesh`.
@@ -124,7 +124,7 @@ Aligning a grid by typing six numbers is guesswork, and the derived cell size is
 FULL image extent** — so a sheet with trailing dead space on the right/bottom could not be gridded
 correctly at ALL. The dialog draws the grid's **first cell** as an orange rectangle: drag its BODY
 to move the grid origin (writes `marginX`/`marginY`), drag its CORNER to scale the cells. The
-NumberFields remain and sync both ways. Plan + mockup: [docs/PLAN_SPRITE_SHEET_GIZMO.md](docs/PLAN_SPRITE_SHEET_GIZMO.md)/`.html`.
+NumberFields remain and sync both ways. Plan + mockup: `PLAN_SPRITE_SHEET_GIZMO.md`/`.html`.
 - **`SpriteSheetSpec.cellW?` / `cellH?`** (additive, optional): **ABSENT ⇒ DERIVED exactly as
   today, byte-for-byte** — every existing `.gcaproj` slices identically, **no migration**. Present
   ⇒ used as-is, sanitised `max(1, floor(·))` so a hand-edited 0 / NaN can never make a zero-area
@@ -389,7 +389,7 @@ Game of Life (2D, WebGPU grid): **paused** — all four collapse/expand actions 
 
 **Live** is the third top-level mode (`Modeler · Simulator · Live`): the rule graph and the *running*
 simulation side by side in two opaque panes divided by a draggable splitter. Design authority:
-[docs/IMPACT_MAP_LIVE_SPLIT.md](docs/IMPACT_MAP_LIVE_SPLIT.md) + [docs/PLAN_LIVE_SPLIT.md](docs/PLAN_LIVE_SPLIT.md)
+`IMPACT_MAP_LIVE_SPLIT.md` + `PLAN_LIVE_SPLIT.md`
 (Phase 2 = the mode, the dual mount, the layout; Phase 3 = the last-good-rule / apply policy;
 Phase 4 = keyboard ownership, Overseer exclusion, perf guards). **Zero compiler/emit impact** —
 `check-compile-identity`: 31 models, all surfaces unchanged.

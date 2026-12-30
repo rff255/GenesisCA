@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -26,7 +26,7 @@
 
 ## Esri ASCII grid (`.asc`) — the GIS raster seam + `ModelProperties.georef` (branch `tasks_batch_2026_08`)
 
-**Tier 1 (+ the Tier-3 georef record it needs) of [docs/INVESTIGATION_GEOSPATIAL_IO.md](docs/INVESTIGATION_GEOSPATIAL_IO.md); its UI rides the "Geographic tools (GIS)" gate below.** Makes GenesisCA directly consumable from every GIS on earth by the SAME contract FARSITE / Cell2Fire / NetLogo use, with **no new dependency and no projection machinery** (alignment happens upstream — every surveyed tool refuses or ignores misaligned data). It is an EXTENSION of the CSV import/export, not a parallel feature: one dialog, one pure module, the existing `importGridValues` worker seam.
+**Tier 1 (+ the Tier-3 georef record it needs) of `INVESTIGATION_GEOSPATIAL_IO.md`; its UI rides the "Geographic tools (GIS)" gate below.** Makes GenesisCA directly consumable from every GIS on earth by the SAME contract FARSITE / Cell2Fire / NetLogo use, with **no new dependency and no projection machinery** (alignment happens upstream — every surveyed tool refuses or ignores misaligned data). It is an EXTENSION of the CSV import/export, not a parallel feature: one dialog, one pure module, the existing `importGridValues` worker seam.
 
 **ZERO compiler impact, structurally**: `git status` touches no file under `src/modeler/vpl/compiler/` and no worker/engine file. Proven, not asserted — `check-compile-identity` reports **29 models, all surfaces unchanged** against a stashed HEAD.
 
@@ -72,7 +72,7 @@ Everything in Tier 5 (in-browser reprojection, NetCDF, live XYZ basemaps). Also 
 
 ## Backdrop map + georef editing + the world-coordinate readout (Tier 3, branch `tasks_batch_2026_08`)
 
-The visible half of [docs/INVESTIGATION_GEOSPATIAL_IO.md](docs/INVESTIGATION_GEOSPATIAL_IO.md) **Tier 3** (every surface below is behind the "Geographic tools (GIS)" gate — see that section): the georef record the `.asc` import writes becomes EDITABLE and READABLE, and a model can carry a static map image drawn under the cells (SLEUTH's hillshade layer / QGIS's basemap). **PRESENTATION ONLY — ZERO compiler / worker impact**: `git diff --stat` is `types.ts` + the new `backdrop.ts` + `InfoPanelContent` + `PropertiesPanelContent` + `SimulatorView` + `HelpView`; nothing under `compiler/` and no `sim.worker.ts`.
+The visible half of `INVESTIGATION_GEOSPATIAL_IO.md` **Tier 3** (every surface below is behind the "Geographic tools (GIS)" gate — see that section): the georef record the `.asc` import writes becomes EDITABLE and READABLE, and a model can carry a static map image drawn under the cells (SLEUTH's hillshade layer / QGIS's basemap). **PRESENTATION ONLY — ZERO compiler / worker impact**: `git diff --stat` is `types.ts` + the new `backdrop.ts` + `InfoPanelContent` + `PropertiesPanelContent` + `SimulatorView` + `HelpView`; nothing under `compiler/` and no `sim.worker.ts`.
 
 ### Schema — the IMAGE is model data, the VIEW settings are not
 - **`ModelProperties.backdrop?: MapBackdrop`** = `{ dataUrl }` — a STILL image travelling inside the `.gcaproj` exactly like the thumbnail (verified: `stringifyCompact`'s whole-object walk serialises the nested object with no per-key handling). Rules in [backdrop.ts](src/model/backdrop.ts): `BACKDROP_ACCEPT` (png/jpeg/gif/webp — **deliberately NARROWER than the thumbnail's: NO video**, since the draw path blits it every frame and a `<video>` frame source would need its own play/seek lifecycle for no gain) + `BACKDROP_MAX_BYTES` = **4 MB** (a legible map export is photographic, unlike a 200 px card preview — but it still rides in the `.gcaproj`, so it stays bounded).
@@ -99,7 +99,7 @@ Backdrop confined to the world rect **exactly** (746 496 lit = 864², the 100 22
 
 ## GeoTIFF import (Tier 2 — the ONE runtime dependency, branch `tasks_batch_2026_08`)
 
-**Tier 2 of [docs/INVESTIGATION_GEOSPATIAL_IO.md](docs/INVESTIGATION_GEOSPATIAL_IO.md); its menu item rides the "Geographic tools (GIS)" gate (a DROPPED `.tif` always opens the dialog).** The sources users actually download — LANDFIRE, WorldPop, NLCD, Copernicus — ship GeoTIFF, and asking them to convert every band to `.asc` in QGIS first is pure friction. Pick a `.tif` → map each band to a cell attribute (with a categorical code table for tag/bool targets) → resize the grid to the raster or resample onto it → apply through the **EXISTING `importGridValues` seam**.
+**Tier 2 of `INVESTIGATION_GEOSPATIAL_IO.md`; its menu item rides the "Geographic tools (GIS)" gate (a DROPPED `.tif` always opens the dialog).** The sources users actually download — LANDFIRE, WorldPop, NLCD, Copernicus — ship GeoTIFF, and asking them to convert every band to `.asc` in QGIS first is pure friction. Pick a `.tif` → map each band to a cell attribute (with a categorical code table for tag/bool targets) → resize the grid to the raster or resample onto it → apply through the **EXISTING `importGridValues` seam**.
 
 **ZERO compiler / worker impact, structurally**: `git status` touches no file under `src/modeler/vpl/compiler/`, no `sim.worker.ts` and no `engine/` file — the dialog produces the SAME `layers[]` payload the `.asc` path does.
 
@@ -147,7 +147,7 @@ No GeoTIFF **export** (the `.asc` export already writes a GIS raster, and a writ
 
 ## GeoJSON vector import (Tier 4 — the NetLogo/GAMA parity piece, branch `tasks_batch_2026_08`)
 
-**Tier 4 of [docs/INVESTIGATION_GEOSPATIAL_IO.md](docs/INVESTIGATION_GEOSPATIAL_IO.md); its menu item rides the "Geographic tools (GIS)" gate (a DROPPED `.geojson` always opens the dialog, and applying one turns the gate on).** Rasters cover the ground; VECTORS are the things on it — lakes / exclusion zones / districts (polygons), rivers / roads (lines), towns / nests / sensors (points). Two consumers, exactly as the investigation frames them: **rasterise onto a cell attribute**, or **points → agents**. **NO NEW DEPENDENCY** (GeoJSON is JSON and every geometry primitive is arithmetic) and therefore **no viewer alias** — the dialog ships in the viewer like the CSV / `.asc` ones.
+**Tier 4 of `INVESTIGATION_GEOSPATIAL_IO.md`; its menu item rides the "Geographic tools (GIS)" gate (a DROPPED `.geojson` always opens the dialog, and applying one turns the gate on).** Rasters cover the ground; VECTORS are the things on it — lakes / exclusion zones / districts (polygons), rivers / roads (lines), towns / nests / sensors (points). Two consumers, exactly as the investigation frames them: **rasterise onto a cell attribute**, or **points → agents**. **NO NEW DEPENDENCY** (GeoJSON is JSON and every geometry primitive is arithmetic) and therefore **no viewer alias** — the dialog ships in the viewer like the CSV / `.asc` ones.
 
 **ZERO compiler impact, structurally**: `git status` touches no file under `src/modeler/vpl/compiler/` and no `engine/` file. The ONE worker edit is an additive optional flag on an existing message (below).
 

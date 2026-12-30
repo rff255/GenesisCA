@@ -555,7 +555,7 @@ export interface GeoReference {
 /** A static map image drawn UNDER the grid in the 2D simulator.
  *
  *  PRESENTATION ONLY — nothing reads it but the 2D draw path (SLEUTH's hillshade
- *  layer / QGIS's basemap; see docs/INVESTIGATION_GEOSPATIAL_IO.md Tier 3). It is
+ *  layer / QGIS's basemap; see INVESTIGATION_GEOSPATIAL_IO.md Tier 3). It is
  *  stretched to the WORLD RECT (the same destination the grid blit uses), so it
  *  lines up with the cells by construction and needs no separate anchor.
  *  Stored like the thumbnail — a data URL travelling inside the `.gcaproj`.
@@ -712,7 +712,7 @@ export interface ModelProperties {
    *  SURFACE, not the whole volume). Only meaningful when the model uses the CA
    *  grid (`topologyMode.gridCells !== false`) + synchronous update mode. Absent
    *  / `enabled:false` → every cell processed (byte-identical). Painting is never
-   *  gated by this. See docs/PLAN_LARGE_GRID_PERF.md. */
+   *  gated by this. See PLAN_LARGE_GRID_PERF.md. */
   skipIsolatedEmpty?: SkipIsolatedEmptyConfig;
 }
 
@@ -1381,7 +1381,7 @@ export type MotionMode = 'static' | 'velocity' | 'force';
  *  position-projection, `positionalIterations` sweeps); zero overlap; works under
  *  any Motion (it edits positions directly). `off` = neither. Adhesion / springs /
  *  growth are orthogonal. See `collisionMode`/`usesSoftCollision`/
- *  `usesPositionalCollision` in centerBased.ts + docs/PLAN_POSITIONAL_COLLISION. */
+ *  `usesPositionalCollision` in centerBased.ts + PLAN_POSITIONAL_COLLISION. */
 export type CollisionMode = 'off' | 'soft' | 'positional';
 /** Bond handling. `data` = connectivity edges only (traverse / render, carry NO
  *  force); `physics` = spring forces (requires Motion=Force); `off` = none. The

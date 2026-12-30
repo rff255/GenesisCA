@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -50,7 +50,7 @@
 
 ## RGBA Colours (alpha through the colour-producer chain — branch `presentation_export`)
 
-Alpha flows end-to-end from every colour **producer** to the `colors` buffer, on all five compilers (JS / WASM / WebGPU × cell + agent), 2D + 3D, grid + agents. Impact map + illustrated plan: [docs/IMPACT_MAP_RGBA_COLORS.md](docs/IMPACT_MAP_RGBA_COLORS.md) / [PLAN_RGBA_COLORS.md](docs/PLAN_RGBA_COLORS.md) (+ `.html`).
+Alpha flows end-to-end from every colour **producer** to the `colors` buffer, on all five compilers (JS / WASM / WebGPU × cell + agent), 2D + 3D, grid + agents. Impact map + illustrated plan: `IMPACT_MAP_RGBA_COLORS.md` / `PLAN_RGBA_COLORS.md` (+ `.html`).
 
 **The starting point:** the engine was only HALF RGBA-ready. The **sink** took alpha (`colors` is RGBA; `setCellLooks` has an `a` port; 2D composites it; the 3D voxel renderer culls alpha-0 and blends the rest; agent discs/sprites honour it) — but every **producer** upstream was RGB-only, including the schema (`RGB`/`ColorStop` had no `a`), and `linkedOutputMappings` wired only r/g/b, so every auto colour pass was hard-opaque. Work therefore ran **sink-backwards**: schema → producers → linked-OM wiring → pickers.
 

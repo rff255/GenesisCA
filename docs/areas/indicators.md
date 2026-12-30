@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.

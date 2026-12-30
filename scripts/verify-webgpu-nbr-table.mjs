@@ -1,5 +1,5 @@
 // Guards the "drop the dead CPU neighbour table on the WebGPU grid target"
-// optimization (docs/HANDOFF_WEBGPU_NBR_TABLE_MEMORY.md).
+// optimization (HANDOFF_WEBGPU_NBR_TABLE_MEMORY.md).
 //
 // Two invariants, both COMPUTED from the real modules (no logic replicated):
 //

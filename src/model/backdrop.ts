@@ -5,7 +5,7 @@
  * hillshade / satellite export) stored exactly like the thumbnail: a data URL
  * travelling inside the `.gcaproj`. It is drawn UNDER the grid in the 2D
  * simulator and is NEVER read by any rule — SLEUTH's hillshade layer, QGIS's
- * basemap (see docs/INVESTIGATION_GEOSPATIAL_IO.md Tier 3).
+ * basemap (see INVESTIGATION_GEOSPATIAL_IO.md Tier 3).
  *
  * Deliberately NARROWER than the thumbnail accept list: NO video. A backdrop is
  * blitted every frame under the whole world rect, so it must be a decoded

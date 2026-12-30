@@ -16,7 +16,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -37,7 +37,7 @@
 
 ## Target Compatibility readout + resolved-config annotations (C1 — branch `GRA`)
 
-Phase C1 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C1, implementing [PROPOSAL_CLARITY_SIMPLIFICATION.md](docs/PROPOSAL_CLARITY_SIMPLIFICATION.md) **P2** + the **P4 core**; plan + mockup [docs/PLAN_CLARITY_C1.md](docs/PLAN_CLARITY_C1.md)/`.html`). **READ-ONLY — zero behaviour change** (`check-compile-identity`: 29 models byte-identical on every surface; the only worker edit is an import swap to shared helpers computing the same numbers).
+Phase C1 of the Clarity & Simplification initiative (`HANDOFF_CLARITY_SIMPLIFICATION.md` §C1, implementing `PROPOSAL_CLARITY_SIMPLIFICATION.md` **P2** + the **P4 core**; plan + mockup `PLAN_CLARITY_C1.md`/`.html`). **READ-ONLY — zero behaviour change** (`check-compile-identity`: 29 models byte-identical on every surface; the only worker edit is an import swap to shared helpers computing the same numbers).
 
 ### The doctrine — four limitation classes, three principles
 Every restriction is one of four classes, and the reasons the UI shows carry the class as a tag: **S** semantics (the engine's execution model cannot express it — a blocker), **R** reproducibility (runs, not bit-reproducibly — a note), **F** fast path (runs identically; only ms/generation differ — never an error), **C** capacity (a resource bound, stated WITH its number — a blocker). They derive from three sentences: (1) **sequential vs parallel** — CPU engines run both, the GPU runs only parallel; (2) **CPU is exact, GPU is statistical**; (3) **speed paths are eligibility, not correctness**. The motivating misread this fixes: *"bonds prevent WebGPU"* is FALSE — bonds forfeit GPU **residency** (class F) and `Graph Metrics - Growth Sweep` ships on WASM for **sweep reproducibility** (class R). Two invisible facts reading as one wall.
@@ -80,7 +80,7 @@ Both sections are report text users paste into bug reports and chats, so each `C
 
 ## Generation Pipeline panel (C2 — branch `GRA`)
 
-Phase C2 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C2, implementing [PROPOSAL_CLARITY_SIMPLIFICATION.md](docs/PROPOSAL_CLARITY_SIMPLIFICATION.md) **P3** + its tempo tags from Appendix A; plan + mockup [docs/PLAN_CLARITY_C2.md](docs/PLAN_CLARITY_C2.md)/`.html`). **READ-ONLY — zero behaviour change**: one new pure module + one Properties section + one harness; nothing in the engine, the compilers or the worker was touched (`check-compile-identity`: 29 models byte-identical on every surface).
+Phase C2 of the Clarity & Simplification initiative (`HANDOFF_CLARITY_SIMPLIFICATION.md` §C2, implementing `PROPOSAL_CLARITY_SIMPLIFICATION.md` **P3** + its tempo tags from Appendix A; plan + mockup `PLAN_CLARITY_C2.md`/`.html`). **READ-ONLY — zero behaviour change**: one new pure module + one Properties section + one harness; nothing in the engine, the compilers or the worker was touched (`check-compile-identity`: 29 models byte-identical on every surface).
 
 **The gap it closes** (proposal §1.3): the CA-grid contract is legible — *the graph is the rule; the engine double-buffers and runs the colour pass.* The AGENT generation is ~20 interleaved phases, only two or three of which are the user's graphs, and NOTHING showed that sequence, which phases were active for their model, or which resolved values each phase reads. The capability work had already made the GATING real; what was missing was making the PIPELINE visible.
 
@@ -108,7 +108,7 @@ Returns `PipelinePhase[]` in the order of the engine. `describePipelineGroups(mo
 
 ## Fast-path diagnostics + generated capability docs (C3 — branch `GRA`)
 
-Phase C3 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C3, implementing [PROPOSAL_CLARITY_SIMPLIFICATION.md](docs/PROPOSAL_CLARITY_SIMPLIFICATION.md) **P4**-rest + **P8**; plan + mockup [docs/PLAN_CLARITY_C3.md](docs/PLAN_CLARITY_C3.md)/`.html`). **Zero simulation-behaviour change** — the worker edits are array pushes, one counter and one new message case; `check-compile-identity`: 29 models byte-identical on every surface.
+Phase C3 of the Clarity & Simplification initiative (`HANDOFF_CLARITY_SIMPLIFICATION.md` §C3, implementing `PROPOSAL_CLARITY_SIMPLIFICATION.md` **P4**-rest + **P8**; plan + mockup `PLAN_CLARITY_C3.md`/`.html`). **Zero simulation-behaviour change** — the worker edits are array pushes, one counter and one new message case; `check-compile-identity`: 29 models byte-identical on every surface.
 
 **The gap it closes.** C1 made Classes S/R/C inspectable before running and C2 made the generation shape inspectable; both describe what the model ASKS FOR. **Class F — fast-path eligibility — was still folklore**: whether GPU residency / sparse stepping / the E1b field bridge / direct render engaged is decided by ~8-term runtime predicates inside the worker, whose only observers were DEV probes (`__e1bCounters`, `sieActive`, `agentRenderStatus`). And when a fast path degraded AT RUNTIME the evidence was a transient banner or a console line. **C2 describes what the model asks for; C3 reports what actually engaged — they are a pair.**
 
@@ -145,7 +145,7 @@ Emits a **committed** module that the pages of the Help import, built from the t
 
 ## One Engine selector: `auto | wasm | webgpu` (+ Debug JS) (C4 — branch `GRA`)
 
-Phase C4 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C4, implementing [PROPOSAL_CLARITY_SIMPLIFICATION.md](docs/PROPOSAL_CLARITY_SIMPLIFICATION.md) **P1**; plan + mockup [docs/PLAN_CLARITY_C4.md](docs/PLAN_CLARITY_C4.md)/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface.**
+Phase C4 of the Clarity & Simplification initiative (`HANDOFF_CLARITY_SIMPLIFICATION.md` §C4, implementing `PROPOSAL_CLARITY_SIMPLIFICATION.md` **P1**; plan + mockup `PLAN_CLARITY_C4.md`/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface.**
 
 **The gap it closes.** The grid engine was TWO booleans kept mutually exclusive by the UI (plus a worker safety net for hand-edited files that set both), the agent engine a separate enum, and neither had an "I don't care, pick the fast one" option — so **the library's own compile-target policy ("WebGPU where the gates pass, else WASM") was applied by hand, per model, and was invisible to the user**. JS sat in the list as a peer of the production engines even though it exists to be the readable reference.
 
@@ -210,7 +210,7 @@ The Properties radio is **Engine: Auto (recommended) / WebAssembly / WebGPU**, w
 
 ## The declared reproducibility contract: `Exact | Statistical` (C5 — branch `GRA`)
 
-Phase C5 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C5, implementing **P10**; plan + mockup [docs/PLAN_CLARITY_C5.md](docs/PLAN_CLARITY_C5.md)/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** (a resolution + display property; no compiler, worker or engine file is opened for writing).
+Phase C5 of the Clarity & Simplification initiative (`HANDOFF_CLARITY_SIMPLIFICATION.md` §C5, implementing **P10**; plan + mockup `PLAN_CLARITY_C5.md`/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** (a resolution + display property; no compiler, worker or engine file is opened for writing).
 
 **The gap it closes.** Tolerance for run-to-run variance was *entangled with target choice*: picking the WebGPU agent target silently meant "I accept that a fixed seed will not reproduce this run", and the one place it genuinely bites — an Overseer sweep — was handled by a hard-coded `overseerConfig.enabled` special case standing in for a property the model never declared.
 
@@ -246,7 +246,7 @@ C4's migration deliberately never produces `'auto'`, so every shipped file carri
 
 ## Schema hygiene + update-mode vocabulary + loud fallbacks (C6 — branch `GRA`)
 
-Phase C6 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C6, implementing [PROPOSAL_CLARITY_SIMPLIFICATION.md](docs/PROPOSAL_CLARITY_SIMPLIFICATION.md) **P5** + the **P4** completion; plan + mockup [docs/PLAN_CLARITY_C6.md](docs/PLAN_CLARITY_C6.md)/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** — no resolver's logic or signature changed; the phase adds observation, copy and one message field.
+Phase C6 of the Clarity & Simplification initiative (`HANDOFF_CLARITY_SIMPLIFICATION.md` §C6, implementing `PROPOSAL_CLARITY_SIMPLIFICATION.md` **P5** + the **P4** completion; plan + mockup `PLAN_CLARITY_C6.md`/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** — no resolver's logic or signature changed; the phase adds observation, copy and one message field.
 
 ### The settings of the agents have ONE source
 The resolvers in [centerBased.ts](src/model/centerBased.ts) read settled settings (`AgentSettings`) and have no fallbacks. A file from before the profile, or with a part of one, is converted once, when it is loaded. The old flags `useBondingPhysics` / `customForcesOnly` are read there and nowhere else. → `agent-capabilities.md` § *THE SETTINGS FOLLOW FROM THE RULES*.
@@ -281,7 +281,7 @@ Both radios carry Principle 1's words as a subtitle:
 
 ## Archetype-first New Model (P6) + determinism (P7) (C7 — branch `GRA`)
 
-Phase C7 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C7, implementing [PROPOSAL_CLARITY_SIMPLIFICATION.md](docs/PROPOSAL_CLARITY_SIMPLIFICATION.md) **P6** + **P7**; plan + mockup [docs/PLAN_CLARITY_C7.md](docs/PLAN_CLARITY_C7.md)/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** (no compiler file is touched — P6 is model state, P7 is worker runtime).
+Phase C7 of the Clarity & Simplification initiative (`HANDOFF_CLARITY_SIMPLIFICATION.md` §C7, implementing `PROPOSAL_CLARITY_SIMPLIFICATION.md` **P6** + **P7**; plan + mockup `PLAN_CLARITY_C7.md`/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** (no compiler file is touched — P6 is model state, P7 is worker runtime).
 
 ### P6 — the New Model chooser ([archetypes.ts](src/model/archetypes.ts) + [NewModelDialog.tsx](src/components/NewModelDialog.tsx))
 `File ▾ → New` opens a card grid instead of always producing `EMPTY_MODEL`. A card is a **SEED, not a wizard**: it dispatches ONE `NEW_MODEL` carrying a fully-formed `CAModel` and every field it set stays editable in the panel it belongs to. **No new schema** — `NEW_MODEL` just gained an optional `seed` (absent ⇒ `EMPTY_MODEL`), and `newModel(seed?)` carries it.
@@ -324,7 +324,7 @@ Every card also sets `engine: 'auto'` (C4 then resolves + displays the pick). Th
 
 ## Presentational geometry: the taint check + the pipeline label (C8 — branch `GRA`)
 
-Phase C8 of the Clarity & Simplification initiative ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C8, implementing [PROPOSAL_CLARITY_SIMPLIFICATION.md](docs/PROPOSAL_CLARITY_SIMPLIFICATION.md) **P9**, detection only; plan + mockup [docs/PLAN_CLARITY_C8.md](docs/PLAN_CLARITY_C8.md)/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** — the phase adds ZERO emit impact (no compiler, worker or engine file is opened for writing).
+Phase C8 of the Clarity & Simplification initiative (`HANDOFF_CLARITY_SIMPLIFICATION.md` §C8, implementing `PROPOSAL_CLARITY_SIMPLIFICATION.md` **P9**, detection only; plan + mockup `PLAN_CLARITY_C8.md`/`.html`). **`check-compile-identity`: 29 models byte-identical on every surface** — the phase adds ZERO emit impact (no compiler, worker or engine file is opened for writing).
 
 **The gap it closes.** The scariest chunk of implicit engine behaviour in an agent model is the force / motion / layout block — ~7 phases of repulsion, charge, springs, integration, growth and positional projection the user never wrote. For a large class of models that block decides **only where things sit**; for another it is load-bearing. Nothing said which. C8 decides it statically and labels the pipeline: ***presentation only — does not affect your rule***.
 

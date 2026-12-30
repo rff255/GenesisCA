@@ -7,8 +7,12 @@
 Most of this content was moved **verbatim** out of `CLAUDE.md` on 2026-09-06, when that file had reached
 6,753 lines / 1.85 MB and was being injected into *every* session — including tasks that touched none of
 it. Nothing was deleted. The full build narratives (measurements, verification transcripts, phase
-reports, design rationale) live in `docs/HANDOFF_*.md`, `docs/PLAN_*.md`, `docs/IMPACT_MAP_*.md` and
-`docs/INVESTIGATION_*.md`.
+reports, design rationale) live in `HANDOFF_*.md`, `PLAN_*.md`, `IMPACT_MAP_*.md` and
+`INVESTIGATION_*.md`.
+
+**Those planning documents are not in this repository** (since 2026-12-30). The docs and comments still name them;
+the author keeps them in the folder `../GenesisCA-planning/`, beside the repository. What is needed to change the
+code safely stands in the area docs themselves. Older versions are in the git history under `docs/`.
 
 Paths inside these docs are **repo-root-relative** (e.g. `src/model/types.ts`), as they were in
 `CLAUDE.md` — read them from the repository root.

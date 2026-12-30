@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -220,7 +220,7 @@ Fix: extend the existing **volatile-hoist** mechanism (previously only `getVaria
 
 ## Multi-Attribute Slots on Get/Set Attribute (branch `multi_attr_slots`)
 
-The four attribute-accessor nodes — **`getCellAttribute` / `setAttribute`** (universal, cell OR agent graph; `setAttribute` additionally takes an OPTIONAL agent id), **`getModelAttribute`** and the by-id agent read **`getAgentAttribute`** — take a **dynamic number of attribute slots** (the `moveSelfToNeighbor` payload-slot / Switch-Sequence dynamic-port pattern applied to the accessors): one Get reads N attributes through N output ports, one Set writes N attributes through N input ports. Collapses the "one node + one wire per attribute" clutter. Plan + mockup: [docs/PLAN_MULTI_ATTR_SLOTS.md](docs/PLAN_MULTI_ATTR_SLOTS.md)/`.html`.
+The four attribute-accessor nodes — **`getCellAttribute` / `setAttribute`** (universal, cell OR agent graph; `setAttribute` additionally takes an OPTIONAL agent id), **`getModelAttribute`** and the by-id agent read **`getAgentAttribute`** — take a **dynamic number of attribute slots** (the `moveSelfToNeighbor` payload-slot / Switch-Sequence dynamic-port pattern applied to the accessors): one Get reads N attributes through N output ports, one Set writes N attributes through N input ports. Collapses the "one node + one wire per attribute" clutter. Plan + mockup: `PLAN_MULTI_ATTR_SLOTS.md`/`.html`.
 
 ### Config / port encoding (slot 1 = legacy, zero migration)
 - Slot 1 stays the legacy `attributeId` + port `value` (+ `r`/`g`/`b` for a color model attr) — old files load + compile byte-identically; `extraCount` absent ⇒ 0 (hot-path no-op).
@@ -254,13 +254,13 @@ declares its own named **parameters** (name + type); each becomes value-output p
 root, one type-adaptive widget in the brush panel, and one assignable row in the image-import
 dialog. A brush that stamps `species = Predator, energy = 40, hungry = true` now says exactly that
 instead of encoding it in a colour the graph has to decode. Design authority:
-[docs/IMPACT_MAP_PARAM_INPUT_MAPPINGS.md](docs/IMPACT_MAP_PARAM_INPUT_MAPPINGS.md) +
-[PLAN_PARAM_INPUT_MAPPINGS.md](docs/PLAN_PARAM_INPUT_MAPPINGS.md) (+ `.html` mockup); **the v2
+`IMPACT_MAP_PARAM_INPUT_MAPPINGS.md` +
+`PLAN_PARAM_INPUT_MAPPINGS.md` (+ `.html` mockup); **the v2
 follow-ups F1–F7 — brush-geometry outputs, image→agent-population init, a `vector` parameter type,
 retiring the WASM entry, the empty-`mappingId` asymmetry, parameter presets, and an inline tag list
 as a graph-side tag SOURCE — are recorded in the
 Impact Map's own Follow-ups register** and are the candidates to fold into
-[HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §3.
+`HANDOFF_CLARITY_SIMPLIFICATION.md` §3.
 
 **The compile surfaces are JS + WASM for cells and JS only for agents** — there is no WebGPU
 input-mapping shader (finding below), so "all targets" here means those two plus an unchanged
@@ -381,7 +381,7 @@ diffs at every phase**.
     ATTRIBUTE id space, so a synthetic `param:<mid>:<key>` fails the pre-compile gate) and it needs
     its own index-remap cascade in `UPDATE_MAPPING` (a reorder would otherwise silently re-point
     every stored constant). Recorded as **F7** in
-    [IMPACT_MAP_PARAM_INPUT_MAPPINGS.md](docs/IMPACT_MAP_PARAM_INPUT_MAPPINGS.md) with the full
+    `IMPACT_MAP_PARAM_INPUT_MAPPINGS.md` with the full
     blast radius.
 - **Persistence (D6)** mirrors the Manual Brush exactly: declared values live in a per-model
   `genesisca_input_params_v1:<modelName>` key as `Record<mappingId, Record<paramKey, string>>`, with
@@ -626,7 +626,7 @@ A universal node's `compile()` has no idea which ROOT it sits under, but it must
 
 ## Rule Cadence — `Get Generation` (universal) + `Agent Periodic Step` (agents) — branch `GRA`
 
-Gives the rule graph control over **when** it runs. Cadence is *model semantics* — "rewrite the graph every 10th generation, update states on the others" is a property of the automaton, not an engine knob — so it lives in the graph. (The one thing that deliberately does NOT: how many times the *solver* iterates per generation. That is numerical relaxation, an engine knob, the same category as `positionalIterations`.) Design authority: [docs/IMPACT_MAP_GRAPH_LAYOUT_CADENCE.md](docs/IMPACT_MAP_GRAPH_LAYOUT_CADENCE.md) §1.6/§3; phase report [docs/HANDOFF_GLC_L2_CADENCE.md](docs/HANDOFF_GLC_L2_CADENCE.md).
+Gives the rule graph control over **when** it runs. Cadence is *model semantics* — "rewrite the graph every 10th generation, update states on the others" is a property of the automaton, not an engine knob — so it lives in the graph. (The one thing that deliberately does NOT: how many times the *solver* iterates per generation. That is numerical relaxation, an engine knob, the same category as `positionalIterations`.) Design authority: `IMPACT_MAP_GRAPH_LAYOUT_CADENCE.md` §1.6/§3; phase report `HANDOFF_GLC_L2_CADENCE.md`.
 
 ### `Get Generation` ([GetGenerationNode.ts](src/modeler/vpl/nodes/GetGenerationNode.ts)) — the primitive
 A **universal** value node (Cells AND Agents; not Overseer, which has its own `ovGetGeneration`) outputting the current generation. Before it there was NO way to read the generation from a cell or agent rule at all.

@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -29,7 +29,7 @@
 
 ## Agent Capability Profiles (branch `absorb_old_automatosgt`)
 
-Decompose the monolithic agent engine into **opt-in capability modules** so a model declares only the capabilities it needs and its EDITOR SURFACE (palette nodes, Behaviour-Step ports, agent Edit-panel rows, inspector fields) shows only its paradigm's machinery — a social-graph or particle author never sees morphogenesis nodes. Universality by **composition**, not by piling every feature onto one fixed agent. Spec/audit trail: [docs/HANDOFF_AGENT_CAPABILITY_PROFILES.md](docs/HANDOFF_AGENT_CAPABILITY_PROFILES.md) (authoritative) + [PLAN](docs/PLAN_AGENT_CAPABILITY_PROFILES.md) + [ANALYSIS](docs/ANALYSIS_AUTOMATOSGT_AGENTS.md). The settings follow from the rules since 2026-12-29 (*THE SETTINGS FOLLOW FROM THE RULES* below); until then a profile of switches and presets was declared by hand.
+Decompose the monolithic agent engine into **opt-in capability modules** so a model declares only the capabilities it needs and its EDITOR SURFACE (palette nodes, Behaviour-Step ports, agent Edit-panel rows, inspector fields) shows only its paradigm's machinery — a social-graph or particle author never sees morphogenesis nodes. Universality by **composition**, not by piling every feature onto one fixed agent. Spec/audit trail: `HANDOFF_AGENT_CAPABILITY_PROFILES.md` (authoritative) + PLAN (`PLAN_AGENT_CAPABILITY_PROFILES.md`) + [ANALYSIS](docs/ANALYSIS_AUTOMATOSGT_AGENTS.md). The settings follow from the rules since 2026-12-29 (*THE SETTINGS FOLLOW FROM THE RULES* below); until then a profile of switches and presets was declared by hand.
 
 ### The honest core (always allocated) + the gate-able capabilities
 - **Core (never SoA-gated before the deferred STEP 6):** the slot **id** (= the array index) + `alive` + `colors` + position (`x,y[,z]` + the `Next` double-buffer) + velocity (`vx,vy[,vz]`) + force (`forceX,forceY[,forceZ]`) + `radius` + the always-on i32 reductions `lineage`/`epoch`/`bondCount` + the user's agent attributes. **Motion & Body are always-allocated in v1** (there is no `Static` integrator path yet) — their toggle is a palette/port gate only; SoA-gating them is the deferred XL STEP 6.
@@ -105,7 +105,7 @@ Catalogue → **118 selectable / 45 agent**.
 
 ### STEP 4 + STEP 6 — SHIPPED (C9, branch `GRA`): profile-gated SoA fields + the Static integrator
 
-Both former "Deferred XL" items landed as Clarity phase **C9** ([HANDOFF_CLARITY_SIMPLIFICATION.md](docs/HANDOFF_CLARITY_SIMPLIFICATION.md) §C9, plan + impact map [docs/PLAN_CLARITY_C9.md](docs/PLAN_CLARITY_C9.md)). **[src/model/agentFieldGating.ts](src/model/agentFieldGating.ts) is the ONE source of truth** for both — `resolveAgentFieldGates(model)` (which optional fields exist) and `agentMotionMode` / `motionIntegrates` / `motionAppliesForces` / `motionModeCode` (whether the engine moves anything).
+Both former "Deferred XL" items landed as Clarity phase **C9** (`HANDOFF_CLARITY_SIMPLIFICATION.md` §C9, plan + impact map `PLAN_CLARITY_C9.md`). **[src/model/agentFieldGating.ts](src/model/agentFieldGating.ts) is the ONE source of truth** for both — `resolveAgentFieldGates(model)` (which optional fields exist) and `agentMotionMode` / `motionIntegrates` / `motionAppliesForces` / `motionModeCode` (whether the engine moves anything).
 
 - **STEP 4 — the four optional field groups are gated by CAPABILITY *OR USAGE*.** `sprites` (`spriteIds`/`Frames`/`Speeds`/`Rotations`/`Scales`, **36 B/agent**; at C9 the only group with no baked byte on any target — it has since gained a WASM region so Set Agent Sprite can emit there, appended after every other region, so the gating argument is unchanged), `age` (8 B), `targetRadius` (8 B), `density` (8 B). **Measured on the shipped library: 24 B/agent of f64 reclaimed on 6 models, 16 B on 5, 8 B on 3** — plus the 5 dropped sprite ABI params on ALL 14 (no shipped agent model has sprites).
   - **THE SAFETY CATCH — ONE uniform representation: a dropped field is a ZERO-LENGTH typed array, never `undefined`.** On a zero-length `TypedArray` **`a[i] = v` is a silent no-op**, so every engine WRITE (`initAgentSlot`, `divideAgent`'s daughter seeding, `paintAgents`, and the serialize `copyInto`, which already clamps to `min(dst, src)`) needs **no guard at all**; only READS do. The three agent compilers therefore emit the typed default: JS via `ctx.agentGates` in the node emitters + the `behaviourStep.myAge` preamble; WASM via `ctx.layout.f64[f] === undefined` (`gatedF64Read`, with the write emits skipped); WebGPU via `hasF32` / `gatedF32` over `layout.f32Base`. Engine-side, `getAgentState` reports `?? 0`.

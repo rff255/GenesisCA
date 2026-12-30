@@ -18,7 +18,7 @@ Everything below is **measured**, not guessed:
   `maxComputeWorkgroupsPerDimension` 65535) for everything Node cannot see —
   every WebGPU number, the per-frame readback, and the main-thread handler cost.
   Driven through `window.__simWorker` per the occlusion-safe recipes in
-  [HANDOFF_GPU_AGENT_RENDER.md](HANDOFF_GPU_AGENT_RENDER.md) §3.
+  `HANDOFF_GPU_AGENT_RENDER.md` §3.
 
 Rerun the profiler after any lattice change to see which phase moved.
 
@@ -294,8 +294,8 @@ WebGPU target (L3) matters.
 
 ## 8. Prioritized recommendations
 
-Full design in [PLAN_LATTICE_GPU.md](PLAN_LATTICE_GPU.md); subsystem risk in
-[IMPACT_MAP_LATTICE_GPU.md](IMPACT_MAP_LATTICE_GPU.md).
+Full design in `PLAN_LATTICE_GPU.md`; subsystem risk in
+`IMPACT_MAP_LATTICE_GPU.md`.
 
 | # | phase | measured target | expected win | confidence |
 |---|---|---|---|---|

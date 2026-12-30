@@ -912,7 +912,7 @@
    *
    * They share a band, and the bar is CENTRED + content-sized while the cluster
    * is right-anchored, so in principle they could meet. MEASURED: they only
-   * touch below ~430px of canvas width (see docs/PLAN_CAPTURE_UI.md "As built"),
+   * touch below ~430px of canvas width (see PLAN_CAPTURE_UI.md "As built"),
    * which the side panels' own minimum widths make unreachable in the app — so
    * the collision is handled by NOT existing rather than by a permanent gap. */
   bottom: var(--space-3);

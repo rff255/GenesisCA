@@ -1190,7 +1190,7 @@ void main() {
 // reason is geometric: a flat additive billboard pasted on a LIT SPHERE reads as
 // a sticker, while a bloom blooms the SHADING — the specular highlight, the rim,
 // the lit side of every sphere — which is exactly the depth cue 3D wants.
-// See docs/HANDOFF_AGENT_GLOW_3D.md (UPDATE 3).
+// See HANDOFF_AGENT_GLOW_3D.md (UPDATE 3).
 //
 // WHAT IS SHARED WITH 2D: the compression. `intensity` scales the blurred agent
 // layer and the result is compressed ONCE with the SAME Reinhard `x/(1+x)` on

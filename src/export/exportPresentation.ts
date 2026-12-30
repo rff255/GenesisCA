@@ -1,6 +1,6 @@
 // Presentation Export — assemble a single self-contained standalone .html from
 // the pre-built viewer template + a serialized model. See
-// docs/PLAN_PRESENTATION_EXPORT.md. The heavy lifting (worker, compilers,
+// PLAN_PRESENTATION_EXPORT.md. The heavy lifting (worker, compilers,
 // SimulatorView) lives in the template; this module just injects the model.
 import { serializeModel } from '../model/fileOperations';
 import type { CAModel } from '../model/types';

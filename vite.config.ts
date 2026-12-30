@@ -242,7 +242,7 @@ function macrosLibraryPlugin(): Plugin {
 
 // Web App Manifest, built from the active base path so start_url / scope / id
 // and icon srcs are correct under the GitHub Pages '/GenesisCA/' subpath (and
-// '/' in dev or inside the Tauri native shell). See docs/IMPACT_MAP_PWA_INSTALL.md.
+// '/' in dev or inside the Tauri native shell). See IMPACT_MAP_PWA_INSTALL.md.
 function buildManifest(base: string) {
   return {
     name: 'GenesisCA',
@@ -282,7 +282,7 @@ export default defineConfig(({ command, mode }) => {
   // Entry = viewer.html (mounts only SimulatorView); NO PWA / models / macros
   // plugins (a viewer needs none and must never register a service worker).
   // The sim worker is inlined via a resolve.alias that swaps createSimWorker
-  // for its `?worker&inline` variant. See docs/IMPACT_MAP_PRESENTATION_EXPORT.md.
+  // for its `?worker&inline` variant. See IMPACT_MAP_PRESENTATION_EXPORT.md.
   if (mode === 'viewer') {
     return {
       base: './', // relative asset URLs so the file opens from file://

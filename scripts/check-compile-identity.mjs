@@ -71,7 +71,7 @@ for (const f of files) {
     // agent target (AGENT_WASM_CPU_ROOT_TYPES), so they show up on NO other
     // surface here — without these two lines a regression in the `division` /
     // `init` ABI (their param lists, their value-out preambles) passes this gate
-    // silently. See docs/IMPACT_MAP_DIVISION_LIFECYCLE.md §5.5.
+    // silently. See IMPACT_MAP_DIVISION_LIFECYCLE.md §5.5.
     'agent.divisionCode': sha(r.agent.divisionCode),
     'agent.initCode': sha(r.agent.initCode),
     // Population Periodic Events — the same argument, one root later.

@@ -205,7 +205,7 @@ interface InitMsg {
    *  its resolved cadence. Fired at the TOP of a generation where
    *  `generation % period === phase`, before the agent + cell steps. */
   gridPeriodicCodes?: PeriodicEventCodeMsg[];
-  /** "Skip Isolated Empty Cells" config (docs/PLAN_LARGE_GRID_PERF.md). Absent /
+  /** "Skip Isolated Empty Cells" config (PLAN_LARGE_GRID_PERF.md). Absent /
    *  disabled → the worker maintains no active set + the step runs the full loop. */
   skipIsolatedEmpty?: SkipIsolatedEmptyConfig;
   inputColorCodes: Array<{ mappingId: string; code: string }>;
@@ -1069,7 +1069,7 @@ let agentsEnabled = false;
 /** CA-grid topology toggle (from the init message; absent ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ true). When false
  *  the worker skips the cell step + neighbour-index build (agents-only model). */
 let gridCellsEnabled = true;
-// "Skip Isolated Empty Cells" (docs/PLAN_LARGE_GRID_PERF.md, Feature A). The
+// "Skip Isolated Empty Cells" (PLAN_LARGE_GRID_PERF.md, Feature A). The
 // active-cell list; only these cells run the (sparse) Generation Step. `activeSet`
 // is null when the feature is off / invalid → the step runs the full loop.
 let sieConfig: SkipIsolatedEmptyConfig | null = null;

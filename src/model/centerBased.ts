@@ -7,7 +7,7 @@ import type { AgentSettings, AgentSettingsInFile, CAModel, CenterBasedConfig, Ch
  *  config always runs and the UI shows the same fallback the engine uses.
  *
  *  Force-law grounding (center-based literature, see
- *  docs/INVESTIGATION_CENTER_BASED.md §6.3): rest length `s = 1` cell diameter
+ *  INVESTIGATION_CENTER_BASED.md §6.3): rest length `s = 1` cell diameter
  *  (here the per-pair contact distance is the SUM of the two agents' radii so a
  *  default radius of 0.5 gives s = 1.0), cutoff `r_max ≈ 1.5·s`, drag `η = 1`,
  *  and `Δt` auto-clamped against the Mathias-2020 monotonicity bound
@@ -127,7 +127,7 @@ export function usesPositionalCollision(cfg: AgentSettings | undefined | null): 
 // open. Everything below is default-OFF and resolved from the profile, so a model
 // without the capability produces byte-identical code on every target.
 //
-// WHY IT EXISTS (measured, not reasoned — see docs/IMPACT_MAP_GRAPH_LAYOUT_CADENCE):
+// WHY IT EXISTS (measured, not reasoned — see IMPACT_MAP_GRAPH_LAYOUT_CADENCE):
 // the soft-sphere repels only below `sij = ri + rj`, ATTRACTS from there to
 // `interactionRange × sij`, and is zero beyond — while bonds rest much further out.
 // So a node pushes back only once something is on top of it and a growing bond

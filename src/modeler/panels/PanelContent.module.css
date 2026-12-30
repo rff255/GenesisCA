@@ -684,7 +684,7 @@
 
 /* =========================================================================
  * Properties panel (v2) - the shared primitives every tab body is built from.
- * See docs/PLAN_PROPERTIES_PANEL_REFACTOR.md. Rules: a control is a label + a
+ * See PLAN_PROPERTIES_PANEL_REFACTOR.md. Rules: a control is a label + a
  * control + at most ONE short muted line; the long explanation lives in the
  * row title; binary / small-enumeration choices are SEGMENTS. No inline
  * typography in the tab bodies - everything below is a class.

@@ -58,7 +58,7 @@
 //     the pasted inner def (the preserved-`controlId` argument).
 //
 // Every tier is negative-controlled by SOURCE MUTATION — see the table in
-// docs/PLAN_EXPLICIT_CONTROLS.md §4.
+// PLAN_EXPLICIT_CONTROLS.md §4.
 //
 // Run from the repo root:  node scripts/test-explicit-controls.mjs
 import { build } from 'esbuild';

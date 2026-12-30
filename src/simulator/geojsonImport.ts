@@ -1,6 +1,6 @@
 /**
  * GeoJSON vector import — the VECTOR sibling of the `.asc` / GeoTIFF raster
- * importers (Tier 4 of docs/INVESTIGATION_GEOSPATIAL_IO.md, the NetLogo/GAMA
+ * importers (Tier 4 of INVESTIGATION_GEOSPATIAL_IO.md, the NetLogo/GAMA
  * parity piece).
  *
  * Two consumers, exactly as the investigation frames them:

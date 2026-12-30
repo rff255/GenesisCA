@@ -11,7 +11,7 @@ import '../index.css';
  * Presentation-viewer entry — the alternate app that ships inside an exported
  * standalone `.html`. It mounts ONLY the Simulator (no Modeler / navbar /
  * library) over a full in-memory ModelProvider, seeded from the model embedded
- * in the `#genesis-model` <script> placeholder. See docs/PLAN_PRESENTATION_EXPORT.md.
+ * in the `#genesis-model` <script> placeholder. See PLAN_PRESENTATION_EXPORT.md.
  */
 function readEmbeddedModel(): { model: CAModel | null; error: string | null } {
   const el = document.getElementById('genesis-model');

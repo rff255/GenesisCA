@@ -227,7 +227,7 @@ export function normalizeLookupTable(
 }
 
 // ---------------------------------------------------------------------------
-// MULTI-AXIS (N-D) Lookup Tables — see docs/PLAN_ND_LOOKUP_TABLES.md.
+// MULTI-AXIS (N-D) Lookup Tables — see PLAN_ND_LOOKUP_TABLES.md.
 // `resolveAxes` is the single source of truth for an N-D table's geometry
 // (dims / strides / mins / labels); EVERY consumer (all 5 compilers, the
 // worker payload builders, the editor, validation) derives from it — never

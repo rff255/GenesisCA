@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -25,7 +25,7 @@
 
 ## PWA / Offline Support (installable app + Tauri scaffold)
 
-GenesisCA ships as an installable, offline-capable Progressive Web App (the main install path), with a Tauri v2 shell that builds a standalone portable native exe (no installer — for ad-hoc / USB sharing). Decisions + full subsystem analysis: [docs/IMPACT_MAP_PWA_INSTALL.md](docs/IMPACT_MAP_PWA_INSTALL.md) + [docs/PLAN_PWA_INSTALL.md](docs/PLAN_PWA_INSTALL.md) (illustrated mockup: `docs/PLAN_PWA_INSTALL.html`).
+GenesisCA ships as an installable, offline-capable Progressive Web App (the main install path), with a Tauri v2 shell that builds a standalone portable native exe (no installer — for ad-hoc / USB sharing). Decisions + full subsystem analysis: `IMPACT_MAP_PWA_INSTALL.md` + `PLAN_PWA_INSTALL.md` (illustrated mockup: `PLAN_PWA_INSTALL.html`).
 
 ### Build wiring ([vite.config.ts](vite.config.ts))
 - `vite-plugin-pwa@1.3.0` (Workbox 7), **`generateSW`** strategy — NOT a hand-written service worker (Workbox revisions the precache from the real build output, so Vite's content hashing can't desync it; a hand-written SW would break on every deploy). Registered LAST in the plugins array so the library plugins' `closeBundle` (`models`/`macros` `index.json` + `*.thumb.*`) runs before the SW precache glob.
@@ -70,7 +70,7 @@ PWA install identity is `id`/`start_url`, and the SW precache is content-hash-re
 
 ## CSV Import — agents from rows, or the CA grid from a table (branch `improvements`, 2026-07-29)
 
-Bring tabular data into a RUNNING simulation, two flavours behind ONE dialog. Plan + illustrated mockup: [docs/PLAN_CSV_IMPORT.md](docs/PLAN_CSV_IMPORT.md) / `.html`. **ZERO compiler impact** — both flavours ride worker messages, so every compile target works by construction (verified on JS / WASM / WebGPU agent targets and WASM / WebGPU grid targets). No new npm dependency.
+Bring tabular data into a RUNNING simulation, two flavours behind ONE dialog. Plan + illustrated mockup: `PLAN_CSV_IMPORT.md` / `.html`. **ZERO compiler impact** — both flavours ride worker messages, so every compile target works by construction (verified on JS / WASM / WebGPU agent targets and WASM / WebGPU grid targets). No new npm dependency.
 
 ### The pure core ([src/simulator/csvImport.ts](src/simulator/csvImport.ts), DOM-free)
 A ~40-line RFC-4180 parser (quoted fields, `""` escapes, embedded delimiters/newlines, CRLF, BOM, no phantom trailing row; unquoted fields trimmed, quoted whitespace preserved) + **delimiter auto-detection** over `,` `;` `\t` (most consistent field count over the first 20 rows wins) + `detectHeader` + the per-type `decodeCsvValue` + the agent column auto-map + the two builders (`buildAgentSpecs` / `buildGridValues`). **Every decode returns `{value, ok}`** — an unparseable field yields the attribute's DEFAULT and is COUNTED, never guessed. Unit-verified by [scripts/test-csv-import.mjs](scripts/test-csv-import.mjs) (**129** checks asserting VALUES, incl. every negative case).

@@ -1,5 +1,5 @@
 // HOVER HIGHLIGHT — the pure half of the graph-canvas hover gesture.
-// Plan: docs/PLAN_HOVER_HIGHLIGHT.md (P1 = its §7 P1 row, P2 = I1 + I2).
+// Plan: PLAN_HOVER_HIGHLIGHT.md (P1 = its §7 P1 row, P2 = I1 + I2).
 //
 // WHAT THIS IS
 //   Hovering a node on the graph canvas lights the node itself and — depending on

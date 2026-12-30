@@ -1,4 +1,4 @@
-// Correctness proof for "Skip Isolated Empty Cells" (docs/PLAN_LARGE_GRID_PERF.md).
+// Correctness proof for "Skip Isolated Empty Cells" (PLAN_LARGE_GRID_PERF.md).
 //
 // Proves the SPARSE compiled step (feature ON, iterating the active-cell list)
 // produces BYTE-FOR-BYTE identical grids to the FULL loop (feature's own runtime

@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -345,11 +345,6 @@ genesis-ca/
 │   └── verify-3d-depth-precision.mjs # 3D depth contract: agent radius spans >= 8 depth buckets at every zoom + the WebGPU near-clip margin (--old = negative control)
 ├── src-tauri/                        # Tauri v2 native-shell scaffold (Cargo.toml, tauri.conf.json, src/, icons/) — build needs Rust
 ├── docs/
-│   ├── IMPACT_MAP_PWA_INSTALL.md     # PWA install + offline impact map (+ PLAN_PWA_INSTALL.md/.html)
-│   ├── IMPACT_MAP_GRAPH_REWRITING_AGENTS.md  # GRA design authority (+ PLAN_ + HANDOFF_GRAPH_REWRITING_AGENTS.md and the per-phase HANDOFF_GRA_*.md)
-│   ├── IMPACT_MAP_LIVE_SPLIT.md      # LIVE mode design authority (+ PLAN_LIVE_SPLIT.md/.html; origin BRAINSTORM_SEE_THROUGH_CANVAS.md/.html)
-│   ├── PLAN_AGENT_LINKED_INDICATORS.md  # Linked indicators that count agents: decisions and costs (+ .html pictures)
-│   ├── PLAN_PANEL_ELEMENT_AFFORDANCE.md  # Panel element rows as grabbable objects (+ .html mockup, both themes)
 │   └── NODES_REFERENCE.md            # Node catalogue + Mermaid diagrams + redundancy analysis
 ├── .github/
 │   └── workflows/deploy.yml          # GitHub Pages deployment via GitHub Actions

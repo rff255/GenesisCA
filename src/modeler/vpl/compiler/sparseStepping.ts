@@ -1,7 +1,7 @@
 import type { CAModel } from '../../../model/types';
 import { hasGlyphsInModel } from './glyphsUsage';
 
-/** "Skip Isolated Empty Cells" (docs/PLAN_LARGE_GRID_PERF.md) is active for a
+/** "Skip Isolated Empty Cells" (PLAN_LARGE_GRID_PERF.md) is active for a
  *  compile when it's enabled + synchronous + the model uses the CA grid + has
  *  NO glyphs. Sync-only (async's single-buffer + shuffled order is incompatible
  *  with a list-iteration active set). Glyph models are excluded: the per-pass

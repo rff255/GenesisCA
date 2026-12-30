@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -19,7 +19,7 @@
 - Lists of agents: how many a rule may have, and how they share room
 - Phase F — PR6b-1: the WASM agent-loop ARCHITECTURE SKELETON (branch `agents_floating_cells`)
 - Phase F — PR6b-2: the WASM agent loop runs Boids (widened emitter set; branch `agents_floating_cells`)
-- Phase F — W1: the WASM FORCE PASS (the boost lever; plan `docs/PLAN_AGENT_WASM_WEBGPU.md`)
+- Phase F — W1: the WASM FORCE PASS (the boost lever; plan `PLAN_AGENT_WASM_WEBGPU.md`)
 - Phase F — WASM AGENT WHOLE-TARGET PORT: full WASM agent coverage + JS bit-parity + the heavy-rule boost (branch `continue_agents`)
 - Phase F — PR7 G1+G2+G3: the WebGPU agent-loop COMPILER + force shader (branch `agents_floating_cells`)
 - Phase F — PR7 G3-runtime + G6: the WebGPU agent RUNTIME (Boids end-to-end; branch `agents_floating_cells`)
@@ -77,7 +77,7 @@ The SECOND internal split of capstone PR6b. Widens the SEPARATE [agentWasm/compi
 - **The random numbers of the agents on WebGPU** do not come from that stream: every place has a PCG state in `rngStateBuf`, which the shader advances. `seedAgentRng(rt, seed)` begins them all anew. The worker keeps their seed in `agentCardSeed`: `setRngSeed` sets it and writes it to a running engine; every new engine (each Reset, each new rule) takes one step further, so a plain Reset gives another run, as with cells. ⚠ The step is taken when the building BEGINS and the value is read when the engine is THERE: so a seed that comes in between counts, and the speed of the computer does not. ⚠ `setRngSeed` must not set `agentGpuUploadPending`: while only the card has the agents (free mode), the next batch would bring back those of the last readback. Gate: [scripts/verify-agent-seed.mjs](scripts/verify-agent-seed.mjs).
 - **Verified**: tsc -b + `npm run build` clean; lattice byte-identity (zero `git diff` on `wasm`/`webgpu` compilers + GoL/Life3D compile clean ×3 targets); Boids `isAgentGraphWasmSupported===true` (2675-byte module, 11 node types); Chemotaxis/Tissue clamp to JS + run 0-error; **JS↔WASM bit-parity** — TWO pristine standalone workers (compact-seeded → deterministic, same RNG seed, momentum 0.9 full flocking), **N=200 steps, 260 agents → 0 diffs on x/y/vx/vy, maxAbs 0, 0 NaN** (positions bit-identical to full f64 precision); the PR6b-1 drift test still bit-exact (0 diffs/60 steps). NB: the parity test MUST use pristine standalone workers — the app-owned worker's `useEffect` re-init + the unserialized vx/vy (getState/loadState don't round-trip velocity, a PR4 gap) contaminate a same-worker JS-then-WASM comparison.
 
-### Phase F — W1: the WASM FORCE PASS (the boost lever; plan `docs/PLAN_AGENT_WASM_WEBGPU.md`)
+### Phase F — W1: the WASM FORCE PASS (the boost lever; plan `PLAN_AGENT_WASM_WEBGPU.md`)
 W1 ports the agent **force integrator** — the engine code that, even on the WASM agent target, ran in JS — to WASM. It is the HOTTEST per-step agent code (the per-neighbour-pair double loop): the 3×3(×3) hash-stencil neighbour pass (soft-sphere repulsion/adhesion + density) → bond springs → velocity integration (momentum, maxSpeed, drag, dt) → `xNext/yNext[/zNext]` → growth ramp. The handoff's PR6 intentionally kept it in JS to minimise the WASM surface; W1 is the deliberate delta.
 - **A SECOND export `forcePass` in the SAME agent module** ([agentWasm/compile.ts](src/modeler/vpl/compiler/agentWasm/compile.ts) `emitForcePass`): a faithful byte-for-byte port of `runAgentStep`'s force loop ([sim.worker.ts](src/simulator/engine/sim.worker.ts)), reading/writing the wasmBacked AgentStore at the `computeAgentMemoryLayout` baked offsets — the SAME memory the JS engine reads (zero glue). It runs RIGHT AFTER the behaviour (same step), reusing the in-memory hash already copied in for `getNearbyAgents` (no extra copy). f64 throughout ⇒ JS↔WASM bit-exact. **The structural phase + the hash build STAY in JS** (run once per step, not per neighbour-pair); `swapPositions` (a copy-into under wasmBacked views, B10) commits the new positions as before.
 - **2D vs 3D** is a SEPARATE verbatim code path (the `if (is3d)` split mirrors the JS loop — NOT a branchless always-0-dz body — so the 2D arithmetic + stencil count are identical). The hash path skips the alive check (`buildSpatialHash` only bins alive agents); the all-pairs fallback adds it. Density counts regardless of bonding; the soft-sphere force + bond springs + growth-ramp magnitude are gated on the resolved `bonding`/`growthRate` (which the worker already resolves with the `usesBondingPhysics` toggle).

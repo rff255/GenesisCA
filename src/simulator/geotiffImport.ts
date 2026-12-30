@@ -1,7 +1,7 @@
 /**
  * GeoTIFF import — the raster sibling of `csvImport.ts`'s Esri ASCII grid path.
  *
- * Tier 2 of docs/INVESTIGATION_GEOSPATIAL_IO.md. The real-world sources
+ * Tier 2 of INVESTIGATION_GEOSPATIAL_IO.md. The real-world sources
  * (LANDFIRE, WorldPop, NLCD, Copernicus) ship GeoTIFF, and asking users to
  * convert every band to `.asc` in QGIS first is pure friction. This module reads
  * one client-side, band by band, and hands the SAME `importGridValues` payload

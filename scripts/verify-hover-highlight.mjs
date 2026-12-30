@@ -1,5 +1,5 @@
 // HOVER HIGHLIGHT harness — the pure module behind the graph-canvas hover
-// gesture. Plan: docs/PLAN_HOVER_HIGHLIGHT.md §5.1.
+// gesture. Plan: PLAN_HOVER_HIGHLIGHT.md §5.1.
 //
 // WHY THIS EXISTS
 //   `computeHoverMarks` decides which nodes, dots and wires light when the

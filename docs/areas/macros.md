@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -55,7 +55,7 @@
 - Project Macros section in palette filters `model.macroDefs` to only those referenced by at least one MacroNode (in `model.graphNodes` OR in any `model.macroDefs[*].nodes`). Stale defs (last instance deleted) don't appear; no auto-cleanup of model state itself.
 
 ### Macro Reference Export (M1 — branch `tasks_batch_2026_08`)
-A `.gcamacro` now CARRIES the model elements its nodes reference, so a macro dropped into another model can bring its attributes / neighborhoods / mappings / variables / indicators / sprites / face palettes along. Design authority: [docs/IMPACT_MAP_MACRO_REFERENCES.md](docs/IMPACT_MAP_MACRO_REFERENCES.md) (+ [PLAN_MACRO_REFERENCES.html](docs/PLAN_MACRO_REFERENCES.html)). **M1 is the EXPORT half only — import is byte-for-byte unchanged** (it reads `macroDef` and ignores the rest, exactly as an older build does); the import-resolution dialog (Import as new / Remap / Discard) is M2.
+A `.gcamacro` now CARRIES the model elements its nodes reference, so a macro dropped into another model can bring its attributes / neighborhoods / mappings / variables / indicators / sprites / face palettes along. Design authority: `IMPACT_MAP_MACRO_REFERENCES.md` (+ `PLAN_MACRO_REFERENCES.html`). **M1 is the EXPORT half only — import is byte-for-byte unchanged** (it reads `macroDef` and ignores the rest, exactly as an older build does); the import-resolution dialog (Import as new / Remap / Discard) is M2.
 - **ZERO compiler impact, structurally** — every reference resolves to an ordinary model element and nothing here reaches a compiler. `check-compile-identity`: **31 models, all surfaces unchanged**, and that is a GATE, not an expectation.
 - **[macroReferences.ts](src/model/macroReferences.ts) is the pure engine** (no DOM, no reducer, no React, so the Node harness drives the shipped code): `collectMacroExport` (the defs, and the model as the file sees it) → `collectMacroReferences` → `defaultSelection` / `pruneOrphanSelection` → `buildReferenceBundle`.
 - **THREE carriers of a reference, and a value scan sees only the first** — this is the sharpest edge in the whole feature: (1) a config VALUE under a known key; (2) the id embedded in a config **KEY** (`_port_bondAttr_<attrId>` — Form Bond / Rewire Bond expose one port per bond attribute); (3) the id embedded in an **EDGE HANDLE** (`input_value_bondAttr_<id>` — a WIRED bond-attribute port has no `_port_` config key at all, so a config scan misses it entirely). The harness's negative controls run a value-only scan and assert it MISSES both.
@@ -91,7 +91,7 @@ The other half: importing a `.gcamacro` asks, per element the target model does 
 
 ### Explicit Controls — a macro's INTERFACE on its closed instance (branch `explicit_controls`)
 
-A macro instance renders only its PORTS, so every parameter buried inside the subgraph (a neighbourhood, a threshold, an attribute pick) needs a double-click, a hunt and a scope exit to change — and there is no way to say *"THESE three parameters are this macro's interface"*. **Explicit Controls** promote a chosen internal parameter to a named row on the CLOSED instance, so a macro reads as a component with knobs. Design authority: [docs/IMPACT_MAP_EXPLICIT_CONTROLS.md](docs/IMPACT_MAP_EXPLICIT_CONTROLS.md) + [PLAN_EXPLICIT_CONTROLS.md](docs/PLAN_EXPLICIT_CONTROLS.md) (+ `.html` mockup); shipped in four phases P1-P4.
+A macro instance renders only its PORTS, so every parameter buried inside the subgraph (a neighbourhood, a threshold, an attribute pick) needs a double-click, a hunt and a scope exit to change — and there is no way to say *"THESE three parameters are this macro's interface"*. **Explicit Controls** promote a chosen internal parameter to a named row on the CLOSED instance, so a macro reads as a component with knobs. Design authority: `IMPACT_MAP_EXPLICIT_CONTROLS.md` + `PLAN_EXPLICIT_CONTROLS.md` (+ `.html` mockup); shipped in four phases P1-P4.
 
 **ZERO compiler impact, and it is STRUCTURAL rather than careful** — `check-compile-identity` reports **31 models, all surfaces unchanged** at every phase.
 

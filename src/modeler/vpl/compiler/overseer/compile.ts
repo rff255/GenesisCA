@@ -9,7 +9,7 @@
  * on whichever compile target the model selects (JS / WASM / WebGPU) — same
  * posture as the agent colour pass.
  *
- * Design notes (mirrors docs/PLAN_OVERSEER.md D-OV-2):
+ * Design notes (mirrors PLAN_OVERSEER.md D-OV-2):
  * - Front-end pipeline is the standard one: expandMacros → collapseReroutes →
  *   expandMultiAttrs. The graph the emitters see is flat.
  * - VALUE nodes reuse their per-node JS `compile()` verbatim (getConstant,

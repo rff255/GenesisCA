@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -25,7 +25,7 @@
 
 ## N-Dimensional Lookup Tables + Seeded Randomization (Accretor) — branch `sim_agent_fixes`
 
-Generalizes the 2-axis `lookupTable` attribute to **N axes** (1..6) + a seeded random table fill, so rule-table CA families are authorable — flagship: the **Accretor** CA (Driessens & Verstappen), a 3D accretion automaton whose rule is `Rule[state, faceCount, edgeCount, cornerCount] → newState` (a 4-axis table). Impact map + plan: [docs/IMPACT_MAP_ND_LOOKUP_TABLES.md](docs/IMPACT_MAP_ND_LOOKUP_TABLES.md) / [PLAN_ND_LOOKUP_TABLES.md](docs/PLAN_ND_LOOKUP_TABLES.md) (+ `.html` mockup). **All additive** — the legacy 2-axis path is byte-identical (proven by [scripts/check-compile-identity.mjs](scripts/check-compile-identity.mjs): 23 library models, every compile surface unchanged), no `.gcaproj` migration.
+Generalizes the 2-axis `lookupTable` attribute to **N axes** (1..6) + a seeded random table fill, so rule-table CA families are authorable — flagship: the **Accretor** CA (Driessens & Verstappen), a 3D accretion automaton whose rule is `Rule[state, faceCount, edgeCount, cornerCount] → newState` (a 4-axis table). Impact map + plan: `IMPACT_MAP_ND_LOOKUP_TABLES.md` / `PLAN_ND_LOOKUP_TABLES.md` (+ `.html` mockup). **All additive** — the legacy 2-axis path is byte-identical (proven by [scripts/check-compile-identity.mjs](scripts/check-compile-identity.mjs): 23 library models, every compile surface unchanged), no `.gcaproj` migration.
 
 ### The design — lower to a flat dense read, one emit story on all six surfaces
 A 2-axis table already compiles to a flat array read `row*colCount+col` everywhere; N-D is the same flat read with `Σ idxₖ·strideₖ` — **zero new runtime machinery** (the table regions in WASM memory / varAux / auxF32 are already flat + size-agnostic). Emit branches on mode inside each emitter, so a legacy table emits its exact pre-N-D code (byte-identical) and only axes-mode gets the new path.
@@ -53,7 +53,7 @@ A 2-axis table already compiles to a flat array read `row*colCount+col` everywhe
 
 ## Particle Life (samples + matrix-play UX — branch `Improvements`)
 
-The classic Particle Life sandbox ([sandbox-science.com/particle-life](https://sandbox-science.com/particle-life); source verified against their `SandboxScience-master` repo) as TWO shipped library samples (**Particle Life** 2D + **Particle Life 3D**, [scripts/gen-particle-life.mjs](scripts/gen-particle-life.mjs) — ONE parameterized builder emits both), plus the enabling features that make "playing with the interaction matrices" first-class. Plan + mockup: [docs/PLAN_PARTICLE_LIFE.md](docs/PLAN_PARTICLE_LIFE.md)/`.html`.
+The classic Particle Life sandbox ([sandbox-science.com/particle-life](https://sandbox-science.com/particle-life); source verified against their `SandboxScience-master` repo) as TWO shipped library samples (**Particle Life** 2D + **Particle Life 3D**, [scripts/gen-particle-life.mjs](scripts/gen-particle-life.mjs) — ONE parameterized builder emits both), plus the enabling features that make "playing with the interaction matrices" first-class. Plan + mockup: `PLAN_PARTICLE_LIFE.md`/`.html`.
 
 ### The model (faithful to their force law)
 - Agents-only (`gridCells:false`), torus; `species` = an agent TAG attribute (K=6) keying **THREE asymmetric species×species float lookup tables**: `rules` (∈[−1,1] — the matrix), `attractMin` (per-pair repulsion-core radius, rolled 3..6), `attractMax` (per-pair range, rolled 8..16). **rmin/rmax are PER-PAIR TABLES in Particle Life, not scalars.**

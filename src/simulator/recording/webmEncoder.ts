@@ -25,7 +25,7 @@ export type Vp9Choice = { codec: string; muxerCodec: string; label: string; bitr
  *  - `standard` (DEFAULT): a keyframe every `GOP_STANDARD` frames. MEASURED on
  *    150 dense Kelp War frames: **3.5x smaller and 1.8x faster to encode** than
  *    all-intra at the same bitrate — the largest single lever available, and the
- *    reason it is now the default (docs/INVESTIGATION_STREAMING_RECORDING.md §6).
+ *    reason it is now the default (INVESTIGATION_STREAMING_RECORDING.md §6).
  *    A player must decode from the last keyframe, so scrubbing lands on 30-frame
  *    boundaries.
  *  - `archival`: every frame a keyframe (the historical behaviour). Frames stay

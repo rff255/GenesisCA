@@ -8,7 +8,7 @@
 >
 > Sections below were moved **verbatim** out of `CLAUDE.md` (2026-09-06) so the always-loaded
 > file could stay small. Nothing was rewritten or deleted. See `../../CLAUDE.md` for the
-> project-wide rules and the routing table, and `docs/HANDOFF_*.md` for the full build narratives.
+> project-wide rules and the routing table, and `HANDOFF_*.md` for the full build narratives.
 >
 > **Paths here are repo-root-relative** (e.g. `src/model/types.ts`), exactly as they were in `CLAUDE.md`.
 > Read them from the repository root; they will not resolve as links from this directory.
@@ -61,7 +61,7 @@
 - `updateIndicator` with `toggle` / `next` / `previous` (order-dependent non-commutative mutation of one shared accumulator by parallel writers — the lone node-op-level fundamental; or/and/max/min/inc/dec ARE supported via atomics).
 
 These two are the **complete** WebGPU-grid reject set. f32 precision + per-cell PCG bar NO node.
-- **Design study — could a mass-conserving MOVE run on WebGPU anyway?** [docs/INVESTIGATION_LATTICE_MOVERS.md](docs/INVESTIGATION_LATTICE_MOVERS.md) (+ `.html`): a two-phase `proposeMove` + engine resolve makes move-into-a-vacancy a CONFLICT problem instead of an ordering one, so it parallelises — measured exactly conserving, order-independent and deterministic. NOTHING SHIPPED; async itself stays a genuine fundamental.
+- **Design study — could a mass-conserving MOVE run on WebGPU anyway?** `INVESTIGATION_LATTICE_MOVERS.md` (+ `.html`): a two-phase `proposeMove` + engine resolve makes move-into-a-vacancy a CONFLICT problem instead of an ordering one, so it parallelises — measured exactly conserving, order-independent and deterministic. NOTHING SHIPPED; async itself stays a genuine fundamental.
 
 ### Known target-specific differences (intentional, documented)
 - WGSL has no f64. Float arithmetic runs in f32 — small precision differences vs JS/WASM accumulate over many generations on chaotic models. Bit-exact parity is NOT a goal.

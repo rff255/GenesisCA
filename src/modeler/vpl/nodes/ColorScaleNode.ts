@@ -82,7 +82,7 @@ export function writeColorScaleStops(
 
 /** Does this palette declare a non-opaque alpha anywhere?
  *
- *  ── THE BYTE-IDENTITY GATE (Option A — docs/IMPACT_MAP_RGBA_COLORS.md) ────────
+ *  ── THE BYTE-IDENTITY GATE (Option A — IMPACT_MAP_RGBA_COLORS.md) ────────
  *  A multi-output node emits all its ports together, so an unconditional
  *  `_v<id>_a` would add a dead const to every existing model with a linked
  *  float/integer output mapping. Harmless at runtime — but it would turn the

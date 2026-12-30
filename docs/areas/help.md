@@ -6,7 +6,7 @@
 >
 > **Also read** — a change here usually reaches [`modeler-ui.md`](modeler-ui.md) · [`simulator-ui.md`](simulator-ui.md) · [`state-machines.md`](state-machines.md) · [`engines-and-targets.md`](engines-and-targets.md) (the tables of the page *Engines and speed*) · [`testing-harnesses.md`](testing-harnesses.md). The text of a page is checked against the area doc of its subject **and** the code.
 >
-> Why it is made this way, and what was rejected: `docs/PLAN_HELP_VISUALS.md` / `.html`. Paths here are repo-root-relative.
+> Why it is made this way, and what was rejected: `PLAN_HELP_VISUALS.md` / `.html`. Paths here are repo-root-relative.
 
 ## THE RULE — who changes the UI updates its Help
 

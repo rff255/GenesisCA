@@ -15,10 +15,10 @@
 > doc that answers your question. See *Read to CLOSURE, not to the first hit* in `../../CLAUDE.md`.
 >
 > The build narrative — phases, measurements, the adversarial review's findings, the deviations from the
-> plan — is [`../HANDOFF_RULE_TRACE.md`](../HANDOFF_RULE_TRACE.md). The design authority is
-> [`../IMPACT_MAP_RULE_TRACE.md`](../IMPACT_MAP_RULE_TRACE.md), its origin
-> [`../BRAINSTORM_RULE_TRACE.md`](../BRAINSTORM_RULE_TRACE.md) (decisions D1–D10), the illustrated
-> companion [`../PLAN_RULE_TRACE.html`](../PLAN_RULE_TRACE.html).
+> plan — is `HANDOFF_RULE_TRACE.md`. The design authority is
+> `IMPACT_MAP_RULE_TRACE.md`, its origin
+> `BRAINSTORM_RULE_TRACE.md` (decisions D1–D10), the illustrated
+> companion `PLAN_RULE_TRACE.html`.
 >
 > **Paths here are repo-root-relative** (e.g. `src/trace/traceState.ts`). Read them from the repository
 > root; they will not resolve as links from this directory.
@@ -960,7 +960,7 @@ macro model (Kelp War — instances at root and the inner path inside), a divisi
 ## Known limitations and follow-ups
 
 None of these is a defect; each is a deliberate boundary. The register with its reasoning is
-[`../HANDOFF_RULE_TRACE.md`](../HANDOFF_RULE_TRACE.md) § 4.
+`HANDOFF_RULE_TRACE.md` § 4.
 
 - ⚠ **A breakpoint set inside a macro arms in EVERY instance of that def.** The editor's scope stack
   names defs, not instances, so a def-scoped mark is the only thing it can express. The honest reading of

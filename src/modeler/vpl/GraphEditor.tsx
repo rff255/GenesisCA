@@ -62,7 +62,7 @@ import { MODEL_ELEMENT_DRAG_MIME, RELATED_NODES, payloadElementId, relatedEntrie
 import type { ModelElementDragPayload } from './modelElementDrag';
 import { getEffectivePorts } from './effectivePorts';
 // "Organize" — the auto-layout on the graph context menu. Plan + risk map:
-// docs/PLAN_AUTO_ORGANIZE.md. The algorithm is DOM-free and lives entirely in
+// PLAN_AUTO_ORGANIZE.md. The algorithm is DOM-free and lives entirely in
 // autoLayout.ts; everything below is the gesture, the snapshot and the write-back.
 import { computeAutoLayout, STYLE_PADDING, rectContainsCentre } from './autoLayout';
 import type { LayoutEdgeIn, LayoutNodeIn } from './autoLayout';
@@ -799,7 +799,7 @@ function layoutRectOf(n: Node): { x: number; y: number; w: number; h: number } {
 }
 
 // ---------------------------------------------------------------------------
-// Organize (auto-layout) — see `autoLayout.ts` and docs/PLAN_AUTO_ORGANIZE.md
+// Organize (auto-layout) — see `autoLayout.ts` and PLAN_AUTO_ORGANIZE.md
 // ---------------------------------------------------------------------------
 
 /** Which kind of thing the layout sees. `comment` / `group` are translated by
@@ -1526,7 +1526,7 @@ export function GraphEditorInner() {
   // =========================================================================
   // HOVER HIGHLIGHT (P1) — the node, its wires, its neighbours
   // =========================================================================
-  // Plan: docs/PLAN_HOVER_HIGHLIGHT.md. Hovering a node rings the node; the
+  // Plan: PLAN_HOVER_HIGHLIGHT.md. Hovering a node rings the node; the
   // LEFT third additionally lights every wire INTO it (through reroute chains,
   // dots included) and the real producer at the far end of each, the RIGHT third
   // does the same downstream, the MIDDLE third is "just looking".
@@ -5161,7 +5161,7 @@ export function GraphEditorInner() {
   // --- Organize (auto-layout) -----------------------------------------------
   // The pane menu's `Organize ›`, the selection menu's `Organize Selection ›`
   // and the bare `O` shortcut all land here. Plan + risk map:
-  // docs/PLAN_AUTO_ORGANIZE.md (§6 is this function).
+  // PLAN_AUTO_ORGANIZE.md (§6 is this function).
   //
   // Discipline, in order: read the LIVE refs (never a render closure — the same
   // source `handleNodesChange` reads), one `pushCurrentSnapshot()` BEFORE one
@@ -5358,7 +5358,7 @@ export function GraphEditorInner() {
       if (mod && e.key === 'x') { handleCut(); e.preventDefault(); }
       if (mod && e.key === 'd') { requestDuplicateSelection(); e.preventDefault(); }
 
-      // ORGANIZE — bare `O` (docs/PLAN_AUTO_ORGANIZE.md §3.3). It applies the
+      // ORGANIZE — bare `O` (PLAN_AUTO_ORGANIZE.md §3.3). It applies the
       // LAST-USED style to the selection when ≥2 nodes are selected, else to the
       // whole scope — the same rule the two menu entries express. Guards: the
       // field guard above, plus `overlayOwnsKeyboard()` (the context menu

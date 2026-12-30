@@ -16,7 +16,7 @@ import { isMultiAxisTable, resolveAxes, MAX_LOOKUP_AXES } from '../compiler/vari
  *  below, sliced per table by `applyLookupAxisPorts`, the expression-node
  *  pattern). Emit: per-axis SATURATING CLAMP `clamp((v|0) − min, 0, dim−1)`
  *  then the row-major multiply-add `Σ idxₖ·strideₖ` — identical semantics on
- *  all six compile surfaces (see docs/PLAN_ND_LOOKUP_TABLES.md D-NDT-5).
+ *  all six compile surfaces (see PLAN_ND_LOOKUP_TABLES.md D-NDT-5).
  *  Dims/mins are baked into config as `_dims`/`_mins` by compile.ts pre-resolve. */
 export const LookupInteractionNode: NodeTypeDef = {
   type: 'lookupInteraction',

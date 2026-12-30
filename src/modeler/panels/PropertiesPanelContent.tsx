@@ -13,7 +13,7 @@ import styles from './PanelContent.module.css';
  * The Properties panel — a thin shell: a sub-tab strip + routing. The bodies
  * live in PropertiesSetupTab / PropertiesExecutionTab / PropertiesAgentsTab /
  * PropertiesDiagnosticsTab; the shared primitives in propertiesWidgets.tsx.
- * See docs/PLAN_PROPERTIES_PANEL_REFACTOR.md.
+ * See PLAN_PROPERTIES_PANEL_REFACTOR.md.
  *
  * Properties is NOT master-detail any more — Indicators (and End Conditions)
  * moved to their own left-bar tab (IndicatorsPanelContent). The shell still

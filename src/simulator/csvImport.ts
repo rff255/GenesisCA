@@ -1,7 +1,7 @@
 /**
  * CSV import — the pure parsing / decoding / column-mapping core.
  *
- * Two flavours ride this module (see docs/PLAN_CSV_IMPORT.md):
+ * Two flavours ride this module (see PLAN_CSV_IMPORT.md):
  *   - AGENTS: each CSV row is one agent; columns carry position / velocity /
  *     radius / agent-attribute values → per-agent `pasteAgents` specs.
  *   - GRID:   the CSV IS the board (a line is a grid ROW, a field a grid COLUMN)
@@ -182,7 +182,7 @@ export function parseCsvTable(
 // extension and Cell2Fire consume, so supporting it makes GenesisCA directly
 // consumable from QGIS/ArcGIS with no new dependency and no projection
 // machinery (the universal contract: pre-align upstream — see
-// docs/INVESTIGATION_GEOSPATIAL_IO.md).
+// INVESTIGATION_GEOSPATIAL_IO.md).
 //
 // Shape: up to 6 header lines of `KEY value` (case-insensitive), then the body —
 // `ncols * nrows` whitespace-separated values in ROW-MAJOR order.

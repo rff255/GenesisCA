@@ -1,5 +1,5 @@
 /** Shared, pure active-cell maintenance for the "Skip Isolated Empty Cells"
- *  optimization (docs/PLAN_LARGE_GRID_PERF.md, Feature A).
+ *  optimization (PLAN_LARGE_GRID_PERF.md, Feature A).
  *
  *  A cell is ACTIVE iff it is within the *active range* of at least one NON-empty
  *  cell (a non-empty cell is within range 0 of itself → always active). Only

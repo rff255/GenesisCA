@@ -70,7 +70,7 @@ const OUT = resolve(__dirname, '..', 'public', 'models', 'Accretor.gcaproj');
 
 // --- tunables ---------------------------------------------------------------
 // 300³ = 27M cells. Two things make that practical, and the SHIPPED model uses
-// the second: (a) "Skip Isolated Empty Cells" (docs/PLAN_LARGE_GRID_PERF.md) —
+// the second: (a) "Skip Isolated Empty Cells" (PLAN_LARGE_GRID_PERF.md) —
 // only cells within radius 1 of the structure run the rule (the growing
 // SURFACE, not the volume), and the per-cell neighbour tables are replaced by
 // inline computation (the table alone would be 27e6×26×4 ≈ 2.8 GB); or (b) the
