@@ -3667,8 +3667,6 @@ function shippedRig(model, { seedSpecs = null } = {}) {
       const initFn = eval(res.initCode);
       initFn(...buildAgentAbiArgs('init', shape, s, ctx));
       births.arrive(); births.sweep();
-      // sync mode: the Init Event wrote the WRITE buffer; commit it (worker parity).
-      if (syncAttrs) for (const sp of s.attrSpecs) s.attrRead[sp.id].set(s.attrWrite[sp.id]);
     }
     refreshIndicators();
   };
