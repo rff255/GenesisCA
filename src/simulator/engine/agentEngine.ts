@@ -785,7 +785,7 @@ export interface AgentStore {
   freeTop: number;
   /** Some place was freed since this store was made (`epoch` is no longer 0 everywhere). */
   placesFreed: boolean;
-  /** Which world this is, a number by chance: another one after Reset and after a board was loaded.
+  /** Which world this is (`nextWorld`): another one after Reset and after a board was loaded.
    *  Only within one world does a higher `epoch` mean another agent. */
   world: number;
 
@@ -857,6 +857,11 @@ export interface CreateAgentStoreOpts {
    *  target. Absent ⇒ all groups allocated (byte-identical to pre-C9). */
   fieldGates?: AgentFieldGates;
 }
+
+let lastWorld = 0;
+/** A number no world had before, in this worker or in one before it: the time, and always more than
+ *  the last one. It only tells worlds apart; no rule and no saved file sees it. */
+const nextWorld = () => (lastWorld = Math.max(lastWorld + 1, Date.now()));
 
 /** Allocate the agent store once from the model's center-based config + agent
  *  attribute specs. By default all arrays are plain JS typed arrays (the
@@ -1109,7 +1114,7 @@ export function createAgentStore(
     freeList: freeListArr(),
     freeTop: 0,
     placesFreed: false,
-    world: Math.random(),
+    world: nextWorld(),
     dt: cbNum(config, 'timeStep'),
     wasmBacked,
     memory,
@@ -3064,6 +3069,6 @@ export function deserializeAgentStore(store: AgentStore, p: AgentStatePayload): 
   store.liveCount = p.liveCount;
   store.freeTop = p.freeTop;
   store.placesFreed = store.epoch.some(e => e !== 0);
-  store.world = Math.random();
+  store.world = nextWorld();
   return most > 0 && to === 0 ? 'The agents of the board have bonds, and this model has none, so their bonds are left out.' : '';
 }
