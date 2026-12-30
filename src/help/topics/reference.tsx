@@ -199,7 +199,7 @@ export const engines: Topic = {
       <ul>
         <li>WebAssembly and Debug JS give the same numbers, bit for bit, on every computer.</li>
         <li>WebGPU calculates with fewer digits. A grid with a fixed seed repeats on the same device, but do not compare its numbers with those of another device or engine.</li>
-        <li>Agents on the graphics card have random numbers of their own, which a seed does not reach.</li>
+        <li>Agents on the graphics card get other random numbers with each seed, too. But the card works on many of them at once and in no fixed order, so the same seed can still give a slightly different run.</li>
       </ul>
     </More>
 

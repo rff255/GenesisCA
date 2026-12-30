@@ -19,13 +19,16 @@
 //                  and may differ across devices, but the run is pinned.
 //                  ⇒ HONOURS Exact.
 //
-//   WebGPU AGENTS  per-AGENT PCG seeded ONCE at runtime creation; `setRngSeed`
-//                  never reaches it, so an Overseer sweep does not reproduce
-//                  across two presses of Run Experiment. This is exactly why the
+//   WebGPU AGENTS  per-AGENT PCG, which `setRngSeed` and Reset re-derive too
+//                  (`seedAgentRng`), so the repeats of an experiment are runs of
+//                  their own. But the card works on many agents at once: who gets
+//                  which place in Create Agent, and in which order forces,
+//                  deposits and neighbors are added up in f32, is not fixed. So the
+//                  same seed can still drift into a different run. That is why the
 //                  library's documented sweep exception (Graph Metrics) is an
 //                  AGENT-target exception, while the grid Overseer sample ships
 //                  on WebGPU.
-//                  ⇒ CANNOT honour Exact.
+//                  ⇒ CANNOT promise Exact.
 //
 // So: Exact keeps AGENTS on a CPU engine and leaves the GRID free.
 //
@@ -99,7 +102,7 @@ export function contractViolationFor(
   contract: ReproducibilityContract,
 ): string | null {
   if (engineHonoursContract(layer, engine, contract)) return null;
-  return 'This model declares Exact, but the WebGPU agent engine seeds its per-agent RNG once when it starts and Set Random Seed never reaches it — so a fixed seed does not reproduce a run, and an Overseer sweep gives different numbers each time. Switch the Agent Engine to Auto or WebAssembly, or declare Statistical.';
+  return 'This model declares Exact, but the graphics card works on many agents at once and in no fixed order, so the same seed can give a slightly different run each time. Switch the Agent Engine to Auto or WebAssembly, or declare Statistical.';
 }
 
 /** The short amber headline for the same condition (chip tooltips, panel notes). */

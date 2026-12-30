@@ -28,10 +28,10 @@
  * WHY agentTarget = 'wasm' (a deliberate, documented exception to the library's
  * WebGPU-where-gated-in policy): the sweep's whole point is reproducibility, and
  * the Overseer's seed policy drives `setRngSeed`, which re-seeds the shared
- * xorshift32 stream that JS and WASM use. The WebGPU agent target's per-agent
- * PCG is seeded ONCE at runtime creation (`seedAgentRng`) and `setRngSeed` does
- * not reach it, so a WebGPU-agent experiment would not reproduce across two
- * presses of Run Experiment. WASM keeps the sweep exact AND is bit-parity with
+ * xorshift32 stream that JS and WASM use. It reaches the agents on WebGPU too
+ * (since December 2026; the text inside the shipped model still says it does not),
+ * but the card works in no fixed order, so two presses of Run Experiment may
+ * differ there. WASM keeps the sweep exact AND is bit-parity with
  * JS. See the P6 completion report.
  *
  * Re-run after a tweak:  node scripts/gen-graph-metrics-sweep.mjs

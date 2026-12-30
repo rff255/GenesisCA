@@ -59,9 +59,10 @@
  * ── WHY agentTarget = 'wasm' ────────────────────────────────────────────────
  * A deliberate, documented exception to the library's WebGPU-where-gated-in policy,
  * inherited from P6: the Overseer's seed policy drives `setRngSeed`, which re-seeds
- * the shared xorshift32 stream JS and WASM use; the WebGPU agent target seeds its
- * per-agent PCG once at runtime creation, so a sweep there would not reproduce
- * across two presses of Run Experiment. WASM keeps the experiment exact and is
+ * the shared xorshift32 stream JS and WASM use. It reaches the agents on WebGPU too
+ * (since December 2026; the text inside the shipped model still says it does not),
+ * but the card works in no fixed order, so two presses of Run Experiment may
+ * differ there. WASM keeps the experiment exact and is
  * bit-identical to JS. The model still compiles and runs on all three targets.
  *
  * Re-run after a tweak:  node scripts/gen-cubic-gra.mjs

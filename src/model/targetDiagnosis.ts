@@ -433,7 +433,7 @@ function diagnoseAgents(model: CAModel, saved: CAModel): LayerDiagnosis {
 
   const gpuNotes: Reason[] = [];
   if (webgpuSupported && gpuHere() !== 'none') {
-    gpuNotes.push(R('reproducibility', 'Statistical parity — f32 math and a per-agent RNG stream. Statistically equivalent to the CPU engines, never bit-identical; Set Random Seed does not pin a run, so Overseer sweeps do not reproduce here.'));
+    gpuNotes.push(R('reproducibility', 'Statistical parity — f32 math and a per-agent RNG stream. Statistically equivalent to the CPU engines, never bit-identical; Set Random Seed gives each run random numbers of its own, but the same seed can still give a slightly different run, because the card works on many agents at once and in no fixed order.'));
     // C5 — say so on the ENGINE row too, so the consequence of picking it is
     // visible before it is picked (not only once it is the resolved engine).
     const contractNote = contractViolationFor('agents', 'webgpu', reproducibilityOf(model));

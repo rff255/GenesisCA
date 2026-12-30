@@ -60,7 +60,7 @@ import { agentWasmFailure, instantiateAgentWasm } from '../../modeler/vpl/compil
 import { buildAgentAbiArgs, findsNearby, type AgentAbiShape, type AgentAbiRuntime } from '../../modeler/vpl/compiler/agentAbi';
 import { AGENT_GPU_ARRAY_CAP, computeAgentWebGPULayout, type AgentWebGPULayout } from '../../modeler/vpl/compiler/agentWebgpu/layout';
 import {
-  createAgentWebGPURuntime, destroyAgentWebGPURuntime, uploadAgentSoA, uploadAgentHash,
+  createAgentWebGPURuntime, destroyAgentWebGPURuntime, seedAgentRng, uploadAgentSoA, uploadAgentHash,
   uploadAgentControl, uploadAgentForceControl, dispatchAgentStep, readbackAgentPlaces, readbackAgentStep, uploadAgentSpawnPlaces, resetAgentStopFlag,
   uploadAgentGeneration, uploadAgentChargeTree, uploadAgentSprings,
   uploadAgentField, readbackAgentField,
@@ -895,15 +895,15 @@ function logRuntimeEvent(text: string): void {
  *  readback that threw) — those are already surfaced and are not "we are running
  *  something else now". Keeping the log to genuine fallbacks is what makes an
  *  empty Events list a meaningful statement. */
-function postFallback(message: string, listFull?: true): void {
+function postFallback(message: string, listFull?: true, goesOn?: true): void {
   logRuntimeEvent(message);
   // C6 (P4) — `fallback: true` routes this on the main thread to a ONE-TIME amber
   // toast + the amber chip instead of the red compile-error banner: a graceful
   // degradation is not a compile error, and the durable record is the Events list.
   // The `error` type is kept so every existing consumer (notably the step-pipeline
   // unblock) behaves exactly as before.
-  // `listFull`: the batch goes on and will be answered, so nobody waiting for it may give up.
-  self.postMessage({ type: 'error', message, fallback: true, gen: generation, ...(listFull && { listFull }) });
+  // `listFull`, `goesOn`: the batch goes on and will be answered, so nobody waiting for it may give up.
+  self.postMessage({ type: 'error', message, fallback: true, gen: generation, ...(listFull && { listFull }), ...(goesOn && { goesOn }) });
 }
 
 // Device loss / uncaptured device errors are raised on the SHARED device, which
@@ -1524,6 +1524,9 @@ async function ensureAgentStoreFresh(): Promise<boolean> {
  *  earlier in-flight build whose token is stale is discarded, like the WASM
  *  orphan-on-reinit discipline). */
 let agentWebgpuBuildToken = 0;
+/** The build under way, until the engine is there or is known to fail. An Overseer batch
+ *  waits for it (see onmessage). */
+let agentWebgpuBuild: Promise<void> | null = null;
 
 /** Resolve the incoming agent target to one whose required payload actually
  *  arrived. 'wasm' needs the module bytes; 'webgpu' needs both shaders. A target
@@ -1834,7 +1837,9 @@ function buildAgentWebGPUIfNeeded(): void {
   const omShaders = pendingAgentWebgpuOmShaders;
   const token = ++agentWebgpuBuildToken;
   agentWebgpuHashOverflowWarned = false;
-  void (async () => {
+  // Now, not when the engine is there: how long that takes must not change the run.
+  agentCardSeed = xorshift32(agentCardSeed);
+  agentWebgpuBuild = (async () => {
     try {
       const rt = await createAgentWebGPURuntime(behaviour, force, layout, i32Write, usage, omShaders);
       // A1.5 — select the OM colour pass matching the active agent viewer.
@@ -1851,6 +1856,7 @@ function buildAgentWebGPUIfNeeded(): void {
         // (runAgentStepWebGPUInner / runAgentBatchResident) — the P0 silent-error
         // guard is unchanged.
         agentWebgpuRuntime = rt;
+        seedAgentRng(rt, agentCardSeed);   // read here: `setRngSeed` may have come meanwhile
         // A1: signal the main thread the agent WebGPU runtime is up so it can
         // (re)attach its render canvas (the direct-render gate is evaluated
         // main-side; this is just the "runtime ready" trigger, like the grid's
@@ -1862,7 +1868,9 @@ function buildAgentWebGPUIfNeeded(): void {
     } catch (e) {
       agentWebgpuRuntime = null;
       if (e instanceof NoGpuDevice) postGpuGone(false);
-      else postFallback('[agents] WebGPU runtime build failed, falling back to JS: ' + ((e as Error)?.message || e));
+      else postFallback('[agents] WebGPU runtime build failed, falling back to JS: ' + ((e as Error)?.message || e), undefined, true);
+    } finally {
+      if (token === agentWebgpuBuildToken) agentWebgpuBuild = null;
     }
   })();
 }
@@ -4152,13 +4160,19 @@ rngState[0] = (Date.now() * 0x9e3779b9) >>> 0 || 0x12345678;
  *  identical. And Reset does NOT re-seed — the stream advances across Resets,
  *  matching the documented behaviour of the cell Init Event's Get Random. */
 function nextRandom(): number {
-  let s = rngState[0]! || 0x12345678;
-  s = (s ^ (s << 13)) >>> 0;
-  s = (s ^ (s >>> 17)) >>> 0;
-  s = (s ^ (s << 5)) >>> 0;
-  rngState[0] = s;
+  const s = rngState[0] = xorshift32(rngState[0]! || 0x12345678);
   return s / 4294967296;
 }
+function xorshift32(s: number): number {
+  s = (s ^ (s << 13)) >>> 0;
+  s = (s ^ (s >>> 17)) >>> 0;
+  return (s ^ (s << 5)) >>> 0;
+}
+/** Where the random numbers of the agents on WebGPU begin (`seedAgentRng`). `setRngSeed` sets it,
+ *  and every new engine, so every Reset, goes one further: without a new seed the next run has
+ *  other numbers, as the cells do, whose streams go on. Not drawn from `rngState`: the rules that
+ *  run on the CPU would get other numbers than with agents on WebAssembly. */
+let agentCardSeed = rngState[0]!;
 let stepFn: Function | null = null;
 let inputColorFns: Array<{ mappingId: string; fn: Function }> = [];
 let outputMappingFns: Array<{ mappingId: string; fn: Function }> = [];
@@ -8308,10 +8322,21 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
     return;
   }
 
+  // An experiment steps right after its Reset, when the agents' engine on the card is still being
+  // built. In JavaScript these generations would have other random numbers, and as many of them as
+  // the computer is slow: the same seed would not give the same run. So its batches wait. Play goes on.
+  if (msg.type === 'step' && msg.reqId !== undefined && agentWebgpuBuild) {
+    asyncStepBatchInFlight = true;   // what comes after it waits behind it
+    deferredDuringAsyncBatch.push(msg);
+    void agentWebgpuBuild.finally(endAsyncStepBatch);
+    return;
+  }
+
   // PR7c: any state-mutating message invalidates the GPU-resident agent copy —
   // the next resident batch re-uploads the SoA. (Deferred messages replay
-  // through this handler, so the flag is set when they actually APPLY.)
-  if (AGENT_GPU_DEFER_TYPES.has(msg.type) || msg.type === 'loadState' || msg.type === 'reset' || msg.type === 'setRngSeed' || msg.type === 'importImage') {
+  // through this handler, so the flag is set when they actually APPLY.) NOT `setRngSeed`:
+  // it writes its numbers to the card itself, and the CPU store may be frames behind there.
+  if (AGENT_GPU_DEFER_TYPES.has(msg.type) || msg.type === 'loadState' || msg.type === 'reset' || msg.type === 'importImage') {
     agentGpuUploadPending = true;
   }
 
@@ -10800,6 +10825,9 @@ self.onmessage = (e: MessageEvent<WorkerMsg>) => {
       if (useWebGPU && webgpuRuntime?.stepReady) {
         seedRngState(webgpuRuntime, rngState[0]!);
       }
+      // The agents' streams on the card. An engine still being built takes the seed when it is there.
+      agentCardSeed = rngState[0]!;
+      if (agentWebgpuRuntime) seedAgentRng(agentWebgpuRuntime, agentCardSeed);
       break;
     }
 

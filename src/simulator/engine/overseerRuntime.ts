@@ -267,7 +267,7 @@ export class OverseerRuntime {
   // ------------------------------------------------------------ worker plumbing
 
   private onWorkerMessage(e: MessageEvent): void {
-    const msg = e.data as { type?: string; reqId?: number; generation?: number; indicators?: IndicatorMap; modelAttrs?: Record<string, number>; message?: string; listFull?: boolean };
+    const msg = e.data as { type?: string; reqId?: number; generation?: number; indicators?: IndicatorMap; modelAttrs?: Record<string, number>; message?: string; listFull?: boolean; goesOn?: boolean };
     if (msg.type === 'stepped') {
       if (typeof msg.generation === 'number') this.lastGen = msg.generation;
       if (msg.indicators) this.lastIndicators = msg.indicators;
@@ -279,7 +279,7 @@ export class OverseerRuntime {
       }
     } else if (msg.type === 'stopEvent') {
       this.lastStopEvent = { message: String(msg.message ?? 'Stop condition reached') };
-    } else if (msg.type === 'error' && !msg.listFull) {   // `listFull`: the step goes on in JavaScript
+    } else if (msg.type === 'error' && !msg.listFull && !msg.goesOn) {   // these two: the step goes on in JavaScript
       if (this.pending) {
         const p = this.pending;
         this.pending = null;

@@ -474,12 +474,12 @@ eq(inferContract(null), 'exact', 'inference: no agent layer ⇒ exact');
 
 // THE POLICY MATRIX — which engine each layer HONOURS under each contract.
 // `'statistical'` is a TOLERANCE, so everything satisfies it; only Exact bites,
-// and only on the WebGPU AGENT engine (the grid's per-cell RNG is re-seedable).
+// and only on the WebGPU AGENT engine (it adds up and gives out places in no fixed order).
 const HONOUR = [
   ['grid', 'wasm', 'exact', true], ['grid', 'js', 'exact', true],
   ['grid', 'webgpu', 'exact', true, 'the GPU grid re-derives its per-cell RNG from Set Random Seed'],
   ['agents', 'wasm', 'exact', true], ['agents', 'js', 'exact', true],
-  ['agents', 'webgpu', 'exact', false, 'the GPU agent RNG is seeded once at creation'],
+  ['agents', 'webgpu', 'exact', false, 'the card works on the agents in no fixed order'],
   ['grid', 'webgpu', 'statistical', true], ['agents', 'webgpu', 'statistical', true],
 ];
 for (const [layer, engine, contract, expect, why] of HONOUR) {

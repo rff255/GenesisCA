@@ -5,6 +5,7 @@
 //     without it;
 //   - agents that are gone and newborns in their places, as without the card, and births and
 //     deaths for 1,000 generations;
+//   - the runs of an experiment with agents, started by its button, are different runs and all on the card;
 //   - a grid that does not fit starts again without the card, and a smaller one with it;
 //   - the card stops in the middle of a run: the process of this browser that talks to it is
 //     really ended. The model starts again on the card, and the second time without it;
@@ -162,6 +163,25 @@ await check('births and deaths go on for 1,000 generations', async () => {
   const seen = [];
   for (let k = 0; k < 10; k++) { await app.skip(100); const s = await agents(); seen.push([s.generation, s.alive.reduce((a, b) => a + b, 0), s.alive.length]); }
   return seen.at(-1)[0] < 1000 ? `it stood still at generation ${seen.at(-1)[0]}` : seen.some(([, n, places]) => n < 240 || n > 300 || places > 300) ? JSON.stringify(seen) : await red();
+});
+await check('an experiment with agents', async () => {
+  await app.load(await app.eval(async () => {
+    const m = await (await fetch('/models/Graph%20Metrics%20-%20Growth%20Sweep.gcaproj')).json();
+    m.centerBased.agentTarget = 'webgpu'; m.properties.reproducibility = 'statistical';
+    for (const { data: { nodeType, config } } of m.overseerGraphNodes) { if (nodeType === 'loop') config._port_count = '5'; if (nodeType === 'ovSweepValues') config.list = '101, 202'; }
+    return m;
+  }), { asIs: true });
+  await app.mode('Simulator');
+  await onCard();
+  await app.click('Overseer Experiments');
+  await app.eval(() => { window.__runs = []; window.__simWorker.addEventListener('message', ({ data: d }) => { if (d.type === 'stepped' && d.reqId && d.generation === 40) window.__runs.push(`${d.indicators.nodes}/${d.indicators.edges}/${d.indicators.maxDeg}`); }); });
+  await app.click('▶ Run Experiment');
+  const ended = await (async () => { for (let t = 0; t < 240; t++) { if (await app.eval(() => /Experiment (completed|error|aborted)/.test(document.body.textContent))) return true; await app.sleep(250); } return false; })();
+  const runs = await app.eval(() => window.__runs), x = (await agents()).x;
+  // The card has numbers of 32 bits. Only newborns of the last division have others.
+  const onIt = x.filter(v => Math.fround(v) === v).length / x.length;
+  if (process.argv.includes('--tell')) console.log(runs.join(' '), onIt);
+  return !ended || runs.length !== 7 ? `${runs.length} runs of 7` : new Set(runs.slice(0, 5)).size < 4 ? `runs with other seeds are the same: ${runs}` : onIt < 0.5 ? `only ${Math.round(100 * onIt)} % of the agents were moved by the card` : (await red()) || (await notice());
 });
 /** How much of the picture of the simulation is not empty, in hundredths. */
 const lit = () => app.eval(() => Math.max(...[...document.querySelectorAll('canvas')].map(c => {

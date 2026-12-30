@@ -850,9 +850,7 @@ export async function createAgentWebGPURuntime(
     fieldReadUpload: new Float32Array(Math.max(1, layout.fieldReadLen)),
     fieldDepositUpload: new Float32Array(Math.max(1, layout.fieldWriteLen)),
   };
-  // Seed the per-agent RNG once (the GPU advances it in place across steps).
-  seedAgentRng(rt, 0x1234abcd);
-  return rt;
+  return rt;   // the caller seeds the random numbers: seedAgentRng
   } catch (err) {
     // A throw past the shared-device acquire (WGSL compile error, buffer OOM)
     // must release the reference or the device leaks for the worker's life.
@@ -964,9 +962,9 @@ function agentActiveWindow(rt: AgentWebGPURuntime, highWater: number): number {
  *  SoA, and the alive mask (expanded to u32/agent). Called each step before the
  *  dispatch (positions evolve on the GPU but the structural phase / paint / seed
  *  mutate the CPU store between steps, so we re-upload). The RNG buffer is NOT
- *  touched here — it is seeded ONCE (`seedAgentRng`) and the GPU advances its own
- *  per-agent stream in place across steps (so successive steps draw fresh
- *  randomness; re-seeding every step would freeze the sequence). */
+ *  touched here: `seedAgentRng` says where the numbers begin, and the GPU advances
+ *  its own per-agent stream in place across steps (re-seeding every step would
+ *  freeze the sequence). */
 export function uploadAgentSoA(rt: AgentWebGPURuntime, s: AgentStore): void {
   const L = rt.layout, hw = s.highWater;
   // THE ACTIVE WINDOW (see AgentWebGPURuntime.gpuActiveHigh). `ma` is the window,
@@ -1126,9 +1124,9 @@ export function uploadAgentSoA(rt: AgentWebGPURuntime, s: AgentStore): void {
   uploadAgentColors(rt, s);
 }
 
-/** Seed the per-agent RNG buffer ONCE from a single global seed (PCG-hashed per
- *  slot so adjacent agents don't share a stream). Called at runtime creation /
- *  on reset — NOT per step (the GPU advances the buffer in place each step). */
+/** Begin the random numbers of every place anew, from one seed (hashed per place, so
+ *  that neighbors don't share a stream). The worker does it for each new engine, so at
+ *  every Reset, and at `setRngSeed` — NOT per step (the GPU advances the buffer). */
 export function seedAgentRng(rt: AgentWebGPURuntime, seed: number): void {
   const ma = rt.layout.maxAgents;
   const buf = new Uint32Array(ma);

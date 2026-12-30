@@ -65,7 +65,7 @@ These two are the **complete** WebGPU-grid reject set. f32 precision + per-cell 
 
 ### Known target-specific differences (intentional, documented)
 - WGSL has no f64. Float arithmetic runs in f32 — small precision differences vs JS/WASM accumulate over many generations on chaotic models. Bit-exact parity is NOT a goal.
-- RNG: WebGPU uses per-cell PCG state seeded from a global seed. JS/WASM use a single shared xorshift32 stream. Same global seed → different sequences. Statistical behaviour matches; deterministic replay across targets does not.
+- RNG: WebGPU uses per-cell PCG state seeded from a global seed (agents: per agent, `agent-compilers.md` *The random numbers of the agents*). JS/WASM use a single shared xorshift32 stream. Same global seed → different sequences. Statistical behaviour matches; deterministic replay across targets does not.
 
 ### Key gotchas
 - **A whole number set to a decimal drops the fraction, and Update cuts the SUM, not the operand** (as JS storing into an Int32Array): 1 - 0.5 is 0. Cells count in i32 (`growWhole`, one of the same name in the WASM compiler), agents keep whole numbers in f32 and use `trunc`, never `round`. A difference left alone: an INDICATOR of whole numbers is an atomic i32 here, while JS and WASM keep its decimals. Section K of `verify-meeting-paths.mjs`.

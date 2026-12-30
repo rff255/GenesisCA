@@ -25,9 +25,9 @@
 //           engine- and device-specific; the reason string says so.)
 //   agents  exact       ⇒ WASM if its gate passes, else JS.
 //           statistical ⇒ WebGPU if its gate passes, else WASM, else JS.
-//           The GPU agent engine seeds its per-agent PCG ONCE at runtime
-//           creation and `setRngSeed` never reaches it, so it cannot honour
-//           Exact. See [reproducibility.ts](reproducibility.ts) for the measured
+//           `setRngSeed` reaches the GPU agents too, but the card adds up
+//           their forces and gives out new places in no fixed order, so it
+//           cannot promise Exact. See [reproducibility.ts](reproducibility.ts) for the measured
 //           asymmetry between the two GPU layers.
 //
 // C4's hard-coded `if (overseerConfig.enabled) pick = 'wasm'` special case is
@@ -194,7 +194,7 @@ const AUTO_GRID_GPU = 'Every WebGPU gate passes, so Auto runs the grid on the GP
 const AUTO_GRID_GPU_EXACT = ' Exact still allows the GPU here: the grid seeds a per-cell RNG that Set Random Seed re-derives, so a fixed seed reproduces a run on this device (the f32 numbers are engine- and device-specific — do not compare them against a CPU run).';
 const AUTO_GRID_SPARSE = ' Note: Skip Isolated Empty Cells is ignored on WebGPU — the GPU runs the whole grid every generation.';
 const AUTO_AGENTS_GPU = 'This model declares Statistical and the GPU can run this agent graph, so Auto picks WebGPU.';
-const AUTO_AGENTS_EXACT = 'This model declares Exact, so Auto keeps agents on WebAssembly — exact, seedable and bit-identical to the JS reference. (The WebGPU agent engine seeds its per-agent RNG once at start-up and Set Random Seed never reaches it.)';
+const AUTO_AGENTS_EXACT = 'This model declares Exact, so Auto keeps agents on WebAssembly — exact, seedable and bit-identical to the JS reference. (The graphics card works on many agents at once and in no fixed order, so the same seed can give a slightly different run there.)';
 const AUTO_AGENTS_EXACT_JS = 'This model declares Exact, so Auto keeps agents off the GPU — and the WASM agent engine cannot run this graph, so it falls back to the JS reference engine.';
 const AUTO_AGENTS_WASM = 'The GPU cannot run this agent graph, so Auto picks WebAssembly — exact, seedable and bit-identical to the JS reference.';
 const AUTO_AGENTS_JS = 'Neither compiled agent engine can run this graph, so Auto falls back to the JS reference engine.';
@@ -262,8 +262,8 @@ function resolveAgentLayer(model: CAModel, gpu: GpuHere): LayerResolution {
 
   if (selected === 'auto') {
     // C5 — the DECLARED CONTRACT decides whether the GPU is a candidate at all.
-    // Exact cannot be honoured by the WebGPU agent engine (per-agent RNG seeded
-    // once, `setRngSeed` never reaches it), so Auto never offers it there.
+    // Exact cannot be promised by the WebGPU agent engine (no fixed order, see
+    // reproducibility.ts), so Auto never offers it there.
     const exact = reproducibilityOf(model) === 'exact';
     let pick: EngineId;
     let reason: string;
