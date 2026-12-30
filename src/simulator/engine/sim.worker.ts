@@ -2022,16 +2022,6 @@ function runAgentInit(): void {
   for (let i = 0; i < s.highWater; i++) {
     if (s.alive[i]) { s.xNext[i] = s.x[i]!; s.yNext[i] = s.y[i]!; if (initIs3d) s.zNext[i] = s.z[i]!; }
   }
-  // Sync agent mode double-buffers the attributes: the Init Event's Set Attribute
-  // / a by-id Set Attribute wrote the WRITE buffer, but the first behaviour step (and
-  // getState / the first colour pass) read the READ buffer. Copy writeÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢read so the
-  // init-built state is the readable initial state. (No-op in async: r aliases w.)
-  if (s.syncAttrs) {
-    for (const spec of s.attrSpecs) {
-      const r = s.attrRead[spec.id], w = s.attrWrite[spec.id];
-      if (r && w && r !== w) for (let i = 0; i < s.highWater; i++) r[i] = w[i]!;
-    }
-  }
   if (overflowed) tellFull(fullText(s), 'maxAgents');
 }
 

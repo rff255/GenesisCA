@@ -19,10 +19,13 @@
 // WebGPU the handle was lost in a branch when its place came from the number of a loop. Every kind of node
 // that can take the handle, under every root that can make agents.
 //
+// WHAT AN EVENT WRITES: with "Agent Update Mode" Synchronous, a Set Attribute in a periodic event or under a
+// Spawner brush was lost: it went into the numbers of the next step, which begins by filling them anew.
+//
 // Each control changes the source in memory and must be caught.
 //
-//   node scripts/verify-agent-limit.mjs [--part told|places|asks|controls]    (without: all of it)
-import { modelOf } from './search-models.mjs';
+//   node scripts/verify-agent-limit.mjs [--part told|places|asks|writes|controls]    (without: all of it)
+import { attribute, modelOf } from './search-models.mjs';
 import { ANSWERS, alike, asksNewborn, birthsAndDeaths, chance, create, family, people, when, world } from './used-places-models.mjs';
 import { load, start } from './run-model.mjs';
 
@@ -224,9 +227,49 @@ async function asks(edits, only) {
   return { passed, bad };
 }
 
+// ---- WHAT AN EVENT WRITES ----
+
+/** An event gives numbers to agent 0, which is there from the start, and to the one it makes. The step counts
+ *  in `n`, so with two sets of numbers they change places between the two times the event runs. */
+function writer(root, mode) {
+  const brush = root === 'agentInputMapping', m = modelOf(g => {
+    const then = (at, type, inputs, config) => { const id = g.node(type, config, inputs); g.wire('flow', at, id, 'do'); return [id, 'next']; };
+    const give = (at, agentId) => [['whole', 9], ['part', 2.5], ['yes', 1]].reduce((from, [attributeId, value]) => then(from, 'setAttribute', { value, agentId }, { attributeId }), at);
+    const made = then([g.node(root, brush ? { mappingId: 'b' } : { period: 2, phase: 1 }), 'do'], 'createAgent', { x: 5, y: 5, radius: 0.5 }), handle = [made[0], 'handle'];
+    give(then(give(made, handle), 'addAgentToWorld', { handle }), [g.node('getConstant', { constType: 'integer', constValue: '0' }), 'value']);
+    then([g.node('behaviourStep'), 'do'], 'setAttribute', { value: [g.node('arithmeticOperator', { operation: '+' }, { x: [g.node('getAgentAttribute', { attributeId: 'n' }), 'value'], y: 1 }), 'result'] }, { attributeId: 'n' });
+  }, {
+    agentAttributes: [attribute('n', 'integer'), attribute('whole', 'integer', '3'), attribute('part', 'float', '0.5'), attribute('yes', 'bool', 'false')],
+    centerBased: { enabled: true, maxAgents: 10, seedCount: 2, seedPattern: 'compact', defaultRadius: 0.5, agentUpdateMode: mode, choices: {} },
+  });
+  if (brush) m.agentMappings = [{ id: 'b', name: 'b', isAttributeToColor: false, brushKind: 'spawner', parameters: [{ key: 'p', name: 'p', type: 'float' }] }];
+  return m;
+}
+const SET = [9, 2.5, 1], NOT_SET = [3, 0.5, 0];
+async function writes(edits, only) {
+  const M = await load(edits), bad = [];
+  let passed = 0;
+  for (const [name, root] of [['Agent Init Event', 'agentInit'], ['Population Periodic Event', 'agentPeriodic'], ['Spawner brush', 'agentInputMapping']]) for (const mode of ['sync', 'async']) for (const engine of ENGINES) {
+    const label = `${name}, ${mode}, ${engine}`, once = root === 'agentInit';
+    if (only && !only.includes(label)) continue;
+    try {
+      const it = await start(M, writer(root, mode), engine);
+      const see = async (when, want) => { const s = await it.state(), got = [...s.alive.keys()].map(i => [s.whole[i], s.part[i], s.yes[i]]); if (JSON.stringify(got) === JSON.stringify(want)) passed++; else bad.push(`${label}: ${when}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); };
+      const paint = () => { if (root === 'agentInputMapping') it.tell({ type: 'spawnAgentsBrush', mappingId: 'b', points: [{ x: 5, y: 5 }], radius: 1, values: [0], activeViewer: '' }); };
+      await it.step(1); paint();
+      if (root !== 'agentPeriodic') await see('before the next step', [SET, NOT_SET, SET]);
+      await it.step(2); paint();
+      await see('after it', [SET, NOT_SET, SET, ...(root === 'agentInputMapping' ? [SET] : [])]);
+      await it.step(2);
+      await see('the second time', [SET, NOT_SET, SET, ...(once ? [] : [SET])]);
+    } catch (e) { bad.push(`${label}: ${e.message}`); }
+  }
+  return { passed, bad };
+}
+
 const part = process.argv.includes('--part') ? process.argv[process.argv.indexOf('--part') + 1] : null;
 let failed = 0, passed = 0;
-for (const [name, run] of [['told', suite], ['places', places], ['asks', asks]]) if (!part || part === name) {
+for (const [name, run] of [['told', suite], ['places', places], ['asks', asks], ['writes', writes]]) if (!part || part === name) {
   const r = await run([]);
   for (const b of r.bad) console.log(`✗ ${b}`);
   failed += r.bad.length; passed += r.passed;
@@ -241,7 +284,7 @@ const CONTROLS = [
   [suite, 'the card is not asked', WORKER, 'if (rb.spawnOverflow) tellFull(', 'if (false) tellFull(', ['Create Agent in the behavior, webgpu']],
   [suite, 'too little room for bonds counts as too little for agents', WORKER, 'if (newId === -2) noBonds = true;', 'if (newId === -2) noRoom = true;', ['bonds without room, js']],
   [places, 'Rule Trace goes by the id alone', WORKER, '  return s.epoch[id] === traceAgentEpoch;\n', '  return true;\n', ['the traced agent']],
-  [places, 'a loaded board is the same world', ENGINE, '  store.world = Math.random();\n', '', ['the traced agent']],
+  [places, 'a loaded board is the same world', ENGINE, '  store.world = nextWorld();\n', '', ['the traced agent']],
   [places, 'the places of agents that are gone stay empty', ENGINE, 'if (used && s.freeTop === 0) {', 'if (used) {', ['a family, js', 'an event, wasm', 'a brush, js', '1,000 generations, wasm']],
   [places, 'a newborn in a used place acts at once', ENGINE, 'if (usedPlaces.has(id)) waiting.push(id); else s.alive[id] = 1;', 's.alive[id] = 1;', ['a family, js', 'a family that settles in rounds, 3D, sync, wasm', '1,000 generations, js']],
   [places, 'a newborn in a used place never arrives', WORKER, '  births.arrive();\n', '', ['a family, js', 'a family, wasm']],
@@ -253,6 +296,7 @@ const CONTROLS = [
   [asks, 'the same under every root', HAZARD, PLACED, 'const hazards = new Set<string>();', ['Behavior Step, 3D, sync, js', 'Behavior Step, 3D, sync, wasm', 'Behavior Step, 3D, sync, webgpu', 'Behavior Step, async, js', 'Agent Init Event, js', 'Population Periodic Event, js', 'Spawner brush, js']],
   [asks, 'WASM loses the handle in a branch', MODULE, MADE_ONCE, 'if (volatileSet.has(node.id)) continue;', ['Behavior Step, async, wasm']],
   [asks, 'WebGPU loses the handle in a branch', SHADER, MADE_ONCE, 'if (volatileSet.has(node.id)) continue;', ['Behavior Step, async, webgpu']],
+  [writes, 'an event writes into the next step', 'src/modeler/vpl/compiler/agentAbi.ts', "kind === 'loop' ? s => s.attrWrite[id]", "kind === 'loop' || setupKind ? s => s.attrWrite[id]", ['Agent Init Event', 'Population Periodic Event', 'Spawner brush'].flatMap(name => ENGINES.map(engine => `${name}, sync, ${engine}`))],
 ];
 if (!part || part === 'controls') for (const [run, what, file, from, to, cases] of CONTROLS) {
   const r = await run([{ file, from, to }], cases), caught = cases.filter(c => r.bad.some(b => b.startsWith(`${c}:`)));

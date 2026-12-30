@@ -298,7 +298,7 @@ genesis-ca/
 │   ├── verify-app-search-row.mjs     # The row "Neighbor search" and where its link goes, in the real app, in a browser without a graphics card
 │   ├── verify-app-unfinished-rule.mjs # While the rules have an error the last ones without it run, in the real app, in a browser without a graphics card
 │   ├── used-places-models.mjs       # Worlds where agents come and go, for verify-agent-limit.mjs and verify-app-card.mjs
-│   ├── verify-agent-limit.mjs       # A full world is told once per start, the places of agents that are gone are used again, and a rule can ask a newborn: the real worker on three engines; source-mutation controls
+│   ├── verify-agent-limit.mjs       # A full world is told once per start, the places of agents that are gone are used again, and a rule can ask a newborn, and what an event writes stays: the real worker on three engines; source-mutation controls
 │   ├── run-model.mjs                # Shared by harnesses: a whole model run by the real worker on JS, WASM or WebGPU (gpu-on-cpu.mjs)
 │   ├── search-models.mjs             # Shared by both: small models whose rules look for agents
 │   ├── verify-full-lists.mjs         # A list of agents that is full on the card: the real worker goes on in JavaScript, compared with a run there from the start; source-mutation controls; --write <file> for the page

@@ -52,7 +52,8 @@ mapping now declares **`brushKind: 'editor' | 'spawner'`** (`Mapping.brushKind`,
 - **ABI: a FIFTH kind, `spawner` = `init` + the brush block + `_killRequest`.** Mirroring `init`
   (not `input`) is what gives it the spawn closures and no `idx`/`_alive`/`highWater`;
   **`_brushZ` rides the TRAILING 3D block**, not with its x/y, so *2D stays a strict PREFIX of 3D* —
-  the invariant `audit-agent-layout` asserts. `buildAgentSpawnerParams` ↔ `buildAgentSpawnerArgs` is
+  the invariant `audit-agent-layout` asserts. Its `w_` block is `attrRead`, as for the editor kind
+  (`agent-engine.md`, `agentUpdateMode`). `buildAgentSpawnerParams` ↔ `buildAgentSpawnerArgs` is
   the FIFTH ABI mirror; the worker's DEV arity assert branches on the SHIPPED `spawner` flag and
   sizes each kind from ITS OWN arg builder (an editor-sized spawner is exactly the desync that pair
   exists to catch).

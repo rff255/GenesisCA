@@ -30,12 +30,8 @@ import { normalizeFieldGates, type AgentFieldGates } from '../../../model/agentF
  *  - `init`     — the Agent Init Event: a once-per-reset setup fn (no `idx`).
  *  - `input`    — an Agent INPUT Mapping (C→A): a SINGLE-agent fn run once per
  *                 PAINTED agent. Structurally the division kind minus the
- *                 daughter-specific leading scalars: it leads with `idx`, its
- *                 `w_` block ALIASES `attrRead` (a paint is a sequential mutation
- *                 BETWEEN steps, so a write must land on the live buffer — under
- *                 sync agent mode `primeAgentAttrWrite` copies attrRead→attrWrite
- *                 at the top of the next step, so writing attrWrite would be
- *                 silently discarded), and it gets no request buffers (a paint
+ *                 daughter-specific leading scalars: it leads with `idx`, and
+ *                 it gets no request buffers (a paint
  *                 gesture does not mutate topology). The brush colour rides three LEADING params the
  *                 compiler adds outside this descriptor (`_r, _g, _b`), exactly
  *                 like the cell `inputColor` signature.
@@ -54,7 +50,10 @@ import { normalizeFieldGates, type AgentFieldGates } from '../../../model/agentF
  *                 agents itself. Structurally the `init` kind PLUS the brush
  *                 block (`_brushX`, `_brushY`, `_brushRadius`, and `_brushZ` in
  *                 the trailing 3D block) + `_killRequest` — i.e. removing those
- *                 from `spawner` yields exactly `init`. */
+ *                 from `spawner` yields exactly `init`.
+ *
+ *  Only `loop` writes attributes into `attrWrite`, the numbers of the next step. The
+ *  others run between the steps, so their `w_` block is `attrRead`, what is there now. */
 export type AgentAbiKind = 'loop' | 'division' | 'init' | 'input' | 'spawner';
 
 /** The primitives the descriptor needs — every site can produce these. Order of
@@ -216,8 +215,7 @@ export function deriveAgentAbi(kind: AgentAbiKind, shape: AgentAbiShape, profile
   // already produces a shape, and none produces a profile.)
   const gates = normalizeFieldGates(shape.gates);
   const fields: AgentAbiField[] = [];
-  /** The SINGLE-agent kinds: they take a leading `idx` and their `w_` block
-   *  aliases `attrRead` (immediate writes in a sequential, between-steps pass).
+  /** The SINGLE-agent kinds: they take a leading `idx`.
    *  `input` is `division` minus the daughter scalars — every branch below that
    *  reads `division` for that reason reads this instead, so the two can never
    *  drift apart. */
@@ -363,10 +361,10 @@ export function deriveAgentAbi(kind: AgentAbiKind, shape: AgentAbiShape, profile
   }
   for (const a of agentAttrs) {
     const id = a.id;
-    // Division's w_ block ALIASES attrRead (immediate writes in the sequential
-    // structural phase); loop + init use attrWrite.
-    if (singleAgent) fields.push(F(`w_${id}`, 'obj', s => s.attrRead[id]));
-    else fields.push(F(`w_${id}`, 'obj', s => s.attrWrite[id]));
+    // Only the loop has a next step to write into (`swapAgentAttrs` makes it the live
+    // one). Everything else runs once, between the steps, and writes what is there now:
+    // the next `primeAgentAttrWrite` would throw away a write to `attrWrite`.
+    fields.push(F(`w_${id}`, 'obj', kind === 'loop' ? s => s.attrWrite[id] : s => s.attrRead[id]));
   }
 
   // --- globals / rng / stop / glyph / sprites ---

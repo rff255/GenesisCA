@@ -83,7 +83,7 @@ function oldInitArgs(s, create, add, seedBase, rt) {
     s.x, s.y, s.radius, s.targetRadius, s.age, s.lineage, s.vx, s.vy,
   ];
   for (const spec of s.attrSpecs) args.push(s.attrRead[spec.id]);
-  for (const spec of s.attrSpecs) args.push(s.attrWrite[spec.id]);
+  for (const spec of s.attrSpecs) args.push(s.attrRead[spec.id]); // w_ aliases attrRead
   args.push(rt.modelAttrs, s.colors, rt.viewer, rt.indicators, rt.rngState, rt.stopFlag, rt.glyphCodes, rt.glyphColors, s.spriteIds, s.spriteFrames, s.spriteSpeeds, s.spriteRotations, s.spriteScales);
   if (rt.hasLookupTables) args.push(rt.lookupTables);
   args.push(rt.width, rt.height, rt.total, rt.torus ? 1 : 0);
@@ -132,7 +132,7 @@ function expectedSpawnerArgs(s, create, add, seedBase, bx, by, bz, br, rt) {
     s.vx, s.vy,
   ];
   for (const spec of s.attrSpecs) args.push(s.attrRead[spec.id]);
-  for (const spec of s.attrSpecs) args.push(s.attrWrite[spec.id]);
+  for (const spec of s.attrSpecs) args.push(s.attrRead[spec.id]); // w_ aliases attrRead
   args.push(rt.modelAttrs, s.colors, rt.viewer, rt.indicators, rt.rngState, rt.stopFlag, rt.glyphCodes, rt.glyphColors, s.spriteIds, s.spriteFrames, s.spriteSpeeds, s.spriteRotations, s.spriteScales);
   if (rt.hasLookupTables) args.push(rt.lookupTables);
   args.push(rt.width, rt.height, rt.total, rt.torus ? 1 : 0);
@@ -208,23 +208,21 @@ for (const is3d of [false, true]) {
       cmp(`${tag} input`, expI, newI);
       // THE `w_` ALIASING CLAIM, on a store where it is OBSERVABLE. In async
       // agent mode attrWrite ALIASES attrRead, so an attrWrite/attrRead mix-up is
-      // invisible — only a SYNC-attr store (distinct buffers) can catch it, and a
-      // paint that wrote attrWrite would be discarded by the next step's
-      // primeAgentAttrWrite. Assert identity against attrRead explicitly.
+      // invisible — only a SYNC-attr store (distinct buffers) can catch it. Only the
+      // loop has a next step to write into: what a paint or an event writes to
+      // attrWrite is discarded by the next step's primeAgentAttrWrite.
       const sSync = createAgentStore(cfg, attrSpecs, { wasmBacked: false, syncAttrs: true });
       sSync.worldDepth = s.worldDepth;
       ok(sSync.attrWrite['energy'] !== sSync.attrRead['energy'],
         `${tag} input: (precondition) the sync store really has distinct r/w buffers`);
       const syncShape = { ...shape, agentAttrs: sSync.attrSpecs };
-      const syncArgs = buildAgentAbiArgs('input', syncShape, sSync, { ...newRtBase, hash: null, idx: 4 });
-      const syncNames = deriveAgentAbi('input', syncShape).map(f => f.name);
-      let aliasOk = true;
-      for (let i = 0; i < syncNames.length; i++) {
-        const n = syncNames[i];
-        if (n.startsWith('w_')) aliasOk = aliasOk && syncArgs[i] === sSync.attrRead[n.slice(2)];
-        if (n.startsWith('r_')) aliasOk = aliasOk && syncArgs[i] === sSync.attrRead[n.slice(2)];
+      for (const kind of ['loop', 'division', 'init', 'input', 'spawner']) {
+        const syncArgs = buildAgentAbiArgs(kind, syncShape, sSync, { ...newRtBase, hash: null, idx: 4 });
+        const written = kind === 'loop' ? sSync.attrWrite : sSync.attrRead;
+        const wrong = deriveAgentAbi(kind, syncShape).map(f => f.name).filter((n, i) =>
+          (n.startsWith('w_') && syncArgs[i] !== written[n.slice(2)]) || (n.startsWith('r_') && syncArgs[i] !== sSync.attrRead[n.slice(2)]));
+        ok(wrong.length === 0, `${tag} ${kind}: r_ is the live buffer, and w_ is ${kind === 'loop' ? 'the one of the next step' : 'the live one too'} (${wrong})`);
       }
-      ok(aliasOk, `${tag} input: every r_/w_ arg is the LIVE attrRead buffer (a paint write must survive sync mode)`);
       // …and the structural claim that makes it safe to share branches with
       // 'division': input === division with the three daughter scalars removed.
       const dNames = deriveAgentAbi('division', shape).map(f => f.name);
